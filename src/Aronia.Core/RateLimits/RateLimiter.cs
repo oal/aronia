@@ -101,6 +101,13 @@ public sealed class RateLimitOptions
     /// </summary>
     public RateLimitPolicyOptions Statistics { get; set; } = new() { PerActor = 600, PerNetwork = 240 };
 
+    /// <summary>
+    /// Form submissions (docs/spec/06-api.md#rate-limits, docs/spec/09-security.md#forms): per service token with
+    /// <c>forms:submit</c> on the CMS's, which a site's visitors share, and per the visitor's network from
+    /// <c>Aronia-Visitor-Address</c>. A header that is missing or isn't an address counts against one shared key for the token.
+    /// </summary>
+    public RateLimitPolicyOptions Forms { get; set; } = new() { PerActor = 600, PerNetwork = 10 };
+
     /// <summary>Fetches of Client ID Metadata Documents, per host they are fetched from.</summary>
     public RateLimitPolicyOptions Cimd { get; set; } = new() { PerHost = 30 };
 
@@ -146,6 +153,7 @@ public sealed class RateLimitOptions
         RateLimitPolicies.Search => Search,
         RateLimitPolicies.Assistant => Assistant,
         RateLimitPolicies.Statistics => Statistics,
+        RateLimitPolicies.Forms => Forms,
         _ => null,
     };
 }
@@ -167,7 +175,10 @@ public static class RateLimitPolicies
     /// <summary>Counts sent to the statistics module (<c>Aronia.Statistics</c>), and those a Razor site takes from browsers.</summary>
     public const string Statistics = "statistics";
 
-    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search, Assistant, Statistics];
+    /// <summary>Form submissions (<c>Aronia.Forms</c>): counted per the site's service token and per its visitor's network.</summary>
+    public const string Forms = "forms";
+
+    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search, Assistant, Statistics, Forms];
 }
 
 public enum RateLimitKind
@@ -309,7 +320,11 @@ public sealed class RateLimiter
     /// Whether a request from <paramref name="address"/> is limited at all (exempt: loopback, if so configured and the
     /// request carries no forwarding headers, and the exempt networks).
     /// </summary>
-    public bool IsExempt(IPAddress? address, bool forwarded = false)
+    public bool IsExempt(IPAddress? address, bool forwarded = false) =>
+        IsLoopbackExempt(address, forwarded) || IsExemptNetwork(address);
+
+    /// <summary>Whether <paramref name="address"/> is loopback exempt (<see cref="ExemptLoopback"/>), without forwarding headers.</summary>
+    public bool IsLoopbackExempt(IPAddress? address, bool forwarded = false)
     {
         if (address is null)
         {
@@ -319,7 +334,21 @@ public sealed class RateLimiter
         {
             address = address.MapToIPv4();
         }
-        return (ExemptLoopback && !forwarded && IPAddress.IsLoopback(address)) || _exempt.Any(n => n.Contains(address));
+        return ExemptLoopback && !forwarded && IPAddress.IsLoopback(address);
+    }
+
+    /// <summary>Whether <paramref name="address"/> is in one of <see cref="RateLimitOptions.ExemptNetworks"/>.</summary>
+    public bool IsExemptNetwork(IPAddress? address)
+    {
+        if (address is null)
+        {
+            return false;
+        }
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        return _exempt.Any(n => n.Contains(address));
     }
 
     /// <summary>

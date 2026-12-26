@@ -31,6 +31,7 @@ public sealed partial class AuthorizationMatrixTests
     private const string DocsAdmin = "docs-admin@example.com";
     private const string Tagger = "tagger@example.com";
     private const string Split = "split@example.com";
+    private const string FormsReader = "forms-reader@example.com";
 
     /// <summary>The built-in roles as 09 lists them (not read from the core, so the test checks the core against the spec).</summary>
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
@@ -38,13 +39,14 @@ public sealed partial class AuthorizationMatrixTests
         ["admin"] = ["*"],
         ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "assistant.use", "statistics.read"],
         ["viewer"] = ["content.read", "statistics.read"],
+        ["formsReader"] = ["content.read", "forms.readSubmissions"],
     };
 
     private static readonly HashSet<string> BuiltIn = new(StringComparer.Ordinal)
     {
         "content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "schema.apply",
         "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
-        "graphql.register", "sync.readPersonalData", "content.backdate", "assistant.use", "statistics.read",
+        "graphql.register", "sync.readPersonalData", "content.backdate", "assistant.use", "statistics.read", "forms.readSubmissions",
     };
 
     /// <summary>
@@ -57,8 +59,11 @@ public sealed partial class AuthorizationMatrixTests
         "audit.read", "graphql.register", "sync.readPersonalData",
     };
 
-    /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>, <c>content.backdate</c>).</summary>
-    private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData", "content.backdate" };
+    /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>, <c>content.backdate</c>, <c>forms.readSubmissions</c>).</summary>
+    private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData", "content.backdate", "forms.readSubmissions" };
+
+    /// <summary>The scopes that only send: a token with nothing else is refused every operation (09).</summary>
+    private static readonly HashSet<string> SendOnly = new(StringComparer.Ordinal) { "statistics:collect", "forms:submit" };
 
     /// <summary>The statistics that aren't about an entry: a grant limited to some of a site's types can't read them.</summary>
     private static readonly HashSet<string> WholeSite = new(StringComparer.Ordinal)
@@ -100,7 +105,10 @@ public sealed partial class AuthorizationMatrixTests
                 ["Aronia:Access:Roles:seoEditor:0"] = "content.read",
                 ["Aronia:Access:Roles:seoEditor:1"] = "content.write",
                 ["Aronia:Access:Roles:seoEditor:2"] = "SeoPermission",
+                ["Aronia:Access:Roles:formsReader:0"] = "content.read",
+                ["Aronia:Access:Roles:formsReader:1"] = "forms.readSubmissions",
                 ["Aronia:Access:Grants:seo@example.com:Roles:0"] = "seoEditor",
+                [$"Aronia:Access:Grants:{FormsReader}:Roles:0"] = "formsReader",
                 // Grant limits (M21): an admin limited to the docs site, an editor limited to tags.
                 [$"Aronia:Access:Grants:{DocsAdmin}:Roles:0"] = "admin",
                 [$"Aronia:Access:Grants:{DocsAdmin}:Site"] = "docs",
@@ -127,6 +135,12 @@ public sealed partial class AuthorizationMatrixTests
         var viewer = await host.Services.IssueUserTokenAsync(Viewer, "Viewer", ["admin"], ct);
         var docsAdmin = await host.Services.IssueUserTokenAsync(DocsAdmin, "Docs admin", ["admin"], ct);
         var tagger = await host.Services.IssueUserTokenAsync(Tagger, "Tagger", content, ct);
+        var formsReader = await host.Services.IssueUserTokenAsync(FormsReader, "Forms reader", ["content:read", "forms:read"], ct);
+        var formsScopeAdmin = await host.Services.IssueUserTokenAsync(Admin, "Admin with forms:read", ["content:read", "forms:read"], ct);
+        // A send-only actor can't mint tokens itself (it runs no operation), so an administrator mints them for it.
+        var adminFor = Actor.ForUser(Admin, host.Services.GetRequiredService<AccessOptions>(), ["admin"]);
+        var formsSubmit = (await host.Executor.ExecuteAsync(new CreateToken { Name = "Forms submit", Scopes = ["forms:submit"] }, new ExecutionOptions(adminFor), ct)).Secret!;
+        var bothSenders = (await host.Executor.ExecuteAsync(new CreateToken { Name = "Forms and statistics", Scopes = ["forms:submit", "statistics:collect"] }, new ExecutionOptions(adminFor), ct)).Secret!;
 
         using var adminClient = Client(host, admin);
         var read = (string)(await adminClient.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Front end", ["site"] = "main" }))
@@ -148,6 +162,10 @@ public sealed partial class AuthorizationMatrixTests
             new("admin", Kind.User, admin, "admin", ["admin"]),
             new("admin limited to the docs site", Kind.User, docsAdmin, "admin", ["admin"], Limited: true),
             new("editor limited to tags", Kind.User, tagger, "editor", content, Limited: true),
+            new("forms reader (role names forms.readSubmissions)", Kind.User, formsReader, "formsReader", ["content:read", "forms:read"]),
+            new("administrator with forms:read but not the permission", Kind.User, formsScopeAdmin, "admin", ["content:read", "forms:read"]),
+            new("forms:submit token", Kind.User, formsSubmit, "admin", ["forms:submit"]),
+            new("forms:submit and statistics:collect token", Kind.User, bothSenders, "admin", ["forms:submit", "statistics:collect"]),
         ];
     }
 
@@ -160,6 +178,7 @@ public sealed partial class AuthorizationMatrixTests
         {
             "content.read" or "sync.readPersonalData" or "statistics.read" => scopes.Contains("content:read"),
             "content.write" or "assets.upload" or "content.visibility" or "content.backdate" or "assistant.use" => scopes.Contains("content:write"),
+            "forms.readSubmissions" => scopes.Contains("forms:read"),
             "content.publish" => scopes.Contains("content:publish"),
             "content.delete" => scopes.Contains("content:delete"),
             "schema.apply" => scopes.Contains("schema:apply"),
@@ -180,6 +199,7 @@ public sealed partial class AuthorizationMatrixTests
         "content:publish" => "content.publish",
         "content:delete" => "content.delete",
         "schema:apply" => "schema.apply",
+        "forms:read" => "forms.readSubmissions",
         _ => null,
     };
 
@@ -193,6 +213,10 @@ public sealed partial class AuthorizationMatrixTests
                 return new Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
         }
         var m = operation.Metadata;
+        if (credential.Scopes is { Length: > 0 } && credential.Scopes.All(SendOnly.Contains))
+        {
+            return new Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        }
         if (!HasScope(credential.Scopes!, m.Scope))
         {
             return new Problem(HttpStatusCode.Forbidden, "refused", "missingScope");

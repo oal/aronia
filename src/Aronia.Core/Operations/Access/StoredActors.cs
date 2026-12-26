@@ -75,7 +75,9 @@ public static class StoredActors
                 throw Gone(actor, "its service client was registered by the local developer, an identity of development only, and this isn't a development host");
             }
             var roles = token is { Kind: TokenKinds.Service } ? token.Roles : client!.Roles;
-            return actor with { Permissions = AccessRules.Effective(AccessRules.Granted(roles, access.AllRoles), actor.Scopes), Grants = null };
+            // Stored work from an agent-made service client stays an agent's even if its stored actor didn't carry the mark.
+            var agent = actor.Agent || token?.Agent == true || (client is not null && OAuthClients.IsAgent(client));
+            return actor with { Agent = agent, Permissions = AccessRules.Effective(AccessRules.Granted(roles, access.AllRoles), actor.Scopes), Grants = null };
         }
 
         if (lockAccess)

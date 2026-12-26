@@ -52,7 +52,7 @@ public sealed partial class AssistantTools
     {
         _executor = executor;
         _logger = logger;
-        foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is { Assistant: true }))
+        foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is { Assistant: true } && !o.Metadata.NoAgents))
         {
             var tool = operation.Metadata.McpTool!;
             if (_tools.ContainsKey(tool.Name))

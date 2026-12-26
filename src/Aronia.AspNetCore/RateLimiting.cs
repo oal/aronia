@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -20,6 +22,12 @@ namespace Aronia.AspNetCore;
 /// </summary>
 public static class RateLimiting
 {
+    /// <summary>The value prefix of a forms visitor's network and prefix keys, apart from the sender's own networks.</summary>
+    private const string VisitorPrefix = "visitor:";
+
+    /// <summary>The value prefix of the shared forms key used when a visitor's header is missing or invalid.</summary>
+    private const string SharedPrefix = "shared:";
+
     /// <summary>
     /// Counts the endpoints' requests against <paramref name="policy"/> (one of <see cref="RateLimitPolicies"/>). An
     /// endpoint's own policy wins over its group's (the last one added).
@@ -58,12 +66,16 @@ public static class RateLimiting
         // the same machine would otherwise switch the limits off for everyone) and counts as the sender's own network;
         // UnappliedForwardingHeaders logs the warning, whatever rate limits are configured.
         var forwarded = context.Request.Headers.ContainsKey("X-Forwarded-For") || context.Request.Headers.ContainsKey("Forwarded");
-        if (limiter.IsExempt(context.Connection.RemoteIpAddress, forwarded))
+        var loopbackExempt = limiter.IsLoopbackExempt(context.Connection.RemoteIpAddress, forwarded);
+        var senderExempt = loopbackExempt || limiter.IsExemptNetwork(context.Connection.RemoteIpAddress);
+        // On forms, an exempt sender (an ExemptNetworks network) exempts itself only: the visitor's keys are still
+        // counted. Loopback exemption (in development by default) and the other policies stay exempt as before.
+        if (senderExempt && (metadata.Policy != RateLimitPolicies.Forms || loopbackExempt))
         {
             await next(context).ConfigureAwait(false);
             return;
         }
-        var (decision, keys) = await DecideAsync(context, limiter, metadata.Policy).ConfigureAwait(false);
+        var (decision, keys) = await DecideAsync(context, limiter, metadata.Policy, senderExempt).ConfigureAwait(false);
         // What the request counted against, for what the engine counts later (a vector search's query embedding).
         context.Items[typeof(RateLimitKey[])] = keys;
         WriteHeaders(context.Response, decision);
@@ -173,14 +185,30 @@ public static class RateLimiting
     public static IReadOnlyList<RateLimitKey>? CountedKeys(HttpContext context) =>
         context.Items.TryGetValue(typeof(RateLimitKey[]), out var keys) ? keys as RateLimitKey[] : null;
 
-    private static async ValueTask<(RateLimitDecision Decision, RateLimitKey[] Keys)> DecideAsync(HttpContext context, RateLimiter limiter, string policy)
+    private static async ValueTask<(RateLimitDecision Decision, RateLimitKey[] Keys)> DecideAsync(HttpContext context, RateLimiter limiter, string policy, bool exemptSender)
     {
         var token = BearerToken(context);
         var tokens = context.RequestServices.GetRequiredService<TokenAuthenticator>();
         if (token is not null && tokens.Cached(token) is { } cached)
         {
-            var known = Keys(policy, cached) ?? Networks(context);
+            var known = Keys(policy, cached, context);
+            if (exemptSender)
+            {
+                var visitors = VisitorKeys(known);
+                return visitors.Length == 0 ? (RateLimitDecision.Unlimited, []) : (limiter.TryAcquire(policy, visitors), visitors);
+            }
+            known ??= Networks(context);
             return (limiter.TryAcquire(policy, known), known);
+        }
+        if (exemptSender)
+        {
+            // The sender's own keys don't count, but a valid forms token still finds the visitor's keys.
+            if (token is not null && await tokens.IdentifyAsync(token, context.RequestAborted).ConfigureAwait(false) is { } identified
+                && VisitorKeys(Keys(policy, identified, context)) is { Length: > 0 } visitors)
+            {
+                return (limiter.TryAcquire(policy, visitors), visitors);
+            }
+            return (RateLimitDecision.Unlimited, []);
         }
         // Not known to be valid: while the network has requests left, the token is looked up (a valid one counts against its
         // actor and client, not the network); a request without a valid token counts against the network. Once the network
@@ -188,12 +216,17 @@ public static class RateLimiting
         var network = Networks(context);
         if (token is not null && limiter.Check(policy, network) is { Allowed: true }
             && await tokens.IdentifyAsync(token, context.RequestAborted).ConfigureAwait(false) is { } row
-            && Keys(policy, row) is { } keys)
+            && Keys(policy, row, context) is { } keys)
         {
             return (limiter.TryAcquire(policy, keys), keys);
         }
         return (limiter.TryAcquire(policy, network), network);
     }
+
+    /// <summary>The visitor keys among a forms request's keys: its visitor's network and prefix, or its shared key.</summary>
+    private static RateLimitKey[] VisitorKeys(RateLimitKey[]? keys) =>
+        keys is null ? [] : [.. keys.Where(k => k.Kind is RateLimitKind.Network or RateLimitKind.Prefix
+            && (k.Value.StartsWith(VisitorPrefix, StringComparison.Ordinal) || k.Value.StartsWith(SharedPrefix, StringComparison.Ordinal)))];
 
     /// <summary>The network keys of a request without a token the API accepts: its network and the prefix it is in (an IPv4 /24, an IPv6 /48).</summary>
     internal static RateLimitKey[] Networks(HttpContext context) => context.Connection.RemoteIpAddress is { } address
@@ -211,11 +244,16 @@ public static class RateLimiting
     /// <summary>
     /// What a valid token counts against on <paramref name="policy"/>: its actor and client only when the policy's API
     /// accepts it (an authoring token issued for the Authoring API, an OAuth token issued for MCP, a read or preview token
-    /// on the Query API and GraphQL); a token the API refuses counts against the network, as no token does, so a token
-    /// sent where it doesn't work never spends its user's quota. Read and preview tokens are shared by design (a front
-    /// end's servers, a preview link), so each counts as itself, never as the user who made it.
+    /// on the Query API and GraphQL, a service token with <c>forms:submit</c> on the forms policy); a token the API
+    /// refuses counts against the network, as no token does, so a token sent where it doesn't work never spends its user's
+    /// quota. Read and preview tokens are shared by design (a front end's servers, a preview link), so each counts as
+    /// itself, never as the user who made it. On the forms policy, a service token with <c>forms:submit</c> also counts
+    /// against the visitor address in <c>Aronia-Visitor-Address</c> (its network and prefix), or against one shared key
+    /// for that token when the header is missing or isn't an address; only that token and that policy read the header.
     /// </summary>
-    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row)
+    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row) => Keys(policy, row, context: null);
+
+    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row, HttpContext? context)
     {
         var audience = (string?)row.Details["audience"];
         var accepted = policy switch
@@ -225,6 +263,8 @@ public static class RateLimiting
             RateLimitPolicies.Mcp => row.Kind == TokenKinds.OAuth && audience == TokenAudiences.Mcp,
             // Counts come with a service token that may send them (the endpoint refuses any other); browsers send none.
             RateLimitPolicies.Statistics => row.Kind == TokenKinds.Service && row.Scopes.Contains(Aronia.Operations.Scopes.StatisticsCollect),
+            // Submissions come with a service token that may send them; all of a site's visitors share it.
+            RateLimitPolicies.Forms => row.Kind == TokenKinds.Service && row.Scopes.Contains(Aronia.Operations.Scopes.FormsSubmit),
             RateLimitPolicies.Query or RateLimitPolicies.GraphQL => row.Kind is TokenKinds.Read or TokenKinds.Preview,
             _ => false,
         };
@@ -236,9 +276,46 @@ public static class RateLimiting
         {
             return [RateLimitKey.Actor("token:" + row.Id)];
         }
-        return row.Client is { Length: > 0 } client
-            ? [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id), RateLimitKey.Client(client)]
-            : [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id)];
+        var keys = new List<RateLimitKey> { RateLimitKey.Actor(row.UserId ?? "token:" + row.Id) };
+        if (row.Client is { Length: > 0 } client)
+        {
+            keys.Add(RateLimitKey.Client(client));
+        }
+        if (policy == RateLimitPolicies.Forms)
+        {
+            var header = context is not null && context.Request.Headers["Aronia-Visitor-Address"] is { Count: 1 } visit ? visit[0] : null;
+            if (VisitorAddress(header) is { } address)
+            {
+                keys.Add(RateLimitKey.Network(VisitorPrefix + ClientNetwork.Of(address)));
+                keys.Add(RateLimitKey.Prefix(VisitorPrefix + ClientNetwork.PrefixOf(address)));
+            }
+            else
+            {
+                keys.Add(RateLimitKey.Network(SharedPrefix + row.Id));
+            }
+        }
+        return [.. keys];
+    }
+
+    /// <summary>The visitor address from <c>Aronia-Visitor-Address</c>, or null when the header is missing or isn't an address.</summary>
+    private static IPAddress? VisitorAddress(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        text = text.Trim();
+        if (!IPAddress.TryParse(text, out var address))
+        {
+            return null;
+        }
+        // IPAddress.TryParse accepts shorthand such as "1" for 0.0.0.1: an address has all four IPv4 groups or a colon.
+        if ((address.AddressFamily == AddressFamily.InterNetwork && text.Split('.').Length != 4) ||
+            (address.AddressFamily == AddressFamily.InterNetworkV6 && !text.Contains(':', StringComparison.Ordinal)))
+        {
+            return null;
+        }
+        return address;
     }
 
     private static string? BearerToken(HttpContext context)
@@ -266,9 +343,11 @@ public static class RateLimiting
     private static async Task RefuseAsync(HttpContext context, string policy, RateLimitDecision decision)
     {
         var used = decision.Limits.Where(l => l.Remaining == 0).Select(l => l.Name).FirstOrDefault() ?? policy;
+        var hint = policy == RateLimitPolicies.Forms
+            ? "Wait for Retry-After, then send fewer form submissions from this visitor (RateLimit says what is left)."
+            : "Wait for Retry-After, then send fewer requests (RateLimit says what is left). A front end's servers can be exempted (Aronia:RateLimits:ExemptNetworks) or send a read token.";
         var problem = Fail.RateLimited(RateLimitedReason.TooManyRequests,
-            $"Too many requests ({used}): try again in {decision.RetryAfterSeconds} seconds.",
-            "Wait for Retry-After, then send fewer requests (RateLimit says what is left). A front end's servers can be exempted (Aronia:RateLimits:ExemptNetworks) or send a read token.").Problem;
+            $"Too many requests ({used}): try again in {decision.RetryAfterSeconds} seconds.", hint).Problem;
         context.Response.Headers.RetryAfter = decision.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         context.Response.Headers.CacheControl = "no-store";
         if (policy == RateLimitPolicies.GraphQL)

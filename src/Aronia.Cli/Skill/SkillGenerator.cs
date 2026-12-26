@@ -299,7 +299,7 @@ internal static class SkillGenerator
         foreach (var operation in catalog.OrderBy(o => o.Name, StringComparer.Ordinal))
         {
             var required = operation.Input?["required"] is JsonArray req ? string.Join(", ", req.Select(r => (string?)r)) : "";
-            text.Append($"- `{operation.Name}` ({operation.Effect}{(operation.NeedsConfirmation ? ", confirmed" : "")}): {operation.Summary}");
+            text.Append($"- `{operation.Name}` ({operation.Effect}{(operation.NeedsConfirmation ? ", confirmed" : "")}{(operation.NoAgents ? ", no agents" : "")}): {operation.Summary}");
             if (required.Length > 0)
             {
                 text.Append($" Needs: {required}.");

@@ -811,6 +811,10 @@ public sealed partial class RemoteMcpTests
         var tools = await claude.ListToolsAsync(cancellationToken: Ct);
         Assert.Contains(tools, t => t.Name == "echo_message");
         Assert.Contains(tools, t => t.Name == "greet");
+        // A people-only operation is never offered as a tool, and calling it by name is refused.
+        Assert.DoesNotContain(tools, t => t.Name == "only_people");
+        var notOffered = await claude.CallToolAsync("only_people", cancellationToken: Ct);
+        Assert.True(notOffered.IsError == true, notOffered.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().First().Text);
         var echoed = Structured(await claude.CallToolAsync("echo_message", new Dictionary<string, object?> { ["message"] = "hi", ["times"] = 2 }, cancellationToken: Ct));
         Assert.Equal("hihi", (string?)echoed["message"]);
         Assert.Equal("kari@example.com", (string?)echoed["actor"]);

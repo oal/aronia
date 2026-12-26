@@ -37,12 +37,14 @@ The metadata is machine-readable:
 - the required scope;
 - `Idempotent`;
 - whether it can be dry-run (every write can);
+- whether agents may run it (`NoAgents`, for operations only people and the site's own code may run; [08](08-agents.md#tools));
 - examples;
 - the error reasons it can return.
 
 The **operation executor** runs every operation the same way:
 
-1. Authenticate the actor and check its scope and permissions through the policy.
+1. Authenticate the actor, refuse an agent or the admin assistant for an operation marked `NoAgents` (before the policy, so a
+   site's policy can't relax it, for dry runs and stored results too), and check its scope and permissions through the policy.
 2. Validate the input against its JSON Schema.
 3. Open a transaction. Run the handler. Write events.
 4. Commit, or roll back for a dry run. Store the response under the idempotency key (an operation with effect `External`
@@ -86,7 +88,7 @@ OpenAPI document and the MCP tools' annotations (M5-B and M7):
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
-    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, MaxInputBytes = InputSizes.Content)]
+    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, NoAgents = false, MaxInputBytes = InputSizes.Content)]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field", """{ "entry": "0195…", "set": { "heading": "Hello" } }""")]
 [OperationReasons(ConflictReason.FieldConflict, UsageReason.BadPath /* the typed reasons it can return */)]
@@ -95,7 +97,9 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult> { /* … */ }
 
 `Effect` and `Scope` are always named (`ARN0105`): what is asked of a caller follows from them. An operation that needs no
 scope says so with `Scopes.None`. The build warns (`ARN0106`) of one that does more than read and asks for no permission
-([10](10-platform.md#modules)).
+([10](10-platform.md#modules)). An operation marked `NoAgents = true` is for people and the site's own code only: an
+`Actor.Agent` or the admin assistant is refused with `refused`/`agentNotAllowed`, and neither MCP server nor the
+assistant offers it as a tool ([08](08-agents.md#tools)).
 
 Docs tests require a summary, at least one example (valid against the input schema) and documented reasons for every
 operation; every member of the reason enums has a description and a hint (`ReasonCatalog`), and the reasons every
@@ -192,17 +196,18 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
 | `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)); optional `language` selects the language of the preview's field hints (one of the host's languages, else `usage`/`badInput`; default the creator's stored `users.language`, else the model's own) |
-| `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time) |
-| `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site) |
-| `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits) |
+| `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time; an agent or the assistant is refused `refused`/`agentNotAllowed` for a run of an operation marked `NoAgents` or one the catalog no longer knows) |
+| `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site; an agent's or the assistant's list leaves out `NoAgents` operations and operations the catalog no longer knows in SQL before `limit`; people see every run as before) |
+| `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits, and an agent or the assistant is refused as for `runs.get`) |
 | `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B; `addresses`, M19-C: `shared`, the sites that share a host name with the CMS, and `reserved`, up to 50 pages published at an address that is the CMS's there, only for sites the actor may read; `redirects`: up to 50 published manual redirects of sites the actor may read whose `from` has a query or fragment, each an `entry`, `site` and `from`, and `redirectsTruncated`: true when there are more) |
 | `environment.adopt` | Write | `POST /environment/adopt` (M10-B, `settings.manage`, admin scope, idempotent): makes a restored database this environment's, [11](11-dx-testing.md#environment-sync); M10-B2: outside production it needs the confirm token from a dry run showing what it quiets (`quieted`), on a production host it only stamps the database again; before v1, outside production it revokes the copy's credentials but the caller's own (`quieted.tokens`, `connections`, `sessions`, `clientSecrets`, `keptToken`) and expires unused invitation and recovery links (`quieted.links`) unless `keepCredentials` is true |
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). `GET /operations` describes an operation's MCP tool
-(`mcpTool: { name, title, description, annotations }`, from `[McpTool]`; the annotations are `McpToolRules`'s, the same
-both MCP servers use): the core's curated tools and modules' own (M7). With `AddIdentity()`/`AddMcp()` the host also
+`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` flag and
+describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from `[McpTool]`; the annotations
+are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules' own (M7); an operation with
+`noAgents: true` is not offered as a tool by either MCP server or the assistant. With `AddIdentity()`/`AddMcp()` the host also
 serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
 the CLI's client metadata document `/oauth/clients/aronia-cli`; since M8-B1 also `POST /oauth/register` for dynamic
 client registration, `POST /oauth/device_authorization` and the device page `/oauth/device` for the device flow, and
@@ -547,7 +552,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 |---|---|---|---|
 | `usage` | 400 | 1 | `badInput`, `unknownField`, `unknownType`, `notFilterable`, `notSortable`, `badRef`, `badPath`, `badSelect`, `badCursor`, `notSupported`, `readOnlyField`, `badConfirmToken`, `methodNotAllowed` (HTTP 405, with `Allow`) |
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
-| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
+| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (issue 833: an agent or the admin assistant on an operation marked `NoAgents`, and an agent or the assistant rotating a service client not marked as an agent's), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)), `tooManyRuns` ([runs](#long-running-operations)), `syncChangesetWaiting` (a sync source's pending changeset in sites the actor doesn't read is still waiting, [09](09-security.md#changesets-and-sites)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)), `pathTooLong` and `treeTooDeep` ([03](03-content-model.md#routes)) |
@@ -671,7 +676,7 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,
   `entries.update` and `entries.addLocale` take both; `entries.get` takes `changeset` to read through one;
   `entries.unpublish`, `entries.delete` and `entries.restore` take `changeset` to record the change in it instead of
-  applying it. A token carries its client's name and whether it is an agent (set when it is issued); the development
+  applying it. A token carries its client's name and whether it is an agent (set when it is issued, and a service client's token takes the client's mark); the development
   token reads them from `Aronia-Client` and `Aronia-Agent: true` instead (self-reported, so they drive defaults and
   labels only).
 - **Changesets carry a row version** (`version`, also the `ETag` of a changeset read). `changesets.update`, `publish`,
@@ -815,14 +820,15 @@ are idempotent per batch, so moving them into runs needs no change to them.
 
 ### Rate limits
 
-Limits apply per actor and per client, with IETF `RateLimit` and `RateLimit-Policy` headers. Auth endpoints and the
-CIMD fetches have their own limits. Limiter keys are bounded, because unbounded limiter keys are a memory-exhaustion risk.
+Limits apply per actor and per client, and per network (and, for form submissions, per visitor), with IETF `RateLimit`
+and `RateLimit-Policy` headers. Auth endpoints and the CIMD fetches have their own limits. Limiter keys are bounded,
+because unbounded limiter keys are a memory-exhaustion risk.
 
 As built (M10-A): the limiter is the core's `RateLimiter` (`Aronia.RateLimits`), and each HTTP surface names its
 policy on its endpoints (`RequireRateLimit`), so a request is counted before the endpoint runs (before it is
 authenticated, for MCP too):
 
-- **Policies** (`Aronia:RateLimits:{Query|GraphQL|Authoring|Identity|Mcp|Cimd}`, requests per window; 0 is none):
+- **Policies** (`Aronia:RateLimits:{Query|GraphQL|Authoring|Identity|Mcp|Cimd|Assistant|Statistics|Forms}`, requests per window; 0 is none):
   `query` (the Query API's REST endpoints, assets and transforms): 6 000 per actor, 3 000 per network;
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
@@ -830,20 +836,30 @@ authenticated, for MCP too):
   Metadata Document): 30 per host fetched from. *M22:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
   assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. *As built (M22-B):* and 20 per network
   for requests without a token it accepts (so made-up tokens can't make the host read storage without limit); it accepts
-  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. The window is `Aronia:RateLimits:Window`
-  (a minute; fixed windows).
+  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. *Issue 833:* `forms`
+  (`Aronia:RateLimits:Forms`, form submissions, [09](09-security.md#permissions)): 600 per service token and 10 per visitor's
+  network (both configurable), counted as below. The window is `Aronia:RateLimits:Window` (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
   user; a token without a user is its own actor) and its **client** (the client the token names: an OAuth client, the
   CLI, a personal token's `client`); one without such a token counts against its **network**: an IPv4 address, or an
   IPv6 address's /64 (an IPv4-mapped address is its IPv4 address), and the network's **prefix** (an IPv4 /24, an IPv6
   /48). Accepted means: on `authoring`, a personal, service or OAuth token issued for the Authoring API; on `mcp`, an
-  OAuth token issued for MCP; on `query` and `graphql`, a read or preview token. A token sent where it doesn't work (a
+  OAuth token issued for MCP; on `forms`, a service token with `forms:submit`; on `query` and `graphql`, a read or preview
+  token. A token sent where it doesn't work (a
   shared preview token on the Authoring API, a personal token on the Query API) counts against the network, never its
   user (M10-B). Read and preview tokens are shared by design (a front end's servers, a preview link), so each counts as
   itself, never as the user who made it. A token is looked up (and then cached with authentication's cache) only while
   its network has requests left, so made-up tokens can't make the host read storage without limit. Kestrel on a Unix
   socket or a named pipe has no client address: every request there counts as one network (`local-socket`) unless a known proxy
   (`Aronia:ForwardedHeaders`) names the client.
+- **Visitor addresses** (issue 833). On `forms`, a service token with `forms:submit` is shared by all of a site's visitors,
+  so its requests also count against the visitor address the site sends in the header `Aronia-Visitor-Address`: its
+  network and prefix key, made with `ClientNetwork.Of` and `ClientNetwork.PrefixOf` as for any other network and
+  prefixed `visitor:` so they never share a counter with the sender's networks. A header that is missing or isn't an
+  address counts against one shared key for that token. On `forms`, an exempt sender from `ExemptNetworks` exempts
+  itself only: its own keys aren't counted, while the visitor's keys still are. Only that token and policy read the
+  header; on any other token or policy it does nothing. The address is never logged, stored, put in a metric or put in
+  a problem.
 - **Prefixes** (M10-B). A prefix's limit is `PerPrefix`, else `Aronia:RateLimits:PrefixFactor` (16) times the
   per-network one, for all its networks together. A prefix that used its share is refused before its networks are
   counted, so they get no keys of their own: one party's many addresses (a /48 holds 65 536 /64s) can't fill the exact
@@ -864,7 +880,9 @@ authenticated, for MCP too):
 - **Not limited:** the health endpoints, the admin's static files, requests from loopback (`ExemptLoopback`; unset,
   true in development only: outside it a proxy on the same machine would make every client loopback; since M10-B) and
   from `Aronia:RateLimits:ExemptNetworks` (CIDR, say the front end's servers, which otherwise send anonymous requests
-  from one address; or give them a read token), and nothing inside the host (publishing, workers, jobs, webhooks). A
+  from one address; or give them a read token; on `forms`, an exempt sender exempts itself only, and its visitors'
+  keys are still counted). Limits off, and the loopback exemption in development, stay as before for every policy.
+  Nothing inside the host (publishing, workers, jobs, webhooks) is limited. A
   loopback request that still carries `X-Forwarded-For` or `Forwarded` (a proxy's, which no forwarded headers
   middleware applied: it removes what it applies) is never exempt, and outside development the host logs a warning the
   first time it sees a request with an unapplied forwarding header, on any endpoint and whether or not limits are
@@ -908,7 +926,7 @@ and field path, capped at 100 with the total, plus what it did not check ([08](0
 | Search | `GET /search` (drafts included, permission-filtered) | *v2 (M11)*: `entries.search`, in a layer. *As built (M11-C)*: [below](#searching-entries-and-the-authoring-tree) |
 | Events | `GET /events?since=&entry=&changeset=&actor=&type=` | Audit and history. *v2 (M11)*: `entries.events` for one entry. *As built (M11-C)*: `entries.events` |
 | Access (own) | `GET /access`, `PUT /users/me/preferences` | *v2 (M11)*: `access.mine` (the actor's effective permissions per site and type, and whether it may publish directly) and `users.setPreferences` (the person's language) ([13](13-admin.md#permissions-in-the-admin)). *As built (M11-A)*: both, and `users.invite`'s `language` |
-| Access | `users`, `roles`, `grants`, `tokens`, `clients` (OAuth), `connections` (MCP and app sign-ins; revoke) | As built (M8-A): `users.list` (`GET /users`, by id, `after` and `limit`), `users.get` (`GET /users/{user}`: state, roles with their source, sign-in methods), `users.invite` (`POST /users`, 201; roles need `roles.manage`), `users.setRoles` (`PUT /users/{user}/roles`, the assigned roles), `users.disable`, `users.enable` and `users.delete` (`POST /users/{user}/…`; delete is destructive), all needing `users.manage` (or `roles.manage` for roles) with the `admin` scope; disable, enable and delete also need every permission the user holds (`refused`/`missingPermission`, M8-A2); `roles.list` (`GET /roles`). As built (M15-B): `users.list` takes `q` (up to 200 characters; a case-insensitive text in the id, email or name, `%` and `_` literal) and `state` (`invited`, `active`, `disabled`; anything else is `usage`/`badInput`), and each invited user's view has `invitationExpiresAt` (the latest unused invitation link's expiry, null when none is open); `users.revokeInvitation` (`POST /users/{user}/invitation/revoke`, idempotent: the user's unused invitation links stop working, the user stays invited with their roles, `user.invitationRevoked` when one was open; `conflict`/`userExists` for a user who has signed in; every permission the user holds); `users.setRoles` refuses (`refused`/`ownUser`) to take `roles.manage` (or `*`) away from the caller unless their other roles (configuration's, a provider's, stored grants) keep it. As built (M15-B2): `users.setRoles`, `users.disable` and `users.delete` refuse (`refused`/`lastRoleManager`) to take `roles.manage` from the last who can give roles back when the local developer can't act: since M15-B3 a user who has signed in (not invited, not disabled) holding it through stored roles, or a user id a configuration grant gives it to that isn't a disabled user ([09](09-security.md#effective-rights)); a user's view names each linked provider in `signIn.providerNames` (beside the issuers in `providers`) and a provider role's provider in `roles[].sourceName` (the configured display name, else the authority's host). As built (M8-B1): `connections.list` (`GET /connections`: your live connections, `ended` for revoked and expired ones too, `all` for everyone's with `tokens.manage`; each with its client, kind `cli`, `dynamic` or `metadata`, scopes, audience, end and last use; `after` and `limit`) and `connections.revoke` (`POST /connections/{connection}/revoke`: yours, or another user's with `tokens.manage` and every permission they hold); `clients.list` (`GET /clients`, `kind` `dynamic` or `service`), `clients.create` (`POST /clients`, 201: a service client with roles and scopes; its `arcs_` secret is returned once), `clients.rotateSecret` (`POST /clients/{client}/rotate-secret`) and `clients.delete` (`POST /clients/{client}/delete`), all needing `tokens.manage` with the `admin` scope, a service client's roles within the actor's permissions. `tokens.revoke` of another user's token and `users.invite` of an existing user also need every permission that user holds (M8-B1). |
+| Access | `users`, `roles`, `grants`, `tokens`, `clients` (OAuth), `connections` (MCP and app sign-ins; revoke) | As built (M8-A): `users.list` (`GET /users`, by id, `after` and `limit`), `users.get` (`GET /users/{user}`: state, roles with their source, sign-in methods), `users.invite` (`POST /users`, 201; roles need `roles.manage`), `users.setRoles` (`PUT /users/{user}/roles`, the assigned roles), `users.disable`, `users.enable` and `users.delete` (`POST /users/{user}/…`; delete is destructive), all needing `users.manage` (or `roles.manage` for roles) with the `admin` scope; disable, enable and delete also need every permission the user holds (`refused`/`missingPermission`, M8-A2); `roles.list` (`GET /roles`). As built (M15-B): `users.list` takes `q` (up to 200 characters; a case-insensitive text in the id, email or name, `%` and `_` literal) and `state` (`invited`, `active`, `disabled`; anything else is `usage`/`badInput`), and each invited user's view has `invitationExpiresAt` (the latest unused invitation link's expiry, null when none is open); `users.revokeInvitation` (`POST /users/{user}/invitation/revoke`, idempotent: the user's unused invitation links stop working, the user stays invited with their roles, `user.invitationRevoked` when one was open; `conflict`/`userExists` for a user who has signed in; every permission the user holds); `users.setRoles` refuses (`refused`/`ownUser`) to take `roles.manage` (or `*`) away from the caller unless their other roles (configuration's, a provider's, stored grants) keep it. As built (M15-B2): `users.setRoles`, `users.disable` and `users.delete` refuse (`refused`/`lastRoleManager`) to take `roles.manage` from the last who can give roles back when the local developer can't act: since M15-B3 a user who has signed in (not invited, not disabled) holding it through stored roles, or a user id a configuration grant gives it to that isn't a disabled user ([09](09-security.md#effective-rights)); a user's view names each linked provider in `signIn.providerNames` (beside the issuers in `providers`) and a provider role's provider in `roles[].sourceName` (the configured display name, else the authority's host). As built (M8-B1): `connections.list` (`GET /connections`: your live connections, `ended` for revoked and expired ones too, `all` for everyone's with `tokens.manage`; each with its client, kind `cli`, `dynamic` or `metadata`, scopes, audience, end and last use; `after` and `limit`) and `connections.revoke` (`POST /connections/{connection}/revoke`: yours, or another user's with `tokens.manage` and every permission they hold); `clients.list` (`GET /clients`, `kind` `dynamic` or `service`; each `ClientView` carries `agent`), `clients.create` (`POST /clients`, 201: a service client with roles and scopes; its `arcs_` secret is returned once; an agent or the assistant that creates one registers an agent's client), `clients.rotateSecret` (`POST /clients/{client}/rotate-secret`: an agent or the assistant may rotate only an agent's client, else `refused`/`agentNotAllowed` before anything changes for a person to rotate; a person may rotate any, and the mark stays) and `clients.delete` (`POST /clients/{client}/delete`), all needing `tokens.manage` with the `admin` scope, a service client's roles within the actor's permissions; a client credentials token takes its client's agent mark and is refused `NoAgents` operations. `tokens.revoke` of another user's token and `users.invite` of an existing user also need every permission that user holds (M8-B1). |
 | GraphQL | `POST /graphql/documents`, `GET /graphql/documents` | As built (M9-B2): `graphql.registerDocuments` (`POST /graphql/documents`: trusted documents, each checked against the read schema as a request's document is, stored by the SHA-256 of its text; idempotent; one that doesn't check refuses the whole call, `usage`/`badDocument` with a pointer per document) and `graphql.listDocuments` (`GET /graphql/documents`: newest first, each checked against the schema served now, `valid` and `problem`; `text` for their texts), both needing `graphql.register` with the `admin` scope ([GraphQL](#graphql)) |
 | Platform | `webhooks`, `jobs`, `runs` | As built (M6-A): `webhooks.create` (`POST /webhooks`), `webhooks.list`, `webhooks.get`, `webhooks.update` (`PATCH /webhooks/{id}`), `webhooks.delete`, `webhooks.test`, `webhooks.deliveries`, `webhooks.redeliver` (`POST /webhooks/deliveries/{id}/redeliver`); `jobs.list`, `jobs.get`, `jobs.run` (`POST /jobs/{name}/run`, 202), `jobs.getRun` (`GET /jobs/runs/{id}`) ([10](10-platform.md)) |
 
