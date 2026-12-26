@@ -216,8 +216,8 @@ public sealed class DevPostgresTests : IAsyncLifetime
         var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(project, Aronia.Cli.Config.ProjectConfig.FileName), """
-                { "environments": { "local": { "url": "http://localhost:5180" } }, "dev": { "host": "Site.Cms" } }
+            File.WriteAllText(Path.Combine(project, Aronia.Cli.Config.ProjectConfig.FileName), $$"""
+                { "environments": { "local": { "url": "http://localhost:{{FreePort()}}" } }, "dev": { "host": "Site.Cms" } }
                 """);
             Directory.CreateDirectory(Path.Combine(project, "Site.Cms"));
             using var stdout = new StringWriter();
