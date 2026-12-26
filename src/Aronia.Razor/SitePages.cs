@@ -672,7 +672,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     }
 
     /// <summary>Answers with a kept page, with the headers it had.</summary>
-    private static async Task SendAsync(HttpContext context, KeptPage kept)
+    private async Task SendAsync(HttpContext context, KeptPage kept)
     {
         var response = context.Response;
         var early = response.Headers.Vary.ToString();
@@ -686,6 +686,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             response.Headers.Vary = string.Join(", ", $"{early},{response.Headers.Vary}".Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase));
         }
         response.Headers[PageCache.Header] = "hit";
+        if (kept.LimitedAt is { } at)
+        {
+            // So a cache between here and the visitor counts the time the page was kept here against the limit.
+            response.Headers.Age = Math.Max(0, (long)(clock.GetUtcNow() - at).TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        }
         if (kept.ETag is { } etag && QueryEndpoints.IfNoneMatch(context.Request, etag))
         {
             response.StatusCode = StatusCodes.Status304NotModified;
@@ -720,7 +725,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             .Append(new("Content-Type", context.Response.ContentType ?? Html)).ToArray();
         var etag = headers.ETag is [{ } tag] && tag.StartsWith("W/", StringComparison.Ordinal) ? tag[2..] : null;
         var vary = headers.Vary.ToString();
-        var page = new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale);
+        var page = new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale) { LimitedAt = request.Limit.Seconds is null ? null : clock.GetUtcNow() };
         headers[PageCache.Header] = "miss";
         var asked = false;
         var render = request.Render;
@@ -779,16 +784,28 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             response.Headers.AppendCommaSeparatedValues("Vary", "Host");
         }
         Protect(context, request, html: response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true);
+        // The headers are written from here on, so a later limit can't change them.
+        request.Limit.Closed = true;
         if (request.Preview is not null)
         {
             response.Headers.CacheControl = "private, no-store";
-            return;
         }
-        if (options.VisitorGroups is not null)
+        else
         {
-            response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
+            if (options.VisitorGroups is not null)
+            {
+                response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
+            }
+            response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
         }
-        response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
+        if (request.Limit.Seconds is { } limit)
+        {
+            response.Headers.CacheControl = CacheLimitRules.Apply(response.Headers.CacheControl.ToString(), limit);
+            if (Development)
+            {
+                response.Headers[CacheLimitRules.Header] = request.Limit.Describe();
+            }
+        }
     }
 
     /// <summary>The protective headers (docs/spec/09-security.md#a-sites-pages): the admin may frame a page in its preview pane, and who the app allows any.</summary>

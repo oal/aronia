@@ -53,8 +53,10 @@ describe("a built site without ARONIA_URL", () => {
     cms = await listen(createServer((request, response) => {
       asked.push(`${request.method} ${request.url}`);
       const preview = request.url === "/api/query/v1/preview" && request.headers.authorization === `Bearer ${token}`;
-      response.writeHead(preview ? 200 : 404, { "Content-Type": "application/json" });
-      response.end(JSON.stringify(preview
+      // The client's site: without it a page's site is unknown, and nothing is kept.
+      const site = request.url?.startsWith("/api/query/v1/sites/main") === true;
+      response.writeHead(preview || site ? 200 : 404, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(site ? { id: "main", origin: null, defaultLocale: "en", locales: ["en"] } : preview
         ? { kind: "preview", site: "main", changesets: [], shared: true, cursor: "1", expiresAt: null, adminOrigin: admin }
         : { code: "not_found", reason: "route", title: "Not found", status: 404 }));
     }));
@@ -88,6 +90,20 @@ describe("a built site without ARONIA_URL", () => {
     const { site, output } = await start({});
     expect((await fetch(`${site}/`)).status).toBe(500);
     expect(output()).toContain(ARONIA_URL_MISSING);
+  });
+
+  it("keeps a page that rewrites to a limited one no longer than the limit", async () => {
+    const { site } = await start({ CMS_ADDRESS: `http://127.0.0.1:${portOf(cms)}`, PAGE_CACHE: "1" });
+    const get = async () => {
+      const response = await fetch(`${site}/rewrites`);
+      expect(await response.text()).toContain("<h1>Limited</h1>");
+      return [response.headers.get("X-Aronia-Cache"), response.headers.get("Cache-Control")];
+    };
+    const limited = "public, s-maxage=2";
+    expect(await get()).toEqual(["miss", limited]);
+    expect(await get()).toEqual(["hit", limited]);
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    expect(await get()).toEqual(["miss", limited]);
   });
 
   it("sends a page with the app's own policy, where Astro leaves it one", async () => {

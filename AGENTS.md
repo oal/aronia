@@ -480,6 +480,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).
   A change to the mark's form or the clean rule is a change to all three and to `tests/fixtures/stega/cases.json`,
   which every suite runs (`StegaFixtureTests`, `stega.test.ts`, `marks.test.ts`).
+- The page cache limit's rule ([07](docs/spec/07-frontend.md#cache-limits)) is written twice, on purpose: `applyCacheLimit` in `@aronia-cms/client`'s `cacheLimit.ts` and
+  `CacheLimitRules` in `Aronia.Razor`. A change to one is a change to both and to `tests/fixtures/cache/cases.json` (`cache-limit.test.ts`, `FixtureTests.CacheLimits`).
+  The adapters mark a limited page `Aronia-Limited` for `createTagCache` and take it off the answer.
 - A site's protective headers ([09](docs/spec/09-security.md#a-sites-pages)) are written twice, on purpose: `packages/client/src/security.ts` (the TanStack Start and Astro adapters) and
   `Aronia.Razor`'s `SiteHeaders`. A change to one is a change to both and to `tests/fixtures/security/cases.json` (`security.test.ts`, `FixtureTests.Security`). The policy is opt-in (`contentSecurity`; who may frame the site is `frameAncestors`, with or without it), and
   every starter and sample opts in, so nothing they show may need an inline script; no nonce may reach a visitor (pages are cached). `scripts/site-browser.mjs` (`checkSite`) is the browser's proof:

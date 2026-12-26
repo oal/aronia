@@ -31,6 +31,35 @@
 </article>
 
 @code {
+    // The page cache limit's tests ask for limits in the query (CacheLimitTests).
+    protected override void OnInitialized()
+    {
+        var query = Request.HttpContext.Request.Query;
+        if (int.TryParse(query["limit"], out var limit))
+        {
+            CacheAtMost(TimeSpan.FromSeconds(limit));
+        }
+        if (query.ContainsKey("own-private"))
+        {
+            Request.HttpContext.Response.Headers.CacheControl = "private, max-age=30";
+        }
+        if (query.ContainsKey("late"))
+        {
+            Request.HttpContext.Response.OnStarting(() =>
+            {
+                CacheAtMost(TimeSpan.FromSeconds(1));
+                return Task.CompletedTask;
+            });
+        }
+        if (query.ContainsKey("nothing"))
+        {
+            Navigation.NotFound();
+        }
+    }
+
+    [Inject]
+    private NavigationManager Navigation { get; set; } = null!;
+
     protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
     [
         Entry.Intro is null ? null : new() { ["@type"] = "Article", ["headline"] = Entry.Heading, ["description"] = Entry.Intro, ["image"] = context.Absolute(Entry.Hero?.File?.Url), ["publisher"] = new JsonObject { ["@id"] = context.Ids.Organization } },

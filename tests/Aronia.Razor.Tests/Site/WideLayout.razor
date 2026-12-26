@@ -1,2 +1,15 @@
 @inherits LayoutComponentBase
 <main class="wide">@Body</main>
+@code {
+    // The page cache limit's tests (CacheLimitTests): a limit set before the page's template runs.
+    [Inject]
+    private SiteRequest Request { get; set; } = null!;
+
+    protected override void OnInitialized()
+    {
+        if (int.TryParse(Request.HttpContext.Request.Query["layout-limit"], out var limit))
+        {
+            Request.CacheAtMost(TimeSpan.FromSeconds(limit));
+        }
+    }
+}

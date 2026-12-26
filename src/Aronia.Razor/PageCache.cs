@@ -71,7 +71,11 @@ internal sealed class PageRender(PageKey key, SchemaView view, DateTimeOffset be
 /// A finished page, with the headers the site gave it. <c>ETag</c> is the strong form of the tag the site gave it (null when it has none, or
 /// one of the app's own), and <c>Tags</c> every tag it read, not only those its header had room for.
 /// </summary>
-internal sealed record KeptPage(byte[] Html, KeyValuePair<string, StringValues>[] Headers, string? ETag, IReadOnlyList<string> Tags, SchemaView View, Guid Entry, string Locale);
+internal sealed record KeptPage(byte[] Html, KeyValuePair<string, StringValues>[] Headers, string? ETag, IReadOnlyList<string> Tags, SchemaView View, Guid Entry, string Locale)
+{
+    /// <summary>When a page with a cache limit was rendered, for the <c>Age</c> its hits say; null for one without.</summary>
+    public DateTimeOffset? LimitedAt { get; init; }
+}
 
 /// <summary>
 /// Finished pages in this process's memory, by address and by cache tag (docs/plans/razor-page-cache.md). It answers only while

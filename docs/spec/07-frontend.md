@@ -413,7 +413,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   and `notFound()` (with status 410 for a gone path), and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
   no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
   an error is never cached for a year) or the answer is an error, whatever was set before it failed; otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
-  since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
+  since a publish purges; a [cache limit](#cache-limits), set with `cacheAtMost`, shortens it). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
   server function a request calls adds its tags to the response's one `Cache-Tag` (the union, so a page purges when
   anything any of its loaders read changes), and a `private`/`no-store` `Cache-Control` set by any of them wins;
   `pathInput` checks a path sent over the wire. Server functions stay in app code (`createServerFn` is compiled by
@@ -499,7 +499,7 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
-  Start's public value unless the page set `private` or `no-store`); one that read nothing is left
+  Start's public value unless the page set `private` or `no-store`; either is shortened by a [cache limit](#cache-limits), `Astro.locals.aronia.cacheAtMost`); one that read nothing is left
   as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. An empty 404 is
   left to Astro's second pass (the 404 page): what the first pass read and the headers it put in
   `Astro.locals.aronia.responseHeaders` are carried into that pass, whose `Cache-Tag` holds both. HTML is read whole
@@ -1055,6 +1055,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   [another](02-architecture.md#one-process-two-host-names-m19).
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
+- **Cache limits.** `CacheAtMost` shortens what follows ([cache limits](#cache-limits)).
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects,
   404s and 410s; `private, max-age=0` for anything read with a visitor's groups (a page, a page of the app's own, a fragment, a page endpoint), whatever `Cache-Control` the app or a
@@ -1308,7 +1309,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
 [docs/plans/razor-page-cache.md](../plans/razor-page-cache.md).
 
 - **What is kept:** the pages of entries that the site tells every shared cache it may keep, for as long as `s-maxage` (else `max-age`) of their `Cache-Control`
-  says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
+  says (a [cache limit](#cache-limits) shortens that) and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
   site's configured origin are rendered each time; so are redirects, 404s, 410s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
   varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
   follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
@@ -1331,6 +1332,44 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
   the app's middleware adds to each. `X-Aronia-Cache` says `hit`, or `miss` for a page
   that may be kept now. A bot's fetch is counted either way.
 - **Each host has its own,** and it starts empty. A site-only host works alike, as it only reads. A schema plan makes every kept page a miss.
+
+### Cache limits
+
+A page that shows something no publish purges, such as a poll's numbers or stock, needs a shorter cache lifetime than the rest of the site. The code that renders the
+changing thing says how long the page may be kept, in every front end:
+
+| Front end | Call | Where |
+|---|---|---|
+| Razor | `CacheAtMost(TimeSpan.FromMinutes(5))` | a template or component view; `Request.CacheAtMost(…)` in a layout, another component or a page endpoint |
+| TanStack Start | `cacheAtMost(300)` from `@aronia-cms/tanstack-start/server` | a server function, such as the loader's after `loadPage` |
+| Astro | `Astro.locals.aronia.cacheAtMost(300)` | a page's frontmatter, a layout or a component |
+
+The rules are the same everywhere, and `tests/fixtures/cache/cases.json` holds the C# and TypeScript copies of the header's rule together:
+
+- **The shortest limit on the page wins,** whoever sets it and in any order. A limit only shortens the site's `CacheControl` (`cacheControl`), never lengthens it.
+- **What it changes:** `s-maxage` and `max-age` are no longer than the limit (with neither, `s-maxage` is added), and `stale-while-revalidate` and `stale-if-error`
+  are cut to what is left of the limit after them. With the default header, a limit of 300 sends `public, max-age=0, s-maxage=300, stale-while-revalidate=0`, so no
+  shared cache that counts `Age` serves the page older than five minutes, and the first visitor after that waits for the render. A response with no `Cache-Control`
+  gets none from a limit of a second or more.
+- **`private` and `no-store` win,** so previews, signed-in visitors, restricted pages and errors are cached as before.
+- **It holds for whatever the request answers:** a redirect or a 404 the page ends in too, and a not-found template can set one.
+- **Values:** whole seconds (a fraction over is dropped). Zero, a negative number and anything under a second mean don't cache: the answer is `no-store` (`private,
+  no-store` where it was private). So a computed limit such as `nextEvent - now` needs no check of its own. NaN and infinity are refused. A huge one is cut to what
+  `Cache-Control` takes, and the site's header is the limit anyway.
+- **Too late:** once the response's headers are sent (an Astro site with `stream: true`, a read that TanStack Start defers, Razor's `OnStarting`) no limit can change
+  them. Development throws; elsewhere it is logged and the page is cached as its headers say.
+- **The page caches** keep a limited page no longer than its limit, its `Cache-Control` or their own lifetime, and answer it with an `Age`, so a CDN in front counts
+  the time it was kept here. `createTagCache` keeps a limited page with `max-age=0` alone for the limit, since that speaks to browsers. Pages without a limit are kept
+  and answered as before, without an `Age`. A CDN-only header that the app sets itself (`CDN-Cache-Control`, `Surrogate-Control`) is the app's to keep in step.
+- **A rewritten page** (`Astro.rewrite`): the answer has the shortest limit of both pages, and the time the inner page was already kept counts.
+  A limit on the outer page doesn't shorten how long the inner page's own copy is kept.
+- **A CDN** holds the limit if it counts `Age` (RFC 9111). One that ignores it can keep a page up to twice as long. A copy made before a page had a limit stays for the
+  lifetime it was sent with, so purge the page when you first give it one.
+- **Publishing still purges** by tag at once.
+- **Tracing:** in development the answer carries `X-Aronia-Cache-Limit: 300; set by PollView`: the component, or the file that called (`by` names it in the
+  JavaScript adapters).
+- **Astro static builds:** a prerendered page is a file, so whatever serves it decides how long it is cached and only a new build changes it. The build warns for each
+  such page: render it on demand (`export const prerender = false`), or build the site again that often. Astro's own route cache isn't used.
 
 ### Where it runs
 
@@ -2556,7 +2595,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   `If-None-Match` is answered 200 with its body: the adapters give pages no `ETag`, and a `304` would send the policy of the kept render's scripts to
   a browser that holds another body. A cache in a shared store that an app writes itself has the same problem: record a
   ticket before reading and check it before writing, or a page written after one of its tags was purged stays until
-  its ttl. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
+  its ttl. A page with a [cache limit](#cache-limits) is kept for the shorter of the ttl and what its `Cache-Control` says, and a hit of it says its `Age`;
+  other pages are kept for the ttl whatever their `Cache-Control` says. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
   check and the write in one atomic step. The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
