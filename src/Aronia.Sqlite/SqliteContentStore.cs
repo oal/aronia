@@ -1980,4 +1980,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<bool> AnyLeaseInChangesetAsync(Guid changesetId, DateTimeOffset now, CancellationToken ct) =>
         (await ListAsync("SELECT EXISTS (SELECT 1 FROM draft_leases WHERE changeset_id = $1 AND expires_at > $2)", r => r.GetBoolean(0), ct,
             Sql.Uuid(changesetId), Sql.Time(now)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> AnyVersionOfChangesetAsync(Guid changesetId, CancellationToken ct) =>
+        (await ListAsync("SELECT EXISTS (SELECT 1 FROM versions WHERE changeset_id = $1)", r => r.GetBoolean(0), ct, Sql.Uuid(changesetId)).ConfigureAwait(false))[0];
 }

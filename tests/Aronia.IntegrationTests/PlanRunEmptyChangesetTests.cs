@@ -35,6 +35,26 @@ public sealed class PlanRunEmptyChangesetTests
             ["Aronia:Plans:ChunkSize"] = "1",
         });
 
+    private const string Editor = "editor@example.com";
+    private const string Auditor = "auditor@example.com";
+
+    /// <summary>A host of two sites with an editor of one, and someone who reads that one and everyone's runs.</summary>
+    private static Task<AroniaTestHost> StartWithSitesAsync() =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Plans:DryRunStepLimit"] = "1",
+                ["Aronia:Plans:ChunkSize"] = "1",
+                [$"Aronia:Access:Grants:{Editor}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Editor}:Site"] = "main",
+                ["Aronia:Access:Roles:auditor:0"] = "audit.read",
+                ["Aronia:Access:Grants:audit:User"] = Auditor,
+                ["Aronia:Access:Grants:audit:Roles:0"] = "auditor",
+                ["Aronia:Access:Grants:viewer:User"] = Auditor,
+                ["Aronia:Access:Grants:viewer:Roles:0"] = "viewer",
+                ["Aronia:Access:Grants:viewer:Site"] = "main",
+            });
+
     private static JsonObject ApplyBody(Guid author, Guid? changeset = null) => new()
     {
         ["plan"] = new JsonObject
@@ -306,24 +326,10 @@ public sealed class PlanRunEmptyChangesetTests
     [InlineData(true)]
     public async Task An_actor_of_one_site_applies_a_cancelled_plan_afresh_and_reads_their_runs_after_its_changeset_was_deleted(bool publish)
     {
-        const string editor = "editor@example.com", auditor = "auditor@example.com";
-        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(),
-            configuration: new Dictionary<string, string?>
-            {
-                ["Aronia:Plans:DryRunStepLimit"] = "1",
-                ["Aronia:Plans:ChunkSize"] = "1",
-                [$"Aronia:Access:Grants:{editor}:Roles:0"] = "editor",
-                [$"Aronia:Access:Grants:{editor}:Site"] = "main",
-                ["Aronia:Access:Roles:auditor:0"] = "audit.read",
-                ["Aronia:Access:Grants:audit:User"] = auditor,
-                ["Aronia:Access:Grants:audit:Roles:0"] = "auditor",
-                ["Aronia:Access:Grants:viewer:User"] = auditor,
-                ["Aronia:Access:Grants:viewer:Roles:0"] = "viewer",
-                ["Aronia:Access:Grants:viewer:Site"] = "main",
-            });
+        await using var host = await StartWithSitesAsync();
         var access = host.Services.GetRequiredService<AccessOptions>();
-        var own = new ExecutionOptions(Actor.ForUser(editor, access, ["*"]));
-        var audit = new ExecutionOptions(Actor.ForUser(auditor, access, ["*"]));
+        var own = new ExecutionOptions(Actor.ForUser(Editor, access, ["*"]));
+        var audit = new ExecutionOptions(Actor.ForUser(Auditor, access, ["*"]));
         var runs = host.Services.GetRequiredService<RunProcessor>();
         var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
         var changeset = Guid.NewGuid();
@@ -390,6 +396,31 @@ public sealed class PlanRunEmptyChangesetTests
         await runs.RunPendingAsync(Ct);
         Assert.Equal("succeeded", (await host.Executor.ExecuteAsync(new GetRun { Run = again.Id }, own, Ct)).State);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
+    }
+
+    [Fact]
+    public async Task A_run_keeps_its_changeset_when_a_draft_was_discarded_in_it_so_an_actor_of_one_site_can_restore_it()
+    {
+        await using var host = await StartWithSitesAsync();
+        var own = new ExecutionOptions(Actor.ForUser(Editor, host.Services.GetRequiredService<AccessOptions>(), ["*"]));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var step = new PlanStep { Set = page, Fields = new JsonObject { ["heading"] = "Home" } };
+        var started = await host.Executor.ExecuteAsync(new ApplyPlan
+        {
+            Plan = new PlanDocument { Version = 1, Namespace = Guid.NewGuid(), Changeset = new PlanChangeset { Title = "Nothing to do" }, Steps = [step, step] },
+        }, own, Ct);
+        var changeset = started.Changeset!.Value;
+        var entry = new EntryRef(Guid.Parse(page));
+        await host.Executor.ExecuteAsync(new UpdateEntry { Entry = entry, Changeset = changeset, Set = new JsonObject { ["heading"] = "Written meanwhile" } }, own, Ct);
+        await host.Executor.ExecuteAsync(new DiscardDraft { Entry = entry, Changeset = changeset }, own, Ct);
+
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+        var run = await host.Executor.ExecuteAsync(new GetRun { Run = started.Run!.Id }, own, Ct);
+        Assert.Equal("succeeded", run.State);
+        Assert.Equal(changeset.ToString(), (string?)run.Result!["changeset"]);
+        var versions = await host.Executor.ExecuteAsync(new ListVersions { Entry = entry, Kind = "checkpoint" }, own, Ct);
+        var discarded = Assert.Single(versions.Items);
+        await host.Executor.ExecuteAsync(new RestoreVersion { Entry = entry, Version = discarded.Id }, own, Ct);
     }
 
     /// <summary>Until so many of the host's transactions wait for a lock, or <paramref name="work"/> is done without waiting.</summary>

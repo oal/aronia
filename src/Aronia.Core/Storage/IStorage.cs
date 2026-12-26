@@ -444,6 +444,9 @@ public interface IContentStore
     /// <summary>Whether the changeset's layer has any lease unexpired at <paramref name="now"/>.</summary>
     ValueTask<bool> AnyLeaseInChangesetAsync(Guid changesetId, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>Whether any version names the changeset: a draft discarded in it is kept as a checkpoint, which an actor of some sites reaches only while they see the changeset.</summary>
+    ValueTask<bool> AnyVersionOfChangesetAsync(Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>A part's lease row in a layer, expired or not, locked for the rest of the transaction (<c>FOR UPDATE</c>); null when there is none.</summary>
     ValueTask<LeaseRow?> LockLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
 

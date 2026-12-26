@@ -385,9 +385,10 @@ internal static class PlanRuns
                 var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, token).ConfigureAwait(false);
                 var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
                 var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
-                // Only a changeset nobody else has touched goes: still as its creation left it, no live lease, no other unfinished run naming it.
+                // Only a changeset nobody else has touched goes: still as its creation left it, no live lease, no version of a draft discarded in it, no other unfinished run naming it.
                 var deleting = !hasContent && createdHere && changeset.State == ChangesetStates.Open && changeset.Version == 1
                     && !await ctx.Content.AnyLeaseInChangesetAsync(changesetId, ctx.Now, token).ConfigureAwait(false)
+                    && !await ctx.Content.AnyVersionOfChangesetAsync(changesetId, token).ConfigureAwait(false)
                     && !await ctx.Session.Operations.HasOtherUnfinishedRunWithChangesetAsync(run.Id, changesetId, token).ConfigureAwait(false);
                 var resultWarnings = new List<Content.WriteWarning>(warnings);
                 if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)

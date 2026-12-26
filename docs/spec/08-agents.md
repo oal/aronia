@@ -836,12 +836,12 @@ entry exists; `plans.check` still reports it. A
 plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
 already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
 change either: the changeset shows none); with `publish: true` it publishes them, once. A plan applied as a run deletes
-the changeset it made itself when it is still open, at version 1, with no drafts, changes, live edit lease or other
-unfinished run naming it; anything else keeps it, and the result names it. A run applying into a changeset that existed
-before (`changeset.id`), a failed or cancelled run, and a run whose drafts only repeat what the shared drafts already
-have keep it; a run that leaves nothing in a changeset that was published or
-abandoned meanwhile names no changeset in its result. The deletion
-emits `changeset.abandoned` with the state it would have, and a replay of the start call keeps the answer it stored.
+the changeset it made itself when it is still open, at version 1, with no drafts, changes, live edit lease, version
+saved in it (a discarded draft's, say) or other unfinished run naming it; anything else keeps it, and the result names
+it. A run applying into a changeset that existed before (`changeset.id`), a failed or cancelled run, and a run whose
+drafts only repeat what the shared drafts already have keep it; a run that leaves nothing in a changeset that was
+published or abandoned meanwhile names no changeset in its result. The deletion emits `changeset.abandoned` with the
+state it would have, and a replay of the start call keeps the answer it stored.
 The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
 the steps before it wrote. A plan that publishes takes the publish lock, then its changeset's lock, then in its one
