@@ -599,8 +599,10 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   one token for counts and form submissions. `forms:read` covers `forms.readSubmissions`; `forms:submit` covers no
   permission.
 - **Client kinds** are `first-party`, `cli`, `mcp`, `service` and `script`. MCP hosts are always agent clients. The
-  CLI reports itself as `cli` and can add `agent: true` when it detects an agent's environment. That flag is
-  self-reported, so it drives labels and confirmations, never boundaries. As built (M5-B), the CLI takes it from
+  CLI reports itself as `cli` and can add `agent: true` when it detects an agent's environment. That flag drives labels
+  and confirmations, and the mark stored on a token or service client is enforced for operations marked `NoAgents`
+  (`refused`/`agentNotAllowed`); whoever makes a token with a person's own credentials still chooses whether it is
+  marked. As built (M5-B), the CLI takes it from
   `ARONIA_AGENT` or the markers coding agents set, and then signs in with the environment's agent token (an `agent:
   true` personal access token), so the per-client changeset comes from the token, not the flag; `aronia mcp` always
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries

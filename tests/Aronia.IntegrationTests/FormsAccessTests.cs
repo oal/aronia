@@ -453,10 +453,13 @@ public sealed class FormsAccessTests
             ValueTask.FromResult<Problem?>(null);
     }
 
-    private static async Task<HttpResponseMessage> SubmitAsync(HttpClient root, string token, string? visitor, string path = "/test/forms/submit")
+    private static async Task<HttpResponseMessage> SubmitAsync(HttpClient root, string? token, string? visitor, string path = "/test/forms/submit")
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        request.Headers.Authorization = new("Bearer", token);
+        if (token is not null)
+        {
+            request.Headers.Authorization = new("Bearer", token);
+        }
         if (visitor is not null)
         {
             request.Headers.TryAddWithoutValidation("Aronia-Visitor-Address", visitor);
@@ -548,6 +551,105 @@ public sealed class FormsAccessTests
         {
             Assert.Equal(HttpStatusCode.OK, other.StatusCode);
             Assert.Contains("\"forms.actor\";r=1;", other.Headers.GetValues("RateLimit").Single(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task An_exempt_forms_sender_exempts_itself_only_and_its_visitors_are_still_counted()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:ExemptNetworks:0"] = "203.0.113.0/24",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "1",
+            ["Aronia:RateLimits:Forms:PerActor"] = "1",
+            ["Aronia:RateLimits:Forms:PerPrefix"] = "100",
+        }, configure: cms => cms.Services.AddSingleton<IAroniaEndpoints, FormsEndpoint>());
+        host.RemoteAddress = Somewhere;
+        using var root = Root(host);
+        var token = await ServiceTokenAsync(host, Scopes.FormsSubmit);
+
+        using (var first = await SubmitAsync(root, token, "198.51.100.10"))
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            var limits = first.Headers.GetValues("RateLimit-Policy").Single();
+            Assert.DoesNotContain("forms.actor", limits, StringComparison.Ordinal);
+            Assert.Contains("\"forms.network\";q=1;w=60", limits, StringComparison.Ordinal);
+        }
+        // Another visitor is allowed: the exempt sender's actor limit of 1 wasn't spent.
+        using (var other = await SubmitAsync(root, token, "198.51.100.20"))
+        {
+            Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        }
+        using (var refused = await SubmitAsync(root, token, "198.51.100.10"))
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+            var problem = JsonNode.Parse(await refused.Content.ReadAsStringAsync(Ct))!;
+            Assert.Equal("tooManyRequests", (string?)problem["reason"]);
+            var hint = (string?)problem["hint"] ?? "";
+            Assert.DoesNotContain("ExemptNetworks", hint, StringComparison.Ordinal);
+            Assert.Contains("form submissions", hint, StringComparison.Ordinal);
+        }
+
+        // Loopback in development stays exempt as before, visitors included.
+        host.RemoteAddress = IPAddress.Loopback;
+        for (var i = 0; i < 2; i++)
+        {
+            using var loopback = await SubmitAsync(root, token, "198.51.100.30");
+            Assert.Equal(HttpStatusCode.OK, loopback.StatusCode);
+            Assert.False(loopback.Headers.Contains("RateLimit"));
+        }
+    }
+
+    [Fact]
+    public async Task A_forms_visitor_does_not_share_a_counter_with_the_sender_network()
+    {
+        // A visitor from the sender's own address uses the visitor's key, so the sender's network key stays free.
+        await using (var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "1",
+            ["Aronia:RateLimits:Forms:PerActor"] = "100",
+            ["Aronia:RateLimits:Forms:PerPrefix"] = "100",
+        }, configure: cms => cms.Services.AddSingleton<IAroniaEndpoints, FormsEndpoint>()))
+        {
+            host.RemoteAddress = Somewhere;
+            using var root = Root(host);
+            var token = await ServiceTokenAsync(host, Scopes.FormsSubmit);
+            using (var visitor = await SubmitAsync(root, token, Somewhere.ToString()))
+            {
+                Assert.Equal(HttpStatusCode.OK, visitor.StatusCode);
+            }
+            using (var sender = await SubmitAsync(root, null, null))
+            {
+                Assert.Equal(HttpStatusCode.OK, sender.StatusCode);
+            }
+        }
+
+        // And the sender's network key does not use up the visitor's.
+        await using (var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "2",
+            ["Aronia:RateLimits:Forms:PerActor"] = "100",
+            ["Aronia:RateLimits:Forms:PerPrefix"] = "100",
+        }, configure: cms => cms.Services.AddSingleton<IAroniaEndpoints, FormsEndpoint>()))
+        {
+            host.RemoteAddress = Somewhere;
+            using var root = Root(host);
+            var token = await ServiceTokenAsync(host, Scopes.FormsSubmit);
+            using (var sender = await SubmitAsync(root, null, null))
+            {
+                Assert.Equal(HttpStatusCode.OK, sender.StatusCode);
+            }
+            using (var visitor = await SubmitAsync(root, token, Somewhere.ToString()))
+            {
+                Assert.Equal(HttpStatusCode.OK, visitor.StatusCode);
+            }
+            using (var senderAgain = await SubmitAsync(root, null, null))
+            {
+                Assert.Equal(HttpStatusCode.OK, senderAgain.StatusCode);
+            }
         }
     }
 

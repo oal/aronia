@@ -320,7 +320,11 @@ public sealed class RateLimiter
     /// Whether a request from <paramref name="address"/> is limited at all (exempt: loopback, if so configured and the
     /// request carries no forwarding headers, and the exempt networks).
     /// </summary>
-    public bool IsExempt(IPAddress? address, bool forwarded = false)
+    public bool IsExempt(IPAddress? address, bool forwarded = false) =>
+        IsLoopbackExempt(address, forwarded) || IsExemptNetwork(address);
+
+    /// <summary>Whether <paramref name="address"/> is loopback exempt (<see cref="ExemptLoopback"/>), without forwarding headers.</summary>
+    public bool IsLoopbackExempt(IPAddress? address, bool forwarded = false)
     {
         if (address is null)
         {
@@ -330,7 +334,21 @@ public sealed class RateLimiter
         {
             address = address.MapToIPv4();
         }
-        return (ExemptLoopback && !forwarded && IPAddress.IsLoopback(address)) || _exempt.Any(n => n.Contains(address));
+        return ExemptLoopback && !forwarded && IPAddress.IsLoopback(address);
+    }
+
+    /// <summary>Whether <paramref name="address"/> is in one of <see cref="RateLimitOptions.ExemptNetworks"/>.</summary>
+    public bool IsExemptNetwork(IPAddress? address)
+    {
+        if (address is null)
+        {
+            return false;
+        }
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        return _exempt.Any(n => n.Contains(address));
     }
 
     /// <summary>

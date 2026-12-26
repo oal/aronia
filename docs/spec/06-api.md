@@ -854,10 +854,12 @@ authenticated, for MCP too):
   (`Aronia:ForwardedHeaders`) names the client.
 - **Visitor addresses** (issue 833). On `forms`, a service token with `forms:submit` is shared by all of a site's visitors,
   so its requests also count against the visitor address the site sends in the header `Aronia-Visitor-Address`: its
-  network and prefix key, made with `ClientNetwork.Of` and `ClientNetwork.PrefixOf` as for any other network. A header
-  that is missing or isn't an address counts against one shared key for that token. Only that token and policy read the
-  header; on any other token or policy it does nothing. The address is never logged, stored, put in a metric or put in a
-  problem.
+  network and prefix key, made with `ClientNetwork.Of` and `ClientNetwork.PrefixOf` as for any other network and
+  prefixed `visitor:` so they never share a counter with the sender's networks. A header that is missing or isn't an
+  address counts against one shared key for that token. On `forms`, an exempt sender from `ExemptNetworks` exempts
+  itself only: its own keys aren't counted, while the visitor's keys still are. Only that token and policy read the
+  header; on any other token or policy it does nothing. The address is never logged, stored, put in a metric or put in
+  a problem.
 - **Prefixes** (M10-B). A prefix's limit is `PerPrefix`, else `Aronia:RateLimits:PrefixFactor` (16) times the
   per-network one, for all its networks together. A prefix that used its share is refused before its networks are
   counted, so they get no keys of their own: one party's many addresses (a /48 holds 65 536 /64s) can't fill the exact
@@ -878,7 +880,9 @@ authenticated, for MCP too):
 - **Not limited:** the health endpoints, the admin's static files, requests from loopback (`ExemptLoopback`; unset,
   true in development only: outside it a proxy on the same machine would make every client loopback; since M10-B) and
   from `Aronia:RateLimits:ExemptNetworks` (CIDR, say the front end's servers, which otherwise send anonymous requests
-  from one address; or give them a read token), and nothing inside the host (publishing, workers, jobs, webhooks). A
+  from one address; or give them a read token; on `forms`, an exempt sender exempts itself only, and its visitors'
+  keys are still counted). Limits off, and the loopback exemption in development, stay as before for every policy.
+  Nothing inside the host (publishing, workers, jobs, webhooks) is limited. A
   loopback request that still carries `X-Forwarded-For` or `Forwarded` (a proxy's, which no forwarded headers
   middleware applied: it removes what it applies) is never exempt, and outside development the host logs a warning the
   first time it sees a request with an unapplied forwarding header, on any endpoint and whether or not limits are
