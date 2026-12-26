@@ -1652,6 +1652,15 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
   Making the entry, once started, isn't cancelled. Leaving the library while files upload asks first (Stay until they
   finish, or Cancel them and leave; the browser's own prompt on unload); changing the filters or the view doesn't ask.
   A queue that goes away (the picker closed) cancels what it still runs.
+  An asset type with `[AllowedIn]` can't be shared, so its upload names a site, by the rule creating uses
+  (`uploadTarget` over `creationTarget`, `model/create.ts`): from a reference field on an entry of a site, that site;
+  else the type's only possible site, else the site the switcher is on when it is one of them, else the admin asks.
+  The library and the picker ask once for all the files that could go to the same sites (**Site** and **Add _n_
+  files**, above the list), and an upload in an asset field asks under the field. A file that waits for its answer
+  can be cancelled. A type that may be shared is made as before: without a site, except from a reference field on an
+  entry of a site, whose uploads are that site's. Among asset types of the file's kind, one allowed in the place's
+  site comes first. Where the type isn't offered at all (not allowed in the entry's site, or required on a shared
+  entry), the core's refusal shows.
 - **An asset's form** shows the file large: an image (not SVG) as the focal point picker, other files as their
   thumbnail, with the name, media type, dimensions and size, and Replace. **The focal point picker**
   (`editor/FocalPoint.tsx`) is the image with a marker and a crosshair at the point: a click or a drag moves it (only the

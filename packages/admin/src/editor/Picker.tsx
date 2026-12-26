@@ -178,6 +178,7 @@ function PickerBody({
       exclude={exclude}
       assets={assets}
       site={site}
+      required={reference?.required ?? false}
       onClose={onClose}
       onPick={onPick}
       {...(creatable.length > 0 && !assets ? { onCreate: () => setStep({ kind: "create" }) } : {})}
@@ -193,6 +194,7 @@ function SearchStep({
   exclude,
   assets,
   site,
+  required,
   onClose,
   onPick,
   onCreate,
@@ -204,6 +206,8 @@ function SearchStep({
   exclude: readonly string[];
   assets: { site: string | null; locale: string | null } | undefined;
   site: string | undefined;
+  /** Whether the reference it picks for is required: an upload on a shared entry then stays shared. */
+  required: boolean;
   onClose: () => void;
   onPick: (entry: Picked) => void;
   onCreate?: () => void;
@@ -250,8 +254,7 @@ function SearchStep({
   const queue = useUploadQueue({
     model,
     candidates: targets,
-    site: assets?.site ?? null,
-    locale: assets?.locale ?? null,
+    place: { from: "reference", site: assets?.site ?? null, locale: assets?.locale ?? null, required },
     changeset,
     onCreated: (entry) => {
       void results.refetch();
@@ -340,7 +343,7 @@ function SearchStep({
           items={queue.items}
           busy={queue.busy}
           onClear={queue.clear}
-          onCancel={queue.cancel}
+          onCancel={queue.cancel} onAnswer={queue.answer}
           renderDone={(item) =>
             item.entry ? (
               <Button size="sm" onPress={() => onPick({ id: item.entry!.id, type: item.entry!.type, title: item.entry!.title ?? item.name, status: "unpublished", url: null })}>

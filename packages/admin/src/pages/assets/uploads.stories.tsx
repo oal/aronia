@@ -10,11 +10,13 @@ const items: UploadItem[] = [
   { key: "4", name: "childrens-corner.png", size: 812_000, loaded: 0, state: "waiting", problem: null, entry: null },
 ];
 
-function Uploads({ state }: { state: "busy" | "done" }) {
-  const shown = state === "busy" ? items : items.map((i) => (i.state === "uploading" || i.state === "waiting" ? { ...i, state: "cancelled" as const } : i));
+const askingItems: UploadItem[] = items.slice(0, 2).map((i) => ({ ...i, state: "asking", loaded: i.size, entry: null, sites: ["main", "docs"] }));
+
+function Uploads({ state }: { state: "busy" | "done" | "asking" }) {
+  const shown = state === "busy" ? items : state === "asking" ? askingItems : items.map((i) => (i.state === "uploading" || i.state === "waiting" ? { ...i, state: "cancelled" as const } : i));
   return (
     <StoryRouter path="/assets">
-      <UploadList items={shown} busy={state === "busy"} onClear={() => undefined} onCancel={() => undefined} />
+      <UploadList items={shown} busy={state !== "done"} onClear={() => undefined} onCancel={() => undefined} onAnswer={() => undefined} />
     </StoryRouter>
   );
 }
@@ -37,3 +39,6 @@ export const InProgress: Story = {};
 
 /** Finished: the ones still waiting were cancelled. */
 export const Finished: Story = { args: { state: "done" } };
+
+/** Files of an asset type limited to several sites wait for the person to say which site. */
+export const WaitingForASite: Story = { args: { state: "asking" } };

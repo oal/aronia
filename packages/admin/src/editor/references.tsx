@@ -7,11 +7,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
+import { uploadTarget } from "../model/create.js";
+import { SiteQuestion } from "../pages/assets/uploads.js";
 import { kindOf, sizeText, type FocalPoint } from "../model/assets.js";
 import { FocalPointPicker } from "./FocalPoint.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
-import { useApp } from "../app.js";
+import { useApp, useSite } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -420,22 +422,46 @@ export function AssetEditor(p: FieldEditorProps) {
   const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
-  const upload = async (picked: File) => {
+  const { sites, ready } = useSite();
+  // An uploaded file that waits for the person to say which site its asset belongs to.
+  const [asking, setAsking] = useState<{ name: string; blob: Parameters<typeof createAssetEntry>[2]; sites: readonly string[] } | null>(null);
+  const create = async (name: string, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null) => {
+    const target = uploadTarget({
+      model: ctx.model,
+      candidates: assetTypes,
+      mediaType: blob.mediaType,
+      place: { from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required },
+      sites,
+      sitesLoaded: ready,
+      pickedSite,
+    });
+    if (!target) throw new Error(t("editor.asset.noType"));
+    if (target.ask && pickedSite === null) {
+      setAsking({ name, blob, sites: target.possibleSites });
+      ctx.announce(t("assets.upload.askSite", { name }));
+      return;
+    }
+    const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: ctx.changeset });
+    ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.url });
+    p.onChange({ id: entry.entry.id, type: target.type });
+    p.onBlur();
+    ctx.announce(t("editor.asset.uploaded", { name }));
+  };
+  const run = async (name: string, work: () => Promise<void>) => {
     setFailure(null);
-    setBusy(picked.name);
-    ctx.announce(t("editor.asset.uploading", { name: picked.name }));
+    setAsking(null);
+    setBusy(name);
     try {
-      const { blob } = await uploadFile(picked);
-      const { entry, type } = await createAssetEntry(api, ctx.model, blob, { candidates: assetTypes, site: ctx.site, locale: ctx.locale, changeset: ctx.changeset, noType: t("editor.asset.noType") });
-      ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type, url: entry.entry.sys.url });
-      p.onChange({ id: entry.entry.id, type });
-      p.onBlur();
-      ctx.announce(t("editor.asset.uploaded", { name: picked.name }));
+      await work();
     } catch (error) {
       setFailure(describeProblem(error, i18n).message);
     } finally {
       setBusy(null);
     }
+  };
+  const upload = (picked: File) => {
+    ctx.announce(t("editor.asset.uploading", { name: picked.name }));
+    return run(picked.name, async () => create(picked.name, (await uploadFile(picked)).blob, null));
   };
   // An asset without a title (an upload nobody described yet) goes by its file's name. The name follows the thumbnail,
   // so the thumbnail itself is decorative (alt="") rather than read twice.
@@ -498,6 +524,7 @@ export function AssetEditor(p: FieldEditorProps) {
           ) : null}
         </div>
       )}
+      {asking ? <SiteQuestion possibleSites={asking.sites} count={1} onAnswer={(site) => void run(asking.name, () => create(asking.name, asking.blob, site))} /> : null}
       <EntryPicker
         isOpen={open}
         onOpenChange={setOpen}

@@ -1,7 +1,8 @@
 // Where a new entry goes when the admin offers to create one: the one rule for the type list, the command palette and a
 // reference field's Create new (docs/spec/13-admin.md#content). It chooses only what to offer; the core checks every
 // rule again.
-import { allowedIn, needsSite, type TypeDef } from "./form.js";
+import { typeForFile } from "./assets.js";
+import { allowedIn, needsSite, type FormModel, type TypeDef } from "./form.js";
 
 /** A site as creating needs to know it: its id, its locales and its default locale (from sites.list). */
 export interface CreationSite {
@@ -120,6 +121,48 @@ export function creationTarget(input: CreationInput): CreationTarget {
   }
 
   return { offered: true, possibleSites, site, ask, locale };
+}
+
+/** Where an uploaded file's asset entry goes. */
+export interface UploadTarget {
+  readonly type: string;
+  /** What entries.create sends; null for none. */
+  readonly site: string | null;
+  readonly locale: string | null;
+  /** Whether the person is asked to choose among possibleSites before the entry is made. */
+  readonly ask: boolean;
+  readonly possibleSites: readonly string[];
+}
+
+/**
+ * The asset type an upload goes into and its site and locale: the type among `candidates` that fits the file, one that
+ * can be created in this place first, with creationTarget's answer for it. A type that may be shared isn't given a site,
+ * except from a reference field on an entry of a site, whose uploads are that site's. When creationTarget doesn't offer
+ * the type, the place's site is sent and the core says why it refuses. Null when the model has no type to take it.
+ */
+export function uploadTarget(input: {
+  readonly model: FormModel;
+  readonly candidates: readonly string[];
+  readonly mediaType: string;
+  readonly place: CreationPlace;
+  readonly sites: readonly CreationSite[];
+  readonly sitesLoaded?: boolean | undefined;
+  readonly pickedSite?: string | null | undefined;
+}): UploadTarget | null {
+  const { model, place, sites, sitesLoaded, pickedSite } = input;
+  const targetOf = (type: TypeDef) => creationTarget({ type, place, sites, sitesLoaded, pickedSite });
+  const rank = (key: string) => {
+    const type = model.types.get(key);
+    if (!type || !targetOf(type).offered) return 2;
+    return allowedIn(type, place.site) ? 0 : 1;
+  };
+  const key = typeForFile(model, [...input.candidates].sort((a, b) => rank(a) - rank(b)), input.mediaType);
+  const type = key === undefined ? undefined : model.types.get(key);
+  if (!type) return null;
+  const target = targetOf(type);
+  if (!target.offered) return { type: type.key, site: place.site, locale: type.localized ? place.locale : null, ask: false, possibleSites: [] };
+  const own = place.from === "reference" ? place.site : null;
+  return { type: type.key, site: needsSite(type) ? target.site : own, locale: target.locale, ask: target.ask, possibleSites: target.possibleSites };
 }
 
 /** A reference field's place: the open entry's site (null when shared) and whether the reference is required. */
