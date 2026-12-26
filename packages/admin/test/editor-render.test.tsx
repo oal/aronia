@@ -350,7 +350,8 @@ describe("typing in the entry editor renders what it changes", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Field 400" }), { target: { value: "Changed again" } });
     expect(totalRenders).toBe(1);
     expect(renders.get("f400")).toBe(1);
-  });
+    // It counts renders, so the time only stops a hang; drawing 500 rows takes seconds on a busy machine.
+  }, 30_000);
 
   it("renders one row for a key press in a top field of a list form, and none of the other items", async () => {
     const h = host({ en: directoryFields(5, 5), nb: directoryFields(5, 5, "nb") });
