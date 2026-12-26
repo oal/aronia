@@ -179,7 +179,9 @@ internal static class ChangesetPublishing
             var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
             if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
-                throw BreaksScheduled(changeset, problem.Problem, rerouted is not null);
+                throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
+                    ? BreaksScheduled(changeset, problem.Problem, rerouted is not null)
+                    : BreaksUnseenScheduled(changeset, problem.Problem, rerouted is not null);
             }
             with = withState ?? with;
             without = withoutState ?? without;
@@ -237,9 +239,23 @@ internal static class ChangesetPublishing
         }
     }
 
+    private static string? ScheduledFor(ChangesetRow changeset) => changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// <see cref="BreaksScheduled"/> for an actor who doesn't see the changeset: that one would fail, when it is due and the
+    /// kind of failure, and nothing that names it or what it holds.
+    /// </summary>
+    private static ProblemException BreaksUnseenScheduled(ChangesetRow changeset, Problem problem, bool plan) =>
+        Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
+            $"A changeset of sites you don't read, scheduled for {ScheduledFor(changeset)}, " +
+            (plan ? "couldn't publish with the schema plan's routes when it comes due." : "would fail when it comes due."),
+            "Ask someone who reads those sites to unschedule it, or change something else.",
+            [new ProblemError("/scheduled", problem.Reason ?? problem.Code.WireName(), "A scheduled changeset would fail")],
+            extensions: new JsonObject { ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason } });
+
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
-        var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        var at = ScheduledFor(changeset);
         var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
             plan
                 ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
@@ -387,6 +403,8 @@ internal static class ChangesetPublishing
         };
         // Recorded first, so the changeset's own changes no longer count as pending when draft documents are reprojected.
         await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
+        // Who sees it afterwards goes by the sites it had: read before the drafts that name them go.
+        await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
         var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct).ConfigureAwait(false);
         // Its derived routes go with the layer, under the lock whoever derives them holds (ADR 0022, #195).
         await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);

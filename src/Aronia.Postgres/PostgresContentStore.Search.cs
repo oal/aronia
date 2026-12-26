@@ -19,16 +19,36 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct) =>
-        await ListAsync(
-            """
-            SELECT position, id, type, changeset_id, actor::text, payload::text, at FROM events
-            WHERE entry_id = $1 AND ($2::bigint IS NULL OR position < $2)
-              AND ($4 OR type LIKE 'entry.%' OR type LIKE 'changeset.%' OR type LIKE 'draft.%' OR actor ->> 'id' = $5)
-            ORDER BY position DESC LIMIT $3
+    public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct,
+        ChangesetAudience? audience = null)
+    {
+        var parameters = new List<NpgsqlParameter>
+        {
+            Sql.Uuid(entryId), new NpgsqlParameter { Value = before is { } b ? b : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint },
+            Sql.Int(limit), Sql.Bool(all), Sql.Text(actorId),
+        };
+        var prefix = "";
+        var seen = "";
+        if (audience is not null)
+        {
+            parameters.Add(Sql.TextArray(audience.Sites));
+            parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
+            parameters.Add(Sql.Text(audience.Id));
+            var p = parameters.Count;
+            prefix = $"WITH candidate_changesets(id) AS MATERIALIZED (SELECT DISTINCT changeset_id FROM events WHERE entry_id = $1 AND changeset_id IS NOT NULL), " +
+                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}) ";
+            seen = " AND (ev.changeset_id IS NULL OR ev.changeset_id IN (SELECT id FROM seen))";
+        }
+        return await ListAsync(
+            $"""
+            {prefix}SELECT ev.position, ev.id, ev.type, ev.changeset_id, ev.actor::text, ev.payload::text, ev.at FROM events ev
+            WHERE ev.entry_id = $1 AND ($2::bigint IS NULL OR ev.position < $2)
+              AND ($4 OR ev.type LIKE 'entry.%' OR ev.type LIKE 'changeset.%' OR ev.type LIKE 'draft.%' OR ev.actor ->> 'id' = $5){seen}
+            ORDER BY ev.position DESC LIMIT $3
             """,
             r => new EntryEventRow(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.GetUuid(3), r.GetActor(4), r.GetObject(5), r.GetTime(6)), ct,
-            Sql.Uuid(entryId), new NpgsqlParameter { Value = before is { } b ? b : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint }, Sql.Int(limit), Sql.Bool(all), Sql.Text(actorId)).ConfigureAwait(false);
+            [.. parameters]).ConfigureAwait(false);
+    }
 
     public async ValueTask<IReadOnlyList<EntrySearchRow>> SearchEntriesAsync(EntrySearchQuery query, CancellationToken ct)
     {

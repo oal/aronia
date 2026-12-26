@@ -47,8 +47,12 @@ internal static class ChangesetViews
         var review = await ChangesetReviews.ViewAsync(ctx, row, hash, ct).ConfigureAwait(false);
         var names = await ActorNames.LoadAsync(ctx, [row.Owner.Id], ct).ConfigureAwait(false);
         var sites = await ctx.Content.GetChangesetSitesAsync([row.Id], ct).ConfigureAwait(false);
+        bool? mayRename = ctx.Actor.Limited && ChangesetStates.Writable.Contains(row.State)
+            ? await ChangesetAccess.MayRenameAsync(ctx, row, ct).ConfigureAwait(false)
+            : null;
         return new ChangesetView
         {
+            MayRename = mayRename,
             Sites = [.. sites.Select(s => s.Site)],
             Id = row.Id,
             Title = row.Title,
@@ -62,7 +66,7 @@ internal static class ChangesetViews
             CreatedAt = row.CreatedAt,
             UpdatedAt = row.UpdatedAt,
             PublishedAt = row.PublishedAt,
-            Failure = TreeCycles.Shown(ctx.Actor, row.Failure),
+            Failure = await ChangesetAccess.ShownProblemAsync(ctx, row.Failure, ct).ConfigureAwait(false),
             Entries = entries,
             Conflicts = entries.Sum(e => e.Parts.Sum(p => p.Conflicts.Count)),
             Review = review,
@@ -151,6 +155,7 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
             ByPublishAt = byPublishAt,
             AuthorClient = op.AuthorClient?.Trim(),
             Site = op.Site?.Trim(),
+            Audience = ChangesetAccess.AudienceOf(ctx.Actor),
         };
         DateTimeOffset Key(ChangesetRow row) => byPublishAt ? row.PublishAt!.Value : row.UpdatedAt;
         // The state shown is the one get, diff and the publish gate agree on: an approved changeset whose approval doesn't
@@ -207,6 +212,7 @@ internal sealed class UpdateChangesetHandler : IOperationHandler<UpdateChangeset
         ChangesetRules.CheckVersion(row, op.Version);
         // What a changeset is called is part of what was scheduled, published or abandoned: it changes only while its content can.
         ChangesetRules.EnsureWritable(row);
+        await ChangesetAccess.RequireRenameAsync(ctx, row, ct).ConfigureAwait(false);
         var title = op.Title?.Trim() ?? row.Title;
         var description = op.Description ?? row.Description;
         if (title == row.Title && description == row.Description)
@@ -650,6 +656,8 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
             $"Abandoning changeset '{changeset.Title}' discards its drafts and removes the entries created in it, and can't be undone.");
         // A publish may be deriving routes into the layer: it goes first, or finds the layer gone (ADR 0022, #195).
         await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
+        // Who sees it afterwards goes by the sites it had.
+        await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
         foreach (var id in entries)
         {

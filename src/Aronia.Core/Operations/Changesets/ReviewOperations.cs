@@ -42,7 +42,7 @@ public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValida
 [HttpEndpoint("POST", "changesets/{changeset}/approve")]
 [OperationExample("Approve what you reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "comment": "Looks good" }""")]
 [OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.ContentChanged, RefusedReason.PersonRequired, RefusedReason.StepUpRequired,
-    RefusedReason.AuthorCannotApprove, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.BreaksScheduled)]
+    RefusedReason.AuthorCannotApprove, RefusedReason.MissingPermission, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.BreaksScheduled)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -238,10 +238,14 @@ public static class ChangesetReviews
         var changesets = rows.ToDictionary(r => r.Id);
         var places = new ApprovalPlaces(ctx, [.. candidates.Select(id => changesets[id])],
             id => [.. drafts[id].Select(d => d.EntryId).Concat(changes[id].Select(c => c.EntryId)).Distinct().Order()], inputs);
+        var sites = candidates.ToDictionary(id => id,
+            id => drafts[id].Select(d => d.EntryId).Concat(changes[id].Select(c => c.EntryId)).Distinct()
+                .Select(entry => inputs.GetValueOrDefault(entry)?.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList());
         foreach (var id in candidates)
         {
             var hash = ChangesetRules.ContentHash(drafts[id], changes[id], states[id]);
-            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]], new ApprovalCoverage(ctx, changesets[id], [.. changes[id]], places),
+            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]],
+                new ApprovalCoverage(ctx, changesets[id], [.. changes[id]], places, sites[id]),
                 lockAccess: false, ct, firstOnly: true, approvers).ConfigureAwait(false);
             shown[id] = counting.Count > 0 ? ChangesetStates.Approved : ChangesetStates.InReview;
         }
@@ -640,15 +644,20 @@ public static class ChangesetReviews
 /// <summary>
 /// Whether an approver may still approve all of a changeset (docs/spec/09-security.md#approvals): what
 /// <c>changesets.approve</c> asks, at every entry where the publish leaves it, and <c>content.delete</c> where it deletes
-/// (ADR 0033). An approver who holds all of it without limits is answered without placing the entries, which are read once
-/// for any other (with <paramref name="places"/>, together with those of the other changesets of a list).
+/// (ADR 0033); and that they read every site it touches, since a changeset of sites they don't read is not there for
+/// them (docs/spec/09-security.md#changesets-and-sites). An approver who holds all of it without limits and reads every
+/// site is answered without placing the entries, which are read once for any other (with <paramref name="places"/>,
+/// together with those of the other changesets of a list; <paramref name="sites"/> when the reads already hold them).
 /// </summary>
-internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null)
+internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null,
+    IReadOnlyList<string>? sites = null)
 {
     private static readonly IReadOnlyList<string> Permissions = OperationContext.LimitPermissionsOf(typeof(ApproveChangeset));
 
     private IReadOnlyList<ChangeRow>? _changes = changes;
     private PublishPlaces? _places;
+    private IReadOnlyList<string>? _sites = sites;
+    private bool _sitesRead = sites is not null;
 
     /// <summary>Whether the changeset is published or abandoned: there is nothing left to cover.</summary>
     public bool Settled => ChangesetStates.Finished.Contains(changeset.State);
@@ -656,6 +665,10 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
     public async ValueTask<bool> CoversAsync(Actor approver, CancellationToken ct)
     {
         if (!Permissions.All(approver.HasPermission))
+        {
+            return false;
+        }
+        if (!await ReadsAllAsync(approver, ct).ConfigureAwait(false))
         {
             return false;
         }
@@ -669,6 +682,21 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
         }
         _places ??= await (places ?? new ApprovalPlaces(ctx, [changeset])).OfAsync(changeset.Id, ct).ConfigureAwait(false);
         return EntryLimits.DecidePublish(ctx, approver, Permissions, _places) is null;
+    }
+
+    /// <summary>Whether the approver reads every site the changeset's entries belong to; shared entries need no site.</summary>
+    private async ValueTask<bool> ReadsAllAsync(Actor approver, CancellationToken ct)
+    {
+        if (approver.ReadableSites is null)
+        {
+            return true;
+        }
+        if (!_sitesRead)
+        {
+            _sites = [.. (await ctx.Content.GetChangesetSitesAsync([changeset.Id], ct).ConfigureAwait(false)).Select(s => s.Site).Distinct(StringComparer.Ordinal)];
+            _sitesRead = true;
+        }
+        return ChangesetAccess.ReadsAllSites(approver, _sites!);
     }
 }
 
@@ -778,6 +806,16 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
             throw Fail.Refused(RefusedReason.AuthorCannotApprove,
                 $"Four-eyes is on: you wrote to the changeset {ChangesetLabels.Of(changeset)} (yourself or through an agent), so someone else approves it.",
                 "Ask a colleague who didn't write to it to approve.");
+        }
+        // An approval counts only while its approver reads every site the changeset's entries are in (ApprovalCoverage), so
+        // approving is refused before anything is recorded, with no site or entry named.
+        if (!await ChangesetAccess.ReadsAllSitesAsync(ctx, changeset.Id, ctx.Actor, ct).ConfigureAwait(false))
+        {
+            var who = ctx.Actor.Name ?? ctx.Actor.Id;
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"Approving this changeset needs reading every site its entries are in; {who} doesn't read them all.",
+                "Ask someone who reads every site the changeset touches to approve it.",
+                [new ProblemError("/changeset", "missingPermission", "needs reading every site the changeset's entries are in")]);
         }
         // What is approved must be publishable as it stands (validation runs before approval), and the approver must be able
         // to change every entry where the publish leaves it: four-eyes never means "approved the part I could see" (ADR 0033).

@@ -162,8 +162,8 @@ internal sealed class ListEntryEventsHandler : IOperationHandler<ListEntryEvents
                 : throw Fail.Usage(UsageReason.BadCursor, "'cursor' isn't a cursor entries.events gave out.", "Pass the 'next' of the previous page, unchanged.",
                     [new ProblemError("/cursor", "badCursor", "not a cursor from entries.events")]);
         }
-        var rows = await ctx.Content.ListEntryEventsAsync(loaded.Entry.Id, before, limit + 1, ctx.Actor.HasPermission(Access.Permissions.AuditRead), ctx.Actor.Id, ct)
-            .ConfigureAwait(false);
+        var rows = await ctx.Content.ListEntryEventsAsync(loaded.Entry.Id, before, limit + 1, ctx.Actor.HasPermission(Access.Permissions.AuditRead), ctx.Actor.Id, ct,
+            ChangesetAccess.AudienceOf(ctx.Actor)).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.Actor.Id), ct).ConfigureAwait(false);
         return new EntryEventList([.. page.Select(r => new EntryEventView(r.Id, r.Type, r.ChangesetId, names.View(r.Actor), r.At, r.Payload))],

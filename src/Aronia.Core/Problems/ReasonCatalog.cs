@@ -165,6 +165,8 @@ public static class ReasonCatalog
         Info(ConflictReason.EntryExists, "An entry with the id exists already.", "Update it instead, or use another key."),
         Info(ConflictReason.EntryInAnotherChangeset, "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
             "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it; unschedule a scheduled one first), then apply the plan again; an open one can also take the plan (changeset.id)."),
+        Info(ConflictReason.SyncChangesetWaiting, "Another sync changeset is waiting here, with entries in sites the actor doesn't read, so this sync can't continue or finish.",
+            "Someone who reads those sites must publish or abandon it, or sync; then sync again."),
         Info(ConflictReason.ConcurrentChange, "A concurrent change got there first, the same idempotency key or confirm token is still claimed, or an external operation failed after it may have acted outside Aronia.", "Retry; read the current state first. If an external operation may already have acted outside Aronia, check there (for a webhook, at its receiver) before confirming again with a new dry run or retrying with a new key."),
         Info(ConflictReason.VariantExists, "The entry already has a variant in the locale.", "Update that variant instead."),
         Info(ConflictReason.ChangesetNotOpen, "The changeset is scheduled, published, failed or abandoned, so it takes no writes.", "Unschedule it, or write into another changeset."),

@@ -686,13 +686,13 @@ A site removed from the code (`AddSite<T>()` gone, with its `Aronia:Sites:{site}
 doesn't start) while:
 
 - any of the site's entries is live in some locale: unpublish them first, through a changeset and its review as usual;
-- a changeset that is scheduled or publishing holds one of its entries: unschedule it first;
+- a changeset that is scheduled or publishing holds one of its entries: unschedule it first (an actor whose grants limit what they read sees the scheduled changesets they see named, and how many others there are without their ids);
 - an entry outside the site (a shared one: a site's entries may refer only to their own site's and to shared ones) refers
   to one of its entries, in its draft or its published state: point it elsewhere first;
 - a shared entry has variants in a locale the site was the last to have (removing a locale isn't supported yet).
 
 Otherwise the step is destructive (`allowDestructive`, and outside development the approved plan's hash, as for every
-destructive step) and its description and `removal` list what goes, which the dry run shows. What the plan's hash (and so
+destructive step) and its description and `removal` list what goes, which the dry run shows; `removal.changesets` leaves out changesets the actor doesn't see. What the plan's hash (and so
 an approval, and a dry run's confirm token) binds to is the removal itself (the site, and the locales that go with it), not
 the counts, which change as people work (an autosave's checkpoint, a preview token): applying it removes everything of
 the site whatever they say, and the refusals above are what decide it. Applying checks the references again where it
@@ -814,7 +814,7 @@ migration class). `migrations.run` (`POST migrations/{id}/run`, with `publish`) 
 of the type (once per published variant for a type with localized fields; invariant fields are set from the first
 locale), writes the resulting `set` steps into the changeset `UUIDv5(migrations, id)` of kind `migration` through
 `plans.apply`, and publishes it when asked. A migration whose changeset published is recorded in `content_migrations`
-and doesn't run again (`alreadyApplied`); one that didn't publish writes into the same open changeset when run again.
+and doesn't run again (`alreadyApplied`, naming its changeset only for an actor who sees it); one that didn't publish writes into the same open changeset when run again.
 
 ### Applying plans
 

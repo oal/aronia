@@ -174,12 +174,17 @@ internal sealed partial class SqliteContentStore
     public async ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         changesetIds.Count == 0 ? [] : await ListAsync(
             """
-            SELECT DISTINCT t.changeset_id, e.site_id FROM (
-                SELECT changeset_id, entry_id FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1))
-                UNION SELECT changeset_id, entry_id FROM changes WHERE changeset_id IN (SELECT value FROM json_each($1))
-                UNION SELECT changeset_id, entry_id FROM versions WHERE changeset_id IN (SELECT value FROM json_each($1)) AND kind = 'published'
-            ) t JOIN entries e ON e.id = t.entry_id
-            WHERE e.site_id IS NOT NULL
+            SELECT DISTINCT t.changeset_id, t.site FROM (
+                SELECT t.changeset_id, e.site_id AS site FROM (
+                    SELECT changeset_id, entry_id FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1))
+                    UNION SELECT changeset_id, entry_id FROM changes WHERE changeset_id IN (SELECT value FROM json_each($1))
+                    UNION SELECT changeset_id, entry_id FROM versions WHERE changeset_id IN (SELECT value FROM json_each($1)) AND kind = 'published'
+                ) t JOIN entries e ON e.id = t.entry_id
+                UNION
+                SELECT c.id, s.value FROM changesets c, json_each(c.closed_sites) s
+                WHERE c.id IN (SELECT value FROM json_each($1)) AND c.closed_sites IS NOT NULL AND s.value <> ''
+            ) t
+            WHERE t.site IS NOT NULL
             ORDER BY 1, 2
             """,
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);

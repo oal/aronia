@@ -7,7 +7,10 @@ using Aronia.Identity;
 using Aronia.Postgres;
 using Aronia.IntegrationTests.Reading;
 using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Operations.Schema;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Search;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -74,7 +77,11 @@ public sealed class SiteLifecycleTests
 
     // Removing a site: the test model without the docs site, as the next deploy's model.
 
-    private static readonly Dictionary<string, string?> Configuration = new() { ["Aronia:Access:Roles:docsEditor:0"] = "content.write" };
+    private static readonly Dictionary<string, string?> Configuration = new()
+    {
+        ["Aronia:Access:Roles:docsEditor:0"] = "content.write",
+        ["Aronia:Access:Roles:mainReader:0"] = "content.read",
+    };
 
     private static void WithoutDocs(bool without) =>
         EditedModel.Use(m =>
@@ -880,5 +887,54 @@ public sealed class SiteLifecycleTests
         var listed = (await host.Authoring.GetJson("changesets?site=docs")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         Assert.DoesNotContain(listed, i => (string?)i!["id"] == changeset);
         Assert.Empty((await Cs.GetAsync(host, changeset))["sites"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_removal_counts_unseen_scheduled_changesets_without_naming_them()
+    {
+        var host = await StartAsync();
+        try
+        {
+            var (author, root) = await Entries.DocsRootAsync(host);
+            var secondDocs = await Entries.CreateAndPublishAsync(host, Entries.Article("docs-second", "Docs second", author, parent: root));
+            var thirdDocs = await Entries.CreateAndPublishAsync(host, Entries.Article("docs-third", "Docs third", author, parent: root));
+            var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+            var hidden = await Cs.CreateAsync(host, "Hidden later");
+            (await Cs.PatchAsync(host, root, hidden, new JsonObject { ["heading"] = "Docs, hidden" }, locale: "en")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{hidden}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") }))
+                .Expect(HttpStatusCode.OK);
+            var visible = await Cs.CreateAsync(host, "Visible later");
+            (await Cs.PatchAsync(host, secondDocs, visible, new JsonObject { ["heading"] = "Docs, visible" }, locale: "en")).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, home, visible, new JsonObject { ["heading"] = "Home, visible" })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{visible}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(2).ToString("O") }))
+                .Expect(HttpStatusCode.OK);
+            var openHidden = await Cs.CreateAsync(host, "Open docs only");
+            (await Cs.PatchAsync(host, thirdDocs, openHidden, new JsonObject { ["heading"] = "Docs, open" }, locale: "en")).Expect(HttpStatusCode.OK);
+
+            var withDocs = JsonNode.Parse(EditedModel.Model.ManifestJson)!.AsObject();
+            WithoutDocs(true);
+            var withoutDocs = JsonNode.Parse(EditedModel.Model.ManifestJson)!.AsObject();
+            withoutDocs["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", withoutDocs.ToJsonString());
+            host = await host.RestartAsync();
+            withDocs["hash"] = "sha256:with-docs";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:with-docs', manifest = $1::jsonb", withDocs.ToJsonString());
+
+            var access = host.Services.GetRequiredService<AccessOptions>();
+            var reader = Actor.ForUser("main-reader@example.com", access, ["*"])
+                .WithGrants([new GrantedRole("mainReader", new GrantLimits { Site = "main" })], access);
+            var result = await host.Executor.ExecuteAsync(new PlanSchema(), new ExecutionOptions(reader), Ct);
+            var step = result.Plan.Steps.Single(s => s.Kind == SchemaStepKind.RemoveSite && s.Site == "docs");
+            Assert.False(step.Supported);
+            Assert.Contains($"changesets scheduled to publish hold its entries ({visible}; 1 more you don't read)", step.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain(hidden.ToString(), step.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain(openHidden.ToString(), step.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain(step.Removal!.Changesets, id => id == Guid.Parse(openHidden) || id == Guid.Parse(hidden) || id == Guid.Parse(visible));
+        }
+        finally
+        {
+            WithoutDocs(false);
+            await host.DisposeAsync();
+        }
     }
 }

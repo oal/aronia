@@ -759,7 +759,7 @@ As built (M21-A):
   lists every site's origin in its Content-Security-Policy, which is made before anyone signs in: an address isn't a secret this limit keeps. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
-  id and type).
+  id and type). A changeset whose entries are all in sites the actor doesn't read is not there for them ([Changesets and sites](#changesets-and-sites)).
 - **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
   site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
   types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
@@ -847,6 +847,83 @@ With visibility (M20 and M21 together):
 
 Observed while testing and fixed separately (#49): a plan's keyless `create` step answered 500 ("lock on entry taken
 after first write"); its id is now made before the plan's locks (`PlanKeylessCreateTests`).
+
+### Changesets and sites
+
+A site limit narrows which changesets exist for an actor. An actor who reads only some sites sees a changeset when it
+has no entries, when it has an entry of a site they read, or when they own it or wrote to it. Shared entries belong to
+no site, and an actor reads them, so a changeset with a shared entry is one they see. Any other changeset answers as
+an unknown id: `not_found`/`changeset` with the same detail and hint, from every operation that takes it, including
+`changesets.*`, the entry reads and writes that name a `changeset`, `previewTokens.create` with it in a stack or a
+version overlay, and a plan whose `changeset.id` names it (`plans.check` reports it at `/changeset/id`, and applying
+answers the same refusal as `changesets.get`). A plan's steps that name entries the changeset holds find them only
+where the actor reads their sites, as other reads do. `changesets.list` leaves such a changeset out in SQL before
+its limit and cursor paging, so a page is full unless it is the last; `site`, `state`, `awaitingMyReview` and the
+`site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
+entries' answers, and a refusal that would break a scheduled changeset the actor doesn't see keeps the failure's code
+and reason and when it is due, without its title, id, entries or fix. An entry's history leaves out checkpoints and
+events of a changeset the actor doesn't see, in SQL before the limit and cursor, so a checkpoint's changeset and note
+and an event's changeset id and payload stay with it. A checkpoint named directly in `entries.getVersion`,
+`entries.get` with `id@version`, `entries.restoreVersion` or `entries.diff` answers as an unknown version does; a
+published version is never left out. `sync.sources` leaves out `pendingChangeset` for a changeset the actor doesn't
+see. A sync source's pending changeset that the actor doesn't see and is still waiting is refused by `sync.pull` (with
+`reset` too), `sync.push` and finishing with `conflict`/`syncChangesetWaiting`, before the source is asked and without
+writing anything: another sync changeset, with entries in sites they don't read, is waiting, and someone who reads
+those sites must publish or abandon it, or sync. A pending changeset that has already been published, abandoned or
+failed is settled as the system's own bookkeeping (its bases recorded for a published one, without naming it in the
+answer), and the sync goes on. `migrations.run` still answers `alreadyApplied` after its changeset ended, with no
+`changeset` when the actor doesn't see it. A site removal's `schema.plan` lists only the scheduled changesets the
+actor sees, counts the unseen ones in its refusal without naming them, and leaves unseen changesets out of
+`removal.changesets`.
+`plans.check` still reports an unseen changeset id: applying a plan with an unused `changeset.id` creates the changeset
+under that id, so a taken id has to answer otherwise, and `plans.check` says what `plans.apply` would.
+`changesets.create` with an id that is taken answers as for any taken id (`conflict`/`concurrentChange`). Resuming a
+plan run or asking for its publishing confirm token checks that the actor sees the run's changeset too.
+
+Who sees a changeset is asked against the entries it has when the operation runs: adding or removing an entry changes
+it. When a changeset is published or abandoned, the sites of the entries it had are kept with it, with shared entries
+kept as no site, so an actor who didn't read those sites still doesn't see it. An empty changeset that has ended stays
+visible as it was before. A finished changeset's `sites` and the list's `site` filter go by those recorded sites; a row
+recorded without them keeps its older answer.
+
+`changesets.update` needs the actor to own the changeset, or a grant that gives `content.write` for one of the sites
+its entries belong to (its other limits aside). A changeset of shared entries alone takes a grant without a site limit
+that gives `content.write`. A changeset without entries takes no more than the operation itself. A visible changeset
+the actor may not change is refused with `refused`/`missingPermission`. A changeset read carries `mayRename` for an
+actor with any limited grant, not only a site limit, while the changeset takes writes: the answer for
+`changesets.update`, true when the actor owns it or may change content in one of its sites and false otherwise. It is
+null for an actor without limited grants, whose `access.mine` already names the operations they may run.
+
+An approver whose grant is limited to sites outside a changeset's entries doesn't see it: `changesets.list` leaves it
+out, including `awaitingMyReview`, and `changesets.get` and `changesets.approve` answer as for an unknown id. They
+therefore can't approve it. `changesets.approve` refuses with `refused`/`missingPermission` before recording an
+approval when the approver doesn't read every site the changeset's entries are in, with no site or entry named; the
+approval count uses the same rule. Counting an approval also checks that the approver holds what approving asks at each
+entry, so losing a site's reading stops the approval counting.
+Someone whose grant reaches a site with one of its entries sees it and may review and approve it; four-eyes stays as
+it is (an author can't approve).
+
+A stored problem that concerns a changeset the actor doesn't see keeps its code, reason, title and the cause's code
+and reason, with no changeset id, title, owner, time, site or entry, generic detail and hint, no fix and no errors. A
+problem about a changeset carries its id in the `changeset` extension (or its fix input or scheduled error pointer), so a
+stored problem about another changeset is found too. A stored result leaves a changeset it names out when the actor
+doesn't see it. A run is decided first by its own changeset (`changeset` in its input, or else the one its result
+names): when the actor doesn't see it, any stored problem of the run is reduced whatever it names, and its stored result
+keeps what counts things (booleans, counts, codes and step outcomes) and says nothing about the changeset: its
+`changeset` is null, warnings keep no message or entry ids, steps keep no entry ids or keys, skipped entries keep no id
+or reason, asset identifiers are left out, and an embedded run's result and problem are treated the same way. When the
+run's changeset is seen or there is none, a stored problem about another changeset the actor doesn't see is reduced by
+what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole
+list, each run's own changeset and those its result and problem name included; none for an actor who reads every site),
+and a failed changeset's `failure` applies it when it is about another changeset too. A pending sync changeset that
+has ended and is settled as the system's own bookkeeping records the source row's update time, and finishing a published one
+emits `sync.applied` without its changeset id. A scheduled publish and a run use the stored actor's rights and work in
+their changeset even when its entries have changed since; a run's own reads and writes keep that changeset seen while
+it works. Webhooks deliver with the stored actor's rights and field rules; a preview token already made keeps reading
+its stack. Who manages webhooks or event handlers for the whole
+installation reads what a webhook was sent (`webhooks.deliveries`) and what an event handler failed on
+(`handlers.failures`), and both show events of every site; no limited grant gives either permission. The CLI's saved
+write target and the MCP tools and the assistant call these operations, so they inherit these answers.
 
 ## Environments and policies
 
@@ -1638,7 +1715,8 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 - *As built (M11-C)*: one entry's events are readable with `entries.events` (`GET /entries/{id}/events`, newest
   first, paged), which the admin's history uses. Anyone who may read content (`content:read`, and the entry) sees its
   content events, the types `entry.*`, `changeset.*` and (M11-D) `draft.*` (`draft.leaseTakenOver`): they name nothing more than the entry and its changesets
-  already show (who wrote, published or moved it, when, and which fields). Everything else the log records with the
+  already show (who wrote, published or moved it, when, and which fields). Events of changesets the actor doesn't see
+  are left out before paging ([Changesets and sites](#changesets-and-sites)). Everything else the log records with the
   entry's id (an `operation.refused`, say) is the audit trail: it needs `audit.read`, except an actor's own events,
   which it always sees. Each event's actor carries its display name.
 - It is queryable (`GET /events`, `aronia events`) and retained forever by default. An audit that is only a log

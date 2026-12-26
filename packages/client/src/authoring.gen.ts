@@ -74,6 +74,7 @@ export interface ChangesetsAbandonResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -190,6 +191,7 @@ export interface ChangesetsAddEntryResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -302,6 +304,7 @@ export interface ChangesetsApproveResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -473,6 +476,7 @@ export interface ChangesetsCreateResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -690,6 +694,7 @@ export interface ChangesetsGetResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -847,6 +852,7 @@ export interface ChangesetsPublishResult {
     id: string;
     title: string;
     description: string | null;
+    mayRename?: boolean | null;
     kind: string;
     state: string;
     owner: {
@@ -983,6 +989,7 @@ export interface ChangesetsRejectResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -1096,6 +1103,7 @@ export interface ChangesetsRemoveEntryResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -1208,6 +1216,7 @@ export interface ChangesetsRequestReviewResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -1322,6 +1331,7 @@ export interface ChangesetsScheduleResult {
     id: string;
     title: string;
     description: string | null;
+    mayRename?: boolean | null;
     kind: string;
     state: string;
     owner: {
@@ -1441,6 +1451,7 @@ export interface ChangesetsUnscheduleResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {
@@ -1554,6 +1565,7 @@ export interface ChangesetsUpdateResult {
   id: string;
   title: string;
   description: string | null;
+  mayRename?: boolean | null;
   kind: string;
   state: string;
   owner: {

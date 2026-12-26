@@ -133,7 +133,8 @@ internal sealed class RunContentMigrationHandler(IEnumerable<ContentMigration> m
         if (await ctx.Session.Schema.GetContentMigrationAsync(migration.Id, ct).ConfigureAwait(false) is { } applied &&
             await ctx.Content.GetChangesetAsync(applied, ct).ConfigureAwait(false) is { State: ChangesetStates.Published })
         {
-            return new PlanApplyResult(applied, [], false, ctx.DryRun) { Migration = migration.Id, AlreadyApplied = true };
+            var seen = await ChangesetAccess.SeesAsync(ctx, applied, ct).ConfigureAwait(false);
+            return new PlanApplyResult(seen ? applied : null, [], false, ctx.DryRun) { Migration = migration.Id, AlreadyApplied = true };
         }
         var existing = await ctx.Content.GetChangesetAsync(changesetId, ct).ConfigureAwait(false);
         var (steps, skipped) = await migration.PlanAsync(ctx, ct).ConfigureAwait(false);

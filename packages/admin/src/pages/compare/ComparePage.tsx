@@ -8,10 +8,11 @@
 // the bar decides (Approve…, Reject…), or says when and by whom it was published. The shell leaves it bare. A site's
 // second frame loads only once its first said its overlay compares; an older overlay is shown one side at a time
 // (`editor/preview/support.ts`). Holds no rule: the core decides every call.
-import { RolesNotCounting } from "../../components/Shell.js";
+import { RolesNotCounting, NotFound } from "../../components/Shell.js";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { isAroniaError } from "@aronia-cms/client";
 import { mayRun, useAccess, useAnyPreview, useApp, usePreviewTemplates, useSessionInfo, useSite } from "../../app.js";
 import { EmptyState, Notice, StateBadge, useKindLabel, type Tone } from "../../components/ui.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -158,6 +159,7 @@ export function ComparePage({ id, search }: { id: string; search: CompareSearch 
       </EmptyState>
     </main>
   );
+  if (changeset.isError && isAroniaError(changeset.error, "not_found")) return <NotFound />;
   if (!anyPreview || (access.data !== undefined && !mayRun(access.data, "preview.createToken"))) return missing(t("compare.noPreview.title"), t("compare.noPreview.text"));
   if (changeset.isPending) return <Loading label={t("review.loading")} />;
   if (changeset.isError) {

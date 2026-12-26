@@ -498,6 +498,7 @@ internal static class SchemaAnalysis
         var orphans = OrphanLocales(applied, code, site);
         var footprint = await ctx.Content.GetSiteFootprintAsync(site, orphans, Sample, ctx.Now, ct).ConfigureAwait(false);
         var webhooks = (await ctx.Session.Platform.ListWebhooksAsync(ct).ConfigureAwait(false)).Where(w => w.Sites.Contains(site)).ToList();
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, [.. footprint.ScheduledChangesets.Concat(footprint.Changesets).Distinct()], ct).ConfigureAwait(false);
         var removal = new SiteRemoval
         {
             Entries = footprint.EntryCount,
@@ -505,7 +506,7 @@ internal static class SchemaAnalysis
             Versions = footprint.Versions,
             Routes = footprint.Routes,
             Redirects = footprint.Redirects,
-            Changesets = footprint.Changesets,
+            Changesets = [.. footprint.Changesets.Where(id => !unseen.Contains(id))],
             Tokens = footprint.Tokens,
             Grants = footprint.Grants,
             Webhooks = [.. webhooks.Where(w => w.Sites.Count > 1).Select(w => w.Name)],
@@ -521,7 +522,11 @@ internal static class SchemaAnalysis
         }
         if (footprint.ScheduledChangesets.Count > 0)
         {
-            refusals.Add($"changesets scheduled to publish hold its entries ({string.Join(", ", footprint.ScheduledChangesets)}); unschedule them first");
+            var seen = footprint.ScheduledChangesets.Where(id => !unseen.Contains(id)).ToList();
+            var hidden = footprint.ScheduledChangesets.Count - seen.Count;
+            var listed = seen.Count == 0 ? "" : string.Join(", ", seen);
+            var scheduled = hidden == 0 ? listed : listed.Length == 0 ? $"{hidden} you don't read" : $"{listed}; {hidden} more you don't read";
+            refusals.Add($"changesets scheduled to publish hold its entries ({scheduled}); unschedule them first");
         }
         if (footprint.ReferencedFromCount > 0)
         {
@@ -555,9 +560,9 @@ internal static class SchemaAnalysis
         {
             $"{removal.Entries} entries", $"{removal.Drafts} drafts", $"{removal.Versions} versions", $"{removal.Routes} routes", $"{removal.Redirects} redirects",
         };
-        if (removal.Changesets.Count > 0)
+        if (footprint.Changesets.Count > 0)
         {
-            parts.Add($"their drafts and changes in {removal.Changesets.Count} changesets");
+            parts.Add($"their drafts and changes in {footprint.Changesets.Count} changesets");
         }
         if (removal.Tokens > 0)
         {

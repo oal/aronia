@@ -412,12 +412,24 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
-        CancellationToken ct)
+        CancellationToken ct, ChangesetAudience? audience = null)
     {
         // The list carries no data: '{}' in its place keeps the row shape.
         var columns = VersionColumns.Replace("data", "'{}'", StringComparison.Ordinal);
-        var sql = new System.Text.StringBuilder($"SELECT {columns} FROM versions WHERE entry_id = $1");
         var parameters = new List<SqliteParameter> { Sql.Uuid(entryId), Sql.Int(limit) };
+        var prefix = "";
+        if (audience is not null)
+        {
+            // Each distinct changeset of the entry's history is decided once, in a materialized CTE, before the outer filter:
+            // one correlated EXISTS per row would read the changeset's rows (and its checkpoints) again for every row.
+            parameters.Add(Sql.TextArray(audience.Sites));
+            parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
+            parameters.Add(Sql.Text(audience.Id));
+            var p = parameters.Count;
+            prefix = $"WITH candidate_changesets(id) AS MATERIALIZED (SELECT DISTINCT changeset_id FROM versions WHERE entry_id = $1 AND changeset_id IS NOT NULL AND kind <> 'published'), " +
+                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}) ";
+        }
+        var sql = new System.Text.StringBuilder(prefix + $"SELECT {columns} FROM versions WHERE entry_id = $1");
         if (locale is not null)
         {
             parameters.Add(Sql.Text(locale));
@@ -426,12 +438,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         if (kind is not null)
         {
             parameters.Add(Sql.Text(kind));
-            sql.Append($" AND kind = ${parameters.Count}");
+            sql.Append($" AND versions.kind = ${parameters.Count}");
         }
         if (layer is { } l)
         {
             parameters.Add(Sql.Uuid(l == Guid.Empty ? null : l));
-            sql.Append($" AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
+            sql.Append($" AND versions.kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
         }
         if (after is { } position)
         {
@@ -439,6 +451,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             parameters.Add(Sql.Int(position.Number));
             parameters.Add(Sql.Uuid(position.Id));
             sql.Append($" AND (created_at, number, id) < (${parameters.Count - 2}, ${parameters.Count - 1}, ${parameters.Count})");
+        }
+        if (audience is not null)
+        {
+            sql.Append(" AND (versions.kind = 'published' OR changeset_id IS NULL OR changeset_id IN (SELECT id FROM seen))");
         }
         sql.Append(" ORDER BY created_at DESC, number DESC, id DESC LIMIT $2");
         return await ListAsync(sql.ToString(), MapVersion, ct, [.. parameters]).ConfigureAwait(false);
@@ -649,10 +665,26 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             ct, ChangesetParameters(changeset)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ChangesetRow>> ListChangesetsAsync(IReadOnlyCollection<string>? states, string? kind, int limit, CancellationToken ct,
-        (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null) =>
-        await ListAsync(
+        (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null)
+    {
+        SqliteParameter[] parameters =
+        [
+            states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
+            Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
+            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site),
+        ];
+        if (filter?.Audience is { } audience)
+        {
+            parameters = [.. parameters, .. AudienceParameters(audience)];
+        }
+        return await ListAsync(
+            ListChangesetsSql(filter, filter?.ByPublishAt == true),
+            MapChangeset, ct, parameters).ConfigureAwait(false);
+    }
+
+    internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1 IS NULL OR state IN (SELECT value FROM json_each($1))) AND ($2 IS NULL OR kind = $2) " +
-            (filter?.ByPublishAt == true
+            (byPublishAt
                 ? "AND publish_at IS NOT NULL AND ($4 IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4 IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6 IS NULL OR owner ->> 'id' = $6) " +
@@ -662,11 +694,42 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             // Touches the site: a draft, a recorded change or a published version (what a published changeset leaves; checkpoints don't count) of one of its entries.
             "AND ($11 IS NULL OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE d.changeset_id = c.id AND e.site_id = $11) " +
             "OR EXISTS (SELECT 1 FROM changes x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id AND e.site_id = $11) " +
-            "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11)) " +
-            (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
-            MapChangeset, ct, states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
-            Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
-            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site)).ConfigureAwait(false);
+            "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11) " +
+            "OR (c.closed_sites IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(c.closed_sites) cs WHERE cs.value = $11))) " +
+            (filter?.Audience is null ? "" : $"AND {SeenBy("$12", "$13", "$14")} ") +
+            (byPublishAt ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3");
+
+    public async ValueTask<IReadOnlySet<Guid>> GetSeenChangesetsAsync(IReadOnlyCollection<Guid> changesetIds, ChangesetAudience audience, CancellationToken ct) =>
+        changesetIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await ListAsync($"SELECT c.id FROM changesets c WHERE c.id IN (SELECT value FROM json_each($1)) AND {SeenBy("$2", "$3", "$4")}", r => r.GetGuid(0), ct,
+                [Sql.UuidArray(changesetIds), .. AudienceParameters(audience)]).ConfigureAwait(false)).ToHashSet();
+
+    public async ValueTask RecordClosedSitesAsync(Guid changesetId, CancellationToken ct) =>
+        await WriteAsync(
+            "UPDATE changesets SET closed_sites = (SELECT json_group_array(DISTINCT coalesce(e.site_id, '')) FROM entries e WHERE e.id IN " +
+            "(SELECT entry_id FROM drafts WHERE changeset_id = $1 UNION SELECT entry_id FROM changes WHERE changeset_id = $1)) WHERE id = $1",
+            ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    private static SqliteParameter[] AudienceParameters(ChangesetAudience audience) =>
+        [Sql.TextArray(audience.Sites), Sql.Text(audience.Kind.ToString().ToLowerInvariant()), Sql.Text(audience.Id)];
+
+    /// <summary>
+    /// Whether the changeset <c>c</c> is one the audience sees (<see cref="ChangesetAudience"/>; Postgres' store has the same):
+    /// theirs, without entries, or with an entry of a site they read. One that has ended goes by the sites it had then.
+    /// </summary>
+    private static string SeenBy(string sites, string kind, string id)
+    {
+        string Of(string table, string extra) =>
+            $"EXISTS (SELECT 1 FROM {table} x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id{extra} AND coalesce(e.site_id, '') IN (SELECT value FROM json_each({sites})))";
+        const string Published = " AND x.kind = 'published'";
+        return $"((c.owner ->> 'kind' = {kind} AND c.owner ->> 'id' = {id}) " +
+            $"OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_kind = {kind} AND a.actor_id = {id}) " +
+            $"OR CASE WHEN c.closed_sites IS NOT NULL THEN c.closed_sites = '[]' OR EXISTS (SELECT 1 FROM json_each(c.closed_sites) s WHERE s.value IN (SELECT value FROM json_each({sites}))) " +
+            $"ELSE {Of("drafts", "")} OR {Of("changes", "")} OR {Of("versions", Published)} " +
+            "OR NOT (EXISTS (SELECT 1 FROM drafts x WHERE x.changeset_id = c.id) OR EXISTS (SELECT 1 FROM changes x WHERE x.changeset_id = c.id) " +
+            $"OR EXISTS (SELECT 1 FROM versions x WHERE x.changeset_id = c.id{Published})) END)";
+    }
 
     public async ValueTask<IReadOnlyList<ChangesetRow>> GetScheduledChangesetsAsync(CancellationToken ct) =>
         await ListAsync($"SELECT {ChangesetColumns} FROM changesets WHERE state = 'scheduled' ORDER BY publish_at, id", MapChangeset, ct).ConfigureAwait(false);

@@ -492,7 +492,7 @@ public interface IContentStore
     /// row of the previous page. The rows carry no <see cref="VersionRow.Data"/> (an empty object): read one version for it.
     /// </summary>
     ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, ChangesetAudience? audience = null);
 
     /// <summary>
     /// A draft layer's newest checkpoint of a part (the shared draft's when <paramref name="changesetId"/> is null), if any,
@@ -598,7 +598,8 @@ public interface IContentStore
     /// <paramref name="limit"/>: with <paramref name="all"/> every one, else entry and changeset events and the
     /// <paramref name="actorId"/>'s own.
     /// </summary>
-    ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken,
+        ChangesetAudience? audience = null);
 
     /// <summary>Whether a path in a site and locale is a canonical route, published or drafted in the shared drafts or the layer.</summary>
     ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken cancellationToken);
@@ -991,6 +992,15 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<ChangesetRow>> ListChangesetsAsync(IReadOnlyCollection<string>? states, string? kind, int limit, CancellationToken cancellationToken,
         (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null);
+
+    /// <summary>Which of these changesets the audience sees (<see cref="ChangesetAudience"/>), in one query.</summary>
+    ValueTask<IReadOnlySet<Guid>> GetSeenChangesetsAsync(IReadOnlyCollection<Guid> changesetIds, ChangesetAudience audience, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records the sites of the entries the changeset drafts or changes as it ends (published or abandoned), before its
+    /// drafts go: who sees it afterwards goes by these.
+    /// </summary>
+    ValueTask RecordClosedSitesAsync(Guid changesetId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The sites the entries of each changeset belong to (those of its drafts, recorded changes and versions), in site

@@ -537,6 +537,20 @@ public sealed record ChangesetListFilter(string? OwnerId = null, string? AuthorI
 
     /// <summary>Soonest publish time first (only changesets that have one), instead of most recently updated first; the position is then the publish time's.</summary>
     public bool ByPublishAt { get; init; }
+
+    /// <summary>Only changesets this actor sees; null for every one.</summary>
+    public ChangesetAudience? Audience { get; init; }
+}
+
+/// <summary>
+/// Who asks for changesets, when they don't see every one (docs/spec/09-security.md#changesets-and-sites): the sites they
+/// read, with <see cref="Shared"/> for entries of no site, and their identity (an owner or author sees theirs). A store
+/// answers with the changesets that have no entries, an entry in one of the sites, or that this actor owns or wrote to.
+/// </summary>
+public sealed record ChangesetAudience(IReadOnlyList<string> Sites, ActorKind Kind, string Id)
+{
+    /// <summary>How <see cref="Sites"/> and a changeset's recorded sites name the entries of no site.</summary>
+    public const string Shared = "";
 }
 
 /// <summary>

@@ -212,6 +212,10 @@ public sealed class TreeCycleTests
         await using var host = await Routes.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         var (cs, c, c1, d) = await LoopAsync(host);
+        // A changeset of main's pages alone is not there for a reader limited to docs; an entry of docs makes it visible,
+        // with the pages of the loop still named only by id and type.
+        var docsPage = await Routes.PageAsync(host, "docs-home", site: "docs");
+        (await Cs.PatchAsync(host, docsPage, cs, new JsonObject { ["heading"] = "Heading docs, drafted" })).Expect(HttpStatusCode.OK);
         var access = host.Services.GetRequiredService<AccessOptions>();
         var elsewhere = Actor.ForUser("reader@example.com", access, ["admin"]).WithGrants([new GrantedRole("viewer", new GrantLimits { Site = "docs" })], access);
         var read = await host.Executor.ExecuteAsync(new ValidateChangeset { Changeset = Guid.Parse(cs) }, new ExecutionOptions(elsewhere), ct);

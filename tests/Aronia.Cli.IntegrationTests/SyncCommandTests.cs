@@ -1,4 +1,11 @@
+using System.Net;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Cli.Host;
+using Aronia.Operations.Entries;
+using Aronia.Sync;
 using Aronia.Testing;
 
 namespace Aronia.Cli.IntegrationTests;
@@ -66,5 +73,148 @@ public sealed class SyncCommandTests
         Assert.Equal(0, (int)again["fetched"]!);
         Assert.Equal(0, (int)again["present"]!);
         Assert.Equal(0, (long)again["left"]!);
+    }
+
+    [Fact]
+    public async Task Sync_pull_reports_an_unseen_pending_changeset_as_a_failure()
+    {
+        await using var source = await SampleHost.StartAsync(listen: true);
+        var docs = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "docPage", Site = "docs", Fields = new JsonObject { ["heading"] = "Help", ["slug"] = "help" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = docs });
+        var main = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "landingPage", Site = "main", Fields = new JsonObject { ["heading"] = "Home", ["slug"] = "home" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = main });
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await source.ExecuteAsync(new GetSyncChanges { Limit = 500 })).Items.Count(i => i.Live) < 2)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the source's feed shows both pages");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        var sourceToken = (await source.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "CLI sync", Scopes = ["content:read"] })).Secret;
+        await using var target = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
+            ["Aronia:Sync:Sources:prod:Token"] = sourceToken,
+            ["Aronia:Sync:PageSize"] = "1",
+            ["Aronia:Access:Grants:main@example.com:Roles:0"] = "editor",
+            ["Aronia:Access:Grants:main@example.com:Site"] = "main",
+        });
+        // The source's first page is docs-only: one pull leaves it open in a pending sync changeset the main reader doesn't see.
+        var pending = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+        Assert.True(pending.More);
+        Assert.NotNull(pending.Changeset);
+        var readerToken = await target.Services.IssueUserTokenAsync("main@example.com", "Main editor", ["content:read", "content:write", "content:publish", "content:delete"],
+            TestContext.Current.CancellationToken);
+        using var cli = new CliSession(target);
+        cli.Variables["ARONIA_TOKEN"] = readerToken;
+        var refused = await cli.RunAsync("sync", "pull", "--from", "prod");
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Equal("conflict", (string?)refused.Problem["code"]);
+        Assert.Equal("syncChangesetWaiting", (string?)refused.Problem["reason"]);
+        Assert.Contains("publish or abandon", (string?)refused.Problem["hint"], StringComparison.Ordinal);
+        var text = refused.Out + refused.Error;
+        Assert.DoesNotContain(pending.Changeset!.Value.ToString(), text, StringComparison.Ordinal);
+        Assert.DoesNotContain(docs.ToString(), text, StringComparison.Ordinal);
+        Assert.DoesNotContain("docs", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Sync_push_reports_an_unseen_pending_changeset_as_a_failure()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var docs = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "docPage", Site = "docs", Fields = new JsonObject { ["heading"] = "Help", ["slug"] = "help" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = docs });
+        var main = (await source.ExecuteAsync(new CreateEntry
+        {
+            Type = "landingPage", Site = "main", Fields = new JsonObject { ["heading"] = "Home", ["slug"] = "home" },
+        })).Entry.Id;
+        await source.ExecuteAsync(new PublishEntry { Entry = main });
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await source.ExecuteAsync(new GetSyncChanges { Limit = 500 })).Items.Count(i => i.Live) < 2)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the source's feed shows both pages");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await using var target = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:PushFrom:0"] = "development",
+            ["Aronia:Access:Grants:main@example.com:Roles:0"] = "editor",
+            ["Aronia:Access:Grants:main@example.com:Site"] = "main",
+        });
+        var firstPage = await source.ExecuteAsync(new GetSyncChanges { Limit = 1 });
+        Assert.Equal(docs, Assert.Single(firstPage.Items).Entry);
+        Assert.True(firstPage.More);
+        var pending = await target.ExecuteAsync(new SyncPush { Changes = firstPage });
+        Assert.NotNull(pending.Changeset);
+        var sourceToken = (await source.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "CLI push source", Scopes = ["content:read"] })).Secret;
+        var readerToken = await target.Services.IssueUserTokenAsync("main@example.com", "Main editor", ["content:read", "content:write", "content:publish", "content:delete"],
+            TestContext.Current.CancellationToken);
+
+        var home = Directory.CreateTempSubdirectory("aronia-cli-push-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(home, "aronia.json"), """
+                {"environments":{"local":{"url":"http://source.example"},"target":{"url":"http://target.example"}}}
+                """);
+            var variables = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["ARONIA_CONFIG_DIR"] = Path.Combine(home, "config"), ["HOME"] = home, ["ARONIA_AGENT"] = "0",
+            };
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+            var context = new Aronia.Cli.CliContext
+            {
+                Out = stdout, Error = stderr, IsTerminal = false, IsInteractive = false, In = TextReader.Null, WorkingDirectory = home,
+                CreateHttpHandler = () => new RoutingHandler(source.CreateHandler(), target.CreateHandler()),
+                GetEnvironmentVariable = name => variables.GetValueOrDefault(name),
+                ProcessPath = "/usr/local/bin/aronia",
+                Delay = (_, _) => Task.CompletedTask,
+                OpenBrowser = _ => false,
+            };
+            var credentials = new CredentialStore(context);
+            await credentials.SaveAsync(new Uri("http://source.example"), false, new StoredToken { Token = sourceToken!, SavedAt = DateTimeOffset.UtcNow },
+                TestContext.Current.CancellationToken);
+            await credentials.SaveAsync(new Uri("http://target.example"), false, new StoredToken { Token = readerToken, SavedAt = DateTimeOffset.UtcNow },
+                TestContext.Current.CancellationToken);
+            var exit = await AroniaCli.RunAsync(["sync", "push", "--env", "local", "--to", "target"], context, TestContext.Current.CancellationToken);
+            var line = stdout.ToString().Trim().Split('\n')[^1];
+            var envelope = JsonNode.Parse(line)!.AsObject();
+            Assert.NotEqual(0, exit);
+            Assert.Equal("conflict", (string?)envelope["error"]!["code"]);
+            Assert.Equal("syncChangesetWaiting", (string?)envelope["error"]!["reason"]);
+            var text = stdout.ToString() + stderr;
+            Assert.DoesNotContain(pending.Changeset!.Value.ToString(), text, StringComparison.Ordinal);
+            Assert.DoesNotContain(docs.ToString(), text, StringComparison.Ordinal);
+            Assert.DoesNotContain("docs", text, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    private sealed class RoutingHandler : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker _source;
+        private readonly HttpMessageInvoker _target;
+
+        public RoutingHandler(HttpMessageHandler source, HttpMessageHandler target)
+        {
+            _source = new HttpMessageInvoker(source);
+            _target = new HttpMessageInvoker(target);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            (request.RequestUri?.Host == "source.example" ? _source : _target).SendAsync(request, cancellationToken);
     }
 }

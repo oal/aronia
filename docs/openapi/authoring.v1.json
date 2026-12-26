@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:ba98b7e2e413aa59ca84aedfcd95e57369a155b8cdc51e5116f621fe8e573459"
+    "x-aronia-catalog-hash": "sha256:ecfce484822b3763ef2bca244ff3234b9e4695c033c1e0951f3ef0f84653c1dc"
   },
   "servers": [
     {
@@ -560,7 +560,8 @@
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
-          "conflict/changesetNotOpen"
+          "conflict/changesetNotOpen",
+          "refused/missingPermission"
         ]
       }
     },
@@ -777,6 +778,7 @@
           "refused/personRequired",
           "refused/stepUpRequired",
           "refused/authorCannotApprove",
+          "refused/missingPermission",
           "validation/requiredMissing",
           "validation/fieldInvalid",
           "validation/breaksScheduled"
@@ -10468,6 +10470,7 @@
           "conflict/schemaMismatch",
           "conflict/syncSourceChanged",
           "conflict/concurrentChange",
+          "conflict/syncChangesetWaiting",
           "unavailable/syncSourceUnavailable",
           "unavailable/restoredDatabase",
           "validation/fieldInvalid",
@@ -10579,6 +10582,7 @@
           "conflict/schemaMismatch",
           "conflict/syncSourceChanged",
           "conflict/revisionMismatch",
+          "conflict/syncChangesetWaiting",
           "validation/fieldInvalid",
           "refused/missingPermission",
           "refused/environmentPolicy",
@@ -13368,6 +13372,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -13964,6 +13974,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -14570,6 +14586,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -15461,6 +15483,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -16540,6 +16568,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -17333,6 +17367,12 @@
                   "null"
                 ]
               },
+              "mayRename": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "kind": {
                 "type": "string"
               },
@@ -18001,6 +18041,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -18583,6 +18629,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -19156,6 +19208,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -19743,6 +19801,12 @@
               "description": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "mayRename": {
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -20337,6 +20401,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -20914,6 +20984,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -50438,6 +50514,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "syncChangesetWaiting",
               "syncPushNotAccepted",
               "syncSource",
               "syncSourceChanged",
@@ -51066,6 +51143,12 @@
             "reason": "entryInAnotherChangeset",
             "description": "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
             "hint": "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it; unschedule a scheduled one first), then apply the plan again; an open one can also take the plan (changeset.id)."
+          },
+          {
+            "code": "conflict",
+            "reason": "syncChangesetWaiting",
+            "description": "Another sync changeset is waiting here, with entries in sites the actor doesn't read, so this sync can't continue or finish.",
+            "hint": "Someone who reads those sites must publish or abandon it, or sync; then sync again."
           },
           {
             "code": "conflict",
