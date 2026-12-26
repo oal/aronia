@@ -179,9 +179,12 @@ internal sealed class ListRunsHandler(OperationCatalog catalog) : IOperationHand
         {
             throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
         }
-        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
-        // A run of a NoAgents operation is not a stored result an agent or the assistant may read: it is left out of their list.
-        rows = [.. rows.Where(row => Runs.AgentRefusal(ctx.Actor, row, catalog) is null)];
+        // A run of a NoAgents operation is not a stored result an agent or the assistant may read: it is left out in the
+        // query, before the limit, so their own older runs still fill their page.
+        var excluded = ctx.Actor.Agent || ctx.Actor.IsAssistant
+            ? catalog.Operations.Where(o => o.Metadata.NoAgents).Select(o => o.Name).ToList()
+            : [];
+        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), excluded, ct).ConfigureAwait(false);
         return new RunList(await Runs.ViewsAsync(ctx, rows, catalog, ct).ConfigureAwait(false), null);
     }
 }

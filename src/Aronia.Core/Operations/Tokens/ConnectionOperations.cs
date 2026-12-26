@@ -213,7 +213,7 @@ public sealed record ListClients : IOperation<ClientList>
     public string? After { get; init; }
 }
 
-[Operation("clients.create", Effect = Effect.Write, Scope = Operations.Scopes.Admin, Permissions = [Access.Permissions.TokensManage],
+[Operation("clients.create", Effect = Effect.Write, Scope = Operations.Scopes.Admin, Permissions = [Access.Permissions.TokensManage], NoAgents = true,
     Summary = "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries.")]
 [HttpEndpoint("POST", "clients", SuccessStatus = 201)]
 [OperationExample("A deploy pipeline that publishes", """{ "name": "Deploy pipeline", "roles": ["editor"], "scopes": ["content:read", "content:write", "content:publish"] }""")]
@@ -247,7 +247,7 @@ public sealed record CreateClient : IOperation<CreatedClient>, IValidatableOpera
     }
 }
 
-[Operation("clients.rotateSecret", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.TokensManage],
+[Operation("clients.rotateSecret", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.TokensManage], NoAgents = true,
     Summary = "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have.")]
 [HttpEndpoint("POST", "clients/{client}/rotate-secret")]
 [OperationExample("Rotate a leaked secret", """{ "client": "svc_Qm9vdHN0cmFwQ2xpZW50" }""")]

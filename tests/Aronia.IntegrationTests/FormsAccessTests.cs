@@ -219,6 +219,87 @@ public sealed class FormsAccessTests
     }
 
     [Fact]
+    public async Task Making_or_rotating_a_client_secret_is_refused_to_an_agent_and_a_person_still_can()
+    {
+        await using var host = await StartAsync();
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var adminAgent = (await host.Executor.ExecuteAsync(new CreateToken { Name = "Admin agent", Agent = true, Scopes = ["admin"] },
+            new ExecutionOptions(Actor.ForUser(Admin, access, ["admin"])), Ct)).Secret!;
+        using var agent = host.CreateAuthoringClient(adminAgent);
+        JsonObject Pipeline() => new() { ["name"] = "Pipeline", ["roles"] = new JsonArray("author"), ["scopes"] = new JsonArray("content:read") };
+
+        // The two operations that give a service client's secret are refused to an agent, dry and real,
+        // because the token that secret mints isn't an agent's.
+        (await agent.PostJson("clients?dryRun=true", Pipeline())).Problem(HttpStatusCode.Forbidden, "refused", "agentNotAllowed");
+        (await agent.PostJson("clients", Pipeline())).Problem(HttpStatusCode.Forbidden, "refused", "agentNotAllowed");
+
+        using var person = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Admin, "Admin", ["admin"], Ct));
+        var created = (await person.PostJson("clients", Pipeline())).Expect(HttpStatusCode.Created).Json;
+        var client = (string)created["client"]!["id"]!;
+        Assert.NotNull((string?)created["secret"]);
+
+        (await agent.PostJson($"clients/{client}/rotate-secret?dryRun=true", new JsonObject())).Problem(HttpStatusCode.Forbidden, "refused", "agentNotAllowed");
+        (await agent.PostJson($"clients/{client}/rotate-secret", new JsonObject())).Problem(HttpStatusCode.Forbidden, "refused", "agentNotAllowed");
+        var rotated = (await person.PostJson($"clients/{client}/rotate-secret", new JsonObject())).Expect(HttpStatusCode.OK).Json;
+        Assert.NotNull((string?)rotated["secret"]);
+        Assert.NotEqual((string?)created["secret"], (string?)rotated["secret"]);
+    }
+
+    [Fact]
+    public async Task Runs_list_leaves_out_only_people_runs_before_applying_the_limit()
+    {
+        await using var host = await StartAsync();
+        var now = host.Clock.GetUtcNow();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        async Task<Guid> InsertAsync(string operation, DateTimeOffset at, string word)
+        {
+            var id = Guid.CreateVersion7(at);
+            await using var session = await storage.BeginAsync(Ct);
+            await session.Operations.InsertRunAsync(new RunRow(id, operation, host.Actor, RunStates.Succeeded, [], [], [],
+                new JsonObject { ["word"] = word }, null, false, 0, null, at, at, at), null, Ct);
+            await session.CommitAsync(Ct);
+            return id;
+        }
+        // Newest first: hidden, visible newer, hidden, visible older.
+        await InsertAsync("testModule.echo", now, "older");
+        await InsertAsync("testModule.onlyPeople", now.AddSeconds(1), "hidden-one");
+        await InsertAsync("testModule.echo", now.AddSeconds(2), "newer");
+        await InsertAsync("testModule.onlyPeople", now.AddSeconds(3), "hidden-two");
+
+        var agentSecret = (await host.ExecuteAsync(new CreateToken { Name = "Local Claude", Agent = true, Scopes = ["admin"] })).Secret!;
+        using var agent = host.CreateAuthoringClient(agentSecret);
+        static List<string?> Words(JsonNode list) => [.. list["items"]!.AsArray().Select(i => (string?)i!["result"]!["word"])];
+
+        // Two visible older runs fill a page of two even though two newer hidden runs come first.
+        var pageTwo = (await agent.GetJson("runs?limit=2")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["newer", "older"], Words(pageTwo));
+        var pageOne = (await agent.GetJson("runs?limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["newer"], Words(pageOne));
+        // A person still sees every run, newest first.
+        var all = (await host.Authoring.GetJson("runs?limit=2")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["hidden-two", "newer"], Words(all));
+    }
+
+    [Fact]
+    public async Task Runs_cancel_refuses_an_agent_for_a_people_only_run()
+    {
+        await using var host = await StartAsync();
+        var now = host.Clock.GetUtcNow();
+        var run = Guid.CreateVersion7(now);
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Operations.InsertRunAsync(new RunRow(run, "testModule.onlyPeople", host.Actor, RunStates.Queued, [], [], [],
+                null, null, false, 0, null, now, now, null), null, Ct);
+            await session.CommitAsync(Ct);
+        }
+        var agentSecret = (await host.ExecuteAsync(new CreateToken { Name = "Local Claude", Agent = true, Scopes = ["admin"] })).Secret!;
+        using var agent = host.CreateAuthoringClient(agentSecret);
+        (await agent.PostJson($"runs/{run}/cancel", new JsonObject())).Problem(HttpStatusCode.Forbidden, "refused", "agentNotAllowed");
+        Assert.Equal("queued", (string?)(await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json["state"]);
+        Assert.Equal("cancelled", (string?)(await host.Authoring.PostJson($"runs/{run}/cancel", new JsonObject())).Expect(HttpStatusCode.OK).Json["state"]);
+    }
+
+    [Fact]
     public async Task The_agent_refusal_holds_before_a_replaced_policy()
     {
         await using var host = await StartAsync(configure: cms => cms.Services.AddSingleton<IOperationPolicy>(new AllowAllPolicy()));

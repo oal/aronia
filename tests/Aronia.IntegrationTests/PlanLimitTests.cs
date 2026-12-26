@@ -246,7 +246,7 @@ public sealed class PlanLimitTests
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var session = await storage.BeginAsync(Ct))
         {
-            var row = Assert.Single(await session.Operations.ListRunsAsync(null, 10, Ct));
+            var row = Assert.Single(await session.Operations.ListRunsAsync(null, 10, [], Ct));
             Assert.Equal(["changeset", "createdChangeset", "kind", "migration", "planHash"], row.Input.Select(p => p.Key).Order());
             Assert.Contains("\"Author 4\"", await session.Operations.GetRunPlanAsync(id, Ct), StringComparison.Ordinal);
         }

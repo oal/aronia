@@ -1060,7 +1060,9 @@ v1 completes it as described here:
     a service (`service:{client id}`, named after the client) with the client's roles narrowed by the scopes asked for
     within the client's. `clients.rotateSecret` replaces the secret and revokes the tokens issued with the old one;
     `clients.delete` removes a client (a service client's tokens, a registered MCP host's connections); `clients.list`
-    lists both kinds. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's
+    lists both kinds. `clients.create` and `clients.rotateSecret` are `NoAgents`: a service client's token isn't an agent's,
+    so a secret that stands for no agent is made by a person. An agent's token or the assistant is refused
+    `refused`/`agentNotAllowed`. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's
     `aronia clients` verbs call them. How they relate to service tokens: [09](09-security.md#identity).
   - The authorization server metadata now lists `device_authorization_endpoint`, `registration_endpoint`, the grant
     types `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code` and
@@ -1083,7 +1085,9 @@ metadata.
 `noAgents` in `GET /operations`) is for people and the site's own code only. The executor refuses an actor with
 `Actor.Agent` or `Actor.IsAssistant` with `refused`/`agentNotAllowed`, before the policy (so a site's policy can't relax
 it), and for dry runs and stored results alike. Neither MCP server nor the admin assistant offers such an operation as a
-tool. A module marks its forms operations this way; an operation agents may run stays unmarked.
+tool. A module marks its forms operations this way; an operation agents may run stays unmarked. The core marks
+`clients.create` and `clients.rotateSecret` this way too: a service client's token isn't an agent's, so an agent can't
+make or rotate a secret that stands for no agent.
 
 - **As built (M7):** `/mcp` (Streamable HTTP, `ModelContextProtocol.AspNetCore`, stateful sessions bound to the
   user and client that started them) lists every operation the catalog marks with `[McpTool]` and no `NoAgents` (the curated tools
