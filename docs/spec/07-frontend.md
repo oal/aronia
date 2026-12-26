@@ -1361,7 +1361,8 @@ The rules are the same everywhere, and `tests/fixtures/cache/cases.json` holds t
 - **The page caches** keep a limited page no longer than its limit, its `Cache-Control` or their own lifetime, and answer it with an `Age`, so a CDN in front counts
   the time it was kept here. `createTagCache` keeps a limited page with `max-age=0` alone for the limit, since that speaks to browsers. Pages without a limit are kept
   and answered as before, without an `Age`. A CDN-only header that the app sets itself (`CDN-Cache-Control`, `Surrogate-Control`) is the app's to keep in step.
-- **A rewritten page** (`Astro.rewrite`) shares its limit with the page that rewrote to it, and the time it was already kept counts.
+- **A rewritten page** (`Astro.rewrite`): the answer has the shortest limit of both pages, and the time the inner page was already kept counts.
+  A limit on the outer page doesn't shorten how long the inner page's own copy is kept.
 - **A CDN** holds the limit if it counts `Age` (RFC 9111). One that ignores it can keep a page up to twice as long. A copy made before a page had a limit stays for the
   lifetime it was sent with, so purge the page when you first give it one.
 - **Publishing still purges** by tag at once.
