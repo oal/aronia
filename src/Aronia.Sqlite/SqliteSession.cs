@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Aronia.Problems;
 using Aronia.Storage;
 
 namespace Aronia.Sqlite;
@@ -41,6 +42,8 @@ internal sealed class SqliteSession : IStorageSession
     private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
     private SqliteDb? _own;
     private SemaphoreSlim? _limit;
+    /// <summary>How long this session waits to be the writer: without limit unless it is an operation's (<see cref="LimitLockWaits"/>).</summary>
+    private int _writerWaitMs = Timeout.Infinite;
     private SqliteSession? _joined;
     private readonly List<SqliteSession> _inner = [];
     private string? _savepoint;
@@ -94,6 +97,8 @@ internal sealed class SqliteSession : IStorageSession
 
     /// <summary>On connections of their own, which a session never keeps from them (<see cref="SqliteConnections.Sessions"/> has a limit of its own).</summary>
     public IStackReads StackReads => _stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
+
+    public void LimitLockWaits() => _writerWaitMs = _connections.WriterWaitMs;
 
     /// <summary>The connection this session's statements run on. The stores reach it through <see cref="Read"/> and <see cref="Write"/>, which hold the gate.</summary>
     public SqliteDb Db => Root._own ?? throw new ObjectDisposedException(nameof(SqliteSession));
@@ -218,9 +223,9 @@ internal sealed class SqliteSession : IStorageSession
                 return true;
             }
         }
-        if (!await _connections.Writer.WaitAsync(wait ? Timeout.Infinite : 0, ct).ConfigureAwait(false))
+        if (!await _connections.Writer.WaitAsync(wait ? _writerWaitMs : 0, ct).ConfigureAwait(false))
         {
-            return false;
+            return wait ? throw Fail.WriteBusy("the database's one right to write (SQLite has one writer at a time)") : false;
         }
         var begun = false;
         try

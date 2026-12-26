@@ -183,6 +183,12 @@ internal static class Publisher
             state.Apply(outcome.After);
         }
 
+        // One page alone asks for each of these once.
+        if (outcomes.Count > 1)
+        {
+            await state.PrefetchTreeAsync([.. outcomes.Where(o => o.After.Type.IsTreePage).Select(o => o.After)], ct).ConfigureAwait(false);
+        }
+
         await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
             .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
 
@@ -198,7 +204,7 @@ internal static class Publisher
             {
                 await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, ct).ConfigureAwait(false);
             }
-            catch (ProblemException ex)
+            catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
                 // Named, so a caller that publishes many entries (environment sync) can tell which one failed.
                 var named = ex.Entry is null
@@ -394,7 +400,7 @@ internal static class Publisher
             }
             return;
         }
-        var parent = state.Get(parentId)?.Entry ?? await ctx.Content.GetEntryAsync(parentId, ct).ConfigureAwait(false);
+        var parent = await state.EntryRowAsync(parentId, ct).ConfigureAwait(false);
         var parentType = parent is null ? null : ctx.Schema.FindType(parent.Type);
         // Told last, since publishing the parent doesn't help a page that it can't hold.
         var createdHere = parent?.CreatedIn is { } createdIn && createdIn == layer;
@@ -494,6 +500,7 @@ internal static class Publisher
         // changes, or whose paths change (it moves, or goes live: a page a layer creates or moves under it takes its parent's
         // path there, #195).
         var parents = new HashSet<Guid>(effective);
+        var changing = new List<(EntryOutcome Outcome, bool Moves, bool Gains)>();
         foreach (var outcome in trees)
         {
             var stored = routes[outcome.After.Entry.Id].ToList();
@@ -502,13 +509,18 @@ internal static class Publisher
                 (outcome.Plan.Move is { } move && outcome.Before.Placement is { } placed && move.ParentId != placed.ParentId);
             var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.Kind == s.Kind && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             var gains = outcome.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
-            if (!visibility && !moves && !gains)
+            if (visibility || moves || gains)
             {
-                continue;
+                changing.Add((outcome, moves, gains));
             }
-            // Subtrees are placements: a page that isn't placed yet (it goes live for the first time, or again) has none below it,
-            // so a changeset of new pages reads no subtree per page.
-            var subtree = outcome.Before.Placement is null ? [] : await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
+        }
+        // Subtrees are placements: a page that isn't placed yet (it goes live for the first time, or again) has none below it,
+        // so a changeset of new pages reads no subtree per page, and those of the others are read together.
+        var subtrees = await ctx.Content.GetSubtreesAsync([.. changing.Where(c => c.Outcome.Before.Placement is not null).Select(c => c.Outcome.After.Entry.Id)], ct)
+            .ConfigureAwait(false);
+        foreach (var (outcome, moves, gains) in changing)
+        {
+            var subtree = subtrees[outcome.After.Entry.Id];
             more.UnionWith(subtree.Where(id => !locked.Contains(id)));
             // One that isn't live shows its own visibility to the drafts below it, though its effective one stays the last it was live with.
             if (moves || gains || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility)
@@ -901,6 +913,7 @@ internal static class Publisher
             ancestors.Add((path, other));
         }
         var expiry = Routing.RedirectExpiry(ctx);
+        var moves = new List<SubtreeMove>();
         foreach (var outcome in tree)
         {
             var entry = outcome.After.Entry;
@@ -913,37 +926,42 @@ internal static class Publisher
                 var newRoutes = planned.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
                 var oldPath = (oldRoutes.FirstOrDefault(r => r.Kind == RouteRow.Canonical) ?? oldRoutes.FirstOrDefault())?.Path;
                 var newPath = (newRoutes.FirstOrDefault(r => r.Kind == RouteRow.Canonical) ?? newRoutes.FirstOrDefault())?.Path;
-                if (oldPath is null || newPath is null || oldPath == newPath)
+                if (oldPath is not null && newPath is not null && oldPath != newPath)
                 {
-                    continue;
+                    moves.Add(new SubtreeMove(entry.Id, key.SiteId, key.Locale, oldPath, newPath) { Excluding = exclusions });
                 }
-                var routes = await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entry.Id, oldPath, newPath, exclusions, ct).ConfigureAwait(false);
-                history.AddRange(routes.Select(r => new RouteHistoryRow(key.SiteId, key.Locale, r.OldPath, r.EntryId, r.Kind, ctx.Now, expiry, Replaces: true)));
-                if (routes.Any(r => !r.Canonical))
+            }
+        }
+        // All in one round trip, in this order.
+        var moved = moves.Count == 0 ? [] : await ctx.Content.MoveDescendantRoutesAsync(moves, ct).ConfigureAwait(false);
+        foreach (var (move, routes) in moves.Zip(moved))
+        {
+            var key = (move.SiteId, move.Locale);
+            history.AddRange(routes.Select(r => new RouteHistoryRow(move.SiteId, move.Locale, r.OldPath, r.EntryId, r.Kind, ctx.Now, expiry, Replaces: true)));
+            if (routes.Any(r => !r.Canonical))
+            {
+                if (!fallbacksBy.TryGetValue(move.EntryId, out var shown))
                 {
-                    if (!fallbacksBy.TryGetValue(entry.Id, out var shown))
-                    {
-                        fallbacksBy[entry.Id] = shown = [];
-                    }
-                    shown.UnionWith(routes.Where(r => !r.Canonical).Select(r => r.EntryId));
+                    fallbacksBy[move.EntryId] = shown = [];
                 }
-                var moved = routes.Where(r => r.Canonical).Select(r => r.EntryId).ToList();
-                if (moved.Count > 0)
+                shown.UnionWith(routes.Where(r => !r.Canonical).Select(r => r.EntryId));
+            }
+            var canonical = routes.Where(r => r.Canonical).Select(r => r.EntryId).ToList();
+            if (canonical.Count > 0)
+            {
+                if (!movedBy.TryGetValue(move.EntryId, out var ids))
                 {
-                    if (!movedBy.TryGetValue(entry.Id, out var ids))
-                    {
-                        movedBy[entry.Id] = ids = [];
-                    }
-                    ids.UnionWith(moved);
+                    movedBy[move.EntryId] = ids = [];
                 }
-                if (routes.Count > 0)
+                ids.UnionWith(canonical);
+            }
+            if (routes.Count > 0)
+            {
+                if (!movedIn.TryGetValue(key, out var all))
                 {
-                    if (!movedIn.TryGetValue(key, out var all))
-                    {
-                        movedIn[key] = all = [];
-                    }
-                    all.AddRange(routes.Select(r => r.EntryId));
+                    movedIn[key] = all = [];
                 }
+                all.AddRange(routes.Select(r => r.EntryId));
             }
         }
         return (movedBy, fallbacksBy, movedIn, history);
@@ -975,6 +993,9 @@ internal static class Publisher
         // Every entry whose placement was read: those without one have none.
         private readonly Dictionary<Guid, PlacementRow?> _placements = placed.Distinct().ToDictionary(id => id, id => inputs.Placements.GetValueOrDefault(id));
 
+        // The entries in _placements below each page, by their tree paths; made when a page's path first changes.
+        private Dictionary<Guid, HashSet<Guid>>? _below;
+
         /// <summary>The entry's next revision (counted up in storage too, without reading it back).</summary>
         public async ValueTask<long> NextRevisionAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
         {
@@ -993,7 +1014,8 @@ internal static class Publisher
         {
             if (!_placements.TryGetValue(entryId, out var placement))
             {
-                placement = _placements[entryId] = await ctx.Content.GetPlacementAsync(entryId, ct).ConfigureAwait(false);
+                placement = await ctx.Content.GetPlacementAsync(entryId, ct).ConfigureAwait(false);
+                Remember(entryId, placement);
             }
             return placement;
         }
@@ -1001,18 +1023,66 @@ internal static class Publisher
         public async ValueTask UpsertPlacementAsync(OperationContext ctx, PlacementRow placement, PlacementRow? stored, CancellationToken ct)
         {
             await ctx.Content.UpsertPlacementAsync(placement, stored, ct).ConfigureAwait(false);
+            Remember(placement.EntryId, placement);
             if (stored is not null && stored.TreePath != placement.TreePath)
             {
-                // The page's subtree moved with it (its stored tree paths were rewritten): read placements again.
-                _placements.Clear();
+                // The page's subtree moved with it (its stored tree paths were rewritten): the same for those read already.
+                var from = stored.TreePath + "/";
+                foreach (var id in Below().GetValueOrDefault(placement.EntryId)?.ToList() ?? [])
+                {
+                    if (_placements[id] is { } below && below.TreePath.StartsWith(from, StringComparison.Ordinal))
+                    {
+                        Remember(id, below with { TreePath = placement.TreePath + below.TreePath[stored.TreePath.Length..] });
+                    }
+                }
             }
-            _placements[placement.EntryId] = placement;
         }
 
         public async ValueTask DeletePlacementAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
         {
             await ctx.Content.DeletePlacementAsync(entryId, ct).ConfigureAwait(false);
-            _placements[entryId] = null;
+            Remember(entryId, null);
+        }
+
+        private Dictionary<Guid, HashSet<Guid>> Below()
+        {
+            if (_below is null)
+            {
+                _below = [];
+                foreach (var placement in _placements.Values.OfType<PlacementRow>())
+                {
+                    Index(placement);
+                }
+            }
+            return _below;
+        }
+
+        private void Index(PlacementRow placement)
+        {
+            foreach (var above in placement.Ancestors)
+            {
+                if (!_below!.TryGetValue(above, out var below))
+                {
+                    _below[above] = below = [];
+                }
+                below.Add(placement.EntryId);
+            }
+        }
+
+        private void Remember(Guid entryId, PlacementRow? placement)
+        {
+            if (_below is not null)
+            {
+                foreach (var above in _placements.GetValueOrDefault(entryId)?.Ancestors ?? [])
+                {
+                    _below.GetValueOrDefault(above)?.Remove(entryId);
+                }
+            }
+            _placements[entryId] = placement;
+            if (_below is not null && placement is not null)
+            {
+                Index(placement);
+            }
         }
     }
 

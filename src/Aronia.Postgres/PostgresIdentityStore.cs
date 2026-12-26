@@ -1,5 +1,6 @@
 using Npgsql;
 using NpgsqlTypes;
+using Aronia.Problems;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -11,14 +12,16 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     /// <summary>Serializes token creation and every token revocation (ADR 0022's token lock).</summary>
     private async ValueTask LockTokensAsync(CancellationToken ct) =>
-        await ExecuteAsync($"SELECT pg_advisory_xact_lock({PostgresOperationStore.TokensLockKey(schema)})", ct).ConfigureAwait(false);
+        await LockAsync($"pg_advisory_xact_lock({PostgresOperationStore.TokensLockKey(schema)})", PostgresOperationStore.TokensBusy, ct).ConfigureAwait(false);
 
     public async ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct) =>
-        await ExecuteAsync($"SELECT {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)", ct, Sql.Long(Migrator.LockKey(_lockPrefix + userId)))
+        await LockAsync($"{(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)", () => Fail.WriteBusy("the user's access (a change to it)"), ct,
+            Sql.Long(Migrator.LockKey(_lockPrefix + userId)))
             .ConfigureAwait(false);
 
     public async ValueTask LockRoleManagersAsync(CancellationToken ct) =>
-        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":roleManagers"))).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock($1)", () => Fail.WriteBusy("who manages roles"), ct,
+            Sql.Long(Migrator.LockKey("aronia:" + schema + ":roleManagers"))).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
         roles.Count == 0 ? [] : await ListAsync(
@@ -258,7 +261,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
             """, MapClient, ct, Sql.Text(kind), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask LockRegistrationsAsync(CancellationToken ct) =>
-        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":registrations"))).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock($1)", () => Fail.WriteBusy("client registrations"), ct,
+            Sql.Long(Migrator.LockKey("aronia:" + schema + ":registrations"))).ConfigureAwait(false);
 
     public async ValueTask<int> CountUnusedClientsAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -863,7 +867,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
     public async ValueTask<int> HitThrottleAsync(string key, DateTimeOffset now, TimeSpan window, CancellationToken ct)
     {
         // A statement of its own, so the count below sees what whoever held the key before committed.
-        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":throttle:" + key))).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock($1)", () => Fail.WriteBusy("an attempt counter"), ct,
+            Sql.Long(Migrator.LockKey("aronia:" + schema + ":throttle:" + key))).ConfigureAwait(false);
         await ExecuteAsync("INSERT INTO throttle_hits (key, at) VALUES ($1, $2)", ct, Sql.Text(key), Sql.Time(now)).ConfigureAwait(false);
         await using var command = await CommandAsync(ct, "SELECT count(*)::int FROM throttle_hits WHERE key = $1 AND at > $2", Sql.Text(key), Sql.Time(now - window));
         return (int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;

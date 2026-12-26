@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
 using NpgsqlTypes;
+using Aronia.Problems;
 using Aronia.Json;
 using Aronia.Storage;
 
@@ -16,7 +17,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     internal static long TokensLockKey(string schema) => Migrator.LockKey("aronia:" + schema + ":tokens");
 
     public async ValueTask LockTokensAsync(CancellationToken ct) =>
-        await ExecuteAsync($"SELECT pg_advisory_xact_lock({TokensLockKey(schema)})", ct).ConfigureAwait(false);
+        await LockAsync($"pg_advisory_xact_lock({TokensLockKey(schema)})", TokensBusy, ct).ConfigureAwait(false);
 
     private static NpgsqlParameter Bytes(byte[] value) => new() { Value = value, NpgsqlDbType = NpgsqlDbType.Bytea };
 
@@ -69,6 +70,8 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         return token;
     }
 
+    internal static Problems.ProblemException TokensBusy() => Problems.Fail.WriteBusy("the tokens (a revoke or a change of users)");
+
     /// <summary>
     /// At commit: fails as a serialization failure when a token the transaction relied on was revoked or is gone, and keeps
     /// the others as they are until it has committed. It waits for nobody (<c>NOWAIT</c>), so it closes no cycle with a
@@ -80,8 +83,17 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         {
             return;
         }
-        var standing = await ListAsync("SELECT revoked_at IS NULL FROM api_tokens WHERE id = ANY($1) ORDER BY id FOR SHARE NOWAIT", r => r.GetBoolean(0), ct,
-            Sql.UuidArray(_reliesOn)).ConfigureAwait(false);
+        List<bool> standing;
+        try
+        {
+            standing = await ListAsync("SELECT revoked_at IS NULL FROM api_tokens WHERE id = ANY($1) ORDER BY id FOR SHARE NOWAIT", r => r.GetBoolean(0), ct,
+                Sql.UuidArray(_reliesOn)).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            // Held by a revoke that is committing: run again and find it done, not a wait that ran out.
+            throw new PostgresException("A token this transaction relied on is being revoked.", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure);
+        }
         if (standing.Count(s => s) != _reliesOn.Count)
         {
             throw new PostgresException("A token this transaction relied on was revoked before it committed.", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure);
@@ -225,7 +237,8 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         SingleAsync("SELECT plan::text FROM run_plans WHERE run_id = $1", r => r.GetString(0), ct, Sql.Uuid(id));
 
     public async ValueTask LockRunsOfAsync(string actorId, CancellationToken ct) =>
-        await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":runs:" + actorId))).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock($1)", () => Fail.WriteBusy("the actor's runs"), ct,
+            Sql.Long(Migrator.LockKey("aronia:" + schema + ":runs:" + actorId))).ConfigureAwait(false);
 
     public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
         (await ListAsync("SELECT count(*)::int FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];

@@ -148,7 +148,7 @@ internal static class ChangesetPublishing
             }
             return (next, null);
         }
-        catch (ProblemException ex)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             return (null, ex);
         }
@@ -323,7 +323,7 @@ internal static class ChangesetPublishing
         {
             await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
         }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Jobs;
 using Aronia.Json;
 using Aronia.Operations;
+using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -509,13 +510,17 @@ public sealed partial class EventHandlers(
             return Step.Stop;
         }
         var now = clock.GetUtcNow();
-        var attempts = (failure?.Attempts ?? 0) + 1;
-        var park = definition.OnFailure == HandlerFailureMode.Park && attempts >= definition.MaxAttempts;
+        // Another operation holding what the handler's needs is no attempt of the handler's, so a long writer never parks an
+        // event. It is recorded all the same: a handler that waits for itself would otherwise look merely behind, with nothing
+        // to skip.
+        var busy = storage.IsBusy(ex);
+        var attempts = (failure?.Attempts ?? 0) + (busy ? 0 : 1);
+        var park = !busy && definition.OnFailure == HandlerFailureMode.Park && attempts >= definition.MaxAttempts;
         // 30 s, doubling; a blocking handler waits at most an hour between attempts.
-        var backoff = TimeSpan.FromSeconds(Math.Min(30 * Math.Pow(2, Math.Min(attempts - 1, 20)), 3600));
+        var backoff = TimeSpan.FromSeconds(busy ? 30 : Math.Min(30 * Math.Pow(2, Math.Min(attempts - 1, 20)), 3600));
         var error = Describe(ex);
         await session.Events.SaveHandlerFailureAsync(new HandlerFailureRow(definition.Name, target.Event.Id, target.Cursor, target.Event.Type,
-            park ? HandlerFailureStates.Parked : HandlerFailureStates.Retrying, attempts, error, failure?.FirstFailedAt ?? now, now, park ? null : now + backoff),
+            park ? HandlerFailureStates.Parked : HandlerFailureStates.Retrying, attempts, error, failure?.FirstFailedAt ?? now, now, park ? null : now + backoff, WaitReason(ex)),
             cancellationToken).ConfigureAwait(false);
         if (park)
         {
@@ -531,7 +536,14 @@ public sealed partial class EventHandlers(
             LogParked(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts);
             return Step.Moved;
         }
-        LogFailed(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts, now + backoff);
+        if (busy)
+        {
+            LogBusy(logger, ex, definition.Name, target.Event.Type, target.Event.Id);
+        }
+        else
+        {
+            LogFailed(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts, now + backoff);
+        }
         return Step.Stop;
     }
 
@@ -581,6 +593,7 @@ public sealed partial class EventHandlers(
                     await session.Events.SaveHandlerFailureAsync(row with
                     {
                         State = HandlerFailureStates.Parked, Error = "The event is no longer in the log (retention removed it), so it can't be replayed.", LastFailedAt = clock.GetUtcNow(),
+                        Reason = null,
                     }, cancellationToken).ConfigureAwait(false);
                     await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                     continue;
@@ -601,10 +614,15 @@ public sealed partial class EventHandlers(
             }
             if (!AcceptsWork)
             {
+                // The row stays a replay, for a host that has the applied model.
                 break;
             }
-            // A replay that fails is parked again, with the new error; replaying it is a person's call again. Recorded as
-            // FailAsync records: under the claim again, and only while the row is still the replay this attempt took.
+            // A replay that fails is parked again, with the new error; replaying it is a person's call again. One that waited for
+            // another operation is too, with no attempt counted: kept a replay, it would be tried on every run, hold up the replays
+            // behind it, and could wait for itself for ever with nothing to show why. Recorded as FailAsync records: under the
+            // claim again, and only while the row is still the replay this attempt took.
+            var busy = storage.IsBusy(failed!);
+            var attempts = row.Attempts + (busy ? 0 : 1);
             await using var record = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
             if (!await record.Events.TryClaimConsumerAsync(definition.Consumer, cancellationToken).ConfigureAwait(false)
                 || await record.Events.GetHandlerFailureAsync(definition.Name, row.EventId, cancellationToken).ConfigureAwait(false) is not { State: HandlerFailureStates.Replay } current
@@ -613,10 +631,18 @@ public sealed partial class EventHandlers(
                 await record.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 continue;
             }
-            await record.Events.SaveHandlerFailureAsync(row with { State = HandlerFailureStates.Parked, Attempts = row.Attempts + 1, Error = Describe(failed!), LastFailedAt = clock.GetUtcNow() },
+            await record.Events.SaveHandlerFailureAsync(
+                row with { State = HandlerFailureStates.Parked, Attempts = attempts, Error = Describe(failed!), LastFailedAt = clock.GetUtcNow(), Reason = WaitReason(failed!) },
                 cancellationToken).ConfigureAwait(false);
             await record.CommitAsync(cancellationToken).ConfigureAwait(false);
-            LogParked(logger, failed!, definition.Name, e.Event.Type, e.Event.Id, row.Attempts + 1);
+            if (busy)
+            {
+                LogReplayBusy(logger, failed!, definition.Name, e.Event.Type, e.Event.Id);
+            }
+            else
+            {
+                LogParked(logger, failed!, definition.Name, e.Event.Type, e.Event.Id, attempts);
+            }
         }
         return handled;
     }
@@ -701,6 +727,11 @@ public sealed partial class EventHandlers(
             "queue a job (context.Jobs.QueueAsync) for slow or outbound work such as HTTP calls and emails, and keep the handler quick, since its transaction holds back every event consumer.";
     }
 
+    /// <summary>The typed reason of a wait for another operation, else null: what <see cref="HandlerFailureRow.Reason"/> records.</summary>
+    private string? WaitReason(Exception ex) => !storage.IsBusy(ex) ? null
+        : ex is ProblemException problem ? problem.Problem.Reason
+        : ReasonRef.From(UnavailableReason.WriteBusy).Reason;
+
     private static string Describe(Exception ex) => StoredText.Of(ex is EventHandlerTimeoutException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}");
 
     /// <summary>
@@ -725,6 +756,12 @@ public sealed partial class EventHandlers(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event handler {Handler} failed on {Type} event {Event} (attempt {Attempt}); it retries at {Next}")]
     private static partial void LogFailed(ILogger logger, Exception exception, string handler, string type, Guid @event, int attempt, DateTimeOffset next);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Event handler {Handler} waited too long for another operation on {Type} event {Event}; it tries again with no attempt counted")]
+    private static partial void LogBusy(ILogger logger, Exception exception, string handler, string type, Guid @event);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event handler {Handler} waited too long for another operation while replaying {Type} event {Event}; it is parked again with no attempt counted")]
+    private static partial void LogReplayBusy(ILogger logger, Exception exception, string handler, string type, Guid @event);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Event handler {Handler} parked {Type} event {Event} after {Attempts} attempt(s) and moved on; replay it with aronia handlers replay")]
     private static partial void LogParked(ILogger logger, Exception exception, string handler, string type, Guid @event, int attempts);

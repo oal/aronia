@@ -107,7 +107,7 @@ internal static class SchemaRules
                     return;
                 }
             }
-            catch (ProblemException)
+            catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
                 // The approver can't act any more: the approval doesn't count.
             }

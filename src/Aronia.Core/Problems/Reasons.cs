@@ -412,6 +412,12 @@ public enum UnavailableReason
     /// <summary>Another operation writes very many entries and holds every entry's lock, longer than a write waits for it.</summary>
     EntriesBusy,
 
+    /// <summary>Another operation held a changeset for longer than a write waits for it.</summary>
+    ChangesetBusy,
+
+    /// <summary>Another operation held something a write needs, such as the publish lock or an entry, for longer than it waits.</summary>
+    WriteBusy,
+
     /// <summary>The blob store didn't take a file (a folder that isn't writable, a bucket or container out of reach).</summary>
     BlobStoreUnavailable,
 
@@ -511,6 +517,22 @@ public static class Fail
         Unavailable(UnavailableReason.EntriesBusy,
             "Another operation is writing very many entries at once (a schema plan, a large publish, a move of a large section), and every entry waits for it. Nothing was changed.",
             "Try again when it is done (Retry-After). Raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes.");
+
+    /// <summary>A write waited too long for a changeset another operation holds (docs/adr/0022, <i>Waiting</i>).</summary>
+    public static ProblemException ChangesetBusy() =>
+        Unavailable(UnavailableReason.ChangesetBusy,
+            "Another operation holds this changeset (a schema plan, or a large publish or plan into it) for longer than a write waits. Nothing was changed.",
+            "Try again when it is done (Retry-After).");
+
+    /// <summary>A write waited too long for something else another operation holds, named by <paramref name="held"/>.</summary>
+    public static ProblemException WriteBusy(string held) =>
+        Unavailable(UnavailableReason.WriteBusy,
+            $"Another operation held {held} for longer than a write waits. Nothing was changed.",
+            "Try again when it is done (Retry-After).");
+
+    /// <summary>Whether this is <see cref="ChangesetBusy"/> or <see cref="WriteBusy"/>: the same call works once the holder is done.</summary>
+    public static bool IsBusy(Exception exception) =>
+        exception is ProblemException { Problem: { Code: ProblemCode.Unavailable, Reason: "changesetBusy" or "writeBusy" } };
 
     private static ProblemException Create(
         ProblemCode code, string reason, string title, string detail, string? hint,
