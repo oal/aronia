@@ -5,13 +5,43 @@ using Microsoft.Extensions.Logging;
 namespace Aronia.Email;
 
 /// <summary>A plain-text email to one address (invitations, recovery links and notices about a user's sign-in methods).</summary>
-public sealed record EmailMessage(string To, string Subject, string Text)
+public sealed record EmailMessage
 {
+    public EmailMessage(string To, string Subject, string Text)
+    {
+        this.To = To;
+        this.Subject = Subject;
+        this.Text = Text;
+    }
+
+    /// <summary>The recipient's address.</summary>
+    public string To { get; init => field = Check(value, nameof(To)); }
+
+    /// <summary>The subject.</summary>
+    public string Subject { get; init => field = Check(value, nameof(Subject)); }
+
+    /// <summary>The plain-text body.</summary>
+    public string Text { get; init; }
+
     /// <summary>The recipient's name, when known.</summary>
-    public string? ToName { get; init; }
+    public string? ToName { get; init => field = CheckNullable(value, nameof(ToName)); }
+
+    /// <summary>The address a reply goes to, when it differs from <see cref="To"/>.</summary>
+    public string? ReplyTo { get; init => field = CheckNullable(value, nameof(ReplyTo)); }
 
     /// <summary>The language it is written in (<c>en</c>, <c>nb</c>), sent as <c>Content-Language</c>; null when not said.</summary>
-    public string? Language { get; init; }
+    public string? Language { get; init => field = CheckNullable(value, nameof(Language)); }
+
+    /// <summary>Whether the text mustn't be logged (a form's answers, for example). Sent and kept as usual.</summary>
+    public bool Private { get; init; }
+
+    private static string Check(string? value, string property) =>
+        value?.Any(char.IsControl) == true
+            ? throw new ArgumentException($"The email's {property} can't contain a line break or another control character.", property)
+            : value!;
+
+    private static string? CheckNullable(string? value, string property) =>
+        value is null ? null : Check(value, property);
 }
 
 /// <summary>
@@ -87,7 +117,14 @@ public sealed partial class DevelopmentEmailSender(EmailOptions options, TimePro
         {
             _sent.TryDequeue(out _);
         }
-        Log.Sent(logger, message.To, message.Subject, message.Text);
+        if (message.Private)
+        {
+            Log.SentPrivate(logger, message.To, message.Subject);
+        }
+        else
+        {
+            Log.Sent(logger, message.To, message.Subject, message.Text);
+        }
         if (options.Directory is { Length: > 0 } directory)
         {
             System.IO.Directory.CreateDirectory(directory);
@@ -97,6 +134,7 @@ public sealed partial class DevelopmentEmailSender(EmailOptions options, TimePro
                 .Append("Date: ").Append(now.ToString("r", System.Globalization.CultureInfo.InvariantCulture)).Append("\r\n")
                 .Append("From: ").Append(options.From ?? "aronia@localhost").Append("\r\n")
                 .Append("To: ").Append(message.To).Append("\r\n")
+                .Append(message.ReplyTo is { } replyTo ? $"Reply-To: {replyTo}\r\n" : "")
                 .Append("Subject: ").Append(message.Subject).Append("\r\n")
                 .Append(message.Language is { } language ? $"Content-Language: {language}\r\n" : "")
                 .Append("Content-Type: text/plain; charset=utf-8\r\n\r\n")
@@ -109,5 +147,8 @@ public sealed partial class DevelopmentEmailSender(EmailOptions options, TimePro
     {
         [LoggerMessage(Level = LogLevel.Information, Message = "Email (development sender) to {To}: {Subject}\n{Text}")]
         public static partial void Sent(ILogger logger, string to, string subject, string text);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Email (development sender) to {To}: {Subject}\n(the text was left out: the message is private)")]
+        public static partial void SentPrivate(ILogger logger, string to, string subject);
     }
 }

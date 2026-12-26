@@ -64,11 +64,12 @@ public sealed class SmtpEmailSenderTests
                 From = "Aronia <no-reply@example.com>",
                 Smtp = new SmtpOptions { Host = "127.0.0.1", Port = port, Security = "none" },
             });
-            await sender.SendAsync(new EmailMessage("ola@example.com", "You're invited to cms.example.com", "Set up a passkey: https://cms.example.com/auth/invitation?token=abc") { ToName = "Ola Nørdmann" }, Ct);
+            await sender.SendAsync(new EmailMessage("ola@example.com", "You're invited to cms.example.com", "Set up a passkey: https://cms.example.com/auth/invitation?token=abc") { ToName = "Ola Nørdmann", ReplyTo = "support@example.com" }, Ct);
             var message = await served;
             Assert.Contains("> MAIL FROM:<no-reply@example.com>", message, StringComparison.Ordinal);
             Assert.Contains("> RCPT TO:<ola@example.com>", message, StringComparison.Ordinal);
             Assert.Contains("Subject: You're invited to cms.example.com", message, StringComparison.Ordinal);
+            Assert.Contains("Reply-To: support@example.com", message, StringComparison.Ordinal);
             Assert.Contains("ola@example.com", message, StringComparison.Ordinal);
             Assert.Contains("https://cms.example.com/auth/invitation?token=abc", message, StringComparison.Ordinal);
             Assert.Contains("Content-Type: text/plain", message, StringComparison.Ordinal);

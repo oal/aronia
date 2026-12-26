@@ -169,6 +169,16 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task An_invitation_to_a_user_whose_name_has_a_line_break_is_sent()
+    {
+        await using var setup = await StartAsync();
+        await InviteAsync(setup, "ola@example.com", "Ola\nNordmann", "editor");
+        var email = LastTo(setup, "ola@example.com");
+        Assert.Equal("Ola Nordmann", email.ToName);
+        Assert.Contains("Ola Nordmann", email.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_passkey_answer_is_used_once_and_a_disabled_user_signs_in_nowhere()
     {
         await using var setup = await StartAsync();

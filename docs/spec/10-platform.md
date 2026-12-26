@@ -961,14 +961,21 @@ decompression-bomb checks):
 ## Email
 
 Invitations and recovery links go by email ([09](09-security.md#identity)). As built (M8-A): the domain core sends
-through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). Two senders:
+through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). An email can
+carry a `ReplyTo` address, a `Language` (`Content-Language`) and `Private`, a mark for a message whose text mustn't be
+logged (a form's answers, for example). `EmailMessage` refuses a carriage return, a line feed or another control
+character in `To`, `ToName`, `Subject`, `Language` and `ReplyTo`, naming the property and never repeating the value. Two senders:
 
 - `DevelopmentEmailSender` (core): logs each message (links included, so development only), keeps the last 100 in
-  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set.
+  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set. For a `Private` message
+  the log gives the recipient and subject and says the text was left out; `Sent` and the `.eml` file keep the text.
 - `SmtpEmailSender` (`Aronia.Identity`, on MailKit): `Aronia:Email:Smtp` (`Host`, `Port` (587), `Security`: `auto`
   (implicit TLS on 465, else STARTTLS, required except to a relay on loopback), `starttls`, `tls` or `none`;
   `UserName`, `Password`, `Timeout`), from `Aronia:Email:From`. MailKit rather than `System.Net.Mail.SmtpClient`, which
   Microsoft recommends against for new code and which has no implicit TLS.
+
+Both senders write `ReplyTo` as `Reply-To`. Account emails take the recipient's display name with control characters
+replaced by spaces, so a saved name with a line break still sends.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
 development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it

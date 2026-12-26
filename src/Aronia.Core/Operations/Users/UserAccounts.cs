@@ -498,13 +498,13 @@ public sealed partial class UserAccounts(
                             {
                                 LocalDeveloper = request.LocalDeveloper,
                             }, ct).ConfigureAwait(false);
-                            message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Invitation.Subject", language, host),
+                            message = EmailTo(request.Email, HeaderName(request.Name ?? user.Name), HostText.Format("Email.Invitation.Subject", language, host),
                                 HostText.Format("Email.Invitation.Body", language, inviter, host, $"{baseUrl}/auth/invitation?token={secret}", HostText.DateTime(expires, language)), language);
                         }
                         else
                         {
                             var providers = options.Providers.Count == 0 ? HostText.Get("Email.InvitationProvider.Default", language) : HostText.Or(options.Providers, language);
-                            message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Invitation.Subject", language, host),
+                            message = EmailTo(request.Email, HeaderName(request.Name ?? user.Name), HostText.Format("Email.Invitation.Subject", language, host),
                                 HostText.Format("Email.InvitationProvider.Body", language, inviter, host, baseUrl, providers, user.Email ?? user.Id), language);
                         }
                         recipient = user.Id;
@@ -525,7 +525,7 @@ public sealed partial class UserAccounts(
                         }, ct).ConfigureAwait(false);
                         var language = request.Language ?? user.Language;
                         var admin = request.ActorName ?? request.CreatedBy?.Id ?? "";
-                        message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Recovery.Subject", language, host),
+                        message = EmailTo(request.Email, HeaderName(request.Name ?? user.Name), HostText.Format("Email.Recovery.Subject", language, host),
                             HostText.Format("Email.RecoveryByAdmin.Body", language, admin, host, user.Email ?? user.Id, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, language)), language);
                         recipient = user.Id;
                         break;
@@ -544,7 +544,7 @@ public sealed partial class UserAccounts(
                             message = new EmailMessage(request.Email, HostText.Format("Email.Recovery.Subject", user.Language, HostOf(baseUrl)),
                                 HostText.Format("Email.Recovery.Body", user.Language, HostOf(baseUrl), request.Email, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, user.Language)))
                             {
-                                ToName = user.Name,
+                                ToName = HeaderName(user.Name),
                                 Language = HostText.Culture(user.Language).Name,
                             };
                         }
@@ -838,7 +838,7 @@ public sealed partial class UserAccounts(
                     "\n\n" + HostText.Get("Email.SignInChanged.NotYou", language);
                 await sender.SendAsync(new EmailMessage(flow.Link.Email, HostText.Format("Email.SignInChanged.Subject", language, HostOf(baseUrl)), text)
                 {
-                    ToName = user.Name,
+                    ToName = HeaderName(user.Name),
                     Language = HostText.Culture(language).Name,
                 }, ct).ConfigureAwait(false);
             }
@@ -1223,6 +1223,10 @@ public sealed partial class UserAccounts(
     }
 
     private static string HostOf(string baseUrl) => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Authority : baseUrl;
+
+    /// <summary>A display name for a header: control characters, which a header can't carry, become spaces.</summary>
+    private static string? HeaderName(string? name) =>
+        name is null ? null : string.Concat(name.Select(c => char.IsControl(c) ? ' ' : c));
 
     /// <summary>An email that greets the person by name (when known) in a language.</summary>
     private static EmailMessage EmailTo(string address, string? name, string subject, string body, string? language) =>
