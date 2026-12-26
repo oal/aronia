@@ -101,6 +101,15 @@ public sealed record CreateIn(int Slot) : Command;
 /// </summary>
 public sealed record SharedOnly(int Slot, int Kind, int Text) : Command;
 
+/// <summary>
+/// entries.setPublishUntil: a time offset from the clock in seconds (null clears it), for part 0 (the whole entry) or a
+/// variant (1: en, 2: nb), in the shared draft (Slot null) or a changeset.
+/// </summary>
+public sealed record SetPublishUntil(int? Slot, int Entry, int Part, int? Offset) : Command;
+
+/// <summary>entries.publish with a publishUntil offset in seconds from the clock (for the whole entry).</summary>
+public sealed record PublishEntryUntil(int Entry, int Offset) : Command;
+
 /// <summary>Advances the clock past every scheduled changeset and runs the worker.</summary>
 public sealed record Tick : Command;
 
@@ -168,6 +177,14 @@ public static class Programs
     private static readonly Gen<Command> SetCommand =
         Gen.Select(Layer, Entry, Part).SelectMany(t => FieldValue(t.Item3).Select(fv => (Command)new Set(t.Item1, t.Item2, t.Item3, fv.Field, fv.Value)));
 
+    private static readonly Gen<int?> UntilOffset = Gen.Frequency(
+        (1, Gen.Const((int?)-60)), (2, Gen.Const((int?)600)), (2, Gen.Const((int?)1800)), (2, Gen.Const((int?)3000)), (1, Gen.Const((int?)null)));
+
+    private static readonly Gen<Command> SetPublishUntilCommand = Gen.Select(Layer, Entry, Part, UntilOffset, (c, e, p, o) => (Command)new SetPublishUntil(c, e, p, o));
+
+    private static readonly Gen<Command> PublishEntryUntilCommand = Gen.Select(Entry, Gen.Frequency((2, Gen.Const(600)), (2, Gen.Const(1800)), (2, Gen.Const(3000)), (1, Gen.Const(-60))),
+        (e, o) => (Command)new PublishEntryUntil(e, o));
+
     private static readonly Gen<Command> BasedSetCommand = Gen.Select(SetCommand, Gen.Int[0, 15], (s, read) => (Command)new BasedSet((Set)s, read));
 
     /// <summary>The defaults are among the values: a changeset shows them for a part never published that it doesn't draft.</summary>
@@ -188,6 +205,8 @@ public static class Programs
         (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, SetPublishUntilCommand),
+        (1, PublishEntryUntilCommand),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
         (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
@@ -247,7 +266,8 @@ public static class Programs
     /// commands (the sequential programs cover leases; rounds run as the writer only) and the shared-draft-only notes
     /// (the sequential programs check their summaries).
     /// </summary>
-    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
+    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly
+        or SetPublishUntil or PublishEntryUntil));
 
     /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(

@@ -193,6 +193,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton<Operations.Schema.ISchemaPolicy>(new Operations.Schema.SchemaPolicy());
         Services.TryAddSingleton<Operations.Changesets.IApprovalPolicy>(new Operations.Changesets.ApprovalPolicy(new Operations.Changesets.ApprovalOptions()));
         Services.TryAddSingleton<Operations.Changesets.ScheduledPublisher>();
+        Services.TryAddSingleton<Operations.Entries.PublishUntilPublisher>();
         Services.TryAddSingleton<Search.SearchIndexer>();
         Services.TryAddSingleton(new Jobs.JobOptions());
         Services.TryAddSingleton(new Jobs.RetentionOptions());

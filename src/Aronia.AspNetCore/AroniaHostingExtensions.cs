@@ -427,6 +427,7 @@ internal sealed partial class SchemaFollowService(
 /// </summary>
 internal sealed partial class ScheduledPublishingService(
     Aronia.Operations.Changesets.ScheduledPublisher publisher,
+    Aronia.Operations.Entries.PublishUntilPublisher publishUntil,
     IOptions<AroniaHostOptions> options,
     TimeProvider clock,
     Aronia.Storage.IStorage storage,
@@ -445,6 +446,7 @@ internal sealed partial class ScheduledPublishingService(
             try
             {
                 await publisher.RunDueAsync(stoppingToken).ConfigureAwait(false);
+                await publishUntil.RunDueAsync(stoppingToken).ConfigureAwait(false);
                 log.Succeeded();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

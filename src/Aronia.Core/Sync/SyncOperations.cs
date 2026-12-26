@@ -65,6 +65,14 @@ public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, 
     /// three-way check's hash: it isn't content, and nothing changes it after the first publish.
     /// </summary>
     public DateTimeOffset? FirstPublishedAt { get; init; }
+
+    /// <summary>When the published entry stops being published (its invariant part's end time); null when it doesn't.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>End times of published variants, by locale; omitted when none has one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, DateTimeOffset>? VariantPublishUntil { get; init; }
 }
 
 /// <summary>A blob an item's file names: what the target records to fetch it on first use.</summary>
@@ -117,7 +125,7 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
 [OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, ConflictReason.SyncChangesetWaiting,
-    UnavailableReason.SyncSourceUnavailable, UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
+    UnavailableReason.SyncSourceUnavailable, UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {
@@ -139,7 +147,7 @@ public sealed record SyncPull : IOperation<SyncResult>
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]
 [OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ConflictReason.SyncChangesetWaiting,
-    ValidationReason.FieldInvalid, RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
+    ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
@@ -150,7 +158,10 @@ public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
     /// page that makes an entry public again is held for review outside development, as every push is).
     /// </summary>
     IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
-        Changes.Items.Any(i => i.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : [];
+    [
+        .. Changes.Items.Any(i => i.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>(),
+        .. Changes.Items.Any(i => i.PublishUntil is not null || i.VariantPublishUntil is { Count: > 0 }) ? [Operations.Access.Permissions.ContentPublish] : Array.Empty<string>(),
+    ];
 
     /// <summary>Take the incoming state for entries this environment changed since the last push.</summary>
     public bool? Theirs { get; init; }
@@ -522,7 +533,7 @@ internal static class SyncCursor
     private static readonly HashSet<string> Published = new(StringComparer.Ordinal)
     {
         EventTypes.EntryPublished.Name, EventTypes.EntryUnpublished.Name, EventTypes.EntryDeleted.Name, EventTypes.EntryRestored.Name, EventTypes.EntryMoved.Name,
-        EventTypes.EntryVisibilityChanged.Name, EventTypes.ChangesetPublished.Name,
+        EventTypes.EntryVisibilityChanged.Name, EventTypes.EntryPublishUntilChanged.Name, EventTypes.ChangesetPublished.Name,
     };
 
     public static EventCursor Parse(string? cursor)
@@ -665,6 +676,9 @@ internal static class SyncItems
             Parent = loaded.Placement?.ParentId,
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
             FirstPublishedAt = loaded.Invariant.Part.FirstPublishedAt,
+            PublishUntil = loaded.Invariant.Part.PublishUntil,
+            VariantPublishUntil = loaded.Variants.Select(v => (v.Key, Time: v.Value.Part.PublishUntil)).Where(v => v.Time is not null)
+                .ToDictionary(v => v.Key, v => v.Time!.Value, StringComparer.Ordinal) is { Count: > 0 } times ? times : null,
             Invariant = loaded.Invariant.Published is { } invariant ? loaded.Invariant.Schema.Upgrade(invariant.Data) : null,
             Variants = loaded.Variants.Where(v => v.Value.Published is not null)
                 .ToDictionary(v => v.Key, v => v.Value.Schema.Upgrade(v.Value.Published!.Data), StringComparer.Ordinal),
@@ -686,6 +700,16 @@ internal static class SyncItems
         if (Rule(item) is { IsPublic: false } rule)
         {
             shape["visibility"] = rule.Encoded;
+        }
+        // Only when set, so entries without an end time keep the hash they had before end times existed.
+        if (item.PublishUntil is { } until)
+        {
+            shape["publishUntil"] = until.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        if (item.VariantPublishUntil is { Count: > 0 } variants)
+        {
+            shape["variantPublishUntil"] = new JsonObject(variants.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v =>
+                KeyValuePair.Create(v.Key, (JsonNode?)v.Value.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture))));
         }
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Query.QueryCursor.CanonicalWhere(shape)!)));
     }
@@ -986,6 +1010,7 @@ internal static class SyncApplier
         // changeset holds of parts that are coming down are removed from it.
         var restores = accepted.Where(a => a.Item.Live && a.Here is { Deleted: true }).Select(a => a.Item.Entry).ToList();
         var forks = accepted.Where(a => a.ToPublish.Count > 0).Select(a => (a.Item.Entry, a.ToPublish)).ToList();
+        var timeChanges = TimeChanges(accepted);
         var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)], ct), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
         if (steps.Any(s => s.Visibility is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentVisibility))
         {
@@ -1024,7 +1049,7 @@ internal static class SyncApplier
                         ["fallthrough"] = new JsonObject { ["source"] = pullSource, ["asset"] = asset.ToString(), ["name"] = blob.Name ?? "file" },
                     }, ctx.Now, ctx.Actor.ToRef()), ct).ConfigureAwait(false);
             }
-            if ((restores.Count > 0 || forks.Count > 0) && changeset is null)
+            if ((restores.Count > 0 || forks.Count > 0 || timeChanges.Count > 0) && changeset is null)
             {
                 var created = await ctx.StepAsync(new CreateChangesetHandler(), new CreateChangeset
                 {
@@ -1068,6 +1093,19 @@ internal static class SyncApplier
             {
                 ctx.DepthCheckedByPublish = false;
             }
+            if (changeset is { } syncChangeset)
+            {
+                foreach (var change in timeChanges)
+                {
+                    await ctx.StepAsync(new SetPublishUntilHandler(), new SetPublishUntil
+                    {
+                        Entry = new EntryRef(change.Entry),
+                        PublishUntil = change.Time,
+                        Locales = change.Locale is null ? null : [change.Locale],
+                        Changeset = syncChangeset,
+                    }, ct).ConfigureAwait(false);
+                }
+            }
             written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. applied.Steps];
             changeset = applied.Changeset ?? changeset;
         }
@@ -1088,6 +1126,32 @@ internal static class SyncApplier
                 conflicts.Count, page.Next), AroniaJson.Context.SyncAppliedPayload);
         }
         return new SyncResult(key, step, changeset, written, conflicts, page.More || changeset is not null) { Cursor = page.Next, DryRun = ctx.DryRun };
+    }
+
+    private sealed record SyncTimeChange(Guid Entry, string? Locale, DateTimeOffset? Time);
+
+    /// <summary>The end times that differ between the page and what this environment has: the invariant part's (Locale null) and each published variant's.</summary>
+    private static List<SyncTimeChange> TimeChanges(IReadOnlyList<Accepted> accepted)
+    {
+        var result = new List<SyncTimeChange>();
+        foreach (var a in accepted.Where(x => x.Item.Live))
+        {
+            var existing = a.Here;
+            if (existing?.PublishUntil != a.Item.PublishUntil)
+            {
+                result.Add(new SyncTimeChange(a.Item.Entry, null, a.Item.PublishUntil));
+            }
+            foreach (var locale in (a.Item.Variants?.Keys ?? []).Order(StringComparer.Ordinal))
+            {
+                var had = existing?.VariantPublishUntil?.TryGetValue(locale, out var previous) == true ? previous : (DateTimeOffset?)null;
+                var has = a.Item.VariantPublishUntil?.TryGetValue(locale, out var next) == true ? next : (DateTimeOffset?)null;
+                if (had != has)
+                {
+                    result.Add(new SyncTimeChange(a.Item.Entry, locale, has));
+                }
+            }
+        }
+        return result;
     }
 
     /// <summary>An item the page writes: the incoming state, this environment's published state of it, and the parts the pending changeset drafts.</summary>

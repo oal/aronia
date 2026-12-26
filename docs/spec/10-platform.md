@@ -12,6 +12,8 @@ and writes from other processes would never reach webhooks.
   - `entry.created`, `entry.draftSaved`, `entry.moved`, `entry.deleted`, `entry.restored`;
   - `changeset.created`, `changeset.reviewRequested`, `changeset.approved`, `changeset.scheduled`,
     `changeset.published` (the affected entries, parts, versions, routes and cache tags), `changeset.failed`;
+    `entry.publishUntilChanged` (the parts whose end time changed, with their times now) and `entry.publishUntilFailed`
+    (the worker could not take the entry down at its time; the entry stays live and keeps its time, the problem is on the part);
   - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
     As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants

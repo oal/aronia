@@ -378,6 +378,9 @@ public enum ValidationReason
 
     /// <summary>A required reference points to an entry fewer readers may read than the referrer (its effective visibility is narrower; M20).</summary>
     ReferenceRestricted,
+
+    /// <summary>The change would make an end time impossible: a reference, a page below, or a mount would outlive what it needs.</summary>
+    PublishUntilConflict,
 }
 
 public enum UnavailableReason

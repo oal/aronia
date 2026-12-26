@@ -999,8 +999,13 @@ so production can't be mistaken for anything else.
 ## Approvals
 
 - An approval binds to a changeset's **content hash** (what publishing would apply: its drafts and structural changes,
-  and each entry's lifecycle, published base versions, own/effective visibility, placement or drafted place, routes, and
-  its parent's published placement/routes/visibility). Any edit after approval drops it (`approvalStale`).
+  including a `publishUntil` change, each part's end time only when it is set (so approvals recorded before end times
+  existed keep their hash), each entry's lifecycle, published base versions, own/effective visibility, placement or
+  drafted place, routes, and its parent's published placement/routes/visibility). Any edit after approval drops it
+  (`approvalStale`). End times and scheduled publishes form one timeline, and at the same moment the end time runs
+  first; where approval is required, a changeset can't be scheduled at or after the end time of an entry it holds,
+  because its approval would be stale by then (`conflict`/`approvalStale` at schedule, or `breaksScheduled` with that
+  cause when setting a time would do so).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;
   - tokens with API scopes alone can't approve.

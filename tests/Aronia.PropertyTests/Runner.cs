@@ -146,6 +146,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             // Nothing scheduled outlives the run.
             host.Clock.Advance(TimeSpan.FromHours(2));
+            await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
         }
     }
@@ -210,6 +211,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         finally
         {
             host.Clock.Advance(TimeSpan.FromHours(2));
+            await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
         }
     }
@@ -272,6 +274,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             if (r is null)
             {
+                await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
                 await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
                 return (HttpStatusCode.OK, null, "");
             }
@@ -397,6 +400,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         PublishChangeset p => p.Slot,
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
+        SetPublishUntil s => s.Slot,
         Unschedule u => u.Slot,
         RequestReview r => r.Slot,
         DeleteIn d => d.Slot,
@@ -730,6 +734,33 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 CheckUnchanged(v, model, await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased));
                 break;
             }
+            case SetPublishUntil s:
+            {
+                var body = new JsonObject
+                {
+                    ["publishUntil"] = s.Offset is { } offset ? host.Clock.GetUtcNow().AddSeconds(offset).ToString("O") : null,
+                };
+                if (s.Slot is { } slot)
+                {
+                    body["changeset"] = changesets[slot].ToString();
+                }
+                else
+                {
+                    body["target"] = "shared";
+                }
+                if (s.Part > 0)
+                {
+                    body["locales"] = new JsonArray(NoteModel.PartLocales[s.Part]);
+                }
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[s.Entry]}/publish-until", body, model.SetPublishUntil(s.Slot, s.Entry, s.Part, s.Offset));
+                break;
+            }
+            case PublishEntryUntil p:
+            {
+                var body = new JsonObject { ["publishUntil"] = host.Clock.GetUtcNow().AddSeconds(p.Offset).ToString("O") };
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", body, model.PublishEntryWithUntil(p.Entry, p.Offset));
+                break;
+            }
             case Schedule s:
             {
                 // Strictly later than every changeset scheduled before, so the due order is the scheduling order.
@@ -747,6 +778,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             {
                 var scheduled = Enumerable.Range(0, changesets.Length).Where(c => model.Slots[c].State == NoteModel.SlotState.Scheduled).ToList();
                 host.Clock.Advance(TimeSpan.FromHours(2));
+                await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
                 await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
                 model.Tick();
                 model.LapseLeases();
@@ -1119,6 +1151,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             for (var part = 0; part < 3; part++)
             {
                 var p = model.Entries[e].Parts[part];
+                var until = await QueryAsync("SELECT publish_until IS NOT NULL FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
+                var stored = until is "1" or "True" or "t";
+                if (stored != (p.PublishUntil is not null))
+                {
+                    throw new PropertyFailure($"Entry {e} part {part} has {(stored ? "an end time" : "no end time")}; the model says it {(p.PublishUntil is not null ? "has one" : "has none")}.");
+                }
                 await AssertConflictsAsync($"shared draft of entry {e} part {part}", p.Shared, entries[e], NoteModel.PartLocales[part], null);
                 for (var c = 0; c < changesets.Length; c++)
                 {

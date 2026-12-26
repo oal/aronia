@@ -72,6 +72,15 @@ public sealed record EntryMovedPayload(string Type, string? Site, Guid? Parent, 
 public sealed record EntryVisibilityChangedPayload(string Type, string? Site, IReadOnlyList<string> Visibility, IReadOnlyList<IReadOnlyList<string>> Effective,
     IReadOnlyList<IReadOnlyList<string>>? Previous = null);
 
+/// <summary>A part whose end time changed. <see cref="Locale"/> is null for the invariant part (the whole entry).</summary>
+public sealed record PublishedPartUntil(string? Locale, DateTimeOffset? PublishUntil);
+
+/// <summary><c>entry.publishUntilChanged</c>: the parts whose end time changed, with their times now (null when cleared).</summary>
+public sealed record EntryPublishUntilChangedPayload(string Type, string? Site, IReadOnlyList<PublishedPartUntil> Parts);
+
+/// <summary><c>entry.publishUntilFailed</c>: the worker could not take the entry down at its end time; the entry stays live and keeps its time.</summary>
+public sealed record EntryPublishUntilFailedPayload(string Type, string? Site, IReadOnlyList<string?> Locales, string Code, string? Reason);
+
 /// <summary><c>entry.unpublished</c>: the parts unpublished and where the entry is still live.</summary>
 public sealed record EntryUnpublishedPayload(string Type, string? Site, IReadOnlyList<string?> Parts, IReadOnlyList<string> Locales);
 

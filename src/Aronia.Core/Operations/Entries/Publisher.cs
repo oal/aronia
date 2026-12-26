@@ -51,7 +51,10 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>The structural changes a changeset holds for the entry (a changeset's plans; empty otherwise).</summary>
     public IReadOnlyList<ChangeRow> Changes { get; init; } = [];
 
-    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null;
+    /// <summary>End-time changes by part (<see cref="Storage.PartRow.Invariant"/> for the whole entry), null clearing the time.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset?> PublishUntilChanges { get; init; } = new Dictionary<string, DateTimeOffset?>();
+
+    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null && PublishUntilChanges.Count == 0;
 }
 
 /// <summary>An entry's plan with its state after the publish, computed before anything is written.</summary>
@@ -149,6 +152,10 @@ internal static class Publisher
                     FirstPublishedAt = part.Part.FirstPublishedAt ?? publishedAt,
                     UpdatedAt = ctx.Now,
                 };
+                if (plan.PublishUntilChanges.TryGetValue(part.Locale, out var until))
+                {
+                    row = row with { PublishUntil = until, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0 };
+                }
                 var state = part with { Part = row, Draft = null, Published = version, LastPublished = null };
                 published.Add((part, state));
                 after = after.WithPart(state);
@@ -157,9 +164,29 @@ internal static class Publisher
             {
                 after = after.WithPart(part with
                 {
-                    Part = part.Part with { PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now },
+                    Part = part.Part with
+                    {
+                        PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now,
+                        PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0,
+                    },
                     Published = null,
                     LastPublished = part.Published,
+                });
+            }
+            foreach (var (locale, until) in plan.PublishUntilChanges)
+            {
+                var part = after.AllParts.FirstOrDefault(p => p.Locale == locale)
+                    ?? throw new InvalidOperationException($"The entry '{entry.Id}' has no part '{locale}' to set an end time on.");
+                if (plan.Publish.Any(p => p.Locale == locale) || plan.Unpublish.Any(p => p.Locale == locale))
+                {
+                    continue; // already written its new time, or cleared it
+                }
+                after = after.WithPart(part with
+                {
+                    Part = part.Part with
+                    {
+                        PublishUntil = until, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0, UpdatedAt = ctx.Now,
+                    },
                 });
             }
             outcomes.Add(new EntryOutcome(plan, after, published));
@@ -193,6 +220,7 @@ internal static class Publisher
             .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
 
         await Publishing.PrefetchReferrersAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
+        await PublishUntilRules.PrefetchAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
 
         var holdingThemselves = await Publishing.FindHoldingThemselvesAsync(state, outcomes, ct).ConfigureAwait(false);
 
@@ -329,6 +357,8 @@ internal static class Publisher
             await Publishing.CheckReferrersAsync(ctx, state, after, ct).ConfigureAwait(false);
             await Publishing.CheckChildrenAsync(ctx, state, before, after, ct).ConfigureAwait(false);
         }
+
+        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
@@ -1171,6 +1201,15 @@ internal static class Publisher
             var row = await UnpublishPartAsync(ctx, before, part, drafts, ct).ConfigureAwait(false);
             after = after.WithPart(after.AllParts.First(p => p.Locale == part.Locale) with { Part = row, Published = null, LastPublished = part.Published });
         }
+        foreach (var locale in plan.PublishUntilChanges.Keys)
+        {
+            if (plan.Publish.Any(p => p.Locale == locale) || plan.Unpublish.Any(p => p.Locale == locale))
+            {
+                continue; // written with the publish or cleared with the unpublish
+            }
+            var part = after.AllParts.First(p => p.Locale == locale);
+            await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
+        }
 
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? Publishing.LiveKeys(ctx.Schema, after) : [];
         var placementTags = new List<string>();
@@ -1314,6 +1353,17 @@ internal static class Publisher
                     AroniaJson.Context.EntryMovedPayload, tags);
             }
         }
+        if (plan.PublishUntilChanges.Count > 0)
+        {
+            var changed = new List<PublishedPartUntil>();
+            foreach (var locale in plan.PublishUntilChanges.Keys)
+            {
+                var part = after.AllParts.First(p => p.Locale == locale);
+                changed.Add(new PublishedPartUntil(part.IsInvariant ? null : part.Locale, part.Part.PublishUntil));
+            }
+            ctx.Emit(EventTypes.EntryPublishUntilChanged, entry.Id, changesetId,
+                new EntryPublishUntilChangedPayload(entry.Type, entry.SiteId, changed), AroniaJson.Context.EntryPublishUntilChangedPayload, tags);
+        }
         var publicationTags = tags;
         if ((ownChanged || effectiveChanged) && plan.Lifecycle != "deleted")
         {
@@ -1436,7 +1486,11 @@ internal static class Publisher
     private static async ValueTask<PartRow> UnpublishPartAsync(OperationContext ctx, LoadedEntry loaded, PartState part, IReadOnlyList<DraftRow> drafts, CancellationToken ct)
     {
         var entryId = loaded.Entry.Id;
-        var row = part.Part with { PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now };
+        var row = part.Part with
+        {
+            PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now,
+            PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0,
+        };
         await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
         await ctx.Content.SetPublishedReferencesAsync(entryId, part.Locale, null, ct).ConfigureAwait(false);
         if (!drafts.Any(d => d.Locale == part.Locale && d.ChangesetId is null))

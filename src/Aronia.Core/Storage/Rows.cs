@@ -65,7 +65,26 @@ public sealed record PartRow(
     public long PublishedRevision { get; init; }
 
     public JsonObject PublishedFieldRevisions { get; init; } = [];
+
+    /// <summary>
+    /// When the part stops being published, or null. The invariant part's time is the whole entry's; a variant's is its
+    /// language's, and a language ends at the earlier of the two. Written only with published state: later publishes keep it,
+    /// taking the part down clears it, and versions don't hold it.
+    /// </summary>
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>The problem that stopped the worker taking the part down at its time, kept while the time stands; null when none.</summary>
+    public JsonObject? PublishUntilFailure { get; init; }
+
+    /// <summary>When the worker may try again after a failure to take the part down at its time.</summary>
+    public DateTimeOffset? PublishUntilRetryAt { get; init; }
+
+    /// <summary>How many times the worker failed to take the part down at its time.</summary>
+    public int PublishUntilAttempts { get; init; }
 }
+
+/// <summary>A part's end time as a lookup for validation, indexing and the worker.</summary>
+public sealed record PartUntilRow(Guid EntryId, string Locale, bool Published, DateTimeOffset? PublishUntil, DateTimeOffset? RetryAt, int Attempts, JsonObject? Failure);
 
 /// <summary>
 /// A draft: a full snapshot of field values, the top-level fields that differ from its base, and the published

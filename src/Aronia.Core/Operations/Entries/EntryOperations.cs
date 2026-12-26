@@ -209,7 +209,7 @@ public sealed record GetEntry : IOperation<EntryView>
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
-[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, NotFoundReason.Entry)]
+[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.PublishUntilConflict, UsageReason.BadInput, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishEntry : IOperation<EntryWriteResult>
 {
@@ -223,6 +223,12 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>
 
     /// <summary>Whether to publish the invariant part's draft too (default true). Without it, a variant can go live only when the invariant part already is.</summary>
     public bool? Invariant { get; init; }
+
+    /// <summary>
+    /// When the published entry stops being published, in UTC. On the whole entry (the invariant part) unless locales are chosen,
+    /// then on those languages. Later publishes keep it; taking the entry down clears it.
+    /// </summary>
+    public DateTimeOffset? PublishUntil { get; init; }
 }
 
 [McpTool("add_locale", Assistant = true, Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
@@ -263,6 +269,35 @@ public sealed record AddLocale : IOperation<EntryWriteResult>, IValidatableOpera
     }
 }
 
+[McpTool("set_publish_until", Title = "Set when an entry stops being published",
+    Description = "Set when an entry, or chosen languages, stops being published, or cancel it with null. It is kept with the published entry: later publishes keep it, and taking it down clears it. With a changeset (or for an agent) it is recorded there as a change of its own and applies when the changeset publishes; in the shared draft it applies now, through publishing, and needs the approval a publish does. A time is refused where the unpublish would be refused then.")]
+[Operation("entries.setPublishUntil", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Set when an entry stops being published, or cancel it (publishUntil: null), for the whole entry or the chosen locales. Changes published state through the publishing pipeline, makes no version, needs content.publish and the approval a publish needs; in a changeset it is recorded as a publishUntil change applied when the changeset publishes. A time is refused when the unpublish would be refused then (a required reference, live pages below, or a mount), and a later publish may not make an end time impossible.")]
+[HttpEndpoint("POST", "entries/{entry}/publish-until")]
+[OperationExample("Publish until the end of the year", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": "2030-12-31T23:00:00Z" }""")]
+[OperationExample("End one language sooner, in a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": "2030-10-01T08:00:00Z", "locales": ["nb"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationExample("Cancel the end time", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": null }""")]
+[OperationReasons(UsageReason.BadInput, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.PublishUntilConflict, ValidationReason.BreaksScheduled, NotFoundReason.Entry, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetPublishUntil : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>When the entry (or the chosen locales) stops being published, in UTC; null cancels the time.</summary>
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>The variants whose time to set. Null sets the whole entry's (its invariant part's).</summary>
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Record the change in this changeset, to apply when it publishes.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>"shared"</c> sets it in the shared draft even for an agent client, whose changes otherwise go to its per-client changeset.</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
 [Operation("entries.unpublish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
     Summary = "Unpublish an entry, or some of its variants. Refused while published content requires it (a required reference), or while a tree page has live children. The content stays as a shared draft.")]
 [HttpEndpoint("POST", "entries/{entry}/unpublish")]
@@ -277,7 +312,7 @@ public sealed record UnpublishEntry : IOperation<EntryWriteResult>, IValidatable
     /// <summary>The variants to unpublish. Null unpublishes the whole entry (every part).</summary>
     public IReadOnlyList<string>? Locales { get; init; }
 
-    /// <summary>Record the unpublish in this changeset instead of applying it now (scheduled with it: an expiry).</summary>
+    /// <summary>Record the unpublish in this changeset instead of applying it now (scheduled with it).</summary>
     public Guid? Changeset { get; init; }
 
     /// <summary>
@@ -541,7 +576,7 @@ public sealed record SetEntryVisibility : IOperation<EntryWriteResult>, IValidat
 [HttpEndpoint("POST", "entries/{entry}/move")]
 [OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.NoRoomBetween, ValidationReason.PublishUntilConflict, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
     RefusedReason.MissingPermission, ValidationReason.ReferenceRestricted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation

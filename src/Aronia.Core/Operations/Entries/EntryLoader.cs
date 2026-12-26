@@ -112,6 +112,15 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
 
     /// <summary>The fields of the draft with an unresolved conflict marker.</summary>
     public IReadOnlyList<string> ConflictedFields => Draft is null ? [] : Conflicts.Fields(Draft.Conflicts);
+
+    /// <summary>Whether the changeset layer records an end-time change for this part (<c>publishUntil</c>).</summary>
+    public bool PublishUntilChanged { get; init; }
+
+    /// <summary>The end time that change sets (null clears it), when <see cref="PublishUntilChanged"/>.</summary>
+    public DateTimeOffset? PublishUntilChange { get; init; }
+
+    /// <summary>The part's end time in this layer: the recorded change when it has one, else the stored time.</summary>
+    public DateTimeOffset? PublishUntil => PublishUntilChanged ? PublishUntilChange : Part.PublishUntil;
 }
 
 /// <summary>
@@ -395,16 +404,25 @@ internal static partial class EntryLoader
             created = new CreatedPlace(Guid.TryParse((string?)create.Payload["parent"], out var cp) ? cp : null, (string?)create.Payload["sortKey"], (string?)create.Payload["order"]);
         }
 
-        PartState State(PartRow part) => new(
-            type.Part(part.Locale == PartRow.Invariant),
-            part,
-            drafts.GetValueOrDefault(part.Locale),
-            part.PublishedVersionId is { } id ? versions.GetValueOrDefault(id) : null)
+        PartState State(PartRow part)
         {
-            Layer = layer,
-            SharedInChangeset = layer is null ? null : shared.GetValueOrDefault(part.Locale),
-            LastPublished = part.PublishedVersionId is null ? lastVersions.GetValueOrDefault(part.Locale) : null,
-        };
+            var state = new PartState(
+                type.Part(part.Locale == PartRow.Invariant),
+                part,
+                drafts.GetValueOrDefault(part.Locale),
+                part.PublishedVersionId is { } id ? versions.GetValueOrDefault(id) : null)
+            {
+                Layer = layer,
+                SharedInChangeset = layer is null ? null : shared.GetValueOrDefault(part.Locale),
+                LastPublished = part.PublishedVersionId is null ? lastVersions.GetValueOrDefault(part.Locale) : null,
+            };
+            if (layer is { } recording && changes.FirstOrDefault(c => c.ChangesetId == recording && c.Kind == Changesets.ChangeKinds.PublishUntil
+                    && (c.Locale ?? PartRow.Invariant) == part.Locale) is { } change)
+            {
+                state = state with { PublishUntilChanged = true, PublishUntilChange = ParsePublishUntil(change.Payload) };
+            }
+            return state;
+        }
 
         var invariant = parts.FirstOrDefault(p => p.Locale == PartRow.Invariant)
             ?? throw new InvalidOperationException($"Entry {entry.Id} has no invariant part.");
@@ -454,6 +472,12 @@ internal static partial class EntryLoader
     }
 
     /// <summary>The locales an entry can have documents and variants in: its site's, or every site's for a shared entry.</summary>
+    internal static DateTimeOffset? ParsePublishUntil(JsonObject payload) =>
+        payload["publishUntil"] is JsonValue value && value.TryGetValue<string>(out var text)
+            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+            ? at.ToUniversalTime()
+            : null;
+
     public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) => EntryLocales(schema, entry.SiteId);
 
     public static IReadOnlyList<string> EntryLocales(ContentSchema schema, string? siteId) =>
@@ -658,6 +682,9 @@ internal static partial class EntryLoader
                 Visibility = VisibilityRule.Parse(loaded.Visibility).ToNames(),
                 EffectiveVisibility = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements,
                 VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
+                PublishUntil = PublishUntilRules.Effective(loaded, type.HasVariants ? readLocale : null),
+                PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
+                PublishUntilChanged = loaded.PartsFor(readLocale).Any(p => p.PublishUntilChanged) ? true : null,
             },
             Fields = fields,
             Withheld = withheld,

@@ -314,7 +314,7 @@ public sealed record ValidateChangeset : IOperation<ChangesetValidation>
     Summary = "Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since.")]
 [HttpEndpoint("POST", "changesets/{changeset}/publish")]
 [OperationExample("Publish what was reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "version": 4 }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle, ValidationReason.PublishUntilConflict,
     RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
@@ -331,7 +331,7 @@ public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
     Summary = "Schedule a changeset to publish at publishAt. It is validated against the future published state at that time (including earlier scheduled changesets), and refused if it would break a later one.")]
 [HttpEndpoint("POST", "changesets/{changeset}/schedule")]
 [OperationExample("Publish on Monday morning", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "publishAt": "2027-03-08T07:00:00Z" }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ValidationReason.BreaksScheduled, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.ApprovalStale, ValidationReason.BreaksScheduled, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
 {
@@ -484,7 +484,15 @@ public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, 
     /// <c>entries.setVisibility</c>'s dry run reports them, against what is published now). Null without one.
     /// </summary>
     public VisibilityInfo? Visibility { get; init; }
+
+    /// <summary>The end-time changes the changeset records (<c>publishUntil</c>), by part, before and after. Null when it records none.</summary>
+    public PublishUntilDiff? PublishUntil { get; init; }
 }
+
+/// <summary>The end-time changes a changeset records for an entry: one row per part (the invariant part's locale is null).</summary>
+public sealed record PublishUntilDiff(IReadOnlyList<PublishUntilPartChange> Parts);
+
+public sealed record PublishUntilPartChange(string? Locale, DateTimeOffset? Before, DateTimeOffset? After);
 
 /// <summary>
 /// One drafted part's changes: <c>before</c> is what is published now, <c>after</c> what publishing would publish, per

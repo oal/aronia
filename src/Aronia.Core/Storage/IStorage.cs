@@ -422,6 +422,15 @@ public interface IContentStore
     /// <summary>All of an entry's parts: the invariant part first, then its variants by locale.</summary>
     ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>The parts of these entries that have an end time, read by entry id (one statement).</summary>
+    ValueTask<IReadOnlyList<PartUntilRow>> GetPublishUntilAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>Whether any published part is due to be taken down at its end time at <paramref name="now"/> (an unlocked check).</summary>
+    ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>The first entry with a published part due at its end time at <paramref name="now"/> (the caller holds the publish lock).</summary>
+    ValueTask<Guid?> ClaimDuePublishUntilEntryAsync(DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>All of an entry's shared drafts.</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken cancellationToken);
 

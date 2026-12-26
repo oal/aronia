@@ -24,7 +24,7 @@ internal static class ChangesetPublishing
     /// what was read already.
     /// </summary>
     public static async ValueTask<List<EntryPlan>> LoadPlansAsync(OperationContext ctx, ChangesetRow changeset, FutureState? over, bool lockEntries, CancellationToken ct,
-        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null)
+        IReadOnlyList<Guid>? entries = null, IReadOnlyDictionary<Guid, EntryInputs>? read = null, DateTimeOffset? at = null)
     {
         // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
         var ids = entries ?? (await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, int.MaxValue, ct).ConfigureAwait(false)).Ids;
@@ -44,7 +44,11 @@ internal static class ChangesetPublishing
                 : throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
             if (over?.Get(id) is { } future)
             {
-                loaded = Overlay(loaded, future, ctx.Now);
+                loaded = Overlay(loaded, future, ctx.Now, at ?? over.At);
+            }
+            if ((at ?? over?.At) is { } moment)
+            {
+                loaded = PublishUntilRules.Ended(loaded, moment);
             }
             plans.Add(Plan(loaded, [.. byEntry[id]]));
         }
@@ -72,6 +76,10 @@ internal static class ChangesetPublishing
             // The loader put a recorded move in the layer's view of the placement.
             Move = loaded.Moved && !delete ? loaded.Placement : null,
             Visibility = !delete && loaded.VisibilityChange is { } visibility && visibility != loaded.Entry.Visibility ? visibility : null,
+            PublishUntilChanges = delete ? new Dictionary<string, DateTimeOffset?>() : changes
+                .Where(c => c.Kind == ChangeKinds.PublishUntil)
+                .GroupBy(c => c.Locale ?? PartRow.Invariant)
+                .ToDictionary(g => g.Key, g => EntryLoader.ParsePublishUntil(g.Last().Payload)),
         };
     }
 
@@ -80,8 +88,12 @@ internal static class ChangesetPublishing
     /// and each of its drafts is rebased onto it with the same function a publish uses to rebase other drafts
     /// (<see cref="Conflicts.Rebase"/>), so the simulation and the write path agree.
     /// </summary>
-    private static LoadedEntry Overlay(LoadedEntry loaded, LoadedEntry future, DateTimeOffset now)
+    private static LoadedEntry Overlay(LoadedEntry loaded, LoadedEntry future, DateTimeOffset now, DateTimeOffset? at = null)
     {
+        if (at is { } moment)
+        {
+            future = PublishUntilRules.Ended(future, moment);
+        }
         PartState Rebase(PartState part, PartState? futurePart)
         {
             var row = part.Part with
@@ -89,6 +101,10 @@ internal static class ChangesetPublishing
                 PublishedVersionId = futurePart?.Published?.Id,
                 PublishedAt = futurePart?.Part.PublishedAt,
                 FirstPublishedAt = futurePart?.Part.FirstPublishedAt ?? part.Part.FirstPublishedAt,
+                PublishUntil = futurePart?.Part.PublishUntil,
+                PublishUntilFailure = futurePart?.Part.PublishUntilFailure,
+                PublishUntilRetryAt = futurePart?.Part.PublishUntilRetryAt,
+                PublishUntilAttempts = futurePart?.Part.PublishUntilAttempts ?? 0,
             };
             var rebased = part with
             {
@@ -127,20 +143,22 @@ internal static class ChangesetPublishing
     /// it), so what it makes more public there is asked of them, as the publish itself asks.
     /// </summary>
     public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
-        bool deciding = false)
+        bool deciding = false, DateTimeOffset? at = null)
     {
-        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct, deciding).ConfigureAwait(false);
+        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct, deciding, at).ConfigureAwait(false);
         return (next, problem?.Problem);
     }
 
     private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
-        bool deciding = false)
+        bool deciding = false, DateTimeOffset? at = null)
     {
         try
         {
-            var plans = await LoadPlansAsync(ctx, changeset, state, lockEntries: false, ct).ConfigureAwait(false);
+            var moment = at ?? changeset.PublishAt;
+            var plans = await LoadPlansAsync(ctx, changeset, state, lockEntries: false, ct, at: moment).ConfigureAwait(false);
             var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
             var next = state.Clone();
+            next.At = moment;
             await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct).ConfigureAwait(false);
             if (deciding)
             {
@@ -175,6 +193,10 @@ internal static class ChangesetPublishing
     {
         foreach (var changeset in scheduled)
         {
+            if (changeset.PublishAt is { } due)
+            {
+                await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct).ConfigureAwait(false);
+            }
             var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
             var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
             if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
@@ -185,6 +207,102 @@ internal static class ChangesetPublishing
             }
             with = withState ?? with;
             without = withoutState ?? without;
+        }
+    }
+
+    /// <summary>
+    /// Rule 6: where approval is required, a scheduled changeset can't stand to publish at or after the end time of an
+    /// entry it holds, because its approval would be stale by then. Checked against the state without the change too, so
+    /// only an end time this change introduced breaks it.
+    /// </summary>
+    private static async ValueTask CheckApprovalAtEndAsync(OperationContext ctx, ChangesetRow changeset, FutureState with, FutureState without,
+        DateTimeOffset due, CancellationToken ct)
+    {
+        var subject = await ChangesetReviews.SubjectAsync(ctx, changeset, changeset.ScheduledBy ?? ctx.Actor, ct).ConfigureAwait(false);
+        if (ctx.Approvals.Requires(subject) is null)
+        {
+            return;
+        }
+        var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
+        var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+        var held = drafts.Select(d => (d.EntryId, Locale: d.Locale))
+            .Concat(changes.Select(c => (c.EntryId, Locale: c.Locale ?? PartRow.Invariant)))
+            .Distinct().ToList();
+        if (held.Count == 0)
+        {
+            return;
+        }
+        var ids = held.Select(h => h.EntryId).Distinct().ToList();
+        await with.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        await without.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        foreach (var (entry, locale) in held)
+        {
+            var end = await with.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            if (end is not { } at || at > due)
+            {
+                continue;
+            }
+            var before = await without.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            if (before is { } old && old <= due)
+            {
+                continue; // it was already scheduled at or after that end
+            }
+            var problem = new Problem
+            {
+                Code = ProblemCode.Conflict,
+                Reason = ReasonRef.From(ConflictReason.ApprovalStale).Reason,
+                Title = "The changeset's approval would be stale by then",
+                Detail = $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) is scheduled for {ScheduledFor(changeset)}, at or after the end time of '{entry}' ({at.UtcDateTime:O}), so its approval would no longer cover what it publishes.",
+                Hint = "Change the entry's end time so it is later than the changeset's publish time, or unschedule the changeset.",
+            };
+            throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
+                ? BreaksScheduled(changeset, problem, false)
+                : BreaksUnseenScheduled(changeset, problem, false);
+        }
+    }
+
+    /// <summary>
+    /// Rule 5 and rule 6 for scheduling a changeset at <paramref name="publishAt"/>: an end time the changeset sets must be
+    /// after it, and where approval is required it can't be at or after the end time of an entry the changeset holds.
+    /// </summary>
+    public static async ValueTask CheckScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, FutureState before, CancellationToken ct)
+    {
+        var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+        foreach (var change in changes.Where(c => c.Kind == ChangeKinds.PublishUntil))
+        {
+            if (EntryLoader.ParsePublishUntil(change.Payload) is { } until && until <= publishAt)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "The end time must be after the time the changeset publishes.",
+                    "Set publishUntil later than publishAt, or publish the changeset now.",
+                    [new ProblemError("/publishUntil", "badInput", "not after publishAt") { Entry = change.EntryId, Locale = change.Locale }]);
+            }
+        }
+        var subject = await ChangesetReviews.SubjectAsync(ctx, changeset, ctx.Actor, ct).ConfigureAwait(false);
+        if (ctx.Approvals.Requires(subject) is null)
+        {
+            return;
+        }
+        var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
+        var held = drafts.Select(d => (d.EntryId, Locale: d.Locale))
+            .Concat(changes.Select(c => (c.EntryId, Locale: c.Locale ?? PartRow.Invariant)))
+            .Distinct().ToList();
+        if (held.Count == 0)
+        {
+            return;
+        }
+        var ids = held.Select(h => h.EntryId).Distinct().ToList();
+        await before.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        foreach (var (entry, locale) in held)
+        {
+            var end = await before.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            if (end is not { } at || at > publishAt)
+            {
+                continue;
+            }
+            throw Fail.Conflict(ConflictReason.ApprovalStale,
+                $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) can't be scheduled for {publishAt.UtcDateTime:O}: '{entry}' ends at {at.UtcDateTime:O}, so the approval would be stale by then.",
+                "Change the entry's end time so it is later than the changeset's publish time, or publish the changeset before it ends.",
+                extensions: new JsonObject { ["changeset"] = changeset.Id.ToString(), ["entry"] = entry.ToString(), ["publishUntil"] = at.ToString("O", CultureInfo.InvariantCulture) });
         }
     }
 
@@ -295,6 +413,11 @@ internal static class ChangesetPublishing
                 later.Add(changeset);
             }
         }
+        if (position is { } at)
+        {
+            state = state.Clone();
+            state.At = at.At;
+        }
         return (state, later);
     }
 
@@ -312,11 +435,12 @@ internal static class ChangesetPublishing
     /// first broken scheduled changeset, as publishing does. Without it the first problem throws.
     /// </param>
     public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
-        bool publishing = false, ICollection<ChangesetProblem>? problems = null)
+        bool publishing = false, ICollection<ChangesetProblem>? problems = null, DateTimeOffset? at = null)
     {
-        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct).ConfigureAwait(false);
+        var moment = at ?? changeset.PublishAt;
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: moment).ConfigureAwait(false);
         var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
-        var baseline = new FutureState(ctx);
+        var baseline = new FutureState(ctx) { At = moment };
         var state = baseline.Clone();
         try
         {
@@ -389,7 +513,7 @@ internal static class ChangesetPublishing
         // The environment policy's approval, checked before any entry is locked or anything written (every surface,
         // scheduled publishes and plans included).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true).ConfigureAwait(false);
+        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true, at: changeset.PublishAt).ConfigureAwait(false);
         // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);

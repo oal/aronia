@@ -98,6 +98,15 @@ internal sealed class FutureState
 
         /// <summary>The published values routes are made of (<see cref="PublishedValueAsync"/>): a settings type's mount page, a category's slug.</summary>
         public Dictionary<(Guid, string SiteId, string Locale, string Field), JsonNode?> Values { get; } = [];
+
+        /// <summary>Parts with an end time, by entry (<see cref="PrefetchPublishUntilAsync"/>): read once for ids asked.</summary>
+        public Dictionary<Guid, IReadOnlyList<PartUntilRow>> PublishUntil { get; } = [];
+
+        /// <summary>Stored live documents by entry (<see cref="LiveDocumentsAsync"/>): read once, filtered by the state's <see cref="At"/>.</summary>
+        public Dictionary<Guid, IReadOnlyList<DocumentKey>> LiveDocuments { get; } = [];
+
+        /// <summary>Stored placed descendants by entry (<see cref="SubtreesAsync"/>): read once for ids asked.</summary>
+        public Dictionary<Guid, IReadOnlyList<Guid>> Subtrees { get; } = [];
     }
 
     /// <summary>A published reference as stored; once settled, required as the model says now.</summary>
@@ -218,6 +227,7 @@ internal sealed class FutureState
         {
             _before = this,
             Reroutes = Reroutes,
+            At = At,
         };
     }
 
@@ -228,6 +238,9 @@ internal sealed class FutureState
     /// nor of the scheduled changesets laid over it: a model's change must never keep a host from starting for pages that got there.
     /// </summary>
     public bool Reroutes { get; init; }
+
+    /// <summary>When the state is read for a future moment (a scheduled changeset): parts whose end time has passed are ended, and nothing is live then.</summary>
+    public DateTimeOffset? At { get; set; }
 
     /// <summary>
     /// The longest path a page had in a site and locale before this change, in the state it is laid over or as stored: a fallback route takes the
@@ -520,21 +533,60 @@ internal sealed class FutureState
         }
     }
 
-    /// <summary>Where an entry in an after-state is live (no documents when it is deleted or exists only in a changeset).</summary>
+    /// <summary>Where an entry in an after-state is live (no documents when it is deleted or exists only in a changeset, or ended by the state's <see cref="At"/>).</summary>
     public IReadOnlyList<DocumentKey> LiveKeys(LoadedEntry after) =>
-        after.Entry.Lifecycle == "active" && after.Entry.CreatedIn is null ? Publishing.LiveKeys(_ctx.Schema, after) : [];
+        after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null ? []
+        : [.. Publishing.LiveKeys(_ctx.Schema, after).Where(k => At is not { } at || PublishUntilRules.Effective(after, k.Locale) is not { } end || end > at)];
 
     /// <summary>Where each of these entries will have published documents.</summary>
     public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> LiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var stored = ids.Where(id => !_entries.ContainsKey(id)).ToList();
-        var result = new Dictionary<Guid, IReadOnlyList<DocumentKey>>(
-            stored.Count == 0 ? new Dictionary<Guid, IReadOnlyList<DocumentKey>>() : await _ctx.Content.GetLiveDocumentsAsync(stored, ct).ConfigureAwait(false));
+        var stored = ids.Where(id => !_entries.ContainsKey(id)).Distinct().ToList();
+        var missing = stored.Where(id => !_stored.LiveDocuments.ContainsKey(id)).ToList();
+        if (missing.Count > 0)
+        {
+            var read = await _ctx.Content.GetLiveDocumentsAsync(missing, ct).ConfigureAwait(false);
+            foreach (var id in missing)
+            {
+                _stored.LiveDocuments[id] = read.GetValueOrDefault(id) ?? [];
+            }
+        }
+        var result = new Dictionary<Guid, IReadOnlyList<DocumentKey>>();
+        if (stored.Count > 0)
+        {
+            if (At is not null)
+            {
+                await PrefetchPublishUntilAsync(stored, ct).ConfigureAwait(false);
+            }
+            foreach (var id in stored)
+            {
+                var docs = _stored.LiveDocuments[id];
+                result[id] = At is { } at
+                    ? [.. docs.Where(k => !EndedAt(id, k.Locale))]
+                    : docs;
+            }
+        }
         foreach (var id in ids.Where(_entries.ContainsKey))
         {
             result[id] = LiveKeys(_entries[id]);
         }
         return result;
+    }
+
+    /// <summary>The placed descendants of these entries in the state's tree, read in one statement for ids not read yet.</summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> SubtreesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var wanted = ids.Distinct().ToList();
+        var missing = wanted.Where(id => !_stored.Subtrees.ContainsKey(id)).ToList();
+        if (missing.Count > 0)
+        {
+            var read = await _ctx.Content.GetSubtreesAsync(missing, ct).ConfigureAwait(false);
+            foreach (var id in missing)
+            {
+                _stored.Subtrees[id] = [.. read[id]];
+            }
+        }
+        return wanted.ToDictionary(id => id, id => _stored.Subtrees[id]);
     }
 
     /// <summary>
@@ -788,6 +840,66 @@ internal sealed class FutureState
         }
     }
 
+    /// <summary>Reads the end times of these entries' parts in one statement, for <see cref="EffectivePublishUntilAsync"/> and <see cref="LiveDocumentsAsync"/>.</summary>
+    public async ValueTask PrefetchPublishUntilAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var wanted = ids.Where(id => !_entries.ContainsKey(id) && !_stored.PublishUntil.ContainsKey(id)).Distinct().ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+        var rows = (await _ctx.Content.GetPublishUntilAsync(wanted, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        foreach (var id in wanted)
+        {
+            _stored.PublishUntil[id] = [.. rows[id]];
+        }
+    }
+
+    /// <summary>The end time of a stored part: the invariant part's (empty locale) or the variant's; null without one.</summary>
+    private DateTimeOffset? StoredPublishUntil(Guid entryId, string locale)
+    {
+        foreach (var row in _stored.PublishUntil.GetValueOrDefault(entryId) ?? [])
+        {
+            if (row.Locale == locale)
+            {
+                return row.PublishUntil;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The effective end time of an entry in a locale in this state: the earlier of its invariant part's and the locale's
+    /// variant's, or null when neither has one. An overlaid entry uses its own parts; a stored one its stored parts.
+    /// </summary>
+    public async ValueTask<DateTimeOffset?> EffectivePublishUntilAsync(Guid entryId, string? locale, CancellationToken ct)
+    {
+        if (_entries.TryGetValue(entryId, out var after))
+        {
+            return PublishUntilRules.Effective(after, locale);
+        }
+        await PrefetchPublishUntilAsync([entryId], ct).ConfigureAwait(false);
+        var invariant = StoredPublishUntil(entryId, PartRow.Invariant);
+        var variant = locale is null ? null : StoredPublishUntil(entryId, locale);
+        return invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+    }
+
+    /// <summary>Whether an entry is live in a site and locale at this state's <see cref="At"/>, its end time not reached.</summary>
+    private bool EndedAt(Guid entryId, string locale)
+    {
+        if (At is not { } at)
+        {
+            return false;
+        }
+        var invariant = StoredPublishUntil(entryId, PartRow.Invariant);
+        if (invariant is { } whole && whole <= at)
+        {
+            return true;
+        }
+        var variant = StoredPublishUntil(entryId, locale);
+        return variant is { } own && own <= at;
+    }
+
     /// <summary>
     /// An entry's effective visibility in this state (docs/spec/09-security.md#visibility): an overlaid entry's own, its
     /// type's minimum and, for a placed tree page, its parent's in this state; another entry's as stored. (A page under an
@@ -846,6 +958,14 @@ internal sealed class FutureState
         {
             return null;
         }
+        if (At is not null)
+        {
+            await PrefetchPublishUntilAsync([entryId], ct).ConfigureAwait(false);
+            if (EndedAt(entryId, locale))
+            {
+                return null;
+            }
+        }
         var stored = await StoredCanonicalRouteAsync(siteId, locale, entryId, ct).ConfigureAwait(false);
         if (stored is null)
         {
@@ -902,6 +1022,14 @@ internal sealed class FutureState
         if (_routes.TryGetValue(entryId, out var planned))
         {
             return planned.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+        }
+        if (At is not null)
+        {
+            await PrefetchPublishUntilAsync([entryId], ct).ConfigureAwait(false);
+            if (EndedAt(entryId, locale))
+            {
+                return null;
+            }
         }
         var stored = _stored.Routes.TryGetValue(entryId, out var routes) ? routes : await _ctx.Content.GetEntryRoutesAsync(entryId, ct).ConfigureAwait(false);
         return stored.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
@@ -1107,6 +1235,11 @@ internal sealed class FutureState
         var children = (await _ctx.Content.GetRoutedChildrenAsync(entryId, siteId, locale, ct).ConfigureAwait(false))
             .Where(id => !_entries.ContainsKey(id))
             .ToList();
+        if (At is not null && children.Count > 0)
+        {
+            await PrefetchPublishUntilAsync(children, ct).ConfigureAwait(false);
+            children = [.. children.Where(id => !EndedAt(id, locale))];
+        }
         children.AddRange(_entries
             .Where(e => e.Key != entryId && e.Value.CurrentParent == entryId && LiveKeys(e.Value).Any(k => k.Locale == locale))
             .Select(e => e.Key)

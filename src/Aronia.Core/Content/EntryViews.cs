@@ -62,6 +62,18 @@ public sealed record EntrySys
     public IReadOnlyList<IReadOnlyList<string>> EffectiveVisibility { get; init; } = [];
 
     /// <summary>
+    /// When the entry, as read in <see cref="EntryView.Locale"/>, stops being published: the earlier of its own time and
+    /// the locale's, or null when it has none. A changeset's recorded change shows as it is there.
+    /// </summary>
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>The problem that stopped the worker taking it down at its time, while the time stands; null when none.</summary>
+    public JsonObject? PublishUntilFailed { get; init; }
+
+    /// <summary>True when the layer (a changeset) records an end-time change for the part read; null otherwise.</summary>
+    public bool? PublishUntilChanged { get; init; }
+
+    /// <summary>
     /// True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move;
     /// otherwise false. The admin marks the change with it.
     /// </summary>

@@ -201,6 +201,8 @@ public static class ReasonCatalog
         Info(ValidationReason.EntryDeleted, "The entry is deleted, so its drafts can't be published.", "Restore it first."),
         Info(ValidationReason.ReferenceRestricted, "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
             "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."),
+        Info(ValidationReason.PublishUntilConflict, "The change would make an end time impossible: something that stays published longer needs it.",
+            "Change the end times so what is needed stays live while it is needed, or remove the reference."),
         Info(ValidationReason.CrossSite, "A reference crosses sites in a way the model doesn't allow.", "Create the entry in the referenced entry's site (set `site`), or reference an entry of the same site or a shared entry."),
         Info(ValidationReason.MountNotLive, "A collection's route needs its mount page, live in the locale.", "Publish the settings singleton's page reference first."),
         Info(ValidationReason.MountInUse, "The mount would disappear while routes below it are live.", "Move or unpublish the pages below it first."),

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:ecfce484822b3763ef2bca244ff3234b9e4695c033c1e0951f3ef0f84653c1dc"
+    "x-aronia-catalog-hash": "sha256:2b780ea39e447502c91dab97c785e2ecc7a72e57022780a32a3238e58b310575"
   },
   "servers": [
     {
@@ -1334,6 +1334,7 @@
           "validation/liveChildren",
           "validation/entryDeleted",
           "validation/treeCycle",
+          "validation/publishUntilConflict",
           "refused/missingPermission"
         ]
       }
@@ -1663,9 +1664,11 @@
           "conflict/revisionMismatch",
           "conflict/contentChanged",
           "conflict/changesetNotOpen",
+          "conflict/approvalStale",
           "validation/breaksScheduled",
           "validation/requiredMissing",
           "validation/fieldInvalid",
+          "validation/publishUntilConflict",
           "usage/badInput"
         ]
       }
@@ -4846,6 +4849,7 @@
           "validation/pathTooLong",
           "validation/treeTooDeep",
           "conflict/noRoomBetween",
+          "validation/publishUntilConflict",
           "not_found/entry",
           "conflict/changesetNotOpen",
           "needs_confirmation/confirmTokenRequired",
@@ -5110,7 +5114,141 @@
           "validation/addressReserved",
           "validation/pathTooLong",
           "validation/treeTooDeep",
+          "validation/publishUntilConflict",
+          "usage/badInput",
           "not_found/entry"
+        ]
+      }
+    },
+    "/entries/{entry}/publish-until": {
+      "post": {
+        "operationId": "entries.setPublishUntil",
+        "summary": "Set when an entry stops being published, or cancel it (publishUntil: null), for the whole entry or the chosen locales. Changes published state through the publishing pipeline, makes no version, needs content.publish and the approval a publish needs; in a changeset it is recorded as a publishUntil change applied when the changeset publishes. A time is refused when the unpublish would be refused then (a required reference, live pages below, or a mount), and a later publish may not make an end time impossible.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesSetPublishUntilBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Publish until the end of the year",
+                  "value": {
+                    "publishUntil": "2030-12-31T23:00:00Z"
+                  }
+                },
+                "example2": {
+                  "summary": "End one language sooner, in a changeset",
+                  "value": {
+                    "publishUntil": "2030-10-01T08:00:00Z",
+                    "locales": [
+                      "nb"
+                    ],
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                },
+                "example3": {
+                  "summary": "Cancel the end time",
+                  "value": {
+                    "publishUntil": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesSetPublishUntilResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "publish",
+        "x-aronia-scope": "content:publish",
+        "x-aronia-permissions": [
+          "content.publish"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "usage/badInput",
+          "validation/referenced",
+          "validation/liveChildren",
+          "validation/mountInUse",
+          "validation/publishUntilConflict",
+          "validation/breaksScheduled",
+          "not_found/entry",
+          "not_found/changeset",
+          "conflict/changesetNotOpen",
+          "refused/missingPermission",
+          "refused/approvalRequired"
         ]
       }
     },
@@ -10474,6 +10612,7 @@
           "unavailable/syncSourceUnavailable",
           "unavailable/restoredDatabase",
           "validation/fieldInvalid",
+          "validation/publishUntilConflict",
           "refused/missingPermission"
         ]
       }
@@ -10584,6 +10723,7 @@
           "conflict/revisionMismatch",
           "conflict/syncChangesetWaiting",
           "validation/fieldInvalid",
+          "validation/publishUntilConflict",
           "refused/missingPermission",
           "refused/environmentPolicy",
           "refused/syncPushNotAccepted"
@@ -16209,6 +16349,50 @@
                     "widens",
                     "pages",
                     "count"
+                  ]
+                },
+                "publishUntil": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "before": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "after": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "before",
+                          "after"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "parts"
                   ]
                 }
               },
@@ -22268,6 +22452,25 @@
                           }
                         }
                       },
+                      "publishUntil": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "publishUntilFailed": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "publishUntilChanged": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
                       "visibilityChanged": {
                         "type": "boolean"
                       },
@@ -23044,6 +23247,25 @@
                             "type": "string"
                           }
                         }
+                      },
+                      "publishUntil": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "publishUntilFailed": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "publishUntilChanged": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "visibilityChanged": {
                         "type": "boolean"
@@ -25067,6 +25289,25 @@
                       }
                     }
                   },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
                   "visibilityChanged": {
                     "type": "boolean"
                   },
@@ -25858,6 +26099,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -26699,6 +26959,25 @@
                       }
                     }
                   },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
                   "visibilityChanged": {
                     "type": "boolean"
                   },
@@ -27423,6 +27702,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -28300,6 +28598,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -29494,6 +29811,19 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "publishUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "publishUntilFailed": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -29594,6 +29924,25 @@
                     "type": "string"
                   }
                 }
+              },
+              "publishUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "publishUntilFailed": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "publishUntilChanged": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "visibilityChanged": {
                 "type": "boolean"
@@ -30098,6 +30447,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -30843,6 +31211,13 @@
               "boolean",
               "null"
             ]
+          },
+          "publishUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -30892,6 +31267,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -31559,6 +31953,13 @@
               "boolean",
               "null"
             ]
+          },
+          "publishUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "additionalProperties": false
@@ -31651,6 +32052,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -32406,6 +32826,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -33171,6 +33610,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -34231,6 +34689,19 @@
                         "boolean",
                         "null"
                       ]
+                    },
+                    "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilFailed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -34306,6 +34777,801 @@
           "items",
           "next"
         ]
+      },
+      "EntriesSetPublishUntilInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "publishUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesSetPublishUntilResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sys": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "unpublished",
+                      "published",
+                      "changed"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "alternates": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "locales": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "publishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "firstPublishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "parent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "leases": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "locale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "layer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "actor": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "since": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "locale",
+                        "layer",
+                        "actor",
+                        "name",
+                        "since",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "conflicts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
+                  }
+                },
+                "required": [
+                  "site",
+                  "version",
+                  "revision",
+                  "status",
+                  "title",
+                  "url",
+                  "createdAt",
+                  "updatedAt",
+                  "publishedAt",
+                  "firstPublishedAt",
+                  "parent"
+                ]
+              },
+              "fields": {
+                "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "locale",
+              "sys",
+              "fields"
+            ]
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "changeset": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "owner": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "user",
+                          "service",
+                          "system"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "client"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "draft": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "revision": {
+                "type": "integer"
+              },
+              "changedFields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "conflicts": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "revision",
+              "changedFields",
+              "conflicts"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "before": true,
+                "after": true,
+                "component": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "before",
+                "after"
+              ]
+            }
+          },
+          "sideEffects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntriesSetPublishUntilResult/properties/changes/items"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "entries": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "path",
+                "message"
+              ]
+            }
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "preview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "admin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "live": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "preview",
+              "admin",
+              "live"
+            ]
+          },
+          "undo": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "operation",
+              "input"
+            ]
+          },
+          "published": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "locale",
+                    "path"
+                  ]
+                }
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "version",
+                    "number"
+                  ]
+                }
+              },
+              "locales": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "version",
+              "number",
+              "routes"
+            ]
+          },
+          "moved": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "site",
+                    "locale",
+                    "from",
+                    "to"
+                  ]
+                }
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "routes",
+              "total"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesSetPublishUntilResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesSetPublishUntilResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry",
+          "draft",
+          "changes",
+          "warnings",
+          "links",
+          "undo",
+          "unchanged",
+          "dryRun"
+        ]
+      },
+      "EntriesSetPublishUntilBody": {
+        "type": "object",
+        "properties": {
+          "publishUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "EntriesSetVisibilityInput": {
         "type": "object",
@@ -34390,6 +35656,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -35146,6 +36431,25 @@
                   }
                 }
               },
+              "publishUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "publishUntilFailed": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "publishUntilChanged": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "visibilityChanged": {
                 "type": "boolean"
               },
@@ -35447,6 +36751,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -36290,6 +37613,25 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "visibilityChanged": {
                     "type": "boolean"
@@ -37687,6 +39029,19 @@
                     "visibilityChanged": {
                       "type": [
                         "boolean",
+                        "null"
+                      ]
+                    },
+                    "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilFailed": {
+                      "type": [
+                        "object",
                         "null"
                       ]
                     }
@@ -40958,6 +42313,19 @@
                             "boolean",
                             "null"
                           ]
+                        },
+                        "publishUntil": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "publishUntilFailed": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -41221,6 +42589,19 @@
                         "visibilityChanged": {
                           "type": [
                             "boolean",
+                            "null"
+                          ]
+                        },
+                        "publishUntil": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "publishUntilFailed": {
+                          "type": [
+                            "object",
                             "null"
                           ]
                         }
@@ -41769,6 +43150,19 @@
                     "visibilityChanged": {
                       "type": [
                         "boolean",
+                        "null"
+                      ]
+                    },
+                    "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilFailed": {
+                      "type": [
+                        "object",
                         "null"
                       ]
                     }
@@ -45252,6 +46646,19 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "publishUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "variantPublishUntil": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -45706,6 +47113,19 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "variantPublishUntil": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -50488,6 +51908,7 @@
               "personRequired",
               "previewOutdated",
               "providerSignInRequired",
+              "publishUntilConflict",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -51329,6 +52750,12 @@
             "reason": "referenceRestricted",
             "description": "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
             "hint": "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."
+          },
+          {
+            "code": "validation",
+            "reason": "publishUntilConflict",
+            "description": "The change would make an end time impossible: something that stays published longer needs it.",
+            "hint": "Change the end times so what is needed stays live while it is needed, or remove the reference."
           },
           {
             "code": "validation",

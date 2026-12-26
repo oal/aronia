@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text;
 using System.Text.Json.Serialization;
 using Aronia.Content;
@@ -169,6 +170,12 @@ public sealed record EntrySummary(
 
     /// <summary>True when the layer's changeset records a change of the entry's visibility (null otherwise).</summary>
     public bool? VisibilityChanged { get; init; }
+
+    /// <summary>When the entry, as summarised in its locale, stops being published: the earlier of the entry's and the locale's time; null when none.</summary>
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>The problem that stopped the worker taking it down at its time, while the time stands; null when none.</summary>
+    public JsonObject? PublishUntilFailed { get; init; }
 }
 
 /// <summary>An asset's file: the blob's hash and name, and what the host read from it (media type, size, dimensions), and its focal point.</summary>
@@ -352,6 +359,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)),
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.ToNames() : null,
             VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility ? true : null,
+            PublishUntil = PublishUntilRules.Effective(loaded, type.HasVariants ? readLocale : null),
+            PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
         };
     }
 

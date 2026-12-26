@@ -473,7 +473,8 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
   outside a changeset, and scheduled publishes) takes one global lock before it validates, so two publishes can't each pass validation
   and together break a rule that spans entries ([ADR 0019](../adr/0019-global-publish-lock.md)). Draft writes don't
   take it.
-- **Expiry and embargo** are scheduled changesets too: an unpublish change with `publishAt` in the future.
+- **Embargo** is a scheduled changeset: an unpublish change with `publishAt` in the future. **Publish until** is not: the
+  end time belongs to the published entry ([Publish until](#publish-until)).
 
 ### Scheduled changesets are future published state
 
@@ -511,6 +512,25 @@ comes due.
 - **Unpublish and delete outside a changeset** are direct operations with the same validation, dry run and
   events. Like draft writes, an agent's unpublish, delete and restore go to its per-client changeset unless it names
   a changeset or `target: "shared"`.
+
+### Publish until
+
+An entry can stop being published at a time, for the whole entry or for chosen languages, beside a publish
+([ADR 0044](../adr/0044-publish-until-belongs-to-the-entry.md)):
+
+- **Storage and effective time.** A nullable `publish_until` on each part (`parts`, [05](05-storage.md)): the invariant part's time is the whole entry's, a variant's is its language's, and a language ends at the earlier of its own and the entry's. Later publishes keep it, taking a part down clears it, and versions don't hold it. The worker's failure and retry wait live on the part too.
+- **Setting it.** `entries.publish` takes `publishUntil`; `entries.setPublishUntil` takes a time or null, optional `locales`, and a changeset or target. In a changeset it is a structural change of its own kind, `publishUntil`, with the payload `{ "publishUntil": time or null }`, recorded per part (null locale for the whole entry), so the content hash and `changesets.diff` show it. Changing or cancelling it changes published state through `Publisher`, needs `content.publish`, needs the approval a publish does, and makes no version.
+- **Approval state.** An entry's time is part of `ChangesetRules.EntryStates`, written only when it is set, so approvals recorded before end times existed keep their hash. A publishUntil change is hashed like any other change.
+- **Both times before the first publish.** A draft, its publish time and its end time are one scheduled changeset: the end must be after `publishAt` (`usage`/`badInput`), and one approval covers drafts, publishUntil change and their hash.
+- **One time line.** Scheduled changesets and end times form one future timeline: at the same moment the end time goes first. Where approval is required, a changeset can't be scheduled at or after the end time of an entry it holds, because its approval would be stale by then; setting a time that would do that to a scheduled changeset is refused with `breaksScheduled`, naming the changeset, with `approvalStale` as the cause. The fix is to change the time or unschedule it.
+- **Refused when set.** A time is refused if the unpublish would be refused then: live content requires the entry (a required reference; optional references don't count), it has live pages below it, or something is mounted on it (it is a mount's page, or its settings singleton is the mount). Content that ends no later doesn't count. The refusal names what is in the way (`referenced`, `liveChildren`, `mountInUse`).
+- **Later publishes.** A publish is refused (`publishUntilConflict`) if it would make an end time impossible: a new required reference to an entry that ends sooner, a required reference, parent, child or mount relation whose times leave something needing an entry after it ends. A publish reads only the times of entries it refers to, that refer to it, or that are above or below it, looked up by entry id and range index, never every end time; `GuardScheduledAsync` repays each scheduled changeset once over the timeline, not once per end time.
+- **At its time.** A worker loop beside the scheduled publisher takes entries down at their end time as Aronia, under the publish lock, whoever set the time (even a disabled or deleted person), and needs no approval then. A refusal keeps the entry live and keeps its time: the problem is recorded on the part, `entry.publishUntilFailed` is emitted once, and the worker tries again with the scheduled publisher's waits (30 s doubling, at most an hour) for as long as the time stands. `entries.get` (`sys.publishUntil`, `sys.publishUntilFailed`, `sys.publishUntilChanged`) and `entries.find` summaries show the time and the problem.
+- **Pages below.** A page is not taken down with its children; each needs a time of its own.
+- **Sync.** A change feed's item carries the time with published state, and its three-way hash includes the time only when it is set. A site-only host does nothing.
+- **Restored mode.** It takes entries down, as it publishes scheduled changesets.
+
+Validation of scheduled changesets simulates the timeline with end times applied at their moments: an entry whose end time is at or before a scheduled publish is ended there, and a required reference or an approval check sees that. A publish's own validation checks a new end time against the current state, ignoring content whose own end is no later. Rule 8's checks cover the times related to the publish: targets of its required references, entries that require it, its tree ancestors and descendants, and mount relations. The storage index on `parts.publish_until` serves the worker and the timeline's lookups.
 
 ### Preview
 
@@ -668,7 +688,10 @@ comes due.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
-  every valid changeset due before it produces, and refuses with its own problem if that fails. Any publish,
+  every valid changeset due before it produces, with end times applied before a changeset due at the same moment, and
+  refuses with its own problem if that fails. A publishUntil change it holds must end after `publishAt`
+  (`usage`/`badInput`). Where approval is required it also refuses (`conflict`/`approvalStale`) a changeset scheduled
+  at or after the end time of an entry it holds. Any publish,
   unpublish, delete, schedule or unschedule then simulates each scheduled changeset in order, with and without the
   change; one that fails only with the change refuses it with `breaksScheduled` (naming the changeset, with the cause
   and a fix to unschedule it). One already failing without the change doesn't block unrelated work. A publish that
@@ -690,8 +713,8 @@ comes due.
   ([06](06-api.md#concurrency-and-idempotency)).
 - **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
   parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
-  published base versions (the content of fields the draft doesn't change), own and effective visibility, placement or
-  drafted/created place, its published routes, the route anchors its type actually uses (its own mount or reference
+  published base versions (the content of fields the draft doesn't change), own and effective visibility, the parts'
+  end times when set, placement or drafted/created place, its published routes, the route anchors its type actually uses (its own mount or reference
   anchor key, and for a reference prefix the referenced entry's anchor; a type the running schema doesn't know binds
   every anchor of its sites conservatively), and its parent's published placement, routes and visibility facts. Titles,
   descriptions and conflict markers don't count. A direct write, schema action or another publish that changes any of

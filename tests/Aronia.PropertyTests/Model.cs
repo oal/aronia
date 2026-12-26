@@ -61,6 +61,12 @@ public sealed class NoteModel
         /// <summary>The values of every version the part was published as, oldest first (what a restore may bring back).</summary>
         public List<Dictionary<string, string?>> History { get; } = [];
 
+        /// <summary>When the part stops being published, in the model's seconds; null when it doesn't.</summary>
+        public int? PublishUntil { get; set; }
+
+        /// <summary>Recorded publishUntil changes of changesets, by slot: a time, or null to clear it. No key means no change.</summary>
+        public Dictionary<int, int?> PublishUntilIn { get; } = [];
+
         public Part Clone()
         {
             var copy = new Part
@@ -69,11 +75,16 @@ public sealed class NoteModel
                 Published = Published is null ? null : new(Published, StringComparer.Ordinal),
                 LastPublished = LastPublished is null ? null : new(LastPublished, StringComparer.Ordinal),
                 Shared = Shared?.Clone(),
+                PublishUntil = PublishUntil,
             };
             copy.History.AddRange(History.Select(h => new Dictionary<string, string?>(h, StringComparer.Ordinal)));
             foreach (var (c, d) in Changesets)
             {
                 copy.Changesets[c] = d.Clone();
+            }
+            foreach (var (c, t) in PublishUntilIn)
+            {
+                copy.PublishUntilIn[c] = t;
             }
             return copy;
         }
@@ -127,6 +138,9 @@ public sealed class NoteModel
 
         /// <summary>The order scheduled changesets come due in.</summary>
         public int Due { get; set; }
+
+        /// <summary>When it comes due, in the model's seconds.</summary>
+        public int DueTime { get; set; }
     }
 
     public NoteModel(int entries, int changesets, IReadOnlyList<int> idOrder)
@@ -146,7 +160,7 @@ public sealed class NoteModel
         }
     }
 
-    private NoteModel(Entry[] entries, Slot[] slots, IReadOnlyList<int> idOrder, int nextDue, bool blocking, Dictionary<LeaseKey, Lease> leases, IReadOnlySet<int> foreign)
+    private NoteModel(Entry[] entries, Slot[] slots, IReadOnlyList<int> idOrder, int nextDue, bool blocking, Dictionary<LeaseKey, Lease> leases, IReadOnlySet<int> foreign, int now)
     {
         Entries = entries;
         Slots = slots;
@@ -155,7 +169,13 @@ public sealed class NoteModel
         Blocking = blocking;
         Leases = leases;
         Foreign = foreign;
+        Now = now;
     }
+
+    /// <summary>The model's clock, in seconds: matches the host's fake clock's advances.</summary>
+    public int Now { get; private set; }
+
+    public void AdvanceClock(int seconds) => Now += seconds;
 
     // Grant limits (docs/spec/09-security.md#grant-limits-m21): with a writer whose grant covers only entries it created,
     // the entries someone else created are foreign. Every change to one is refused with missingPermission: a draft write
@@ -298,8 +318,12 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>The clock moved past every lease's lifetime.</summary>
-    public void LapseLeases() => Leases.Clear();
+    /// <summary>The clock moved past every lease's lifetime (the host advances its 2-minute lifetime plus a second).</summary>
+    public void LapseLeases()
+    {
+        Leases.Clear();
+        Now += 121;
+    }
 
     private void DropLeases(int slot)
     {
@@ -319,8 +343,8 @@ public sealed class NoteModel
     private int _nextDue;
 
     public NoteModel Clone() =>
-        new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, InReview = s.InReview })], IdOrder, _nextDue, Blocking,
-            new Dictionary<LeaseKey, Lease>(Leases), Foreign) { AssistantWriter = AssistantWriter };
+        new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, DueTime = s.DueTime, InReview = s.InReview })], IdOrder,
+            _nextDue, Blocking, new Dictionary<LeaseKey, Lease>(Leases), Foreign, Now) { AssistantWriter = AssistantWriter };
 
     /// <summary>Whether a layer finds the entry: it isn't deleted, or the layer is a changeset that records its restore.</summary>
     private bool Visible(int entry, int? slot) => !Entries[entry].Deleted || (slot is { } c && Entries[entry].RestoredIn.Contains(c));
@@ -747,8 +771,17 @@ public sealed class NoteModel
                 }
                 Apply(entry, ChangesetPending(entry, slot), slot);
             }
+            var deletedHere = e.DeletedIn.Contains(slot);
             foreach (var part in e.Parts)
             {
+                if (!deletedHere)
+                {
+                    if (part.PublishUntilIn.TryGetValue(slot, out var until))
+                    {
+                        part.PublishUntil = until;
+                    }
+                }
+                part.PublishUntilIn.Remove(slot);
                 part.Changesets.Remove(slot);
             }
             e.RestoredIn.Remove(slot);
@@ -759,16 +792,52 @@ public sealed class NoteModel
     }
 
     private IEnumerable<int> ScheduledInOrder() =>
-        Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled).OrderBy(s => Slots[s].Due);
+        Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled).OrderBy(s => Slots[s].DueTime).ThenBy(s => s);
+
+    /// <summary>Takes down the parts whose end time has passed at <paramref name="at"/>, clearing their times.</summary>
+    public void EndTimesAt(int at)
+    {
+        foreach (var e in Entries)
+        {
+            if (e.Deleted)
+            {
+                continue;
+            }
+            var whole = e.Parts[0].Published is not null && e.Parts[0].PublishUntil is { } w && w <= at;
+            foreach (var part in e.Parts)
+            {
+                if (part.Published is null)
+                {
+                    continue;
+                }
+                if (whole || (part.PublishUntil is { } own && own <= at))
+                {
+                    part.LastPublished = part.Published;
+                    part.Published = null;
+                    part.PublishUntil = null;
+                    part.Shared ??= new Draft();
+                }
+            }
+            if (whole)
+            {
+                foreach (var part in e.Parts)
+                {
+                    part.PublishUntil = null;
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// Refuses a change that would break a scheduled changeset: each, in due order, validated with the change
     /// (<paramref name="with"/>) and without it. One failing only with the change is broken by it.
     /// </summary>
-    private static string? Guard(IEnumerable<int> scheduled, NoteModel with, NoteModel without)
+    private string? Guard(IEnumerable<int> scheduled, NoteModel with, NoteModel without)
     {
         foreach (var slot in scheduled)
         {
+            with.EndTimesAt(Slots[slot].DueTime);
+            without.EndTimesAt(Slots[slot].DueTime);
             var problem = with.ValidateChangeset(slot);
             var before = without.ValidateChangeset(slot);
             if (problem is not null && before is null)
@@ -808,8 +877,83 @@ public sealed class NoteModel
         return null;
     }
 
-    public string? PublishEntry(int entry) =>
-        Entries[entry].Deleted ? "entry" : Foreign.Contains(entry) ? Limited : Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)), m => m.Apply(entry, m.SharedPending(entry), null));
+    public string? PublishEntry(int entry) => PublishEntryWithUntil(entry, null);
+
+    /// <summary>entries.publish, optionally setting the whole entry's end time with it (a negative offset is refused).</summary>
+    public string? PublishEntryWithUntil(int entry, int? offset)
+    {
+        if (offset is <= 0)
+        {
+            return "badInput";
+        }
+        if (Entries[entry].Deleted)
+        {
+            return "entry";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        var until = offset is { } o ? Now + o : (int?)null;
+        return Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)),
+            m =>
+            {
+                m.Apply(entry, m.SharedPending(entry), null);
+                if (until is { } t && m.Entries[entry].Parts[0].PublishUntil != t)
+                {
+                    m.Entries[entry].Parts[0].PublishUntil = t;
+                }
+            });
+    }
+
+    /// <summary>
+    /// entries.setPublishUntil: in the shared drafts (Slot null) it applies now through a change to published state, guarded
+    /// against scheduled changesets; in a changeset it is recorded as a change applied when it publishes. Part 0 is the
+    /// whole entry, 1 and 2 its en and nb variants. Offset is seconds from the clock, null clears the time.
+    /// </summary>
+    public string? SetPublishUntil(int? slot, int entry, int part, int? offset)
+    {
+        if (offset is <= 0)
+        {
+            return "badInput";
+        }
+        var until = offset is { } o ? Now + o : (int?)null;
+        var e = Entries[entry];
+        if (slot is { } open && Slots[open].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (part > 0 && !e.Parts[part].Exists)
+        {
+            return "badInput";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        if (slot is { } c)
+        {
+            var stored = e.Parts[part].PublishUntil;
+            if (stored == until)
+            {
+                e.Parts[part].PublishUntilIn.Remove(c);
+            }
+            else
+            {
+                e.Parts[part].PublishUntilIn[c] = until;
+            }
+            return null;
+        }
+        if (e.Parts[part].PublishUntil == until)
+        {
+            return null;
+        }
+        return Change(_ => null, m => m.Entries[entry].Parts[part].PublishUntil = until);
+    }
 
     public string? PublishChangeset(int slot) =>
         Slots[slot].State != SlotState.Open ? "changesetNotOpen"
@@ -826,6 +970,7 @@ public sealed class NoteModel
         {
             part.LastPublished = part.Published;
             part.Published = null;
+            part.PublishUntil = null;
             part.Shared ??= new Draft();
         }
         if (delete)
@@ -911,6 +1056,7 @@ public sealed class NoteModel
         foreach (var part in Entries.SelectMany(e => e.Parts))
         {
             part.Changesets.Remove(slot);
+            part.PublishUntilIn.Remove(slot);
         }
         foreach (var entry in Entries)
         {
@@ -946,7 +1092,7 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>The future state before a new scheduled changeset (it comes due last): every valid one applied in order.</summary>
+    /// <summary>The future state before a new scheduled changeset (it comes due last): every valid one applied in order, with end times before them.</summary>
     public string? Schedule(int slot)
     {
         if (Slots[slot].State != SlotState.Open)
@@ -957,12 +1103,26 @@ public sealed class NoteModel
         {
             return Limited;
         }
+        var dueTime = Now + 3600 + _nextDue + 1;
         var future = Clone();
         foreach (var earlier in ScheduledInOrder())
         {
+            future.EndTimesAt(future.Slots[earlier].DueTime);
             if (future.ValidateChangeset(earlier) is null)
             {
                 future.ApplyChangeset(earlier);
+            }
+        }
+        future.EndTimesAt(dueTime);
+        // Rule 5: an end time the changeset sets must be after publishAt.
+        foreach (var e in future.Entries)
+        {
+            foreach (var part in e.Parts)
+            {
+                if (part.PublishUntilIn.TryGetValue(slot, out var until) && until is { } at && at <= dueTime)
+                {
+                    return "badInput";
+                }
             }
         }
         if (future.ValidateChangeset(slot) is { } problem)
@@ -971,6 +1131,7 @@ public sealed class NoteModel
         }
         Slots[slot].State = SlotState.Scheduled;
         Slots[slot].Due = ++_nextDue;
+        Slots[slot].DueTime = dueTime;
         return null;
     }
 
@@ -988,12 +1149,14 @@ public sealed class NoteModel
             var earlier = ScheduledInOrder().TakeWhile(s => s != slot).ToList();
             foreach (var e in earlier)
             {
+                before.EndTimesAt(Slots[e].DueTime);
                 if (before.ValidateChangeset(e) is null)
                 {
                     before.ApplyChangeset(e);
                 }
             }
             var withIt = before.Clone();
+            withIt.EndTimesAt(Slots[slot].DueTime);
             if (withIt.ValidateChangeset(slot) is null)
             {
                 withIt.ApplyChangeset(slot);
@@ -1007,9 +1170,11 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>The worker: every due changeset, in order, validated again and published, or failed.</summary>
+    /// <summary>The worker: end times due first, then every due changeset in order, validated again and published, or failed.</summary>
     public void Tick()
     {
+        AdvanceClock(7200);
+        EndTimesAt(Now);
         while (TickOne())
         {
         }
@@ -1049,17 +1214,21 @@ public sealed class NoteModel
             foreach (var part in entry.Parts)
             {
                 sb.Append('|').Append(part.Exists).Append(';').Append(string.Join("/", part.History.Select(Values))).Append(';').Append(Values(part.Published)).Append(';').Append(Values(part.LastPublished))
-                    .Append(';').Append(DraftText(part.Shared));
+                    .Append(';').Append(DraftText(part.Shared)).Append(';').Append(part.PublishUntil ?? -1);
                 foreach (var (c, d) in part.Changesets.OrderBy(p => p.Key))
                 {
                     sb.Append(';').Append(c).Append(':').Append(DraftText(d));
+                }
+                foreach (var (c, t) in part.PublishUntilIn.OrderBy(p => p.Key))
+                {
+                    sb.Append(";u").Append(c).Append(':').Append(t ?? -1);
                 }
             }
             sb.Append('\n');
         }
         foreach (var slot in Slots)
         {
-            sb.Append(slot.State).Append('@').Append(slot.State == SlotState.Scheduled ? slot.Due : 0).Append(' ');
+            sb.Append(slot.State).Append('@').Append(slot.State == SlotState.Scheduled ? slot.Due : 0).Append('/').Append(slot.State == SlotState.Scheduled ? slot.DueTime : 0).Append(' ');
         }
         foreach (var (key, lease) in Leases.OrderBy(l => (l.Key.Entry, l.Key.Part, l.Key.Slot ?? -1)))
         {

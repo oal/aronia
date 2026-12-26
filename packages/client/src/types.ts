@@ -381,6 +381,12 @@ export interface AuthoringSys {
   visibility?: string[];
   /** What the published documents carry: its own, its type's minimum and its ancestors', each a list of names one of which a reader must hold; empty for public. */
   effectiveVisibility?: string[][];
+  /** When the entry, as read in its locale, stops being published (issue 828): the earlier of its own time and the locale's. */
+  publishUntil?: IsoInstant | null;
+  /** The problem that stopped the worker taking the entry down at its end time, while the time stands. */
+  publishUntilFailed?: { [key: string]: JsonValue } | null;
+  /** True when the read's changeset records an end-time change for the part read. */
+  publishUntilChanged?: boolean | null;
   /** True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move. */
   visibilityChanged?: boolean;
 }

@@ -85,6 +85,8 @@ given `tabindex="-1"`), once the router has settled on the page; a page whose he
 second gets focus on `main` instead. The phone menu moves focus to its first link when it opens, and closes on Escape
 or a press outside it, focus going back to its button (after a press outside, only when focus landed nowhere).
 Scheduled publishes on Home come from `changesets.list` with `sort=publishAt`, soonest first, as the host orders them.
+An entry whose end time the worker was refused keeps its published state and shows the problem from `entries.find`'s
+`publishUntilFailed`.
 
 *As built (M16-B)*: the header is gone; the frame (`components/Shell.tsx`, [Look and layout](#look-and-layout)) holds
 the same things. The sidebar (an `aside` named "Sidebar") has the mark and "Aronia" (a link to Home), the site switcher
@@ -872,6 +874,13 @@ publishing does.
   is **Request review**: it moves the entry's shared drafts into a new changeset (`changesets.addEntry` with `move`,
   which forks and discards in one transaction) and opens the changeset to request review.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
+- **Publish until** is beside Publish: the entry's end time (or chosen languages') is `sys.publishUntil` and can be set with
+  `publishUntil` on `entries.publish` or with `entries.setPublishUntil`, cancelled with null, and recorded in a changeset as
+  its own change. Where an approval is needed, the time is part of what is approved. When the worker is refused at the
+  time, the entry stays live and keeps its time: `sys.publishUntilFailed` shows the problem in the editor, and `entries.find`
+  summaries (`publishUntil`, `publishUntilFailed`) show it on Home. A page with live pages below it needs each of them to
+  end no later, and the time is refused where the unpublish would be ([03](03-content-model.md#publish-until)). The
+  scheduled changeset's time and the entry's end time are one timeline: at the same moment the end runs first.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for
   confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
   builds a confirmation of its own.
