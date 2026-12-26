@@ -67,14 +67,25 @@ internal sealed class SchemaCheckCommand
             }
             var equals = arg.IndexOf('=', StringComparison.Ordinal);
             var key = arg.StartsWith("--", StringComparison.Ordinal) ? arg[2..(equals < 0 ? arg.Length : equals)] : "";
-            if (key.Length == 0 || !(equals >= 0 || key.Contains(':', StringComparison.Ordinal) || HostKeys.Contains(key, StringComparer.OrdinalIgnoreCase)))
+            if (key.Equals("json", StringComparison.OrdinalIgnoreCase))
+            {
+                usage ??= "--json takes no value and goes last.";
+            }
+            else if (key.Length == 0 || !(equals >= 0 || key.Contains(':', StringComparison.Ordinal) || HostKeys.Contains(key, StringComparer.OrdinalIgnoreCase)))
             {
                 usage ??= $"Unknown option '{arg}'.";
             }
             else if (equals < 0)
             {
-                // Its value.
-                i++;
+                if (i + 1 >= args.Count)
+                {
+                    usage ??= $"Option '{arg}' needs a value.";
+                }
+                else
+                {
+                    // Its value.
+                    i++;
+                }
             }
         }
         return new SchemaCheckCommand(json, usage);

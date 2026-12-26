@@ -33,10 +33,11 @@ public sealed class SchemaCheckTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = development ? "Development" : "Production" });
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<ISchemaPolicy>(new SchemaPolicy(people is true ? false : development));
+        // Everything the check reads on Postgres goes through a user that may only read.
+        var target = connectionString ?? (SqliteTestStorage.Selected ? host.ConnectionString : await ReadOnlyUserAsync(host));
         builder.AddAronia(cms =>
         {
-            connectionString ??= host.ConnectionString;
-            (connectionString.StartsWith("Data Source=", StringComparison.Ordinal) ? cms.UseSqlite(FileOf(connectionString)) : cms.UsePostgres(connectionString))
+            (target.StartsWith("Data Source=", StringComparison.Ordinal) ? cms.UseSqlite(FileOf(target)) : cms.UsePostgres(target))
                 .AddContentModel<EditedModel>().AddSite<MainSite>().AddSite<DocsSite>();
         });
         await using var app = builder.Build();
@@ -84,12 +85,13 @@ public sealed class SchemaCheckTests
     private static async Task<string> ReadOnlyUserAsync(AroniaTestHost host)
     {
         var connection = new NpgsqlConnectionStringBuilder(host.ConnectionString);
-        var user = "check_" + Guid.NewGuid().ToString("N");
+        var (owner, user) = (connection.Username!, "check_" + Guid.NewGuid().ToString("N"));
         foreach (var statement in new[]
         {
             $"CREATE ROLE {user} LOGIN PASSWORD 'reads'",
             $"GRANT USAGE ON SCHEMA aronia TO {user}",
             $"GRANT SELECT ON ALL TABLES IN SCHEMA aronia TO {user}",
+            $"ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA aronia GRANT SELECT ON TABLES TO {user}",
         })
         {
             await Database.ExecuteAsync(host, statement);
@@ -113,7 +115,7 @@ public sealed class SchemaCheckTests
         await UncomputedPlanTests.PublishAsync(host, "Kari", "Ola");
         var before = await SnapshotAsync(host);
 
-        var check = await CheckAsync(host, connectionString: SqliteTestStorage.Selected ? null : await ReadOnlyUserAsync(host));
+        var check = await CheckAsync(host);
 
         Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
         Assert.Equal(0, check.Exit);
@@ -159,11 +161,9 @@ public sealed class SchemaCheckTests
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         await LegacyValueAsync(host, author);
         await SchemaPlanTests.PretendAppliedAsync(host, Legacy);
-        var connection = SqliteTestStorage.Selected ? null : await ReadOnlyUserAsync(host);
         var before = await SnapshotAsync(host);
 
-        // A production check: the local developer's approval wouldn't count there.
-        var check = await CheckAsync(host, people: true, connectionString: connection);
+        var check = await CheckAsync(host, people: true);
 
         Assert.Equal(6, check.Exit);
         Assert.Equal(DeployCheckOutcome.NeedsApproval, check.Report.Outcome);
@@ -174,7 +174,7 @@ public sealed class SchemaCheckTests
 
         await host.Executor.ExecuteAsync(new ApproveSchemaPlan { PlanHash = check.Report.PlanHash! },
             new Operations.ExecutionOptions(await SchemaPlanTests.SteppedUpPersonAsync(host)), Ct);
-        var approved = await CheckAsync(host, people: true, connectionString: connection);
+        var approved = await CheckAsync(host, people: true);
         Assert.True(approved.Report.Outcome == DeployCheckOutcome.Ok, approved.Text);
         Assert.Contains(approved.Report.Warnings, w => w.Contains("--plan " + check.Report.PlanHash, StringComparison.Ordinal));
     }
@@ -242,6 +242,39 @@ public sealed class SchemaCheckTests
         Assert.Contains(newer.Report.Refusals, r => r.Contains("upgraded by a newer version", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_refused_step_is_named_and_exits_three()
+    {
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        await SchemaPlanTests.PretendAppliedAsync(host, m => EditedModel.Field(m, "author", "name")["kind"] = "slug");
+        var before = await SnapshotAsync(host);
+
+        var check = await CheckAsync(host);
+
+        Assert.Equal(3, check.Exit);
+        Assert.Equal(DeployCheckOutcome.Refused, check.Report.Outcome);
+        var step = Assert.Single(check.Report.Plan!.Steps, s => !s.Supported);
+        Assert.Contains(step.Description, check.Report.Refusals);
+        Assert.Contains("refused", check.Text, StringComparison.Ordinal);
+        Assert.Equal(before, await SnapshotAsync(host));
+    }
+
+    [Fact]
+    public async Task A_database_from_another_environment_is_a_warning_and_the_plan_is_the_same()
+    {
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var before = await SnapshotAsync(host);
+
+        var check = await CheckAsync(host, development: false);
+
+        Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+        Assert.Contains(check.Report.Warnings, w => w.Contains("belongs to another environment", StringComparison.Ordinal));
+        Assert.Contains("restored mode", check.Text, StringComparison.Ordinal);
+        Assert.Equal(before, await SnapshotAsync(host));
+    }
+
     private static async Task ExecuteAsync(AroniaTestHost host, string postgres, string sqlite)
     {
         await using var database = await TestDb.OpenAsync(host);
@@ -293,6 +326,8 @@ public sealed class SchemaCheckTests
     [InlineData("schema check --Aronia:Environment=production --environment Staging --json", true, true, null)]
     [InlineData("schema check --jsno", true, false, "Unknown option '--jsno'.")]
     [InlineData("schema check --json --Aronia:Environment=production", true, true, "--json takes no value and goes last.")]
+    [InlineData("schema check --json=true", true, false, "--json takes no value and goes last.")]
+    [InlineData("schema check --environment", true, false, "Option '--environment' needs a value.")]
     [InlineData("schema check now", false, false, null)]
     [InlineData("schema", false, false, null)]
     [InlineData("schema checks", false, false, null)]
