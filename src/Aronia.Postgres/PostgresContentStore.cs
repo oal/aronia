@@ -1048,8 +1048,13 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             parameters = [.. parameters, .. AudienceParameters(audience)];
         }
         return await ListAsync(
+            ListChangesetsSql(filter, filter?.ByPublishAt == true),
+            MapChangeset, ct, parameters).ConfigureAwait(false);
+    }
+
+    internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1::text[] IS NULL OR state = ANY($1)) AND ($2::text IS NULL OR kind = $2) " +
-            (filter?.ByPublishAt == true
+            (byPublishAt
                 ? "AND publish_at IS NOT NULL AND ($4::timestamptz IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6::text IS NULL OR owner ->> 'id' = $6) " +
@@ -1061,9 +1066,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "OR EXISTS (SELECT 1 FROM changes x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id AND e.site_id = $11) " +
             "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11)) " +
             (filter?.Audience is null ? "" : $"AND {SeenBy("$12", "$13", "$14")} ") +
-            (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
-            MapChangeset, ct, parameters).ConfigureAwait(false);
-    }
+            (byPublishAt ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3");
 
     public async ValueTask<IReadOnlySet<Guid>> GetSeenChangesetsAsync(IReadOnlyCollection<Guid> changesetIds, ChangesetAudience audience, CancellationToken ct) =>
         changesetIds.Count == 0

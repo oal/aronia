@@ -2,6 +2,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Postgres;
 using Aronia.Content;
 using Aronia.Identity;
 using Aronia.Operations;
@@ -427,5 +429,60 @@ public sealed class ChangesetSiteTests
         var lead = await ActorAsync(host, Lead);
         var seen = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, lead, new UnpublishEntry { Entry = author }, dryRun: true));
         Assert.Contains("Secret launch", seen.Problem.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_filtered_list_on_ten_thousand_changesets_uses_the_listing_index()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plan; SQLite's counterpart is in ChangesetListingTests.");
+        await using var host = await StartAsync();
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.changesets (id, title, kind, owner, state, version, created_at, updated_at)
+            SELECT ('01900000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'C' || n, 'named',
+                   '{"kind":"user","id":"someone","client":null}'::jsonb, 'open', 1, now(), now() - n * interval '1 second'
+            FROM generate_series(1, 10000) n;
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT ('01910000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'note',
+                   CASE WHEN n % 2 = 0 THEN 'main' ELSE 'docs' END, 'active', now(), '{"kind":"system","id":"seed"}'::jsonb
+            FROM generate_series(1, 10000) n;
+            INSERT INTO aronia.changes (changeset_id, entry_id, locale, kind, payload, created_at, created_by)
+            SELECT ('01900000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid,
+                   ('01910000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid,
+                   NULL, 'visibility', '{}'::jsonb, now(), '{"kind":"system","id":"seed"}'::jsonb
+            FROM generate_series(1, 10000) n;
+            ANALYZE aronia.changesets; ANALYZE aronia.changes; ANALYZE aronia.entries;
+            """);
+        var main = await ActorAsync(host, Main);
+        var page = await AsAsync(host, main, new ListChangesets { Limit = 50 });
+        Assert.Equal(50, page.Items.Count);
+        Assert.All(page.Items, item => Assert.Equal(["main"], item.Sites));
+
+        var audience = ChangesetAccess.AudienceOf(main)!;
+        var sql = PostgresContentStore.ListChangesetsSql(new ChangesetListFilter { Audience = audience }, byPublishAt: false);
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using (var path = new NpgsqlCommand("SET search_path = aronia", connection))
+        {
+            await path.ExecuteNonQueryAsync(Ct);
+        }
+        await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) " + sql, connection);
+        NpgsqlParameter[] parameters =
+        [
+            Sql.NullTextArray(), Sql.Text(null), Sql.Int(50), Sql.Time(null), Sql.Uuid(null),
+            Sql.Text(null), Sql.Text(null), Sql.Text(null), Sql.Text(null), Sql.Text(null), Sql.Text(null),
+            Sql.TextArray(audience.Sites), Sql.Text(audience.Kind.ToString().ToLowerInvariant()), Sql.Text(audience.Id),
+        ];
+        explain.Parameters.AddRange(parameters);
+        var lines = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(reader.GetString(0));
+            }
+        }
+        var plan = string.Join("\n", lines);
+        Assert.Contains("Index Scan using changesets_listing on changesets c", plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("Seq Scan on changesets", plan, StringComparison.Ordinal);
     }
 }
