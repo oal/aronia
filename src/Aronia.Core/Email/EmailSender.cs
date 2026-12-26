@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Aronia.Operations.Users;
 
 namespace Aronia.Email;
 
@@ -26,8 +27,8 @@ public sealed record EmailMessage
     /// <summary>The recipient's name, when known.</summary>
     public string? ToName { get; init => field = CheckNullable(value, nameof(ToName)); }
 
-    /// <summary>The address a reply goes to, when it differs from <see cref="To"/>.</summary>
-    public string? ReplyTo { get; init => field = CheckNullable(value, nameof(ReplyTo)); }
+    /// <summary>The address a reply goes to, when it differs from <see cref="To"/>: null, or one plain address.</summary>
+    public string? ReplyTo { get; init => field = CheckReplyTo(value); }
 
     /// <summary>The language it is written in (<c>en</c>, <c>nb</c>), sent as <c>Content-Language</c>; null when not said.</summary>
     public string? Language { get; init => field = CheckNullable(value, nameof(Language)); }
@@ -35,13 +36,30 @@ public sealed record EmailMessage
     /// <summary>Whether the text mustn't be logged (a form's answers, for example). Sent and kept as usual.</summary>
     public bool Private { get; init; }
 
+    /// <summary>Whether an address can be set as <see cref="ReplyTo"/>: null, or exactly one plain address with no display name or list.</summary>
+    public static bool IsValidReplyTo(string? address) => address is null || UserEmails.IsAddress(address);
+
+    private static bool IsHeaderBreak(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
+
     private static string Check(string? value, string property) =>
-        value?.Any(char.IsControl) == true
+        value?.Any(IsHeaderBreak) == true
             ? throw new ArgumentException($"The email's {property} can't contain a line break or another control character.", property)
             : value!;
 
     private static string? CheckNullable(string? value, string property) =>
         value is null ? null : Check(value, property);
+
+    private static string? CheckReplyTo(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+        _ = Check(value, nameof(ReplyTo));
+        return UserEmails.IsAddress(value)
+            ? value
+            : throw new ArgumentException("The email's ReplyTo must be one plain email address, with no display name or list.", nameof(ReplyTo));
+    }
 }
 
 /// <summary>

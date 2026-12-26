@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Aronia.Email;
+using Aronia.Operations.Users;
 
 namespace Aronia.Core.Tests;
 
@@ -34,18 +35,28 @@ public sealed class EmailSenderTests
     [InlineData("To", "\r")]
     [InlineData("To", "\n")]
     [InlineData("To", "\t")]
+    [InlineData("To", "\u2028")]
+    [InlineData("To", "\u2029")]
     [InlineData("ToName", "\r")]
     [InlineData("ToName", "\n")]
     [InlineData("ToName", "\t")]
+    [InlineData("ToName", "\u2028")]
+    [InlineData("ToName", "\u2029")]
     [InlineData("Subject", "\r")]
     [InlineData("Subject", "\n")]
     [InlineData("Subject", "\t")]
+    [InlineData("Subject", "\u2028")]
+    [InlineData("Subject", "\u2029")]
     [InlineData("Language", "\r")]
     [InlineData("Language", "\n")]
     [InlineData("Language", "\t")]
+    [InlineData("Language", "\u2028")]
+    [InlineData("Language", "\u2029")]
     [InlineData("ReplyTo", "\r")]
     [InlineData("ReplyTo", "\n")]
     [InlineData("ReplyTo", "\t")]
+    [InlineData("ReplyTo", "\u2028")]
+    [InlineData("ReplyTo", "\u2029")]
     public void A_control_character_in_a_header_is_refused_without_repeating_its_value(string property, string control)
     {
         var value = $"secret-{property}-value{control}injected";
@@ -53,6 +64,67 @@ public sealed class EmailSenderTests
         Assert.Contains(property, error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain($"secret-{property}-value", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("injected", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("ola@example.com", true)]
+    [InlineData("Ola@Example.COM", true)]
+    [InlineData("kari.nordmann+news@mail.example.org", true)]
+    [InlineData("o_la@example.com", true)]
+    [InlineData("üser@example.com", true)]
+    [InlineData("a@exämple.com", true)]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    [InlineData(" ola@example.com", false)]
+    [InlineData("ola@example.com ", false)]
+    [InlineData("a@b@c", false)]
+    [InlineData("a@b.c,d@e.f", false)]
+    [InlineData("a@b.c;d@e.f", false)]
+    [InlineData("Ola <a@b.c>", false)]
+    [InlineData("\"Ola\" <a@b.c>", false)]
+    [InlineData("\"a\"@b.c", false)]
+    [InlineData("a b@c.d", false)]
+    [InlineData("a@b.c.", false)]
+    [InlineData("a..b@c.d", false)]
+    [InlineData("a@b..c", false)]
+    [InlineData("a@b", false)]
+    [InlineData("@b.c", false)]
+    [InlineData("a@", false)]
+    public void Reply_to_is_null_or_one_plain_address_in_the_initializer_and_with(string? address, bool valid)
+    {
+        Assert.Equal(valid, EmailMessage.IsValidReplyTo(address));
+        if (valid)
+        {
+            var message = new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address };
+            Assert.Equal(address, message.ReplyTo);
+            Assert.Equal(address, (message with { ToName = "Ola" }).ReplyTo);
+            return;
+        }
+        var initializer = Assert.Throws<ArgumentException>(() => new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address });
+        Assert.Contains("ReplyTo", initializer.Message, StringComparison.Ordinal);
+        var existing = new EmailMessage("ola@example.com", "Subject", "Text");
+        var with = Assert.Throws<ArgumentException>(() => existing with { ReplyTo = address });
+        Assert.Contains("ReplyTo", with.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_invalid_reply_to_refusal_does_not_repeat_the_address()
+    {
+        const string address = "secret-value@bad";
+        var error = Assert.Throws<ArgumentException>(() => new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address });
+        Assert.Contains("ReplyTo", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-value", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(address, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_user_email_rule_still_trims_and_refuses_odd_addresses()
+    {
+        Assert.Equal("ola@example.com", UserEmails.Normalize(" Ola@Example.com "));
+        Assert.Null(UserEmails.Normalize("a@b@c"));
+        Assert.Null(UserEmails.Normalize("a@b.c,d@e.f"));
+        Assert.Null(UserEmails.Normalize("a..b@c.d"));
     }
 
     [Fact]

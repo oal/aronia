@@ -1224,9 +1224,9 @@ public sealed partial class UserAccounts(
 
     private static string HostOf(string baseUrl) => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Authority : baseUrl;
 
-    /// <summary>A display name for a header: control characters, which a header can't carry, become spaces.</summary>
+    /// <summary>A display name for a header: control characters and Unicode line or paragraph separators, which a header can't carry, become spaces.</summary>
     private static string? HeaderName(string? name) =>
-        name is null ? null : string.Concat(name.Select(c => char.IsControl(c) ? ' ' : c));
+        name is null ? null : string.Concat(name.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c));
 
     /// <summary>An email that greets the person by name (when known) in a language.</summary>
     private static EmailMessage EmailTo(string address, string? name, string subject, string body, string? language) =>

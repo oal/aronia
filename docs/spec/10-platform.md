@@ -963,8 +963,11 @@ decompression-bomb checks):
 Invitations and recovery links go by email ([09](09-security.md#identity)). As built (M8-A): the domain core sends
 through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). An email can
 carry a `ReplyTo` address, a `Language` (`Content-Language`) and `Private`, a mark for a message whose text mustn't be
-logged (a form's answers, for example). `EmailMessage` refuses a carriage return, a line feed or another control
-character in `To`, `ToName`, `Subject`, `Language` and `ReplyTo`, naming the property and never repeating the value. Two senders:
+logged (a form's answers, for example). `ReplyTo` is null for none, else one plain address: one `@`, a dotted domain, no display name, list or surrounding
+space, and only the local and domain characters of a plain address (the rule in `UserEmails.IsAddress`, which accepts
+only what MimeKit parses for the SMTP sender). `EmailMessage.IsValidReplyTo` asks first. `EmailMessage` refuses a carriage return, a line feed, another control
+character or a Unicode line or paragraph separator (U+2028 or U+2029) in `To`, `ToName`, `Subject`, `Language` and
+`ReplyTo`, naming the property and never repeating the value. Two senders:
 
 - `DevelopmentEmailSender` (core): logs each message (links included, so development only), keeps the last 100 in
   memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set. For a `Private` message
@@ -975,7 +978,7 @@ character in `To`, `ToName`, `Subject`, `Language` and `ReplyTo`, naming the pro
   Microsoft recommends against for new code and which has no implicit TLS.
 
 Both senders write `ReplyTo` as `Reply-To`. Account emails take the recipient's display name with control characters
-replaced by spaces, so a saved name with a line break still sends.
+and Unicode line or paragraph separators replaced by spaces, so a saved name with a line break still sends.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
 development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it
