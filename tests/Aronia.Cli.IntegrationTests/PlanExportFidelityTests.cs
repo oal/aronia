@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Aronia.Cli.Plans;
 using Aronia.Testing;
 using Example.Model;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.Cli.IntegrationTests;
 
@@ -568,11 +569,12 @@ public sealed class PlanExportFidelityTests
     /// <summary>The sample model whose article holds a list of images, a second asset field and a banner with an image.</summary>
     private sealed class GalleryModel : IContentModel
     {
-        private const string Hash = "sha256:gallerywithassets00000000000";
+        public static ContentModel Model { get; } = Make("sha256:gallerywithassets00000000000", withExtraList: true);
 
-        public static ContentModel Model { get; } = Make();
+        // The same without the quote's JSON list field, so Markdown can express a quote component holding an image.
+        public static ContentModel WithoutExtraList { get; } = Make("sha256:gallerywithoutlists0000000000", withExtraList: false);
 
-        private static ContentModel Make()
+        private static ContentModel Make(string hash, bool withExtraList)
         {
             var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
             var types = manifest["types"]!.AsArray();
@@ -594,9 +596,33 @@ public sealed class PlanExportFidelityTests
                 ["key"] = "art", ["kind"] = "asset", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
                 ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("image"),
             });
-            manifest["hash"] = Hash;
-            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+            hero["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "blocks", ["kind"] = "components", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+                ["default"] = new JsonArray(), ["constraints"] = new JsonObject(), ["builtIn"] = false, ["components"] = new JsonArray("quote"),
+            });
+            var quote = types.Single(t => (string)t!["key"]! == "quote")!;
+            quote["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "art", ["kind"] = "asset", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("image"),
+            });
+            if (withExtraList)
+            {
+                quote["fields"]!.AsArray().Add(new JsonObject
+                {
+                    ["key"] = "extraList", ["kind"] = "json", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+                    ["default"] = new JsonArray(), ["constraints"] = new JsonObject(), ["builtIn"] = false,
+                });
+            }
+            manifest["hash"] = hash;
+            return new ContentModel(manifest.ToJsonString(), hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
         }
+    }
+
+    private sealed class MarkdownGalleryModel : IContentModel
+    {
+        public static ContentModel Model { get; } = GalleryModel.WithoutExtraList;
     }
 
     [Fact]
@@ -634,6 +660,18 @@ public sealed class PlanExportFidelityTests
         var first = await File.ReadAllTextAsync(plan, Ct);
         (await cli.RunAsync("export", "--into", plan)).Ok();
         Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+        var assetId = DeterministicIds.Create(Guid.Parse(Namespace), "asset:" + sha).ToString();
+        var ids = new[] { Id("one"), Id("two"), Id("three"), Id("four"), assetId };
+        var before = new List<string>();
+        foreach (var id in ids)
+        {
+            before.Add((await GetAsync(cli, id))["fields"]!.ToJsonString());
+        }
+        (await cli.RunAsync("apply", plan)).Ok();
+        for (var i = 0; i < ids.Length; i++)
+        {
+            Assert.Equal(before[i], (await GetAsync(cli, ids[i]))["fields"]!.ToJsonString());
+        }
     }
 
     [Fact]
@@ -718,6 +756,306 @@ public sealed class PlanExportFidelityTests
         var first = await File.ReadAllTextAsync(file, Ct);
         (await cli.RunAsync("export", "--into", file)).Ok();
         Assert.Equal(first, await File.ReadAllTextAsync(file, Ct));
+        var ids = new[] { Id("one"), Id("two"), Id("three"), asset };
+        var before = new List<string>();
+        foreach (var id in ids)
+        {
+            before.Add((await GetAsync(cli, id))["fields"]!.ToJsonString());
+        }
+        (await cli.RunAsync("apply", file)).Ok();
+        for (var i = 0; i < ids.Length; i++)
+        {
+            Assert.Equal(before[i], (await GetAsync(cli, ids[i]))["fields"]!.ToJsonString());
+        }
+    }
+
+    public static IEnumerable<object[]> AssetItemCases()
+    {
+        foreach (var shape in new[] { "componentList", "richText", "nested" })
+        {
+            foreach (var keys in new[] { true, false })
+            {
+                foreach (var action in new[] { "reorder", "insertFirst", "insertMiddle", "removeFirst" })
+                {
+                    yield return [shape, keys, action];
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AssetItemCases))]
+    public async Task An_asset_value_in_an_item_follows_that_item(string shape, bool keys, string action)
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var assetId = AssetId(Convert.FromBase64String(Png));
+        static JsonObject Asset(string alt) => new() { ["$asset"] = "@files/dot.png", ["alt"] = alt };
+        JsonObject Hero(string key, string headline, JsonObject? art = null, JsonArray? blocks = null)
+        {
+            var fields = new JsonObject { ["headline"] = headline };
+            if (art is not null)
+            {
+                fields["art"] = art;
+            }
+            if (blocks is not null)
+            {
+                fields["blocks"] = blocks;
+            }
+            var item = new JsonObject { ["type"] = "hero", ["fields"] = fields };
+            if (keys)
+            {
+                item["key"] = key;
+            }
+            return item;
+        }
+        JsonObject QuoteItem(string key, string text, JsonObject art)
+        {
+            var item = new JsonObject
+            {
+                ["type"] = "quote",
+                ["fields"] = new JsonObject { ["text"] = text, ["art"] = art, ["extraList"] = new JsonArray("x") },
+            };
+            if (keys)
+            {
+                item["key"] = key;
+            }
+            return item;
+        }
+        JsonObject RichQuote(string key, string text, JsonObject art)
+        {
+            var attrs = new JsonObject
+            {
+                ["componentType"] = "quote",
+                ["fields"] = new JsonObject { ["text"] = text, ["art"] = art, ["extraList"] = new JsonArray("x") },
+            };
+            if (keys)
+            {
+                attrs["key"] = key;
+            }
+            return new JsonObject { ["type"] = "component", ["attrs"] = attrs };
+        }
+        var fields = new JsonObject
+        {
+            ["slug"] = "art",
+            ["heading"] = "Art",
+            ["publishedOn"] = "2026-01-02",
+        };
+        if (shape == "componentList")
+        {
+            fields["sections"] = new JsonArray(Hero("h1", "H1", Asset("C1")), Hero("h2", "H2", Asset("C2")));
+        }
+        else if (shape == "richText")
+        {
+            fields["body"] = new JsonObject
+            {
+                ["type"] = "doc",
+                ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(RichQuote("q1", "Q1", Asset("R1")), RichQuote("q2", "Q2", Asset("R2"))),
+            };
+        }
+        else
+        {
+            fields["sections"] = new JsonArray(
+                Hero("h1", "H1", blocks: new JsonArray(QuoteItem("q1", "T1", Asset("B1")), QuoteItem("q2", "T2", Asset("B2")))),
+                Hero("h2", "H2"));
+        }
+        // After the field under test, so applying the exported plan always ends with this asset value.
+        fields["hero"] = Asset("Last");
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Items" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "front", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject { ["create"] = "article", ["key"] = "art", ["site"] = "main", ["fields"] = fields }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var read = (await GetAsync(cli, Id("art")))["fields"]!;
+        JsonArray Mutate(JsonArray old, JsonObject created)
+        {
+            return action switch
+            {
+                "reorder" => new JsonArray(old[1]!.DeepClone(), old[0]!.DeepClone()),
+                "insertFirst" => new JsonArray(created.DeepClone(), old[0]!.DeepClone(), old[1]!.DeepClone()),
+                "insertMiddle" => new JsonArray(old[0]!.DeepClone(), created.DeepClone(), old[1]!.DeepClone()),
+                _ => new JsonArray(old[1]!.DeepClone()),
+            };
+        }
+        JsonObject NewHero()
+        {
+            var item = new JsonObject
+            {
+                ["type"] = "hero",
+                ["fields"] = new JsonObject { ["headline"] = "New", ["art"] = assetId },
+            };
+            if (keys)
+            {
+                item["key"] = "h-new";
+            }
+            return item;
+        }
+        JsonObject NewQuoteItem()
+        {
+            var item = new JsonObject
+            {
+                ["type"] = "quote",
+                ["fields"] = new JsonObject { ["text"] = "New", ["art"] = assetId, ["extraList"] = new JsonArray("x") },
+            };
+            if (keys)
+            {
+                item["key"] = "q-new";
+            }
+            return item;
+        }
+        JsonObject NewRichQuote()
+        {
+            var attrs = new JsonObject
+            {
+                ["componentType"] = "quote",
+                ["fields"] = new JsonObject { ["text"] = "New", ["art"] = assetId, ["extraList"] = new JsonArray("x") },
+            };
+            if (keys)
+            {
+                attrs["key"] = "q-new";
+            }
+            return new JsonObject { ["type"] = "component", ["attrs"] = attrs };
+        }
+        JsonObject write;
+        if (shape == "componentList")
+        {
+            write = new JsonObject { ["sections"] = Mutate((JsonArray)read["sections"]!.DeepClone(), NewHero()) };
+        }
+        else if (shape == "richText")
+        {
+            var body = (JsonObject)read["body"]!.DeepClone();
+            body["content"] = Mutate((JsonArray)body["content"]!.DeepClone(), NewRichQuote());
+            write = new JsonObject { ["body"] = body };
+        }
+        else
+        {
+            var sections = (JsonArray)read["sections"]!.DeepClone();
+            var h1 = sections.OfType<JsonObject>().Single(c => (string?)c["fields"]!["headline"] == "H1");
+            var blocks = (JsonArray)h1["fields"]!["blocks"]!.DeepClone();
+            h1["fields"]!["blocks"] = Mutate(blocks, NewQuoteItem());
+            write = new JsonObject { ["sections"] = sections };
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = write }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
+        var exportedFields = exported["steps"]!.AsArray().OfType<JsonObject>()
+            .Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "art")["fields"]!;
+        string[] Alts(JsonNode document) => shape switch
+        {
+            "componentList" => [.. document["sections"]!.AsArray().Select(c => (string)c!["fields"]!["art"]!["alt"]!)],
+            "richText" => [.. document["body"]!["content"]!.AsArray().OfType<JsonObject>().Where(n => (string?)n["type"] == "component")
+                .Select(c => (string)c["attrs"]!["fields"]!["art"]!["alt"]!)],
+            _ => [.. document["sections"]!.AsArray().OfType<JsonObject>().Single(c => (string?)c["fields"]!["headline"] == "H1")["fields"]!["blocks"]!.AsArray()
+                .Select(c => (string)c!["fields"]!["art"]!["alt"]!)],
+        };
+        var (first, second) = shape switch { "componentList" => ("C1", "C2"), "richText" => ("R1", "R2"), _ => ("B1", "B2") };
+        var expected = action switch
+        {
+            "reorder" => new[] { second, first },
+            "removeFirst" => new[] { second },
+            _ => new[] { first, first, second },
+        };
+        Assert.Equal(expected, Alts(exportedFields));
+
+        var beforeArticle = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        var beforeAsset = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(beforeArticle, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        Assert.Equal(beforeAsset, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_rich_text_written_as_Markdown_gets_the_first_asset_form_for_new_uses()
+    {
+        await using var host = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Markdown" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject
+                {
+                    ["create"] = "landingPage", ["key"] = "front", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["body"] = new JsonObject { ["$markdown"] = ":::quote{#q1 text=Q1 attribution=By}\n:::\n\n:::quote{#q2 text=Q2 attribution=By}\n:::\n" },
+                        ["other"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "First" },
+                        ["hero"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "Base" },
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+        var entry = await GetAsync(cli, Id("art"));
+        var assetId = (string)entry["fields"]!["hero"]!["id"]!;
+        var body = (JsonObject)entry["fields"]!["body"]!.DeepClone();
+        foreach (var component in body["content"]!.AsArray().OfType<JsonObject>())
+        {
+            component["attrs"]!["fields"]!["art"] = assetId;
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
+        var exportedFields = exported["steps"]!.AsArray().OfType<JsonObject>()
+            .Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "art")["fields"]!;
+        var components = exportedFields["body"]!["content"]!.AsArray().OfType<JsonObject>().Where(n => (string?)n["type"] == "component").ToList();
+        Assert.Equal(2, components.Count);
+        Assert.All(components, c =>
+        {
+            Assert.Equal("@files/dot.png", (string?)c["attrs"]!["fields"]!["art"]!["$asset"]);
+            Assert.Equal("First", (string?)c["attrs"]!["fields"]!["art"]!["alt"]);
+        });
+        var beforeArticle = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        var beforeAsset = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(beforeArticle, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        Assert.Equal(beforeAsset, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
     }
 
     [Fact]
@@ -866,6 +1204,105 @@ public sealed class PlanExportFidelityTests
         Assert.Equal("old", (string?)otherMove["parent"]!["$key"]);
     }
 
+    private static async Task<CliSession> TokenSessionAsync(AroniaTestHost host, string user)
+    {
+        var cli = new CliSession(host);
+        var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        cli.Variables["ARONIA_TOKEN"] = (await host.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = user },
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser(user, access, ["*"])), Ct)).Secret!;
+        return cli;
+    }
+
+    [Theory]
+    [InlineData("after", "deleted", "first")]
+    [InlineData("after", "deleted", "last")]
+    [InlineData("before", "deleted", "first")]
+    [InlineData("before", "deleted", "last")]
+    [InlineData("after", "otherSite", "first")]
+    [InlineData("after", "otherSite", "last")]
+    public async Task A_move_step_with_a_neighbour_that_is_gone_or_elsewhere_goes_with_a_warning(string side, string kind, string place)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var mainPages = place == "first"
+            ? Page("child") + Page("aaa") + Page("bbb") + Page("ccc")
+            : Page("aaa") + Page("bbb") + Page("ccc") + Page("child");
+        var docs = kind == "otherSite"
+            ? "  - create: docPage\n    key: docs\n    site: docs\n    locale: en\n    fields: { slug: docs, heading: Docs }\n"
+            : "";
+        (await cli.RunAsync("apply", await WriteAsync(folder, "seed.yaml", Plan(Page("front") + mainPages + docs)))).Ok();
+        var target = kind == "otherSite" ? "docs" : side == "after" ? "aaa" : "bbb";
+        if (kind == "deleted")
+        {
+            await ConfirmedAsync(cli, "delete", Id(target));
+        }
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + mainPages + docs
+            + $"  - move: {{ $key: child }}\n    parent: {{ $key: front }}\n    {side}: {{ $key: {target} }}\n"));
+        var moveIndex = 1 + 4 + (kind == "otherSite" ? 1 : 0);
+        cli.Requests.Clear();
+        var exported = (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Contains($"/steps/{moveIndex}", exported.Out, StringComparison.Ordinal);
+        // An actor whose grants have no limit asks for no extra access or deleted-entry reads.
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("/access", StringComparison.Ordinal) || r.Contains("deleted=true", StringComparison.Ordinal));
+        var merged = await ReadPlanAsync(plan);
+        Assert.DoesNotContain(merged["steps"]!.AsArray().OfType<JsonObject>(), s => s["move"] is not null);
+        if (kind == "deleted")
+        {
+            Assert.DoesNotContain(merged["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["key"] == target);
+        }
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Export_into_a_plan_keeps_steps_of_entries_the_editor_cannot_read_and_removes_ones_known_gone(bool typeLimit)
+    {
+        const string mainEditor = "main-editor@example.com";
+        const string typeEditor = "type-editor@example.com";
+        var configuration = new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{mainEditor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{mainEditor}:Site"] = "main",
+            [$"Aronia:Access:Grants:{typeEditor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{typeEditor}:Types:0"] = "landingPage",
+        };
+        await using var host = await SampleHost.StartAsync(configuration);
+        var (admin, folder) = await SessionAsync(host);
+        using var adminSession = admin;
+        var docs = "  - create: docPage\n    key: docs\n    site: docs\n    locale: en\n    fields: { slug: docs, heading: Docs }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Page("child") + Page("gone") + docs
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"));
+        (await admin.RunAsync("apply", plan)).Ok();
+        await ConfirmedAsync(admin, "delete", Id("gone"));
+
+        using var editor = await TokenSessionAsync(host, typeLimit ? typeEditor : mainEditor);
+        var exported = (await editor.RunAsync("export", "--into", plan)).Ok();
+        var merged = await ReadPlanAsync(plan);
+        var keys = merged["steps"]!.AsArray().OfType<JsonObject>().Select(s => (string?)s["key"]).ToList();
+        Assert.DoesNotContain("gone", keys);
+        Assert.Contains("front", keys);
+        Assert.Contains("child", keys);
+        Assert.Contains("docs", keys);
+        Assert.Contains("kari", keys);
+        var warnings = exported.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        if (!typeLimit)
+        {
+            var warning = Assert.Single(warnings);
+            Assert.Contains("/steps/3", warning, StringComparison.Ordinal);
+            Assert.Contains("docs", warning, StringComparison.Ordinal);
+            Assert.Contains("don't read", warning, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(warnings);
+        }
+        await NothingChangesAsync(admin, plan);
+    }
+
     [Theory]
     [InlineData("after")]
     [InlineData("before")]
@@ -958,6 +1395,7 @@ public sealed class PlanExportFidelityTests
         var merged = await ReadPlanAsync(plan);
         var blob = merged["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "draft")["fields"]!["blob"]!;
         Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+        await NothingChangesAsync(cli, plan);
     }
 
     [Fact]
@@ -983,6 +1421,7 @@ public sealed class PlanExportFidelityTests
             Assert.DoesNotContain("isn't published", warning, StringComparison.Ordinal);
             var blob = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "closed")["fields"]!["blob"]!;
             Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+            await NothingChangesAsync(cli, plan);
         }
     }
 

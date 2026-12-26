@@ -66,6 +66,14 @@ internal static class PlanExport
         var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
         var order = new List<string>();
+        // entries.get gives sys.rights only to an actor with a limited grant: enough to skip the access.mine read for an
+        // actor whose grants have no limit, while the limit itself is read from access.mine when there are candidates.
+        bool? limited = null;
+        void NoteLimit(JsonNode read)
+        {
+            var isLimited = read["sys"] is JsonObject sys && sys.ContainsKey("rights");
+            limited = limited is null ? isLimited : limited.Value || isLimited;
+        }
         while (queue.Count > 0)
         {
             var asked = queue.Dequeue();
@@ -87,6 +95,7 @@ internal static class PlanExport
                 skipped.Add(id);
                 continue;
             }
+            NoteLimit(first);
             var type = FieldValues.Type(schema, (string)first["type"]!);
             var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -156,6 +165,7 @@ internal static class PlanExport
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
             {
                 var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = other }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                NoteLimit(read);
                 if (publishedAt)
                 {
                     FirstPublished(read);
@@ -226,7 +236,7 @@ internal static class PlanExport
                 places.Push(child);
             }
         }
-        return new Export(sorted, exported, skipped, referenceNodes, schema);
+        return new Export(sorted, exported, skipped, referenceNodes, schema) { ActorLimited = limited };
     }
 
     /// <summary>The entry's own visibility as <c>entries.get</c> gives it (<c>sys.visibility</c>), or null, with a warning, when it gives none.</summary>
@@ -290,7 +300,11 @@ internal static class PlanExport
     internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility);
 
     /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, and the schema.</summary>
-    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema)
+    {
+        /// <summary>Whether the reads showed the actor has a limited grant (<c>sys.rights</c> present); null when no entry was read.</summary>
+        public bool? ActorLimited { get; init; }
+    }
 
     /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
     internal static string LocalName(string name) =>

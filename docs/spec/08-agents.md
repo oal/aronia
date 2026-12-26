@@ -681,8 +681,8 @@ publish: true
   the path still leads to the page's parent, resolved as applying resolves it, in the step's site and locale; a path
   that leads nowhere or to an unpublished page isn't the same place, and the parent is written by its key or id),
   and gets the entry's own `visibility` (`[public]` where the plan gave one and the entry has none). A `move` step of
-  an exported entry stays while its `parent`, `after` and `before` all hold (by `$key`, id or path); otherwise it goes
-  with a warning naming its step (`/steps/3`), since the create step says where the page is. A move step of an entry
+  an exported entry stays while its `parent` (by `$key`, id or path) and its `after` and `before` (by `$key` or id only)
+  all hold; otherwise it goes with a warning naming its step (`/steps/3`), since the create step says where the page is. A move step of an entry
   the export doesn't cover stays. An asset the plan makes with `$asset` has no
   create step, so its visibility goes on a `set` step of its own (when an exported entry refers to the asset, or the
   selection names or finds it; one the host can't read keeps what the plan says, with a warning). A `set` step
@@ -706,7 +706,10 @@ publish: true
   (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the plan's order. A step that
   says what the plan's step said is the plan's step. An entry the plan creates by `id` without a key stays so. A new entry gets a key from its type and slug or title (`landingPage-pricing`) with its own `id` (a key and an
   id together: `$key` names that id), and a plan entry the environment no longer has is removed with its steps (only
-  when everything is exported). Steps keep their place, new ones go at the end, and siblings' create steps swap places
+  when everything is exported). A step goes only when its entry is known gone: export asks `access.mine` which sites and
+  types the actor reads, and for what it can't settle (an entry of a type or place outside a limited grant, a shared
+  entry) makes one bulk `entries.find` deleted read. Steps whose entries it can't confirm gone stay, with one warning
+  naming their places and why. An actor whose grants have no limit asks for neither. Steps keep their place, new ones go at the end, and siblings' create steps swap places
   so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
@@ -795,7 +798,7 @@ the actor reads, as `plans.check` and the other operations do ([09](09-security.
 step's parent path is looked up in the moved page's own site, since only that site can hold its parent. A `move` step's `site`
 may be left out; an unknown one, or one the actor doesn't read, is refused as a `create` step's is, and one that isn't the
 page's is refused (`usage`/`badInput`, `/steps/{i}/site`). A target (`set`, `move`, `delete`, `unpublish`, `parent`, `after`,
-`before`) is an id or an object, and its `$key`, `id`, `path` and `locale` are texts: a value of another type is refused with a
+`before`) is an id or an object with a `$key` or an `id`; a `parent` can also take `path` and `locale`. Their values are texts: a value of another type is refused with a
 pointer to it (`usage`/`badInput`; `plans.check` lists it), and so are an empty `path` and a name starting with `$` among a step's `fields`. A `null` `locale` is one left out. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the
