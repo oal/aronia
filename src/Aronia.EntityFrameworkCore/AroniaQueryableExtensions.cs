@@ -13,7 +13,8 @@ public static class AroniaQueryableExtensions
     /// The published documents of <typeparamref name="T"/> entries for a site and locale, as a query to compose with
     /// your own tables (join on <see cref="PublishedDocument{T}.Id"/>, filter and sort with
     /// <see cref="PublishedDocument{T}.Field{TValue}"/>). It reads what the Query API's listings read: the site's
-    /// documents (or the shared ones, for a shared type), each entry in the first locale of
+    /// documents, and for a type whose entries may be shared the shared entries' too (<see cref="PublishedDocument{T}.SiteId"/>
+    /// is null on those), each entry in the first locale of
     /// <paramref name="locale"/>'s fallback chain it is live in, and only what <paramref name="reader"/> may see
     /// (public documents by default). Published content only: previews, routes, reference expansion and cache tags are
     /// the Query API's (<c>QueryEngine</c>). The reader filters entries, not fields: a document carries every field, those

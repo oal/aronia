@@ -27,39 +27,38 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
     public override (string Sql, object[] Parameters) Published(ContentTypeSchema type, string site, IReadOnlyList<string> chain, IReadOnlyCollection<string>? visible)
     {
         const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc, pd.sort_keys";
-        var parameters = new List<object> { chain.Count == 1 ? chain[0] : new JsonArray([.. chain.Select(l => (JsonNode)l)]).ToJsonString() };
-        // The type key is a manifest identifier and inlined, so the planner matches the fields' partial indexes; the site and
-        // the locales are parameters. A shared type's documents have no site. The site is named twice: published_documents_key
-        // is on coalesce(site_id, ''), which a join from the app's rows seeks by, and the field indexes on site_id itself.
-        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND ";
-        if (type.SiteScoped)
-        {
-            parameters.Add(site);
-            where += "pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}";
-        }
-        else
-        {
-            where += "pd.site_id IS NULL AND coalesce(pd.site_id, '') = ''";
-        }
-        var table = Schema + ".published_documents";
-        // As QuerySql.From: the first locale of the chain that has a document, per entry.
-        var from = chain.Count == 1
-            ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
-            : $$"""
-                SELECT {{columns}} FROM (
-                    SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
-                    FROM {{table}} pd JOIN json_each({0}) chain ON chain.value = pd.locale
-                    WHERE {{where}}
-                ) pd WHERE pd.chain_rank = 1
-                """;
-        // Visibility after the fallback chain, with the read model's own rule.
+        var parameters = new List<object> { chain.Count == 1 ? chain[0] : new JsonArray([.. chain.Select(l => (JsonNode)l)]).ToJsonString(), site };
+        var seen = "";
         if (visible is not null)
         {
-            var seen = $"{{{parameters.Count}}}";
+            seen = $"{{{parameters.Count}}}";
             parameters.Add(new JsonArray([.. visible.Select(v => (JsonNode)v)]).ToJsonString());
-            from += $" AND visibility_admits(pd.visibility, {seen})";
         }
-        return (from, [.. parameters]);
+        var table = Schema + ".published_documents";
+        // The documents of one site, or of the shared entries. The type key is a manifest identifier and inlined, so the
+        // planner matches the fields' partial indexes. The site is named twice: published_documents_key is on
+        // coalesce(site_id, ''), which a join from the app's rows seeks by, and the field indexes on site_id itself.
+        string Documents(string sites)
+        {
+            var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND {sites}";
+            // As QuerySql.From: the first locale of the chain that has a document, per entry. An entry is the site's or
+            // shared, never both, so the chain can be followed on each side.
+            var from = chain.Count == 1
+                ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
+                : $$"""
+                    SELECT {{columns}} FROM (
+                        SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
+                        FROM {{table}} pd JOIN json_each({0}) chain ON chain.value = pd.locale
+                        WHERE {{where}}
+                    ) pd WHERE pd.chain_rank = 1
+                    """;
+            // Visibility after the fallback chain, with the read model's own rule.
+            return visible is null ? from : $"{from} AND visibility_admits(pd.visibility, {seen})";
+        }
+        var own = Documents("pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}");
+        // A type whose entries may be shared has both, each read from an index: an OR of the two reads the whole table.
+        var sql = type.SiteScoped ? own : $"{own}\nUNION ALL\n{Documents("pd.site_id IS NULL AND coalesce(pd.site_id, '') = ''")}";
+        return (sql, [.. parameters]);
     }
 
     public override void ApplyServices(IServiceCollection services)

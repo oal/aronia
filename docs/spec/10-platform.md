@@ -1079,13 +1079,16 @@ what differs.
   for one known only at runtime (taken from the request, say). Locales are strings, checked against the site. It is a
   query over the published documents of `T`, keyless and never
   tracked (`PublishedDocument<T>`: `Id` as `Ref<T>`, `SiteId`, `Locale`, `Visibility`, `PublishedAt`, `Document`). It
-  reads what the Query API's listings read: the site's documents, or the shared ones for a shared type; with a
+  reads what the Query API's listings read: the site's documents, and for a type whose entries may be shared
+  (any type but pages, singletons and redirects) the shared entries' too, whose `SiteId` is null; with a
   fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and
   only the visibilities the reader sees (`Reader.Anonymous` by default: public). A site the host doesn't serve, a
   locale the site lacks, or a type not allowed in the site (`[AllowedIn]`) is an `ArgumentException`. The type key is
   inlined, so the planner matches the fields' partial indexes; site and locales are parameters. A filter or sort on a
   field through a fallback chain of several locales doesn't use the field's index: each entry's locale is chosen before
-  either applies. `UseAronia` refuses a host on the other storage when the context's options are built.
+  either applies. For a type whose entries may be shared, both sets are read through indexes, but no index
+  gives one order across the two, so a sort with `Take` reads the site's and the shared documents of the type and sorts
+  them. `UseAronia` refuses a host on the other storage when the context's options are built.
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
   indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
@@ -1178,6 +1181,8 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 - **Aronia's own file is refused** as the app's database.
 - **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
   that takes the file again makes the bridge attach it anew to the pooled connections.
+- **A type whose entries may be shared** is read as two queries joined by `UNION ALL`, the site's documents and the shared
+  ones, each through the indexes it has alone. An `OR` of the two conditions would read the whole table.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,

@@ -40,9 +40,12 @@ public sealed partial class EntityFrameworkTests
     private static DbContextOptions<ShopDb> Options(IServiceProvider services, string connectionString, Action<Microsoft.EntityFrameworkCore.Infrastructure.SqliteDbContextOptionsBuilder>? sqlite = null) =>
         Options(services, o => o.UseSqlite(connectionString, x => { x.UseAronia(services); sqlite?.Invoke(x); }));
 
-    private static DbContextOptions<ShopDb> Options(IServiceProvider services, Action<DbContextOptionsBuilder<ShopDb>> configure)
+    private static DbContextOptions<ShopDb> Options(IServiceProvider services, Action<DbContextOptionsBuilder<ShopDb>> configure) =>
+        Options<ShopDb>(services, o => configure((DbContextOptionsBuilder<ShopDb>)o));
+
+    private static DbContextOptions<T> Options<T>(IServiceProvider services, Action<DbContextOptionsBuilder> configure) where T : DbContext
     {
-        var builder = new DbContextOptionsBuilder<ShopDb>();
+        var builder = new DbContextOptionsBuilder<T>();
         configure(builder);
         builder.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return builder.Options;
@@ -311,6 +314,46 @@ public sealed partial class EntityFrameworkTests
         var sorted = await PlanAsync(db, pages.OrderBy(d => d.Field(p => p.Summary)).Select(d => d.Id).Take(20));
         Assert.Contains("aronia_s_landingPage_summary", sorted, StringComparison.Ordinal);
         Assert.DoesNotContain("TEMP B-TREE", sorted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("nb")] // A fallback chain of two.
+    public async Task A_type_that_may_be_shared_reads_the_sites_and_the_shared_documents_from_their_indexes(string locale)
+    {
+        await using var host = await StartAsync();
+        await using var db = new TagDb(Options<TagDb>(host.Services, o => o.UseSqlite($"Data Source={AppPath(host, "tags.db")}", x => x.UseAronia(host.Services))));
+        await db.Database.EnsureCreatedAsync(Ct);
+        var tags = db.Published<Model.Tag>(Model.DocsSite.Definition, locale);
+
+        foreach (var query in new[]
+        {
+            tags.Select(d => d.Id),
+            tags.OrderByDescending(d => d.PublishedAt).Select(d => d.Id).Take(20),
+            tags.OrderBy(d => d.Field(t => t.Label)).Select(d => d.Id).Take(20),
+            tags.Where(d => d.Field(t => t.Label) == "Ridge").Select(d => d.Id),
+            db.Marks.Join(tags, m => m.Tag, d => d.Id, (m, d) => d.Id),
+        })
+        {
+            var plan = await PlanAsync(db, query);
+            Assert.Contains("UNION ALL", plan, StringComparison.Ordinal);
+            // Each side searches the table by the site's part of an index. (A chain's subquery is also called pd, so a scan of
+            // it is not a scan of the table, which would name an index or be the only mention of pd.)
+            Assert.DoesNotContain("SCAN pd USING", plan, StringComparison.Ordinal);
+            Assert.Equal(2, plan.Split('\n').Count(line => line.StartsWith("SEARCH pd USING INDEX published_documents_", StringComparison.Ordinal)
+                || line.StartsWith("SEARCH pd USING COVERING INDEX published_documents_", StringComparison.Ordinal)));
+        }
+    }
+
+    public sealed class Mark
+    {
+        public int Id { get; set; }
+        public Ref<Model.Tag> Tag { get; set; } = null!;
+    }
+
+    public sealed class TagDb(DbContextOptions<TagDb> options) : DbContext(options)
+    {
+        public DbSet<Mark> Marks => Set<Mark>();
     }
 
     [Fact]

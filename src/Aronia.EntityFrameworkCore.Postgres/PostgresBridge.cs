@@ -27,14 +27,11 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
         var table = $"{quoted}.published_documents";
         const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc, pd.sort_keys";
         // The schema name (quoted) and the type key (a manifest identifier, ARN0008) are inlined, so the planner matches
-        // the fields' partial indexes; the site and the locales are parameters ({0}, {1}). A shared type's documents
-        // have no site.
-        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND " + (type.SiteScoped ? "pd.site_id = {1}" : "pd.site_id IS NULL");
-        var parameters = new List<object> { chain.Count == 1 ? chain[0] : chain.ToArray() };
-        if (type.SiteScoped)
-        {
-            parameters.Add(site);
-        }
+        // the fields' partial indexes; the locales and the site are parameters ({0}, {1}). As QuerySql.From: a type whose
+        // entries may be shared has the site's own and the shared ones. The OR keeps a join by the entry's id an index
+        // lookup, which a UNION ALL of the two loses.
+        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND " + (type.SiteScoped ? "pd.site_id = {1}" : "(pd.site_id = {1} OR pd.site_id IS NULL)");
+        var parameters = new List<object> { chain.Count == 1 ? chain[0] : chain.ToArray(), site };
         var sql = chain.Count == 1
             ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
             : $$"""
