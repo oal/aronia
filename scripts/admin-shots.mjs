@@ -1127,18 +1127,18 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
       fields: { blob: { sha256: blob.sha256, name: "first-click.png" }, alt: "A first-click picture" },
     })
   ).entry.id;
-  const makeArticle = async (name, fields = {}) =>
+  const makeArticle = async (name, fields = {}, locale = "nb") =>
     (
       await asDev("POST", "entries", {
         type: "article",
         site: "main",
-        locale: "nb",
+        locale,
         fields: { slug: `first-click-${name}-${randomUUID().slice(0, 8)}`, heading: "First click", publishedOn: "2026-12-14", body: md("One click."), ...fields },
       })
     ).entry.id;
   const entry = await makeArticle("plain");
   const entryWithImage = await makeArticle("image", { hero: image });
-  const open = async ({ device = "desktop", arrangement = "canvas", id = entry } = {}) => {
+  const open = async ({ device = "desktop", arrangement = "canvas", id = entry, locale = "nb", changeset = null } = {}) => {
     const context = await browser.newContext({ ...VIEWPORTS[device], locale: "en-US", storageState });
     await watch(context);
     const page = await context.newPage();
@@ -1152,7 +1152,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
       const { user } = await res.json();
       localStorage.setItem(`aronia:arrangement:${user.id}:article`, arrangement);
     }, arrangement);
-    await page.goto(`${host}/admin/entries/${id}?locale=nb`);
+    await page.goto(`${host}/admin/entries/${id}?locale=${locale}${changeset ? `&changeset=${changeset}` : ""}`);
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
     await page.waitForTimeout(500);
     return { context, page, errors };
@@ -1290,7 +1290,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
   }
 
   // Write mode, on a desktop and a phone: the shared hero place without a picture and with one, then a chip's Choose…
-  // and Done. A phone's empty picture place has no room for the words beside the box's own name: the globe is alone.
+  // and Done. In the empty picture place the globe is alone, since the box's own name is centred beside it.
   for (const [device, name, id] of ["desktop", "phone"].flatMap((d) => [[d, "without a picture", entry], [d, "with a picture", entryWithImage]])) {
     const { context, page, errors } = await open({ device, arrangement: "write", id });
     const at = `write mode ${name} (${device})`;
@@ -1298,7 +1298,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await page.waitForTimeout(500);
     const hero = page.locator('[data-path="hero"]');
     for (const where of ["center", "bottom"]) {
-      await clickShared(page, hero, "Choose from the library…", at, where, !(device === "phone" && id === entry));
+      await clickShared(page, hero, "Choose from the library…", at, where, id !== entry);
     }
     await shoot(page, `first-click-write-${name.split(" ")[0]}${device === "phone" ? "-phone" : ""}`);
     await page.getByTestId("write-chip-author").click();
@@ -1318,6 +1318,40 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await cspCheck(page, `the first click in a shared field (${at})`, errors);
     await context.close();
     ok(`${at}: the head stays one line with the mark over nothing, and one mouse click at the centre and bottom edge of the library button and on a chip's Choose… and Done works`);
+  }
+
+  // The empty picture place changed in a changeset: its badge and the globe share the corner, over no part of the box.
+  {
+    const changeset = (await asDev("POST", "changesets", { title: "Winter pictures" })).id;
+    // Published, since the badge says what differs from the published version, and in English, where the articles'
+    // page is published. The globe never has words there, as the cases above hold for this place in Norwegian.
+    const published = await makeArticle("published", { hero: image }, "en");
+    await asDev("POST", `entries/${image}/publish`, {});
+    await asDev("POST", `entries/${published}/publish`, {});
+    await asDev("PATCH", `entries/${published}`, { changeset, locale: "en", set: { hero: null } });
+    const { context, page, errors } = await open({ arrangement: "write", id: published, locale: "en", changeset });
+    const at = "write mode, the picture taken away in a changeset";
+    const hero = page.locator('[data-path="hero"]');
+    await hero.locator('[data-testid="field-changed"]').waitFor({ timeout: 5_000 }).catch(() => fail(`${at}: the field has no "changed in" badge`));
+    const under = await hero.evaluate((el) => {
+      const head = el.querySelector(":scope > .form-field-head").getBoundingClientRect();
+      const hit = (r) => r.width > 0 && r.left < head.right && r.right > head.left && r.top < head.bottom && r.bottom > head.top;
+      const found = [];
+      const walker = document.createTreeWalker(el.querySelector(".asset-editor-empty"), NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.textContent.trim() || node.parentElement.closest(".visually-hidden")) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(hit)) found.push(node.textContent);
+      }
+      return found;
+    });
+    if (under.length > 0) fail(`${at}: the badge and the globe lie over ${under.join(", ")}`);
+    await shoot(page, "first-click-write-changeset");
+    await cspCheck(page, at, errors);
+    await context.close();
+    ok(`${at}: the badge and the globe lie over nothing in the box`);
   }
 
   return written;

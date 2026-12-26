@@ -450,8 +450,8 @@ form changes the invariant part.
 *As built (#741)*: in a locale other than the site's first, a writable shared field shows "Shared by all languages"
 beside the globe in the field's head, always, so focusing the field moves nothing and one click opens its control. The
 full sentence ("a change here changes every language") is the globe's title and the field's description for screen
-readers. The words take what is left of the head's one line and never a line of their own: where they don't fit, and
-in write mode's empty picture place on a window of 640 px or less, the globe is shown alone. In the single-field
+readers. The words take what is left of the head's one line: where they don't fit, and in write mode's empty
+picture place, whose own name is centred beside its marks, the globe is shown alone. In the single-field
 surface, which has no label before the globe, another language than the default shows the whole sentence beside it,
 and the default one "Shared by all languages". `firstClickFlow` in `scripts/admin-shots.mjs` clicks once with a real
 mouse at the centre and bottom edge of controls in shared fields.
