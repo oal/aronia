@@ -125,6 +125,12 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
                     {
                         var itemContent = ReferenceEquals(item.TypeMapping?.Converter, converter);
                         var elementContent = ReferenceEquals(array.TypeMapping?.ElementTypeMapping?.Converter, converter);
+                        var itemConverted = item.TypeMapping?.Converter is { } own && !ReferenceEquals(own, converter);
+                        var elementConverted = array.TypeMapping?.ElementTypeMapping?.Converter is { } of && !ReferenceEquals(of, converter);
+                        if (itemConverted && elementContent || itemContent && elementConverted)
+                        {
+                            throw BooleanGuard.ConvertedRefusal();
+                        }
                         if (!itemContent && elementContent && array is SqlParameterExpression parameter
                             && relationalDependencies.TypeMappingSource.FindMapping(parameter.Type) is { } nativeArray)
                         {

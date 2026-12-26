@@ -6,6 +6,7 @@ using Aronia.Sqlite;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Aronia.EntityFrameworkCore;
 
@@ -19,8 +20,11 @@ namespace Aronia.EntityFrameworkCore;
 /// (a <c>VALUES</c> or <c>json_each</c> column) has one form for all its values, so it may not meet both content and an
 /// app's column of another form either. A cast, <c>ToString()</c> or a function on such a value of content is refused too,
 /// except that an id's text is the same whether it is read as a reference or as a string. An app's <see cref="Ref{T}"/>
-/// holds an id of content, so another form of id can't meet it either. Two values of the app's own that one mapping or
-/// converter writes compare. A statement that reads no content is left alone, as plain EF Core has it.
+/// holds an id of content, so another form of id can't meet it either. Two values of the app's own compare only when the
+/// same converter, or none, writes both: what a converter does to sample values proves nothing about the others (a bool
+/// has only two, so there it does). <c>??</c> and <c>?:</c> have a form only when every result has the same one. A bool
+/// that a converter writes as text can't be a condition or be negated, since SQLite reads its text as false. A statement
+/// that reads no content is left alone, as plain EF Core has it.
 /// </summary>
 internal static class ContentTextGuard
 {
@@ -43,7 +47,9 @@ internal static class ContentTextGuard
                 tables.Visit(statement);
                 if (tables.ReadsContent)
                 {
-                    new Checker(tables.ByAlias, textMapping, decimalMapping, boolMapping, dateMapping).Visit(statement);
+                    var checker = new Checker(tables.ByAlias, textMapping, decimalMapping, boolMapping, dateMapping);
+                    checker.Visit(statement);
+                    checker.CheckLists();
                 }
             }
             return processed;
@@ -187,6 +193,10 @@ internal static class ContentTextGuard
         RelationalTypeMapping boolMapping, RelationalTypeMapping dateMapping) : StatementVisitor
     {
         private readonly Dictionary<SqlExpression, Value> _values = new(ReferenceEqualityComparer.Instance);
+
+        // A list beside a value computed from an app column is right unless the same list also meets content.
+        private readonly HashSet<string> _listsMeetingContent = new(StringComparer.Ordinal);
+        private readonly List<(string List, SqlExpression Left, SqlExpression Right)> _listsMeetingComputed = [];
         private readonly RelationalTypeMapping _textMapping = textMapping;
         private readonly RelationalTypeMapping _decimalMapping = decimalMapping;
         private readonly RelationalTypeMapping _boolMapping = boolMapping;
@@ -221,6 +231,7 @@ internal static class ContentTextGuard
 
         protected override Expression VisitExtension(Expression node)
         {
+            Conditions(node);
             switch (node)
             {
                 case SqlBinaryExpression { OperatorType: ExpressionType.Equal or ExpressionType.NotEqual or ExpressionType.LessThan
@@ -281,6 +292,50 @@ internal static class ContentTextGuard
             return base.VisitExtension(node);
         }
 
+        /// <summary>
+        /// SQL reads a condition's operand as a number. EF Core compares a converted bool column with its true value, but
+        /// not a <c>??</c>, <c>?:</c> or negation of one.
+        /// </summary>
+        private void Conditions(Expression node)
+        {
+            IEnumerable<SqlExpression?> conditions = node switch
+            {
+                SelectExpression select => new[] { select.Predicate, select.Having },
+                PredicateJoinExpressionBase join => [join.JoinPredicate],
+                CaseExpression { Operand: null } choice => choice.WhenClauses.Select(w => (SqlExpression?)w.Test),
+                SqlBinaryExpression { OperatorType: ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or } logical
+                    when (Nullable.GetUnderlyingType(logical.Type) ?? logical.Type) == typeof(bool) => [logical.Left, logical.Right],
+                SqlUnaryExpression { OperatorType: ExpressionType.Not } not => [not.Operand],
+                _ => [],
+            };
+            foreach (var condition in conditions)
+            {
+                if (condition is not null && Of(condition) is { Kind: Kind.Bool, Converted: true } value && value.Text != Written(_boolMapping))
+                {
+                    throw new NotSupportedException(
+                        $"A boolean that a converter of the app's writes as other than 1 or 0 ({Print(condition)}) can't be a condition or be negated in SQL: "
+                        + "SQLite would read its text as false. Compare it with true or false, or read the value first and test it in memory.");
+                }
+            }
+        }
+
+        public void CheckLists()
+        {
+            foreach (var (list, left, right) in _listsMeetingComputed)
+            {
+                if (_listsMeetingContent.Contains(list))
+                {
+                    throw Mismatch(left, right);
+                }
+            }
+        }
+
+        private static string? ListOf(Value value) => value is { Fixed: true, From: ColumnExpression column } ? column.TableAlias : null;
+
+        private static NotSupportedException Mismatch(SqlExpression left, SqlExpression right) => new(
+            $"A value ({Print(left)}) can't meet {Print(right)} in SQL: SQLite writes them in different forms, so the comparison could read different rows. "
+            + "Write both values in the same form, or read them and compare them in memory.");
+
         private static SqlExpression[] Results(CaseExpression choice) =>
             [.. choice.WhenClauses.Select(w => w.Result), .. choice.ElseResult is { } other ? [other] : Array.Empty<SqlExpression>()];
 
@@ -305,13 +360,6 @@ internal static class ContentTextGuard
         private void Together(IReadOnlyList<SqlExpression> expressions)
         {
             var values = expressions.Select(Of).ToList();
-            var ordinaryBool = Written(_boolMapping);
-            if (values.Any(v => v is { Kind: Kind.Bool, Converted: true } && v.Text != ordinaryBool))
-            {
-                throw new NotSupportedException(
-                    "A boolean column with a converter of the app's that doesn't write 1 or 0 can't be one of several results in SQL: "
-                    + "SQLite would read its text as false. Read the content value first and compare the forms in memory.");
-            }
             for (var i = 0; i < values.Count; i++)
             {
                 if (values[i].Kind is null || !values[i].Constrained)
@@ -335,6 +383,14 @@ internal static class ContentTextGuard
                 return;
             }
             var (a, b) = (Of(left), Of(right));
+            if (ListOf(a) is { } first && b.Origin == Origin.Content)
+            {
+                _listsMeetingContent.Add(first);
+            }
+            if (ListOf(b) is { } second && a.Origin == Origin.Content)
+            {
+                _listsMeetingContent.Add(second);
+            }
             var anchor = a is { Constrained: true, Kind: not null } ? a
                 : b is { Constrained: true, Kind: not null } ? b
                 : null;
@@ -350,21 +406,11 @@ internal static class ContentTextGuard
             {
                 return;
             }
-            // A list's fixed form may be computed from an unconverted app column; that computation keeps
-            // the provider's ordinary form.
-            if (anchor.Fixed && !anchor.Origin.Equals(Origin.Content) && anchor.Mapping is not null
-                && other.Origin == Origin.App && other.Mapping is null)
-            {
-                return;
-            }
-            var sameForm = anchor.Kind == other.Kind && anchor.Text is { } text && text == other.Text;
-            if (!sameForm && anchor.Origin != Origin.Content && other.Origin != Origin.Content
-                && anchor.Mapping is { } anchorMapping && other.Mapping is { } otherMapping
-                && (ReferenceEquals(anchorMapping, otherMapping)
-                    || anchorMapping.Converter is not null && ReferenceEquals(anchorMapping.Converter, otherMapping.Converter)))
-            {
-                sameForm = true;
-            }
+            // Content's forms are told apart by what each side writes; two of the app's own by what writes them.
+            var sameForm = anchor.Kind == other.Kind
+                && (anchor.Origin == Origin.Content || other.Origin == Origin.Content
+                    ? anchor.Text is { } text && text == other.Text
+                    : SameWriter(anchor, other));
             // An app-converted string may write its stored form for the probe values but still change
             // another value, so it never meets content in SQL.
             var convertedAgainstContent = anchor.Kind == Kind.Text
@@ -374,11 +420,69 @@ internal static class ContentTextGuard
             {
                 return;
             }
-            var leftText = Print(left);
-            var rightText = Print(right);
-            throw new NotSupportedException(
-                $"A value ({leftText}) can't meet {rightText} in SQL: SQLite writes them in different forms, so the comparison could read different rows. "
-                + "Write both values in the same form, or read them and compare them in memory.");
+            // A value computed from an unconverted app column keeps the provider's ordinary form, which a list not
+            // compared with content has too.
+            if (!convertedAgainstContent && ListOf(anchor) is { } list && anchor.Origin != Origin.Content && anchor.Mapping is not null
+                && other is { Origin: Origin.App, Mapping: null, Either: null, Converted: false })
+            {
+                _listsMeetingComputed.Add((list, left, right));
+                return;
+            }
+            throw Mismatch(left, right);
+        }
+
+        /// <summary>
+        /// Whether the same converter, or none, writes both of two values of the app's own. A converter is the same when it
+        /// is the same code, so one class or one lambda declared on two columns is.
+        /// </summary>
+        private bool SameWriter(Value a, Value b)
+        {
+            if (a.Kind != b.Kind)
+            {
+                return false;
+            }
+            if (a.Either is { } first)
+            {
+                return first.All(v => SameWriter(v, b));
+            }
+            if (b.Either is { } second)
+            {
+                return second.All(v => SameWriter(a, v));
+            }
+            // A bool has two values, so what is written for them is all there is to know; a reference in JSON is its id.
+            if (a.Kind == Kind.Bool || a.JsonId || b.JsonId)
+            {
+                return a.Text is { } text && text == b.Text;
+            }
+            if (a.Mapping is null || b.Mapping is null)
+            {
+                return false;
+            }
+            var (x, y) = (a.Mapping.Converter, b.Mapping.Converter);
+            if (x is null || y is null)
+            {
+                return x is null && y is null && a.Text is { } own && own == b.Text;
+            }
+            return ReferenceEquals(x, y)
+                || x.ProviderClrType == y.ProviderClrType
+                && ExpressionEqualityComparer.Instance.Equals(Code(x), Code(y));
+        }
+
+        /// <summary>
+        /// What a converter runs to write a value, without a test for null: EF Core never gives it null (a converter that
+        /// takes nulls is left as it is).
+        /// </summary>
+        private static LambdaExpression Code(ValueConverter converter)
+        {
+            var code = converter.ConvertToProviderExpression;
+            return !converter.ConvertsNulls && code.Body is ConditionalExpression
+            {
+                Test: BinaryExpression { NodeType: ExpressionType.Equal, Left: var tested, Right: ConstantExpression { Value: null } },
+                IfTrue: ConstantExpression { Value: null } or DefaultExpression,
+                IfFalse: var written,
+            } && ReferenceEquals(tested, code.Parameters[0])
+                ? Expression.Lambda(written, code.Parameters)
+                : code;
         }
 
         /// <summary>A cast, a function or arithmetic over a value of content would leave its form behind.</summary>
@@ -428,9 +532,15 @@ internal static class ContentTextGuard
             }
             var kinded = values.Where(v => v.Kind is not null && v.From is not SqlConstantExpression { Value: null }).ToList();
             var origin = values.Count == 0 ? Origin.Content : values.Max(v => v.Origin);
-            return kinded.Count == 0 ? new(null, origin, whole)
-                : new(kinded[0].Kind, origin, whole, Either: kinded,
-                    Fixed: kinded.Any(v => v.Fixed), Converted: kinded.Any(v => v.Converted));
+            if (kinded.Count == 0)
+            {
+                return new(null, origin, whole);
+            }
+            var (isFixed, converted) = (kinded.Any(v => v.Fixed), kinded.Any(v => v.Converted));
+            // Written one way, the whole has that form and keeps it; otherwise it is one of several.
+            return kinded.All(v => SameWriter(kinded[0], v))
+                ? kinded[0] with { Origin = origin, From = whole, Fixed = isFixed, Converted = converted }
+                : new(kinded[0].Kind, origin, whole, Either: kinded, Fixed: isFixed, Converted: converted);
         }
 
         private Value Find(SqlExpression expression, int depth)
@@ -453,9 +563,21 @@ internal static class ContentTextGuard
                 // EF Core's own decimal arithmetic (ef_multiply, ef_sum, ...) writes EF Core's decimal form, not content's.
                 case SqlFunctionExpression { Name: var name } when name.StartsWith("ef_", StringComparison.OrdinalIgnoreCase)
                     && (Nullable.GetUnderlyingType(expression.Type) ?? expression.Type) == typeof(decimal):
-                    return new(Kind.Decimal, Origin.App, expression, _decimalMapping);
+                    // From a converted column it computes with the converter's values, which have no form here.
+                    var computed = ((SqlFunctionExpression)expression).Arguments!.Any(argument => Of(argument, depth).Converted);
+                    return new(Kind.Decimal, Origin.App, expression, computed ? null : _decimalMapping, Converted: computed);
                 case CaseExpression choice:
                     return Join(Results(choice), expression, depth);
+                // A comparison's, a logical operation's and a negation's result is SQL's own 1 or 0, whatever they read.
+                case SqlBinaryExpression { OperatorType: ExpressionType.Equal or ExpressionType.NotEqual or ExpressionType.LessThan
+                    or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
+                    or ExpressionType.AndAlso or ExpressionType.OrElse } comparison:
+                    return Condition(comparison, [comparison.Left, comparison.Right], depth);
+                case SqlUnaryExpression { OperatorType: ExpressionType.Not or ExpressionType.Equal or ExpressionType.NotEqual } test
+                    when (Nullable.GetUnderlyingType(test.Type) ?? test.Type) == typeof(bool):
+                    return Condition(test, [test.Operand], depth);
+                case ExistsExpression or InExpression or LikeExpression:
+                    return new(Kind.Bool, Origin.Content, expression, _boolMapping);
                 case ScalarSubqueryExpression { Subquery.Projection: [var projected] }:
                     return Of(projected.Expression, depth);
                 case CollateExpression collate:
@@ -495,9 +617,12 @@ internal static class ContentTextGuard
                         var converted = operandValues.Any(v => v.Kind == computedKind && v.Converted);
                         return new(computedKind, origin, expression, converted ? null : Ordinary(computedKind), Converted: converted);
                     }
-                    return new(computedKind, origin, expression);
+                    return new(computedKind, origin, expression, Converted: operandValues.Any(v => v.Converted));
             }
         }
+
+        private Value Condition(SqlExpression whole, SqlExpression[] operands, int depth) =>
+            new(Kind.Bool, operands.Max(o => Of(o, depth).Origin), whole, _boolMapping);
 
         private Value InJson(Origin origin, Type type, RelationalTypeMapping? mapping, SqlExpression from)
         {
@@ -565,7 +690,7 @@ internal static class ContentTextGuard
                         {
                             var mapping = parameter.TypeMapping?.ElementTypeMapping as RelationalTypeMapping
                                 ?? column.TypeMapping ?? Ordinary(kind);
-                            return new(kind, Origin.Variable, column, mapping, Fixed: true);
+                            return new(kind, Origin.Variable, column, mapping, Fixed: true, Converted: IsConvertedMapping(mapping, kind));
                         }
                         if (values.RowValues is { Count: > 0 } rows)
                         {
@@ -573,7 +698,7 @@ internal static class ContentTextGuard
                             {
                                 var value = rows.Select(r => r.Values[at]).FirstOrDefault(v => v is not SqlConstantExpression { Value: null }) ?? rows[0].Values[at];
                                 var mapping = value.TypeMapping ?? column.TypeMapping ?? Ordinary(kind);
-                                return new(kind, Origin.Variable, column, mapping, Fixed: true);
+                                return new(kind, Origin.Variable, column, mapping, Fixed: true, Converted: IsConvertedMapping(mapping, kind));
                             }
                             return Join(rows.Select(r => r.Values[at]), column, depth);
                         }
@@ -586,7 +711,7 @@ internal static class ContentTextGuard
                         var kind = KindOf(column.Type);
                         var mapping = source.TypeMapping?.ElementTypeMapping as RelationalTypeMapping
                             ?? column.TypeMapping ?? Ordinary(kind);
-                        return new(kind, Origin.Variable, column, mapping, Fixed: true);
+                        return new(kind, Origin.Variable, column, mapping, Fixed: true, Converted: IsConvertedMapping(mapping, kind));
                     }
                     var held = Of(source, depth).Origin;
                     // EF Core gives such a column the type mapping of what it is compared with, but it is text as the JSON

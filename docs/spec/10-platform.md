@@ -1100,7 +1100,10 @@ what differs.
   a mixed CASE, COALESCE, IN or set operation, or a setter into an app column) the field goes through the built-in
   `jsonb_eq(value, 'true'::jsonb)`, which EF Core sees as nullable and which does not propagate nullability from its
   arguments, so EF Core applies its own null handling; a rewritten COALESCE or CASE also takes the boolean type mapping.
-  SQLite changes nothing else about booleans, since its stored form is already its boolean. A null or missing value matches
+  Only what a stored boolean goes into changes: the app's own columns keep their converters. On Postgres a stored boolean
+  that would meet an app boolean with a converter (a comparison, `??`, `?:`, `IN`, a set operation, the setter of
+  `ExecuteUpdate`) is refused with an `InvalidOperationException`, since SQL would read the converted value as something
+  else. SQLite changes nothing else about booleans, since its stored form is already its boolean. A null or missing value matches
   neither `== true` nor `== false`; `!f` as a filter matches `f == false` (null left out), `All(f)` is true over null or
   missing rows (they match neither `f` nor `!f`), and `p ?? true`/`p ?? false` mean what C# says. A projection of a plain
   stored boolean stays the stored value; a negated projection is null for a null or missing value (so materializing a
@@ -1195,16 +1198,21 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   against content. A `DateTime` column doesn't compare, whatever its converter writes, since it meets an instant only
   through a cast.
   - A collection parameter or an inline list (`new[] { … }`) has one form for all its values. A list compared with both
-    content and an app column is refused only when the two write the type differently (`DateTimeOffset`, `decimal`, a
-    `bool` converted to other than `1`/`0`). Compare each side with `ats.Contains(…)` on its own, or read the value first.
+    content and an app column is refused when the two write the type differently (`DateTimeOffset`, `decimal`, a `bool`
+    converted to other than `1`/`0`, a `string` with a converter). Beside content a list takes only a column or a value of
+    a known form: a value computed from a column (`r.At.AddDays(1)`), or from a converted one, is refused. Compare each side
+    with `ats.Contains(…)` on its own, or read the value first.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
-    are, converters included: two that one mapping or converter writes compare (a column with a parameter or constant that
-    took its mapping, or with another column of the same converter), also as `ExecuteUpdate`'s setters. A converted column,
-    or a value computed from one, is refused only against content, a computed value or a differently written value. A
-    statement that reads no content isn't checked at all. In a query that does read it,
-    another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
-    content, nothing stops it.
+    are, converters included. Two of them compare when the same converter, or none, writes both (a column with a parameter
+    or constant that took its mapping, or with another column whose converter is the same code), also as `ExecuteUpdate`'s
+    setters. What a converter does to a few values proves nothing about the rest, so two that differ are refused even if
+    they would write the same; a `bool` has only two values, so there the written values decide. A `??` or `?:` has a form
+    only when every result is written the same way, and keeps it. A `bool` that a converter writes as other than `1` or `0`
+    can't be negated, or be the condition as a `??` or `?:`, since SQLite would read its text as false: compare it with
+    `true` or `false` (EF Core does that itself for such a column alone). A statement that reads no content isn't checked at
+    all. In a query that does read it, another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's
+    either; in a query that reads no content, nothing stops it.
   - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
     SQL isn't checked, nor is what you save with `SaveChanges` (it writes the value you read in your column's own form).
 - **What differs:**
