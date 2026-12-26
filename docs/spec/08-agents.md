@@ -222,13 +222,19 @@ its own and running it again is the retry), and `env status|adopt` (the database
 - Every operation in the catalog, including those added by modules, is reachable through
   `aronia op <name> --input '{…}'`, and `aronia ops` lists them with their schemas. The curated verbs above are thin
   layers over operations.
+- **An argument starting with `@` is Aronia's own.** The CLI turns System.CommandLine's response files off, so
+  `@file` is never replaced with a file's words: `op --input @file.json`, `op -i @file.json`, `jobs run --input
+  @file.json` and `field=@file` reach the CLI's value reader, and a missing file answers `usage`/`fileNotFound`.
 - **Write target.** Writes go to the current target (`cs use`), or to `--changeset <id>` or `--shared`. With none
-  set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when it
-  reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.
+  set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when the
+  host reports the token's actor as `agent: true` ([09 Security](09-security.md#effective-rights)). The environment's
+  agent marker picks which token the CLI signs in with and turns prompts off; it does not decide whether the actor is
+  an agent. Every write result says which target it used.
   A command that reads an entry before writing it (`set`) reads it in the same layer it writes to, so entries created in
   a changeset can be edited there.
-  The `cs` commands that take a changeset act on the current target when none is named, and for an agent without one
-  on its own open changeset (`cs show`, `cs publish`, `cs preview`, …); `cs list` is `cs ls`.
+  The `cs` commands that take a changeset act on the current target when none is named, and for an agent (by the
+  host's actor for the token) without one on its own open changeset (`cs show`, `cs publish`, `cs preview`, …);
+  `cs list` is `cs ls`.
 - `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
   every state but `published` and `abandoned`); `--all` lists every one, `--state` one state. `cs diff` as text
   shows each entry with what publishing would change: one line per changed field, `heading: "Hello" → "Hello, world"`,
@@ -281,7 +287,9 @@ The rule: a confirmation is not a boundary.
 
 An agent client needs the token on every surface, the Authoring API included, for whatever publishes, destroys or acts outside
 Aronia ([06](06-api.md#dry-runs)); one that turns out to publish nothing needs none. People's clients, and the
-site's own jobs and event handlers, aren't asked.
+site's own jobs and event handlers, aren't asked by the default policy; an operation that calls `RequireConfirmation`
+itself, such as `changesets.abandon`, is confirmed by every client. A job or event handler confirms with
+`JobContext.ExecuteConfirmedAsync` or `EventHandlerContext.ExecuteConfirmedAsync` ([10](10-platform.md#jobs-with-input)).
 
 As built (M5-B), the CLI's side: a command whose operation publishes, deletes or acts outside Aronia (its effect, or
 `destructive`), or one the server answers with `needs_confirmation`, runs its dry run first. On a terminal, run by a
@@ -316,7 +324,12 @@ need none. Agents also confirm every destructive operation whatever it changes (
 draft-only entry or recorded in their changeset, and `schema.apply`. `changesets.abandon` is confirmed by everyone, people and
 scripts too, as `system.reset` is: nothing it removes can be restored, so its dry run always issues a token and the call
 without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
-`--confirm` elsewhere). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
+`--confirm` elsewhere). A job or event handler confirms an operation with `ExecuteConfirmedAsync` on its context: it
+runs the dry run and then the call with the token that gave, and never exposes either. Its plain `ExecuteAsync` still
+answers `needs_confirmation`/`confirmTokenRequired`, with a hint naming `ExecuteConfirmedAsync` for a code actor. With an
+idempotency key that already stored a result, `ExecuteConfirmedAsync` returns that result before the dry run; a change
+between the dry run and the call is `conflict`/`approvalStale` and changes nothing
+([10](10-platform.md#event-handlers)). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
 terminal it asks with what will be lost; elsewhere it stops before changing or starting anything with
 `needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`
 (`--dry-run` returns the token without failing). Its stateless token binds that database and its state for ten minutes;
@@ -1598,4 +1611,4 @@ These go into the skill and the MCP instructions. The server enforces what matte
 6. Plans never apply a type's starting content: only `entries.create` does. A plan step that leaves a field out leaves it at its default.
 7. Use `select` and `--select` to keep responses small. Ask for full rich text only when it is needed.
 8. You can't approve. Where publishing needs a person's approval (production, by default, for agents), request a review (`request_review`, `aronia cs review`) and give the user the approval page it returns; publish only after a person approved it there, and ask again if an edit dropped the approval.
-9. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).
+9. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`, or `context.ExecuteConfirmedAsync` when the operation needs confirming).

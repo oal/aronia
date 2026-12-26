@@ -303,6 +303,38 @@ public sealed class CliCommandTests
     }
 
     [Theory]
+    [InlineData("single line")]
+    [InlineData("several lines")]
+    [InlineData("CRLF")]
+    [InlineData("byte order mark")]
+    public async Task Op_reads_its_input_from_a_file_named_with_at(string shape)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var (text, bom) = shape switch
+        {
+            "single line" => ("""{"type":"author","limit":1}""", false),
+            "several lines" => ("{\n  \"type\": \"author\",\n  \"limit\": 1\n}\n", false),
+            "CRLF" => ("{\r\n  \"type\": \"author\",\r\n  \"limit\": 1\r\n}\r\n", false),
+            "byte order mark" => ("""{"type":"author","limit":1}""", true),
+            _ => throw new InvalidOperationException(shape),
+        };
+        var file = Path.Combine(cli.Home, "input.json");
+        File.WriteAllText(file, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: bom));
+        foreach (var option in new[] { new[] { "--input", "@input.json" }, new[] { "-i", $"@{file}" }, new[] { $"--input=@{file}" } })
+        {
+            var run = await cli.RunAsync(["op", "entries.find", .. option]);
+            run.Ok();
+            Assert.Empty(run.Data!["items"]!.AsArray());
+        }
+
+        var missing = await cli.RunAsync("op", "entries.find", "--input", $"@{Path.Combine(cli.Home, "missing.json")}");
+        Assert.Equal(1, missing.Exit);
+        Assert.Equal(("usage", "fileNotFound"), ((string?)missing.Problem["code"], (string?)missing.Problem["reason"]));
+    }
+
+    [Theory]
     [InlineData("never published")]
     [InlineData("published")]
     [InlineData("drafted in the changeset")]
@@ -554,6 +586,53 @@ public sealed class CliCommandTests
         Assert.Equal(ownChangeset, (string?)set.Ok().Data!["target"]!["changeset"]!["id"]);
         Assert.Equal("Edited by token agent", (string?)set.Data!["entry"]!["fields"]!["heading"]);
         Assert.Empty((await cli.RunAsync("refs", id)).Ok().Data!["items"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Cs_commands_follow_an_agent_token_and_the_current_target_without_an_agent_environment()
+    {
+        await using var host = await SampleHost.StartAsync();
+        async Task<string> MakeTokenAsync(bool agent)
+        {
+            var created = await host.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
+            {
+                Name = agent ? "Claude" : "Person",
+                Client = "aronia-agent",
+                Agent = agent,
+                Scopes = ["content:read", "content:write"],
+            });
+            return created.Secret!;
+        }
+
+        using var cli = new CliSession(host, agent: false);
+        cli.Variables["ARONIA_TOKEN"] = await MakeTokenAsync(agent: true);
+        Assert.False(cli.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+        var created = await cli.RunAsync("create", "landingPage", "slug=cs-token-agent", "heading=Token agent", "--site", "main");
+        var entry = (string)created.Ok().Data!["entry"]!["id"]!;
+        var own = (string)created.Envelope["meta"]!["changeset"]!;
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+        Assert.Contains((await cli.RunAsync("cs", "diff")).Ok().Data!["entries"]!.AsArray(), e => (string?)e!["entry"] == entry);
+        Assert.True((bool)(await cli.RunAsync("cs", "validate")).Ok().Data!["valid"]!);
+        Assert.Equal([own], (await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray().Select(c => (string?)c));
+
+        // A marker with an ordinary token doesn't make the CLI look for an agent's changeset.
+        using var marked = new CliSession(host, agent: true);
+        marked.Variables["ARONIA_TOKEN"] = await MakeTokenAsync(agent: false);
+        Assert.True(marked.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+        var refused = await marked.RunAsync("cs", "show");
+        Assert.Equal(("usage", "noChangeset"), ((string?)refused.Problem["code"], (string?)refused.Problem["reason"]));
+        Assert.Equal("Name the changeset, or make one the write target first.", (string?)refused.Problem["message"]);
+        Assert.Empty((await marked.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray());
+        Assert.DoesNotContain(marked.Requests, r => r.Contains("/changesets?kind=agent", StringComparison.Ordinal));
+
+        // A current target wins over the agent's own changeset, and neither command asks for one.
+        var target = (string)(await cli.RunAsync("cs", "new", "Target", "--use")).Ok().Data!["id"]!;
+        Assert.NotEqual(own, target);
+        var before = cli.Requests.Count;
+        Assert.Equal(target, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+        Assert.Equal([target], (await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray().Select(c => (string?)c));
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show", own)).Ok().Data!["id"]);
+        Assert.DoesNotContain(cli.Requests.Skip(before), r => r.Contains("/changesets?kind=agent", StringComparison.Ordinal));
     }
 
     [Fact]

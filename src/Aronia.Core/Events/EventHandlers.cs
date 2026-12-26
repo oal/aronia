@@ -203,6 +203,16 @@ public sealed class EventHandlerContext
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
         CodeActors.ExecuteAsync(_services, Definition.Name, operation, idempotencyKey, cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="ExecuteAsync{TResult}"/>, for an operation that needs confirming: it runs the operation's dry
+    /// run and then the call with the token that gave, without exposing either. An operation that needs no
+    /// confirmation runs too. A retry with the same idempotency key returns its first result without a dry run; a
+    /// change between the dry run and the call fails as a conflict and changes nothing. A dry run leaves the handler's
+    /// session as it was.
+    /// </summary>
+    public Task<TResult> ExecuteConfirmedAsync<TResult>(IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
+        CodeActors.ExecuteConfirmedAsync(_services, Definition.Name, operation, idempotencyKey, cancellationToken);
 }
 
 /// <summary>Reading an event's payload as its public record.</summary>

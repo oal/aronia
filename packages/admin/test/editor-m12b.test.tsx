@@ -663,6 +663,327 @@ describe("the picker's Create new, made safe", () => {
   });
 });
 
+describe("creating references to types limited to sites", () => {
+  const MADE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e90";
+  const siteItems: Json = [
+    { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+    { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
+  ];
+  const sitesManifest: Json = {
+    ...manifest,
+    types: [
+      ...(manifest["types"] as Json[]).map((t) => {
+        const type = t as { [key: string]: Json };
+        if (type["key"] === "author") return { ...type, allowedSites: ["main", "docs"] };
+        if (type["key"] === "article")
+          return { ...type, fields: [...(type["fields"] as Json[]), { key: "guide", kind: "ref", targets: ["guide"], label: "Guide", nullable: true }] };
+        return t;
+      }),
+      { key: "quote", kind: "entry", name: "Quote", label: "Quote", titleField: "text", allowedSites: ["main", "docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+      { key: "guide", kind: "entry", name: "Guide", label: "Guide", titleField: "text", allowedSites: ["docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+      {
+        key: "holder",
+        kind: "entry",
+        name: "Holder",
+        label: "Holder",
+        titleField: "name",
+        fields: [
+          { key: "name", kind: "text", label: "Name", required: true },
+          { key: "optionalQuote", kind: "ref", targets: ["quote"], label: "Optional quote", nullable: true },
+          { key: "requiredQuote", kind: "ref", targets: ["quote"], label: "Required quote", required: true, nullable: false },
+          { key: "hiddenQuote", kind: "ref", targets: ["hidden"], label: "Hidden quote", nullable: true },
+        ],
+      },
+      { key: "hidden", kind: "entry", name: "Hidden", label: "Hidden", titleField: "text", allowedSites: ["hidden"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+      {
+        key: "sharedNote",
+        kind: "entry",
+        name: "Shared note",
+        label: "Shared note",
+        localized: true,
+        titleField: "title",
+        fields: [
+          { key: "title", kind: "text", label: "Title", required: true, localized: true },
+          { key: "related", kind: "ref", targets: ["localizedPage"], label: "Related page", nullable: true },
+        ],
+      },
+      {
+        key: "localizedPage",
+        kind: "page",
+        name: "Localized page",
+        label: "Localized page",
+        localized: true,
+        titleField: "title",
+        route: { pattern: "/guides/{slug}" },
+        fields: [
+          { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+          { key: "title", kind: "text", label: "Title", required: true, localized: true },
+        ],
+      },
+    ],
+  };
+  const holderEntry = (): Json => ({
+    id: ID,
+    type: "holder",
+    locale: null,
+    sys: {
+      site: null,
+      version: null,
+      revision: 1,
+      status: "changed",
+      title: "Holder",
+      url: null,
+      locales: [],
+      createdAt: "2026-11-01T08:00:00Z",
+      updatedAt: "2026-11-29T09:00:00Z",
+      publishedAt: null,
+      firstPublishedAt: null,
+      parent: null,
+      leases: [],
+    },
+    fields: { name: "Holder", optionalQuote: null, requiredQuote: null },
+  });
+
+  function sitesHost(entry: Json, options: { sites?: Json[]; manifest?: Json; sitesReady?: Promise<Json[]> } = {}) {
+    let made: { type: string; site: string | null; fields: Fields } | null = null;
+    const madeEntry = (): Json => ({
+      id: MADE,
+      type: made!.type,
+      locale: null,
+      sys: {
+        site: made!.site,
+        version: null,
+        revision: 1,
+        status: "unpublished",
+        title: (made!.fields["name"] ?? made!.fields["text"] ?? null) as Json,
+        url: null,
+        locales: [],
+        createdAt: "2026-11-29T10:00:00Z",
+        updatedAt: "2026-11-29T10:00:00Z",
+        publishedAt: null,
+        firstPublishedAt: null,
+        parent: null,
+        leases: [],
+      },
+      fields: made!.fields,
+    });
+    return fakeHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations] }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? sitesManifest } };
+      if (path === `${BASE}/sites`) return Promise.resolve(options.sitesReady ?? options.sites ?? siteItems).then((items) => ({ status: 200, body: { items } }));
+      if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: entry };
+      if (path === `${BASE}/entries` && call.method === "POST") {
+        const body = call.body as { type: string; site?: string; fields: Fields };
+        made = { type: body.type, site: body.site ?? null, fields: body.fields };
+        return { status: 201, body: { entry: madeEntry() } };
+      }
+      if (path === `${BASE}/entries/${MADE}` && call.method === "GET" && made) return { status: 200, body: madeEntry() };
+      if (path === `${BASE}/entries/${MADE}/leases`) {
+        return { status: 200, body: { entry: MADE, locale: null, changeset: null, held: true, lease: { locale: null, layer: null, actor: mine, name: "Ola Nordmann", since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }, takenOver: false, renewAfter: 30 } };
+      }
+      if (path === `${BASE}/entries/${MADE}/leases/release`) return { status: 200, body: { released: true } };
+      if (path === `${BASE}/entries/${MADE}/events`) return { status: 200, body: { items: [], next: null } };
+      return undefined;
+    });
+  }
+
+  const choose = (label: string) => {
+    const row = screen.getByText(label).closest("[data-path]") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: /Choose/ }));
+  };
+
+  it("sends the open entry's site when creating a type with [AllowedIn]", async () => {
+    const h = sitesHost(entryBody("en", enFields(), 3));
+    renderAt(`/admin/entries/${ID}?locale=en`, h);
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    choose("Author");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Ingrid" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toMatchObject({ type: "author", site: "main", target: "shared", fields: { name: "Ingrid" } }));
+  });
+
+  it("doesn't offer Create new for a type not allowed in the open entry's site", async () => {
+    const h = sitesHost(entryBody("en", enFields(), 3));
+    renderAt(`/admin/entries/${ID}?locale=en`, h);
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    choose("Guide");
+    const picker = await screen.findByTestId("entry-picker");
+    expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+  });
+
+  it("lets a shared entry's optional reference create a site's type, asking for the site", async () => {
+    const h = sitesHost(holderEntry());
+    renderAt(`/admin/entries/${ID}`, h);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    choose("Optional quote");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    fireEvent.click(within(step).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    fireEvent.change(within(step).getByRole("textbox", { name: "Text" }), { target: { value: "From a shared entry" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toMatchObject({ type: "quote", site: "docs", target: "shared", fields: { text: "From a shared entry" } }),
+    );
+  });
+
+  it("doesn't offer a shared entry's required reference anything it can't refer to", async () => {
+    const h = sitesHost(holderEntry());
+    renderAt(`/admin/entries/${ID}`, h);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    choose("Required quote");
+    const picker = await screen.findByTestId("entry-picker");
+    expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+  });
+
+  it("doesn't offer Create new for a type with no visible allowed site", async () => {
+    const h = sitesHost(holderEntry());
+    renderAt(`/admin/entries/${ID}`, h);
+    await screen.findByRole("textbox", { name: /^Name/ });
+    choose("Hidden quote");
+    const picker = await screen.findByTestId("entry-picker");
+    expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+  });
+
+  it("keeps the open entry's site while the site list loads", async () => {
+    // The site list is still pending: the open article's own site is enough to offer and send it.
+    let resolveSites: (items: Json[]) => void = () => undefined;
+    const sitesReady = new Promise<Json[]>((resolve) => {
+      resolveSites = resolve;
+    });
+    const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    renderAt(`/admin/entries/${ID}?locale=en`, h);
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    choose("Author");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Ingrid" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toMatchObject({
+        type: "author",
+        site: "main",
+        target: "shared",
+        fields: { name: "Ingrid" },
+      }),
+    );
+    await act(async () => {
+      resolveSites(siteItems);
+    });
+  });
+
+  const thirdSite: Json = {
+    id: "third",
+    locales: ["en"],
+    defaultLocale: "en",
+    urlStrategy: "localePrefixExceptDefault",
+    origin: null,
+    aliases: [],
+    indexable: false,
+    label: "Third",
+    labels: { en: "Third" },
+  };
+
+  for (const [name, served] of [
+    ["only docs", [siteItems[1]!]],
+    ["docs and third", [siteItems[1]!, thirdSite]],
+  ] as const) {
+    it(`doesn't offer Create new for an [AllowedIn] type in an entry of main when sites.list is ${name}`, async () => {
+      const h = sitesHost(entryBody("en", enFields(), 3), { sites: [...served] });
+      renderAt(`/admin/entries/${ID}?locale=en`, h);
+      await screen.findByRole("textbox", { name: /^Heading/ });
+      choose("Author");
+      const picker = await screen.findByTestId("entry-picker");
+      expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+    });
+
+    it(`doesn't offer Create new for a page in an entry of main when sites.list is ${name}`, async () => {
+      const h = sitesHost(entryBody("en", enFields(), 3), { sites: [...served] });
+      renderAt(`/admin/entries/${ID}?locale=en`, h);
+      await screen.findByRole("textbox", { name: /^Heading/ });
+      choose("Related page");
+      const picker = await screen.findByTestId("entry-picker");
+      expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+    });
+  }
+
+  it("never falls back to another site when the site list changes under an open create dialog", async () => {
+    let resolveSites: (items: Json[]) => void = () => undefined;
+    const sitesReady = new Promise<Json[]>((resolve) => {
+      resolveSites = resolve;
+    });
+    const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    renderAt(`/admin/entries/${ID}?locale=en`, h);
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    choose("Author");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    // The site list now loads without main: the type is no longer offered and never falls back to docs.
+    await act(async () => {
+      resolveSites([siteItems[1]!]);
+    });
+    await waitFor(() => expect(within(picker).queryByRole("button", { name: "Create" })).toBeNull());
+    expect(within(picker).queryByRole("button", { name: /Site/ })).toBeNull();
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toBe(false);
+  });
+
+  it("keeps the form's locale when the created site has it", async () => {
+    const sharedNote: Json = {
+      id: ID,
+      type: "sharedNote",
+      locale: "nb",
+      sys: {
+        site: null,
+        version: null,
+        revision: 1,
+        status: "changed",
+        title: "Merknad",
+        url: null,
+        locales: ["en", "nb"],
+        createdAt: "2026-11-01T08:00:00Z",
+        updatedAt: "2026-11-29T09:00:00Z",
+        publishedAt: null,
+        firstPublishedAt: null,
+        parent: null,
+        leases: [],
+      },
+      fields: { title: "Merknad", related: null },
+    };
+    const oneSite: Json = [
+      { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main" } },
+    ];
+    const h = sitesHost(sharedNote, { sites: oneSite });
+    renderAt(`/admin/entries/${ID}?locale=nb`, h);
+    await screen.findByRole("textbox", { name: /^Title/ });
+    choose("Related page");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Guide" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toMatchObject({
+        type: "localizedPage",
+        site: "main",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Guide", slug: "guide" },
+      }),
+    );
+  });
+});
+
 describe("working in a changeset", () => {
   const changeset: Json = { id: CS, title: "Spring campaign", description: null, state: "open", kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 };
   // The frame shows where edits go (M16-B): the working-in switch is filled in the changeset colour and names it, and

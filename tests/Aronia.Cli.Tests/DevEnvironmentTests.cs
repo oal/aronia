@@ -27,6 +27,15 @@ public sealed class DevEnvironmentTests
     }
 
     [Fact]
+    public void The_host_gets_this_runs_dev_run_value()
+    {
+        var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", null, "secret", devRun: "dev_1234");
+
+        Assert.Equal("dev_1234", environment[DevCommand.DevRunVariable]);
+        Assert.Equal(HostOnly, environment.Where(pair => pair.Key != DevCommand.DevRunVariable).ToDictionary());
+    }
+
+    [Fact]
     public void With_sqlite_storage_the_host_gets_no_connection_string()
     {
         var environment = DevCommand.HostEnvironment(null, "aru_dev_token", "http://localhost:5180", null, "secret");

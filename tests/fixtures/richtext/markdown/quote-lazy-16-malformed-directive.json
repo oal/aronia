@@ -1,0 +1,47 @@
+{
+  "description": "A malformed directive straight after a quote ends the quote and is reported.",
+  "markdown": "> a\n:::callout{tone=\ntext",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": ":::callout{tone= text"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "directive"
+  ],
+  "issues": [
+    {
+      "kind": "directive",
+      "line": 2,
+      "column": 1,
+      "block": 1
+    }
+  ],
+  "roundTrip": false
+}

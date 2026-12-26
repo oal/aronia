@@ -8,13 +8,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp } from "../app.js";
+import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { AssetThumb } from "../components/assets.js";
 import { UploadList, useUploadQueue } from "../pages/assets/uploads.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { ReferenceScope } from "../model/create.js";
 import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { CreatedForm } from "./CreatedForm.js";
 import { CreateStep, creatableTypes } from "./CreateEntry.js";
@@ -42,6 +43,7 @@ export function EntryPicker({
   exclude = [],
   assets,
   site,
+  reference,
   mayCreate = true,
 }: {
   isOpen: boolean;
@@ -58,6 +60,8 @@ export function EntryPicker({
   assets?: { site: string | null; locale: string | null } | undefined;
   /** Only this site's entries. */
   site?: string | undefined;
+  /** Where the reference sits, so Create new offers only types it may point at: the open entry's site (null for a shared entry) and whether the reference is required. */
+  reference?: ReferenceScope | undefined;
   /** Whether Create new is offered; it needs the open form's scope, so a picker outside a form turns it off. */
   mayCreate?: boolean;
 }) {
@@ -79,6 +83,7 @@ export function EntryPicker({
               exclude={exclude}
               assets={assets}
               site={site}
+              reference={reference}
               mayCreate={mayCreate}
               onClose={close}
               onCreated={() => setCreated(true)}
@@ -111,6 +116,7 @@ function PickerBody({
   exclude,
   assets,
   site,
+  reference,
   mayCreate,
   onClose,
   onCreated,
@@ -123,6 +129,7 @@ function PickerBody({
   exclude: readonly string[];
   assets: { site: string | null; locale: string | null } | undefined;
   site: string | undefined;
+  reference: ReferenceScope | undefined;
   mayCreate: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -130,8 +137,9 @@ function PickerBody({
 }) {
   const { t } = useI18n();
   const access = useAccess();
+  const { sites, ready } = useSite();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
-  const creatable = mayCreate ? creatableTypes(model, targets, access.data) : [];
+  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
       {step.kind === "search" ? title : t("picker.create.heading")}
@@ -143,6 +151,7 @@ function PickerBody({
         {heading}
         <CreateStep
           types={creatable}
+          reference={reference}
           onBack={() => setStep({ kind: "search" })}
           onCreated={(entry, type) => {
             onCreated();

@@ -1034,6 +1034,7 @@ export const en = {
   "picker.create.open": "Create new…",
   "picker.create.heading": "Create new",
   "picker.create.type": "Type",
+  "picker.create.site": "Site",
   "picker.create.of": "A new {type}.",
   "picker.create.parentSearch": "Find the page to put it under",
   "picker.create.parentNone": "No page matches.",

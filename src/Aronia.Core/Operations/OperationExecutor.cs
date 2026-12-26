@@ -248,54 +248,196 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>Runs an operation and returns its outcome: the result, and whether it was replayed, repeated or needs confirming.</summary>
-    public async Task<OperationOutcome> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default)
+    public async Task<OperationOutcome> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default) =>
+        (await RunAsync(operation, input, options, lookupOnly: false, cancellationToken).ConfigureAwait(false))!;
+
+    /// <summary>
+    /// Runs an operation and returns its result, confirming it when it needs confirming: a dry run first, then the call
+    /// with the token that gave. A retry with an idempotency key whose first call stored a result returns that result
+    /// without a dry run. An operation that needs no confirmation runs too. The dry run's result and token aren't
+    /// returned; a change between the two calls fails as <c>conflict</c>/<c>approvalStale</c> and changes nothing.
+    /// It refuses <see cref="ExecutionOptions.DryRun"/> and a caller's own <see cref="ExecutionOptions.ConfirmToken"/>
+    /// with an <see cref="ArgumentException"/>: use
+    /// <see cref="ExecuteAsync{TResult}(IOperation{TResult}, ExecutionOptions, CancellationToken)"/> for a dry run, and
+    /// let this method obtain the confirm token.
+    /// </summary>
+    public async Task<TResult> ExecuteConfirmedAsync<TResult>(IOperation<TResult> operation, ExecutionOptions options, CancellationToken cancellationToken = default)
     {
-        using var activity = ActivitySource.StartActivity($"aronia {operation.Name}");
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.DryRun)
+        {
+            throw new ArgumentException("ExecuteConfirmedAsync runs the operation for real and makes its own dry run: DryRun must be false. Use ExecuteAsync for a dry run.", nameof(options));
+        }
+        if (options.ConfirmToken is not null)
+        {
+            throw new ArgumentException("ExecuteConfirmedAsync obtains its confirm token from its own dry run: ConfirmToken must be null.", nameof(options));
+        }
+        var descriptor = catalog.Get(operation.GetType());
+        if (options.IdempotencyKey is { } key)
+        {
+            ValidateKey(key);
+            // A retry with a key that already stored a result is answered before the dry run: the dry run of what is
+            // already done would likely fail.
+            if (await RunAsync(descriptor, operation, options, lookupOnly: true, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return (TResult)replay.Result!;
+            }
+        }
+        OperationOutcome? dry;
+        try
+        {
+            dry = await RunAsync(descriptor, operation, options with { DryRun = true }, lookupOnly: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (options.IdempotencyKey is not null && ex is not OperationCanceledException)
+        {
+            // Another call with the same key may have committed between our lookup and the dry run: answer as a replay
+            // if it did, rather than the dry run failing on what is already done.
+            if (await RunAsync(descriptor, operation, options, lookupOnly: true, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return (TResult)replay.Result!;
+            }
+            throw;
+        }
+        var done = await RunAsync(descriptor, operation, options with { DryRun = false, ConfirmToken = dry!.ConfirmToken }, lookupOnly: false, cancellationToken)
+            .ConfigureAwait(false);
+        return (TResult)done!.Result!;
+    }
+
+    private async Task<OperationOutcome?> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, bool lookupOnly, CancellationToken cancellationToken)
+    {
+        var caller = new Caller(options.Actor);
+        if (lookupOnly)
+        {
+            var looked = Stopwatch.GetTimestamp();
+            OperationOutcome? replay;
+            try
+            {
+                replay = await LookupReplayAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false) is { } found ? Withhold(caller, found) : null;
+            }
+            catch (Exception ex)
+            {
+                using var failureActivity = StartActivity(operation, options);
+                var replacement = await RecordFailureAsync(failureActivity, operation, input, options, caller, ex, looked).ConfigureAwait(false);
+                if (replacement is not null)
+                {
+                    throw replacement;
+                }
+                throw;
+            }
+            if (replay is null)
+            {
+                return null;
+            }
+            using var replayActivity = StartActivity(operation, options);
+            replayActivity?.SetTag("aronia.outcome", "ok");
+            RecordExecution(operation, options, "ok", looked);
+            return replay;
+        }
+
+        using var activity = StartActivity(operation, options);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var ran = Withhold(caller, await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false));
+            activity?.SetTag("aronia.outcome", "ok");
+            RecordExecution(operation, options, "ok", started);
+            return ran;
+        }
+        catch (Exception ex)
+        {
+            var replacement = await RecordFailureAsync(activity, operation, input, options, caller, ex, started).ConfigureAwait(false);
+            if (replacement is not null)
+            {
+                throw replacement;
+            }
+            throw;
+        }
+    }
+
+    private static Activity? StartActivity(OperationDescriptor operation, ExecutionOptions options)
+    {
+        var activity = ActivitySource.StartActivity($"aronia {operation.Name}");
         activity?.SetTag("aronia.operation", operation.Name);
         activity?.SetTag("aronia.effect", operation.Metadata.Effect.ToString());
         activity?.SetTag("aronia.dry_run", options.DryRun);
         activity?.SetTag("aronia.actor", options.Actor.Id);
-        var started = Stopwatch.GetTimestamp();
-        var outcome = "ok";
-        var caller = new Caller(options.Actor);
-        try
+        return activity;
+    }
+
+    private static void RecordExecution(OperationDescriptor operation, ExecutionOptions options, string outcome, long started)
+    {
+        var tags = new TagList { { "aronia.operation", operation.Name }, { "aronia.outcome", outcome }, { "aronia.dry_run", options.DryRun } };
+        Executions.Add(1, tags);
+        Duration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
+    }
+
+    private OperationOutcome Withhold(Caller caller, OperationOutcome outcome) =>
+        Entries.EntryLoader.Withholds(caller.Actor)
+            ? outcome with { Result = Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, outcome.Result) }
+            : outcome;
+
+    private async Task<ProblemException?> RecordFailureAsync(Activity? activity, OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
+        Exception failure, long started)
+    {
+        var outcome = failure is ProblemException problemException ? problemException.Problem.Code.WireName() : "internal";
+        ProblemException? replacement = null;
+        if (failure is ProblemException failed)
         {
-            var ran = await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
-            // Here too, for an answer that was kept: a replay of a result stored for the same actor.
-            return Entries.EntryLoader.Withholds(caller.Actor) ? ran with { Result = Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, ran.Result) } : ran;
-        }
-        catch (ProblemException ex)
-        {
-            outcome = ex.Problem.Code.WireName();
-            activity?.SetTag("aronia.reason", ex.Problem.Reason);
-            var problem = caller.Actor.Explain(ex.Problem);
-            if (ex.Problem.Code == ProblemCode.Refused)
+            activity?.SetTag("aronia.reason", failed.Problem.Reason);
+            var problem = caller.Actor.Explain(failed.Problem);
+            if (failed.Problem.Code == ProblemCode.Refused)
             {
                 // The policy's and a rule's in a handler alike, once the operation's transaction has ended.
-                await RecordRefusalAsync(operation, caller.Actor, problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
+                await RecordRefusalAsync(operation, caller.Actor, problem, failed.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
             }
             if (Entries.EntryLoader.Withholds(caller.Actor))
             {
-                throw new ProblemException(Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, problem)) { Entry = ex.Entry };
+                replacement = new ProblemException(Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, problem)) { Entry = failed.Entry };
             }
-            if (!ReferenceEquals(problem, ex.Problem))
+            else if (!ReferenceEquals(problem, failed.Problem))
             {
-                throw new ProblemException(problem) { Entry = ex.Entry };
+                replacement = new ProblemException(problem) { Entry = failed.Entry };
             }
-            throw;
         }
-        catch
+        activity?.SetTag("aronia.outcome", outcome);
+        RecordExecution(operation, options, outcome, started);
+        return replacement;
+    }
+
+    /// <summary>Signs the actor in now, checks it may run the operation and that the input is valid, and makes the call's record.</summary>
+    private async Task<Call> PrepareCallAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, CancellationToken cancellationToken)
+    {
+        caller.Actor = await CurrentAsync(caller.Actor, cancellationToken).ConfigureAwait(false);
+        var refusal = await policy.AuthorizeAsync(caller.Actor, operation, input, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
         {
-            outcome = "internal";
-            throw;
+            throw new ProblemException(refusal);
         }
-        finally
+
+        if (input is IValidatableOperation validatable && validatable.Validate().Take(InputBinding.MaxErrors).ToList() is { Count: > 0 } errors)
         {
-            activity?.SetTag("aronia.outcome", outcome);
-            var tags = new TagList { { "aronia.operation", operation.Name }, { "aronia.outcome", outcome }, { "aronia.dry_run", options.DryRun } };
-            Executions.Add(1, tags);
-            Duration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
+            throw Fail.Usage(UsageReason.BadInput, errors[0].Message + InputBinding.More(errors.Count), errors: errors);
         }
+
+        EnsureSchema(operation, registry.View);
+        return new Call(operation, input, options, caller, operation.Metadata.Effect == Effect.Read ? null : InputHash(operation, input));
+    }
+
+    /// <summary>
+    /// The stored result of an earlier call with this idempotency key, or null. The same checks a call makes come first,
+    /// so a caller who may no longer run the operation is refused rather than given the stored answer.
+    /// </summary>
+    private async Task<OperationOutcome?> LookupReplayAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
+        CancellationToken cancellationToken)
+    {
+        if (options.DryRun || operation.Metadata.Effect == Effect.Read || options.IdempotencyKey is not { } key)
+        {
+            return null;
+        }
+        var call = await PrepareCallAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
+        ValidateKey(key);
+        return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Who runs an operation, with the rights read last: what everything about the call goes by.</summary>
@@ -332,24 +474,11 @@ public sealed partial class OperationExecutor(
         EnsureSchema(operation, registry.View);
     }
 
-    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, CancellationToken cancellationToken)
+    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
+        CancellationToken cancellationToken)
     {
-        caller.Actor = await CurrentAsync(caller.Actor, cancellationToken).ConfigureAwait(false);
-        var refusal = await policy.AuthorizeAsync(caller.Actor, operation, input, cancellationToken).ConfigureAwait(false);
-        if (refusal is not null)
-        {
-            throw new ProblemException(refusal);
-        }
-
-        if (input is IValidatableOperation validatable && validatable.Validate().Take(InputBinding.MaxErrors).ToList() is { Count: > 0 } errors)
-        {
-            throw Fail.Usage(UsageReason.BadInput, errors[0].Message + InputBinding.More(errors.Count), errors: errors);
-        }
-
+        var call = await PrepareCallAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
         var isRead = operation.Metadata.Effect == Effect.Read;
-        EnsureSchema(operation, registry.View);
-
-        var call = new Call(operation, input, options, caller, isRead ? null : InputHash(operation, input));
         if (!isRead && !options.DryRun && options.IdempotencyKey is { } key)
         {
             ValidateKey(key);
@@ -371,7 +500,8 @@ public sealed partial class OperationExecutor(
         {
             // Before the operation's preparation and handler: a rollback wouldn't take back what they send.
             throw Fail.NeedsConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs confirming",
-                $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.", OperationContext.ConfirmHint(operation));
+                $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.",
+                OperationContext.ConfirmHint(operation, caller.Actor));
         }
         if (!isRead && !options.DryRun && operation.Metadata.Effect == Effect.External && (call.Confirm is not null || options.IdempotencyKey is not null))
         {

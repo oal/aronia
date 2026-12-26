@@ -21,7 +21,11 @@ public sealed class HardeningTests : IDisposable
     private Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _respond = (_, _) => throw new HttpRequestException("refused");
     private readonly Dictionary<string, string> _env = new(StringComparer.Ordinal);
 
-    public HardeningTests() => _env["ARONIA_CONFIG_DIR"] = Path.Combine(_dir, "config");
+    public HardeningTests()
+    {
+        _env["ARONIA_CONFIG_DIR"] = Path.Combine(_dir, "config");
+        _env["ARONIA_DEV_LOCK_DIR"] = Path.Combine(_dir, "dev-locks");
+    }
 
     public void Dispose()
     {
