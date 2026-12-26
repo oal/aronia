@@ -636,8 +636,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   refused in ordering comparisons, sorts, `MIN`/`MAX`, sums, arithmetic and any function on the translated SQL
   (`DecimalGuard`, which wraps each provider's postprocessor), not on LINQ shapes. `Published<T>` refuses a context whose
   postprocessor or SQL generator was replaced (`BridgeProvider.CheckServices`): a new service the bridge needs joins it. `Published<T>` mirrors each storage's
-  `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON` or, on SQLite, `row_number()`, visibility after it);
-  a change to how listings read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
+  `QuerySql.From` in which documents it shows (site or shared, one per entry through the fallback chain, visibility after it):
+  a change to that changes both. On Postgres the SQL is the same shape (`DISTINCT ON`). On SQLite they differ on purpose:
+  the bridge's chain is an `OR` branch per locale and site with a `NOT EXISTS` of the earlier locales, one `SELECT` that
+  SQLite merges into the app's statement, where `QuerySql.From` ranks with `row_number()`. Its `unlikely()` keeps SQLite
+  seeking the branches; a change there is checked against plans for chains of two to five. `EntityFrameworkBridgeTests`
+  check the SQL shape and, with `EXPLAIN`, the indexes;
   `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose
   nested `JsonTraversal` calls must keep rendering as chained `->` (the test fails otherwise).
 - Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an

@@ -63,7 +63,7 @@ public sealed partial class EntityFrameworkBridgeTests
 
     private static string SortCollation => SqliteTestStorage.Selected ? "COLLATE BINARY" : "COLLATE \"C\"";
 
-    private static string FallbackSql => SqliteTestStorage.Selected ? "row_number()" : "DISTINCT ON";
+    private static string FallbackSql => SqliteTestStorage.Selected ? "NOT EXISTS" : "DISTINCT ON";
 
     private static async Task<ShopDb> ShopAsync(AroniaTestHost host)
     {

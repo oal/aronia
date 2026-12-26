@@ -347,27 +347,20 @@ public sealed partial class EntityFrameworkTests
                 && line.Contains("INDEX published_documents_", StringComparison.Ordinal)).ToList();
             var search = Assert.Single(searches);
             Assert.DoesNotContain("SCAN pd USING", plan, StringComparison.Ordinal);
-            if (locale == "en")
-            {
-                // Each of the app's rows seeks its entry, and nothing is read ahead into a temporary table or index.
-                Assert.Contains("INDEX published_documents_key (<expr>=? AND entry_id=? AND locale=?", search, StringComparison.Ordinal);
-                Assert.DoesNotContain("MATERIALIZE", plan, StringComparison.Ordinal);
-                Assert.DoesNotContain("AUTOMATIC", plan, StringComparison.Ordinal);
-            }
-            else
-            {
-                // A chain's documents are read before the join, so what bounds the read is the type: without it, every
-                // published document of the site.
-                Assert.Contains("type=?", search, StringComparison.Ordinal);
-            }
+            // Each of the app's rows seeks its entry, and nothing is read ahead into a temporary table or index. Through a
+            // chain the entry's index is enough: the branches of the chain filter its few rows.
+            Assert.Contains(locale == "en" ? "INDEX published_documents_key (<expr>=? AND entry_id=? AND locale=?" : "INDEX published_documents_entry (entry_id=?)",
+                search, StringComparison.Ordinal);
+            Assert.DoesNotContain("MATERIALIZE", plan, StringComparison.Ordinal);
+            Assert.DoesNotContain("AUTOMATIC", plan, StringComparison.Ordinal);
         }
     }
 
     [Theory]
-    [InlineData("en", "INDEX aronia_f_note_summary (ANY(site_id) AND locale=? AND <expr>=?)")]
-    // A chain picks each entry's locale before the filter applies, so it reads the type's documents.
-    [InlineData("nb", "type=?")]
-    public async Task A_filter_on_a_field_of_a_type_that_may_be_shared_does_not_read_other_types(string locale, string expected)
+    [InlineData("en", "INDEX aronia_f_note_summary (ANY(site_id) AND locale=? AND <expr>=?)", 1)]
+    // Through a chain each branch, a locale of the site's or the shared, seeks the field's index.
+    [InlineData("nb", "INDEX aronia_f_note_summary (site_id=? AND locale=? AND <expr>=?)", 4)]
+    public async Task A_filter_on_a_field_of_a_type_that_may_be_shared_does_not_read_other_types(string locale, string expected, int searches)
     {
         // The test model with the note's summary filterable, so that a type that may be shared has a field index.
         await using var host = await SqliteHost.StartAsync(model: cms => cms.AddContentModel<FilterableNotes>().AddSite<Model.MainSite>().AddSite<Model.DocsSite>());
@@ -377,8 +370,9 @@ public sealed partial class EntityFrameworkTests
         // The site is no column of the field's index that the condition can seek: SQLite skips through it (Statistics.cs).
         var plan = await PlanAsync(db, notes.Where(d => d.Field(n => n.Summary) == "Ridge").Select(d => d.Id));
 
-        var search = Assert.Single(plan.Split('\n'), line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal));
-        Assert.Contains(expected, search, StringComparison.Ordinal);
+        var found = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal)).ToList();
+        Assert.Equal(searches, found.Count);
+        Assert.All(found, search => Assert.Contains(expected, search, StringComparison.Ordinal));
     }
 
     private sealed class FilterableNotes : IContentModel
