@@ -2424,6 +2424,85 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
+    public async Task A_top_level_value_sharing_a_text_file_with_a_nested_value_keeps_it_unchanged_and_writes_inline_when_changed()
+    {
+        await using var host = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        var shared = Path.Combine(folder, "texts", "shared.md");
+        await File.WriteAllTextAsync(shared, "Original line.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      body: { $markdown: \"@texts/shared.md\" }\n"
+            + "      sections:\n        - type: quote\n          key: q1\n          fields:\n"
+            + "            text: Q1\n            attribution: By\n            note: { $markdown: \"@texts/shared.md\" }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        var unchanged = (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal("Original line.\n", await File.ReadAllTextAsync(shared, Ct));
+        Assert.DoesNotContain(unchanged.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("shared.md", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Edited first." } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        var changed = (await cli.RunAsync("export", "--into", plan)).Ok();
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var inline = (string?)fields["body"]!["$markdown"];
+        Assert.NotNull(inline);
+        Assert.Contains("Edited first.", inline, StringComparison.Ordinal);
+        var quote = fields["sections"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "q1");
+        Assert.Equal("@texts/shared.md", (string?)quote["fields"]!["note"]!["$markdown"]);
+        Assert.Equal("Original line.\n", await File.ReadAllTextAsync(shared, Ct));
+        var warnings = changed.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        Assert.Single(warnings, w => w.Contains("shared.md", StringComparison.Ordinal) && w.Contains("inline", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_top_level_value_sharing_a_text_file_with_an_unexported_entry_keeps_it_unchanged_and_writes_inline_when_changed()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        var shared = Path.Combine(folder, "texts", "shared.md");
+        await File.WriteAllTextAsync(shared, "Original line.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: one\n    site: main\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, body: { $markdown: \"@texts/shared.md\" } }\n"
+            + "  - create: article\n    key: two\n    site: main\n    fields: { slug: two, heading: Two, publishedOn: 2026-01-02, body: { $markdown: \"@texts/shared.md\" } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        var unchanged = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal("Original line.\n", await File.ReadAllTextAsync(shared, Ct));
+        Assert.DoesNotContain(unchanged.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("shared.md", StringComparison.Ordinal));
+
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("one"), ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Edited first." } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var changed = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Where(s => (string?)s["create"] == "article").ToDictionary(s => (string)s["key"]!, s => s["fields"]!);
+        var inline = (string?)steps["one"]["body"]!["$markdown"];
+        Assert.NotNull(inline);
+        Assert.Contains("Edited first.", inline, StringComparison.Ordinal);
+        Assert.Equal("@texts/shared.md", (string?)steps["two"]["body"]!["$markdown"]);
+        Assert.Equal("Original line.\n", await File.ReadAllTextAsync(shared, Ct));
+        var warnings = changed.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        Assert.Single(warnings, w => w.Contains("shared.md", StringComparison.Ordinal) && w.Contains("inline", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
     public async Task A_refused_read_late_in_an_export_leaves_the_plan_and_its_text_files_as_they_were()
     {
         var host = await SampleHost.StartAsync();

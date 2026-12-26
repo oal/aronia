@@ -135,11 +135,43 @@ internal static class PlanMerge
                 values.Add(value);
             }
         }
+        // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, and the entry it
+        // belongs to. A file named by a nested value, or by a step this export doesn't map, is never written.
+        var textReferences = new List<(string? Entry, bool Mapped, string Reference)>();
+        void FindTextReferences(JsonNode? node, bool mapped, string? entry)
+        {
+            if (node is JsonObject textObject)
+            {
+                if (textObject.Count == 1 && textObject["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var source)
+                    && PlanFile.IsFileReference(source))
+                {
+                    textReferences.Add((entry, mapped, source));
+                    return;
+                }
+                foreach (var (_, child) in textObject)
+                {
+                    FindTextReferences(child, false, entry);
+                }
+            }
+            else if (node is JsonArray list)
+            {
+                foreach (var child in list)
+                {
+                    FindTextReferences(child, false, entry);
+                }
+            }
+        }
         foreach (var step in steps)
         {
             if (step["fields"] is not JsonObject fields)
             {
                 continue;
+            }
+            var stepEntry = EntryOf(step);
+            var mappedStep = step["create"] is not null || step["set"] is not null;
+            foreach (var (_, fieldValue) in fields)
+            {
+                FindTextReferences(fieldValue, mappedStep, stepEntry);
             }
             foreach (var value in AssetNodesInOrder(fields))
             {
@@ -186,6 +218,22 @@ internal static class PlanMerge
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sharedTextFiles = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (entry, mapped, reference) in textReferences)
+        {
+            if (entry is not null && exported.Contains(entry) && mapped)
+            {
+                continue;
+            }
+            try
+            {
+                sharedTextFiles.Add(Path.GetFullPath(PlanFile.ResolveReference(reference, folder, display)));
+            }
+            catch (CliProblemException e) when (e.Problem.Reason == "fileNotFound")
+            {
+                sharedTextFiles.Add(Path.GetFullPath(Path.Combine(folder, reference[1..].Replace('\\', Path.DirectorySeparatorChar))));
+            }
+        }
 
         // What the plan's own assets ($asset) have as their visibility now: those an exported entry refers to and those the
         // selection names or finds. Read before any text file is written.
@@ -304,7 +352,8 @@ internal static class PlanMerge
             return Target(target) is { } id ? (true, id) : (false, null);
         }
         var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        var mapper = new PlanValueMapper(export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection);
+        var mapper = new PlanValueMapper(
+            export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection, sharedTextFiles);
         JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? stepBefore, string name, string locale, JsonObject? createFields)
         {
             var beforeFields = BeforeFields(id, locale);

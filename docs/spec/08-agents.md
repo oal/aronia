@@ -715,8 +715,11 @@ publish: true
   and lends no text file. Other directives compare as written, and `$localFile` is refused as `badPlan`.
   `@files`, `$blob` and text files are resolved once per value (a parsed text, a file's hash),
   so large lists stay fast. Text files to write are collected and written only after everything that could fail has been
-  read, right before the plan; when two values name the same file, the first keeps it and one that says something
-  different is written inline with a warning, across top-level fields and locales too. Values
+  read, right before the plan. When two values the export maps name the same file, the first keeps it and one that says
+  something different is written inline with a warning, across top-level fields and locales too. A file named by a nested
+  `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
+  value that still says what the file says keeps the reference, and one that says something different is written inline
+  with a warning. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
   (a `$key`) without the fields read with it. Fields at their default are left out unless the plan set them, and so are
   empty values inside them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
