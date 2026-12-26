@@ -730,7 +730,7 @@ public sealed partial class EventHandlers(
     /// <summary>The typed reason of a wait for another operation, else null: what <see cref="HandlerFailureRow.Reason"/> records.</summary>
     private string? WaitReason(Exception ex) => !storage.IsBusy(ex) ? null
         : ex is ProblemException problem ? problem.Problem.Reason
-        : ReasonRef.From(UnavailableReason.WriteBusy).Reason;
+        : ReasonRef.From(storage.IsEntriesBusy(ex) ? UnavailableReason.EntriesBusy : UnavailableReason.WriteBusy).Reason;
 
     private static string Describe(Exception ex) => StoredText.Of(ex is EventHandlerTimeoutException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}");
 

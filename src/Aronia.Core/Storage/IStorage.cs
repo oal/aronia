@@ -113,8 +113,11 @@ public interface IStorage
     /// </summary>
     bool IsLockTimeout(Exception exception) => false;
 
-    /// <summary>Whether a wait for something another transaction holds ran out: nothing was written, so a loop tries again later.</summary>
-    bool IsBusy(Exception exception) => Problems.Fail.IsBusy(exception) || IsLockTimeout(exception);
+    /// <summary>
+    /// Whether a wait for something another transaction holds ran out: nothing was written, so a loop tries again later. What
+    /// queues for every entry's lock asks <see cref="IsEntriesBusy"/> before this.
+    /// </summary>
+    bool IsBusy(Exception exception) => Problems.Fail.IsBusy(exception) || IsLockTimeout(exception) || IsEntriesBusy(exception);
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>

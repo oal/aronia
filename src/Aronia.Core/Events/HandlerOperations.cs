@@ -111,7 +111,7 @@ public sealed record HandlerView(
 
 /// <summary>
 /// An event a handler failed on: the event, its state, the attempts, the last error and when it is tried again. When the last
-/// attempt only waited for another operation, <see cref="Reason"/> says so (<c>changesetBusy</c>, <c>writeBusy</c>); such a
+/// attempt only waited for another operation, <see cref="Reason"/> says so (<c>changesetBusy</c>, <c>entriesBusy</c>, <c>writeBusy</c>); such a
 /// wait isn't counted in <see cref="Attempts"/>.
 /// </summary>
 public sealed record HandlerFailureView(

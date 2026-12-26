@@ -398,7 +398,7 @@ A small scheduler kept in the database, with no external dependency.
   no longer its own (the lease ran out and another worker took it over) cancels the job, and the other worker records
   the outcome. A run past its timeout
   is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3). An operation a job runs
-  that waited too long for another one (`changesetBusy`, `writeBusy`,
+  that waited too long for another one (`changesetBusy`, `entriesBusy`, `writeBusy`,
   [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#waiting-730)) is no failure: the job waits and runs it
   again until its timeout, and an attempt that ends then says what it waited for. One that may already have acted outside
   Aronia is not run again; a worker that died
@@ -527,10 +527,10 @@ public sealed class NotifySlack : IEventHandler
   with the error and attempts) and the cursor moves on. `OnFailure = Block` keeps today's consumers' behaviour (retry
   forever) for a handler that needs strict order. The core's own consumers (search, vector, webhook dispatch) keep
   blocking: skipping an event there would corrupt derived data.
-- **Waiting for another operation.** A failure with `changesetBusy` or `writeBusy` is no attempt: someone else's long
+- **Waiting for another operation.** A failure with `changesetBusy`, `entriesBusy` or `writeBusy` is no attempt: someone else's long
   write never parks an event. It is recorded as a `retrying` row with the busy error and the attempts the event had, and
   tried again after 30 s, so `handlers.list` (`waitingOn`), doctor and the admin show it and `handlers.skip` can move the
-  handler on. The row's `reason` (`changesetBusy` or `writeBusy`, null for a failure of the handler's own) is how they
+  handler on. The row's `reason` (`changesetBusy`, `entriesBusy` or `writeBusy`, null for a failure of the handler's own) is how they
   tell a wait from a failure and word it, never the error's text. A **replay** that waited is parked again with the busy
   error, its reason and the attempts it had, as any failed replay is, and the replays behind it go on in the same run.
   It is not left marked `replay`: it would be tried on every run, hold up the replays behind it, and one that waits for

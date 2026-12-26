@@ -268,6 +268,31 @@ public sealed class LockWaitTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'parked'"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_handler_that_waits_for_every_entry_keeps_its_attempts(bool inItsOwnSession)
+    {
+        SkipEntriesOnSqlite("entries");
+        var probe = new BusyProbe { LocksItself = inItsOwnSession };
+        await using var host = await StartHandlerAsync<EntryWritingHandler>(probe, "system:test.entry-writing");
+        probe.Entry = Guid.Parse(await Routes.PageAsync(host, "home"));
+
+        await using (await HoldAsync(host, "entries", default))
+        {
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
+        }
+
+        var waiting = (await WaitingOnAsync(host, "test.entry-writing"))!;
+        Assert.Equal(0, (int)waiting["attempts"]!);
+        Assert.Equal("entriesBusy", (string?)waiting["reason"]);
+        var dry = (await host.Authoring.PostJson("handlers/test.entry-writing/skip?dryRun=true")).Expect(HttpStatusCode.OK);
+        Assert.Equal("entriesBusy", (string?)dry.Json["skipped"]!["reason"]);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
+    }
+
     [Fact]
     public async Task A_handler_that_waits_for_itself_can_be_seen_and_skipped()
     {
@@ -488,9 +513,20 @@ public sealed class LockWaitTests
         Assert.DoesNotContain("waiting for another operation", (string)view["error"]!, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task A_jobs_operation_waits_for_a_busy_changeset_without_spending_an_attempt()
+    /// <summary>Holds the changeset, or so many entries that one lock covers every entry (ADR 0022's <i>Many entries</i>): Postgres only.</summary>
+    private static Task<IStorageSession> HoldAsync(AroniaTestHost host, string what, Guid changeset) => HoldAsync(host, what == "entries"
+        ? s => s.Content.LockEntriesAsync(Ids(20_000), Ct)
+        : async s => await s.Content.LockChangesetAsync(changeset, exclusive: true, Ct));
+
+    private static void SkipEntriesOnSqlite(string what) =>
+        Assert.SkipWhen(what == "entries" && SqliteTestStorage.Selected, "About Postgres' lock over every entry. SQLite has the one writer, which answers writeBusy.");
+
+    [Theory]
+    [InlineData("changeset")]
+    [InlineData("entries")]
+    public async Task A_jobs_operation_waits_for_another_operation_without_spending_an_attempt(string what)
     {
+        SkipEntriesOnSqlite(what);
         var probe = new BusyProbe();
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
@@ -508,7 +544,7 @@ public sealed class LockWaitTests
 
         var working = host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
         await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        await using (await HoldAsync(host, async s => await s.Content.LockChangesetAsync(probe.Changeset, exclusive: true, Ct)))
+        await using (await HoldAsync(host, what, probe.Changeset))
         {
             probe.Go.SetResult();
             // Longer than a write waits here (a second), several times over.
@@ -597,6 +633,9 @@ public sealed class BusyProbe
     public volatile bool Fails;
 
     public volatile bool WaitsForItself;
+
+    /// <summary>Whether <see cref="EntryWritingHandler"/> takes its entry in its own session, not through an operation.</summary>
+    public volatile bool LocksItself;
 
     /// <summary>Set by a job once its run is claimed; it writes when <see cref="Go"/> is.</summary>
     public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -699,6 +738,24 @@ public sealed class GivingUpJob(BusyProbe probe) : IJob
         }
         await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
         return null;
+    }
+}
+
+/// <summary>Writes the probe's entry, through an operation or by locking it in its own session.</summary>
+public sealed class EntryWritingHandler(BusyProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.entry-writing", ["entry.published"]) { MaxAttempts = 1 };
+
+    public async Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        if (probe.LocksItself)
+        {
+            await context.Session.Content.LockEntriesAsync([probe.Entry], cancellationToken);
+        }
+        else
+        {
+            await context.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(probe.Entry), Set = new JsonObject { ["summary"] = "Mine" } }, cancellationToken);
+        }
     }
 }
 
