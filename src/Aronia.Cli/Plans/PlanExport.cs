@@ -411,7 +411,7 @@ internal static class PlanExport
     }
 
     /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
-    private static JsonObject Fields(JsonObject? fields, SchemaManifest schema, ManifestType type, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    internal static JsonObject Fields(JsonObject? fields, SchemaManifest schema, ManifestType type, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
     {
         var result = new JsonObject();
         foreach (var (key, value) in fields ?? [])

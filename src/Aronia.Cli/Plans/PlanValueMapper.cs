@@ -69,6 +69,16 @@ internal sealed class PlanValueMapper
     /// <summary>The text files to write, with their full paths, after the plan file is written.</summary>
     public List<(string Path, string Text)> TextWrites => _pendingWrites;
 
+    /// <summary>Whether applying the plan's node gives the stored value, by the same rule <see cref="MapField"/> compares with.</summary>
+    public bool Same(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field)
+    {
+        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
+        var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
+        var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
+        var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
+        return beforePresent && !richText && Equal(normalizedStored, expanded);
+    }
+
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where)
     {
@@ -423,7 +433,7 @@ internal sealed class PlanValueMapper
         {
             result["key"] = NormalizeGeneric(key, fromPlan, record);
         }
-        JsonNode? shared = item["ref"] ?? (item["sys"] as JsonObject)?["ref"];
+        JsonNode? shared = (item["sys"] as JsonObject)?["ref"] ?? item["ref"];
         if (shared is not null)
         {
             if (Expand(shared, null, fromPlan, record) is { } expandedShared)
