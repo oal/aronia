@@ -225,6 +225,7 @@ internal sealed class SchemaCheckCommand
                 var marks = string.Join(", ", new[]
                 {
                     step.ConsumerSafe ? null : "breaking",
+                    step.ExpandCompatible ? null : "not expand-compatible",
                     step.Destructive ? "destructive" : null,
                     step.Supported ? null : "refused",
                 }.OfType<string>());
