@@ -369,6 +369,12 @@ public sealed class OperationContext
     public ContentSchema Schema { get; internal set; }
 
     /// <summary>
+    /// Set while a schema plan is applied: a published document whose computed values throw is noted here and written without them, so
+    /// that the plan is refused once, naming every entry, when it has gone through them all.
+    /// </summary>
+    internal Schema.UncomputedEntries? Uncomputed { get; set; }
+
+    /// <summary>
     /// The manifest a version written now is stamped with: this model's, or on a host running an older one the applied one's. It carries the newer
     /// model's values, whose keys mean what they do there (<see cref="SchemaHistory.Rekey(ContentTypeSchema, System.Text.Json.Nodes.JsonObject, string)"/>).
     /// </summary>

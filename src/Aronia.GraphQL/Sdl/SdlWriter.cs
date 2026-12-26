@@ -50,7 +50,7 @@ internal sealed class SdlSchema
 /// <summary>
 /// A name the schema couldn't give: the colliding <paramref name="Name"/>, why, and what took it second (the build
 /// reports it there): <paramref name="OwnerKind"/> <c>type</c> (a content type's key), <c>field</c> (<c>{owner}.{key}</c>),
-/// <c>enum</c>, <c>object</c> or <c>interface</c> (their C# names), and <paramref name="Owner"/>.
+/// <c>enum</c>, <c>object</c> or <c>interface</c> (their C# names), <c>member</c> (an enum's C# name, a dot and the member's key), and <paramref name="Owner"/>.
 /// </summary>
 internal sealed class SdlError
 {
@@ -155,6 +155,13 @@ internal static class SdlWriter
                 name = Free(name, name + (entry ? "Entry" : "Component"));
                 Claim(name, $"the content type '{key}'", "type", key);
                 _result.TypeNames[key] = name;
+                // These are the values of the EntryType enum.
+                if (entry && key is "true" or "false" or "null")
+                {
+                    _result.Errors.Add(new SdlError(key,
+                        $"the content type '{key}' is keyed '{key}', and no value of a GraphQL enum is called that: give it another key, with [RenamedFrom(\"{key}\")] on the class if content holds it",
+                        "type", key));
+                }
             }
             foreach (var e in _enums.OrderBy(e => e.Str("name"), StringComparer.Ordinal))
             {
@@ -162,6 +169,16 @@ internal static class SdlWriter
                 var graph = Free(name, name + "Enum");
                 Claim(graph, $"the enum '{name}'", "enum", name);
                 _result.EnumNames[name] = graph;
+            }
+            foreach (var e in _enums.OrderBy(e => e.Str("name"), StringComparer.Ordinal))
+            {
+                foreach (var value in e.Strings("values").Where(v => v is "true" or "false" or "null"))
+                {
+                    var name = e.Str("name")!;
+                    _result.Errors.Add(new SdlError(value,
+                        $"a member of the enum '{name}' is stored as '{value}', and no value of a GraphQL enum is called that: rename the member (or give it another key with [EnumKey]), with [RenamedFrom(\"{value}\")] if content holds it",
+                        "member", name + "." + value));
+                }
             }
             foreach (var obj in _objects.OrderBy(o => o.Str("name"), StringComparer.Ordinal))
             {

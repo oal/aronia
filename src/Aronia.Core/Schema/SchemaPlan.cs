@@ -260,6 +260,13 @@ public sealed record SchemaStep
     internal SchemaCheck Check { get; init; }
 
     /// <summary>
+    /// For a step refused because computed values can't be computed: what the first getter threw. It quotes what the model's code
+    /// says, which may hold values, so it is never part of the plan as shown.
+    /// </summary>
+    [JsonIgnore]
+    internal string? Thrown { get; init; }
+
+    /// <summary>
     /// Whether a <see cref="SchemaCheck.Values"/> check covers the fields inside the step's field too: made writable again, it makes the rules
     /// of everything in it hold again, whichever plan changed them.
     /// </summary>
