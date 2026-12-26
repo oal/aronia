@@ -75,7 +75,7 @@ internal sealed class PlanValueMapper
         _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
         var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
         var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
-        var richText = beforePresent && field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
+        var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
         if (beforePresent && !richText && Equal(normalizedStored, expanded)) return before?.DeepClone();
         var mapped = richText ? MapRichTextField((JsonObject)normalizedStored!, expanded, before, field!, where)
             : !beforePresent ? WriteMain(normalizedStored)
@@ -928,7 +928,7 @@ internal sealed class PlanValueMapper
     }
 
     private static bool LooksLikeItem(JsonObject obj) =>
-        obj["fields"] is JsonObject
+        (obj["fields"] is JsonObject || (obj["sys"] is JsonObject sys && sys["ref"] is not null))
         && (obj.ContainsKey("type") || obj.ContainsKey("componentType") || obj.All(p => p.Key is "key" or "fields" or "sys"));
 
     private static bool SameShape(JsonObject plan, JsonObject stored)
@@ -956,8 +956,8 @@ internal sealed class PlanValueMapper
             var result = new JsonObject();
             foreach (var (name, value) in planObj)
             {
-                result[name] = storedObj.TryGetPropertyValue(name, out var other) && other is not null
-                    ? MergeHostKeys(value!, other)
+                result[name] = value is not null && storedObj.TryGetPropertyValue(name, out var other) && other is not null
+                    ? MergeHostKeys(value, other)
                     : value?.DeepClone();
             }
             if (LooksLikeItem(planObj) && !planObj.ContainsKey("key") && storedObj["key"] is { } key)

@@ -742,7 +742,8 @@ publish: true
   when everything is exported). A step goes only when its entry is in `entries.find`'s deleted list, read in one bulk
   request; any other step stays, with one warning naming its places and why, including an entry outside the actor's
   grant, one that exists only in an open changeset `entries.find` doesn't show, and one whose deletion left no trace.
-  Export also reads `access.mine` to give the reason. Steps keep their place, new ones go at the end, and siblings'
+  Export also reads `access.mine` to give the reason. Steps keep their place, except an exported entry's `set` steps are
+  written to stand after its `create` step; new ones go at the end, and siblings'
   create steps swap places so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only

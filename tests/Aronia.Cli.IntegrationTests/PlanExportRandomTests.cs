@@ -10,11 +10,15 @@ namespace Aronia.Cli.IntegrationTests;
 /// <summary>
 /// A seeded random check of the two promises of <c>export --into</c> (docs/spec/08-agents.md#plans): an unchanged site
 /// leaves the plan and its text files byte for byte the same, and after edits the plan applied to an empty database or
-/// where it came from gives the exported content. The model has every field kind; each round writes a plan with
-/// directives, defaulted and missing values, nested nulls, keyless components and a JSON field, applies it, exports it,
-/// edits one to three things through the API, exports it, applies it to an empty host and its own host, compares every
-/// entry's content in each locale, and exports it once more. <c>ARONIA_PROPERTY_ITERATIONS</c> sets the number of rounds
-/// (default 10) and <c>ARONIA_PROPERTY_SEED</c> the seed (default 806).
+/// where it came from gives the exported content. Each round draws a random plan shape with every field kind, omitted,
+/// null and empty fields, lists of random size, keys and types, shared components with and without keys, null lists
+/// beside changed items, <c>$html</c>, links in Markdown, nested Markdown text files and random locale steps; applies it,
+/// exports it, edits one to three things through the API (changing, removing, adding, reordering and duplicating items,
+/// filling left-out fields and emptying them), exports it, checks the form and untouched nodes, applies it to a target
+/// host and the same one, compares content, and exports it once more. It leaves out <c>set</c> steps away from their
+/// <c>create</c>, moved, new and deleted entries, the last use of an <c>$asset</c> going away, hand-written YAML and
+/// comments. <c>ARONIA_PROPERTY_ITERATIONS</c> sets the number of rounds (default 14) and
+/// <c>ARONIA_PROPERTY_SEED</c> the seed (default 806).
 /// </summary>
 public sealed class PlanExportRandomTests
 {
@@ -47,7 +51,7 @@ public sealed class PlanExportRandomTests
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"), out var seed) ? seed : 806;
 
-    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 10;
+    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 14;
 
     private static Task<AroniaTestHost> StartHostAsync() =>
         AroniaTestHost.StartAsync<RandomExportModel>(cms => cms.AddSite<DocsSite>().UseFileSystemBlobs(Blobs).UseNetVips());
@@ -77,12 +81,23 @@ public sealed class PlanExportRandomTests
                 articleFields.Add(copy);
             }
             article["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "body")!["components"] = new JsonArray("faq", "hero");
+            articleFields.Add(new JsonObject
+            {
+                ["key"] = "content", ["kind"] = "richText", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = true,
+                ["default"] = EmptyDoc(), ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
             var hero = types.Single(t => (string)t!["key"]! == "hero")!;
             var heroFields = hero["fields"]!.AsArray();
             heroFields.Add(new JsonObject
             {
                 ["key"] = "attribution", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
                 ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
+            heroFields.Add(new JsonObject
+            {
+                ["key"] = "words", ["kind"] = "list", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+                ["default"] = new JsonArray(), ["constraints"] = new JsonObject(), ["builtIn"] = false,
+                ["item"] = new JsonObject { ["kind"] = "text", ["format"] = null },
             });
             heroFields.Add(new JsonObject
             {
@@ -135,272 +150,439 @@ public sealed class PlanExportRandomTests
         return component;
     }
 
-    /// <summary>A seeded plan with every field kind, all value forms and the shapes that compare nulls, defaults and JSON.</summary>
+    /// <summary>A seeded plan with a random shape: omitted, null and empty fields, lists sized and keyed at random, local steps at random and every value form.</summary>
     private static JsonObject Plan(Random random, string ns, string tag)
     {
-        var dot = random.Next(0, 4);
-        var imageBlob = new JsonObject { ["$blob"] = "@files/dot.png" };
-        if (dot != 0)
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        string NewKey(string prefix)
         {
-            imageBlob["name"] = "dot.png";
+            string key;
+            do
+            {
+                key = prefix + random.Next(100, 9999);
+            }
+            while (!keys.Add(key));
+            return key;
         }
-        if (dot != 1)
+        string? OptionalKey(string prefix) => random.Next(0, 2) == 0 ? NewKey(prefix) : null;
+        bool Chance(double p) => random.NextDouble() < p;
+        T Pick<T>(params T[] options) => options[random.Next(options.Length)];
+
+        JsonObject LinkValue()
         {
-            imageBlob["focalPoint"] = new JsonObject { ["x"] = 0.25 + random.Next(0, 3) * 0.25, ["y"] = 0.25 + random.Next(0, 3) * 0.25 };
-        }
-        var image = new JsonObject { ["create"] = "image", ["key"] = "pic", ["fields"] = new JsonObject { ["blob"] = imageBlob } };
-        if (random.Next(0, 3) != 0)
-        {
-            image["fields"]!["alt"] = "Dot " + random.Next(0, 3);
-        }
-        if (random.Next(0, 3) == 0)
-        {
-            image["fields"]!["caption"] = random.Next(0, 2) == 0 ? null : "A caption";
+            if (Chance(0.4))
+            {
+                return new JsonObject { ["kind"] = "external", ["href"] = Pick("https://example.com/a", "https://example.org/b?x=1") };
+            }
+            var reference = Chance(0.7)
+                ? new JsonObject { ["$key"] = Pick("art-json", "art-md", "front") }
+                : new JsonObject { ["id"] = Id(ns, Pick("art-json", "art-md")) };
+            var link = new JsonObject { ["kind"] = "internal", ["ref"] = reference };
+            if (Chance(0.7)) link["anchor"] = Pick("team", "#team", "", null);
+            if (Chance(0.7)) link["query"] = Pick("tab=2", "?tab=2", "", null);
+            return link;
         }
 
-        var author = new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = "Kari " + tag } };
-        var tagOne = new JsonObject { ["create"] = "tag", ["key"] = "tag-a", ["fields"] = new JsonObject { ["label"] = "Tag A " + tag } };
-        var tagTwo = new JsonObject { ["create"] = "tag", ["id"] = Id(ns, "tag-two"), ["fields"] = new JsonObject { ["label"] = "Tag Two " + tag } };
-
-        var sections = new JsonArray(
-            Component("hero", "h1", new JsonObject
+        JsonObject RichDoc(bool withComponent)
+        {
+            var content = new JsonArray(Paragraph("Body " + random.Next(0, 100)));
+            if (withComponent)
             {
-                ["headline"] = "Keyed " + random.Next(0, 100),
-                ["attribution"] = null,
-                ["raw"] = new JsonObject
+                content.Add(new JsonObject
                 {
-                    ["x"] = 1,
-                    ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/r", ["url"] = "https://example.com/r" },
-                    ["nested"] = new JsonObject { ["null"] = null, ["empty"] = new JsonArray(), ["obj"] = new JsonObject() },
-                },
-                ["meta"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
-            }),
-            Component("hero", null, new JsonObject
-            {
-                ["headline"] = "Keyless " + random.Next(0, 100),
-                ["attribution"] = null,
-            }),
-            Component("faq", null, new JsonObject
-            {
-                ["items"] = new JsonArray(Component("faqItem", null, new JsonObject
-                {
-                    ["question"] = "Why?",
-                    ["answer"] = Doc(Paragraph("Because.")),
-                })),
-            }));
-        var articleJsonBody = Doc(
-            Paragraph("Body " + random.Next(0, 100)),
-            new JsonObject
-            {
-                ["type"] = "component",
-                ["attrs"] = new JsonObject
-                {
-                    ["key"] = "hb",
-                    ["componentType"] = "hero",
-                    ["fields"] = new JsonObject
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject
                     {
-                        ["headline"] = "In text " + random.Next(0, 100),
-                        ["attribution"] = null,
-                        ["meta"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
+                        ["key"] = NewKey("b"),
+                        ["componentType"] = "hero",
+                        ["fields"] = new JsonObject
+                        {
+                            ["headline"] = "In text " + random.Next(0, 100),
+                            ["attribution"] = null,
+                            ["meta"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
+                        },
                     },
-                },
-            });
-        var extraJson = new JsonObject
-        {
-            ["a"] = 1,
-            ["b"] = random.Next(0, 2) == 0 ? null : "b",
-            ["nested"] = new JsonObject
+                });
+            }
+            return new JsonObject
             {
-                ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["url"] = "https://example.com/a" },
-                ["empty"] = new JsonArray(),
-                ["zero"] = random.Next(0, 2) == 0 ? 0 : 1,
-            },
-            ["list"] = new JsonArray(1, null, "x"),
-        };
+                ["type"] = "doc",
+                ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = content,
+            };
+        }
 
-        JsonObject ScalarFields(Random rng, bool includeNullable)
+        JsonObject? RichValue(bool allowOmit, bool allowComponent, string prefix)
+        {
+            var forms = new List<Func<JsonObject>>();
+            if (allowComponent)
+            {
+                forms.Add(() => RichDoc(withComponent: true));
+                forms.Add(() => new JsonObject { ["$markdown"] = "@texts/" + prefix + "-object.md" });
+            }
+            forms.Add(() => RichDoc(withComponent: false));
+            forms.Add(() => new JsonObject { ["$markdown"] = "Text " + random.Next(0, 100) + " with [a link](aronia:$art-md)." });
+            forms.Add(() => new JsonObject { ["$markdown"] = "@texts/" + prefix + ".md" });
+            forms.Add(() => new JsonObject { ["$html"] = "<p>Hello <strong>HTML</strong> " + random.Next(0, 100) + ".</p>" });
+            forms.Add(() => new JsonObject { ["$html"] = "@texts/" + prefix + ".html" });
+            if (allowOmit && Chance(0.35))
+            {
+                return null;
+            }
+            return forms[random.Next(forms.Count)]();
+        }
+
+        JsonNode? JsonEdit()
+        {
+            var roll = random.Next(0, 5);
+            return roll switch
+            {
+                0 => null,
+                1 => new JsonObject(),
+                2 => new JsonArray(),
+                3 => new JsonObject { ["a"] = 1, ["b"] = null, ["s"] = "" },
+                _ => new JsonObject
+                {
+                    ["a"] = random.Next(0, 2) == 0 ? 1 : 0,
+                    ["b"] = random.Next(0, 2) == 0 ? null : "b",
+                    ["nested"] = new JsonObject
+                    {
+                        ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/a", ["url"] = "https://example.com/a" },
+                        ["empty"] = new JsonArray(),
+                        ["zero"] = random.Next(0, 2) == 0 ? 0 : 1,
+                        ["obj"] = new JsonObject(),
+                    },
+                    ["list"] = new JsonArray(1, null, "x"),
+                },
+            };
+        }
+
+        JsonObject HeroFields(bool allowNote, bool allowWordsNull, string? noteFile)
         {
             var fields = new JsonObject
             {
-                ["status"] = rng.Next(0, 2) == 0 ? "live" : "published",
-                ["readingMinutes"] = rng.Next(0, 2) == 0 ? 5 : 0,
-                ["views"] = rng.Next(0, 2) == 0 ? 120 : 0,
-                ["price"] = rng.Next(0, 2) == 0 ? "1.50" : "0",
+                ["headline"] = "Headline " + random.Next(0, 100),
             };
-            if (includeNullable && rng.Next(0, 2) == 0)
+            if (Chance(0.5))
             {
-                fields["rating"] = rng.Next(0, 2) == 0 ? 1.50 : null;
+                fields["attribution"] = Chance(0.4) ? null : "By " + random.Next(0, 50);
             }
-            if (includeNullable && rng.Next(0, 2) == 0)
+            if (allowWordsNull && Chance(0.5))
             {
-                fields["opensAt"] = rng.Next(0, 2) == 0 ? "09:30" : "10:15:30.500";
+                fields["words"] = Chance(0.5) ? null : new JsonArray("a", "b");
             }
-            if (includeNullable && rng.Next(0, 2) == 0)
+            if (allowWordsNull && Chance(0.2))
             {
-                fields["eventStart"] = rng.Next(0, 2) == 0 ? "2026-01-02T03:04:05+01:00" : "2026-01-02T03:04:05Z";
+                fields["words"] = new JsonArray();
             }
-            if (rng.Next(0, 2) == 0)
+            if (allowNote)
             {
-                fields["featured"] = rng.Next(0, 2) == 0;
+                if (Chance(0.3))
+                {
+                    fields["note"] = noteFile is not null
+                        ? new JsonObject { ["$markdown"] = noteFile }
+                        : new JsonObject { ["$markdown"] = "Note _text_ " + random.Next(0, 50) };
+                }
+                else if (Chance(0.2))
+                {
+                    fields["note"] = EmptyDoc();
+                }
             }
-            if (rng.Next(0, 2) == 0)
+            if (Chance(0.4))
             {
-                fields["keywords"] = new JsonArray("one", "two");
+                fields["meta"] = new JsonObject
+                {
+                    ["title"] = Chance(0.5) ? null : "Meta " + random.Next(0, 50),
+                    ["noIndex"] = Chance(0.5),
+                    ["robots"] = null,
+                };
             }
-            if (rng.Next(0, 2) == 0)
+            if (Chance(0.3))
             {
-                fields["scores"] = new JsonArray(1, 2);
+                fields["raw"] = JsonEdit();
             }
-            if (rng.Next(0, 2) == 0)
+            if (Chance(0.2))
             {
-                fields["history"] = new JsonArray("live", "draft");
-            }
-            if (includeNullable && rng.Next(0, 2) == 0)
-            {
-                fields["alias"] = rng.Next(0, 2) == 0 ? "an-alias" : null;
-            }
-            if (includeNullable && rng.Next(0, 2) == 0)
-            {
-                fields["location"] = new JsonObject { ["lat"] = 59.9, ["lng"] = 10.7 };
-            }
-            if (rng.Next(0, 2) == 0)
-            {
-                fields["tagline"] = rng.Next(0, 2) == 0 ? "Welcome" : "Hello";
+                fields["callToAction"] = LinkValue();
             }
             return fields;
         }
 
-        JsonObject Link(bool external) => external
-            ? new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" + random.Next(0, 5) }
-            : new JsonObject
+        JsonArray FaqItems()
+        {
+            var items = new JsonArray();
+            var count = random.Next(1, 3);
+            for (var i = 0; i < count; i++)
             {
-                ["kind"] = "internal",
-                ["ref"] = new JsonObject { ["$key"] = "art-json" },
-                ["anchor"] = random.Next(0, 3) == 0 ? "#team" : random.Next(0, 2) == 0 ? "" : "team",
-                ["query"] = random.Next(0, 3) == 0 ? "?tab=2" : random.Next(0, 2) == 0 ? "" : "tab=2",
-            };
-
-        var artJsonFields = new JsonObject
-        {
-            ["slug"] = "art-json-" + tag,
-            ["heading"] = "Json " + random.Next(0, 100),
-            ["publishedOn"] = "2026-01-02",
-            ["author"] = new JsonObject { ["$key"] = "kari" },
-            ["tags"] = null,
-            ["body"] = articleJsonBody,
-            ["sections"] = sections,
-            ["hero"] = new JsonObject { ["$asset"] = "@files/two.png", ["alt"] = "Two" },
-            ["seo"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
-            ["social"] = random.Next(0, 2) == 0 ? null : new JsonObject { ["title"] = random.Next(0, 2) == 0 ? null : "Social", ["noIndex"] = true, ["robots"] = null },
-            ["callToAction"] = Link(random.Next(0, 2) == 0),
-            ["extra"] = extraJson,
-            ["feature"] = Component("hero", null, new JsonObject
-            {
-                ["headline"] = "Feature",
-                ["attribution"] = null,
-                ["meta"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
-            }),
-        };
-        foreach (var (key, value) in ScalarFields(random, includeNullable: true))
-        {
-            artJsonFields[key] = value?.DeepClone();
-        }
-        if (random.Next(0, 2) == 0)
-        {
-            artJsonFields["links"] = new JsonArray(
-                new JsonObject { ["key"] = "l1", ["fields"] = new JsonObject { ["label"] = "One", ["target"] = Link(true) } },
-                new JsonObject { ["fields"] = new JsonObject { ["label"] = "Two", ["target"] = Link(false) } });
-        }
-        if (random.Next(0, 2) == 0)
-        {
-            artJsonFields["memberNote"] = "Members";
-        }
-        var artMdFields = new JsonObject
-        {
-            ["slug"] = "art-md-" + tag,
-            ["heading"] = "Markdown " + random.Next(0, 100),
-            ["publishedOn"] = "2026-01-03",
-            ["author"] = new JsonObject { ["id"] = Id(ns, "kari") },
-            ["tags"] = new JsonArray(
-                new JsonObject { ["$key"] = "tag-a" },
-                new JsonObject { ["id"] = Id(ns, "tag-two") }),
-            ["body"] = new JsonObject { ["$markdown"] = "Hello _markdown_ " + random.Next(0, 100) + ".\n\n:::hero{headline=\"In markdown\"}\n:::\n" },
-            ["sections"] = null,
-            ["hero"] = Id(ns, "pic"),
-            ["callToAction"] = Link(true),
-            ["extra"] = random.Next(0, 2) == 0 ? null : extraJson.DeepClone(),
-            ["summary"] = random.Next(0, 2) == 0 ? null : "Summary " + random.Next(0, 5),
-        };
-        foreach (var (key, value) in ScalarFields(random, includeNullable: true))
-        {
-            artMdFields[key] = value?.DeepClone();
-        }
-        var artFileFields = new JsonObject
-        {
-            ["slug"] = "art-file-" + tag,
-            ["heading"] = "File " + random.Next(0, 100),
-            ["publishedOn"] = "2026-01-04",
-            ["author"] = new JsonObject { ["$key"] = "kari" },
-            ["body"] = new JsonObject { ["$markdown"] = "@texts/body.md" },
-            ["sections"] = random.Next(0, 2) == 0 ? null : new JsonArray(),
-            ["hero"] = new JsonObject { ["id"] = Id(ns, "pic") },
-            ["callToAction"] = Link(false),
-        };
-        var artObjFields = new JsonObject
-        {
-            ["slug"] = "art-obj-" + tag,
-            ["heading"] = "Object " + random.Next(0, 100),
-            ["publishedOn"] = "2026-01-05",
-            ["author"] = new JsonObject { ["$key"] = "kari" },
-            ["body"] = new JsonObject { ["$markdown"] = "@texts/object.md" },
-            ["sections"] = new JsonArray(),
-            ["seo"] = new JsonObject { ["title"] = "SEO", ["noIndex"] = false, ["robots"] = null },
-        };
-
-        JsonObject Article(string key, JsonObject fields) => new()
-        {
-            ["create"] = "article",
-            ["key"] = key,
-            ["site"] = "docs",
-            ["parent"] = new JsonObject { ["$key"] = "front" },
-            ["locale"] = "en",
-            ["fields"] = fields,
-        };
-
-        var steps = new JsonArray(
-            author,
-            tagOne,
-            tagTwo,
-            image,
-            new JsonObject
-            {
-                ["create"] = "landingPage",
-                ["key"] = "front",
-                ["id"] = RootId,
-                ["site"] = "docs",
-                ["fields"] = new JsonObject { ["slug"] = "front-" + tag, ["heading"] = "Front " + tag, ["publishedOn"] = "2026-01-01" },
-            },
-            Article("art-json", artJsonFields),
-            new JsonObject
-            {
-                ["set"] = new JsonObject { ["$key"] = "art-json" },
-                ["locale"] = "nb",
-                ["fields"] = new JsonObject
+                var fields = new JsonObject
                 {
-                    ["slug"] = "art-json-nb-" + tag,
-                    ["heading"] = "Json på norsk " + random.Next(0, 100),
-                    ["summary"] = random.Next(0, 2) == 0 ? null : "Sammendrag",
-                    ["body"] = random.Next(0, 2) == 0
-                        ? new JsonObject { ["$markdown"] = "Norsk _tekst_ " + random.Next(0, 100) + "." }
-                        : Doc(Paragraph("Norsk " + random.Next(0, 100))),
-                    ["extra"] = new JsonObject { ["nb"] = true, ["null"] = null },
-                    ["keywords"] = new JsonArray("norsk"),
-                    ["price"] = "2.50",
-                },
-            },
-            Article("art-md", artMdFields),
-            Article("art-file", artFileFields),
-            Article("art-obj", artObjFields));
+                    ["question"] = "Why " + random.Next(0, 100) + "?",
+                    ["answer"] = Chance(0.4)
+                        ? new JsonObject { ["$markdown"] = "@texts/nested.md" }
+                        : DeriveDoc("Answer " + random.Next(0, 100)),
+                };
+                items.Add(Component("faqItem", Chance(0.5) ? NewKey("i") : null, fields));
+            }
+            return items;
+        }
+
+        JsonObject FaqEnvelope(string? key, JsonArray items) => Component("faq", key, new JsonObject { ["items"] = items });
+
+        JsonArray Sections(bool rich)
+        {
+            var items = new JsonArray();
+            if (rich)
+            {
+                items.Add(new JsonObject { ["type"] = "hero", ["sys"] = new JsonObject { ["ref"] = new JsonObject { ["$key"] = "sharedh" } } });
+                if (Chance(0.6))
+                {
+                    items.Add(new JsonObject { ["type"] = "hero", ["key"] = NewKey("s"), ["sys"] = new JsonObject { ["ref"] = new JsonObject { ["$key"] = "sharedh" } } });
+                }
+                var nullFields = HeroFields(allowNote: false, allowWordsNull: false, noteFile: null);
+                nullFields["words"] = null;
+                items.Add(Component("hero", NewKey("n"), nullFields));
+                items.Add(FaqEnvelope(Chance(0.5) ? NewKey("f") : null, FaqItems()));
+                var extra = random.Next(0, 3);
+                for (var i = 0; i < extra; i++)
+                {
+                    if (Chance(0.3))
+                    {
+                        items.Add(new JsonObject { ["type"] = "hero", ["sys"] = new JsonObject { ["ref"] = new JsonObject { ["$key"] = "sharedh" } } });
+                    }
+                    else if (Chance(0.5))
+                    {
+                        items.Add(Component("hero", OptionalKey("x"), HeroFields(true, true, Chance(0.4) ? "@texts/nested.md" : null)));
+                    }
+                    else
+                    {
+                        items.Add(FaqEnvelope(OptionalKey("x"), FaqItems()));
+                    }
+                }
+            }
+            else
+            {
+                var count = random.Next(0, 4);
+                for (var i = 0; i < count; i++)
+                {
+                    if (Chance(0.25))
+                    {
+                        var sharedItem = new JsonObject
+                        {
+                            ["type"] = "hero",
+                            ["sys"] = new JsonObject { ["ref"] = new JsonObject { ["$key"] = "sharedh" } },
+                        };
+                        if (Chance(0.5))
+                        {
+                            sharedItem["key"] = NewKey("x");
+                        }
+                        items.Add(sharedItem);
+                    }
+                    else if (Chance(0.5))
+                    {
+                        items.Add(Component("hero", OptionalKey("x"), HeroFields(true, true, null)));
+                    }
+                    else
+                    {
+                        items.Add(FaqEnvelope(OptionalKey("x"), FaqItems()));
+                    }
+                }
+            }
+            return items;
+        }
+
+        JsonObject ArticleFields(string key, string slug, bool richSections)
+        {
+            var fields = new JsonObject
+            {
+                ["slug"] = slug,
+                ["heading"] = key + " " + random.Next(0, 100),
+                ["publishedOn"] = Pick("2026-01-02", "2026-02-03", "2026-03-04"),
+                ["author"] = Chance(0.5)
+                    ? new JsonObject { ["$key"] = Pick("kari", "ola") }
+                    : new JsonObject { ["id"] = Id(ns, Pick("kari", "ola")) },
+            };
+            if (Chance(0.8)) fields["summary"] = Chance(0.3) ? null : Chance(0.3) ? "" : "Summary " + random.Next(0, 50);
+            if (Chance(0.4)) fields["hero"] = PickAsset();
+            if (Chance(0.8))
+            {
+                if (RichValue(true, allowComponent: true, key + "-body") is { } body) fields["body"] = body;
+            }
+            if (!richSections)
+            {
+                var roll = random.Next(0, 5);
+                if (roll == 1) fields["sections"] = null;
+                else if (roll == 2) fields["sections"] = new JsonArray();
+                else if (roll >= 3) fields["sections"] = Sections(false);
+            }
+            else
+            {
+                fields["sections"] = Sections(true);
+            }
+            if (Chance(0.5))
+            {
+                fields["content"] = RichValue(false, allowComponent: false, key + "-content")!;
+            }
+            if (Chance(0.7))
+            {
+                if (JsonEdit() is { } extra) fields["extra"] = extra;
+            }
+            if (Chance(0.4)) fields["seo"] = new JsonObject
+            {
+                ["title"] = Chance(0.5) ? null : "SEO " + random.Next(0, 50),
+                ["noIndex"] = Chance(0.5),
+                ["robots"] = null,
+            };
+            if (Chance(0.4)) fields["social"] = Chance(0.4) ? null : new JsonObject
+            {
+                ["title"] = Chance(0.5) ? null : "Social",
+                ["noIndex"] = Chance(0.5),
+                ["robots"] = null,
+            };
+            if (Chance(0.4)) fields["feature"] = Chance(0.3) ? null : Component("hero", Chance(0.5) ? NewKey("g") : null, HeroFields(true, true, null));
+            if (Chance(0.4)) fields["callToAction"] = Chance(0.2) ? null : LinkValue();
+            if (Chance(0.5))
+            {
+                var links = new JsonArray();
+                var count = random.Next(0, 3);
+                for (var i = 0; i < count; i++)
+                {
+                    var linkFields = new JsonObject { ["label"] = "Link " + random.Next(0, 50) };
+                    if (Chance(0.7)) linkFields["target"] = Chance(0.2) ? null : LinkValue();
+                    var item = new JsonObject { ["fields"] = linkFields };
+                    if (Chance(0.5)) item["key"] = NewKey("l");
+                    links.Add(item);
+                }
+                fields["links"] = links;
+            }
+            if (Chance(0.5)) fields["tags"] = Chance(0.2) ? null : Chance(0.2) ? new JsonArray() : new JsonArray(
+                Chance(0.5) ? new JsonObject { ["$key"] = "tag-a" } : new JsonObject { ["id"] = Id(ns, "tag-two") });
+            if (Chance(0.4)) fields["related"] = Chance(0.3) ? null : Chance(0.5)
+                ? new JsonObject { ["$key"] = "art-md" }
+                : new JsonObject { ["id"] = Id(ns, "art-json") };
+
+            void Number(JsonObject target, string name, string[] values, bool nullable = false)
+            {
+                if (Chance(0.5)) target[name] = nullable && Chance(0.4) ? null : JsonNode.Parse(Pick(values));
+            }
+            if (Chance(0.5)) fields["tagline"] = Pick("Welcome", "Hello " + random.Next(0, 50), "");
+            Number(fields, "readingMinutes", ["0", "5", "120"]);
+            Number(fields, "views", ["0", "120", "9000"]);
+            Number(fields, "rating", ["1.50", "0", "2.5"], nullable: true);
+            if (Chance(0.4)) fields["featured"] = Chance(0.5);
+            if (Chance(0.5)) fields["opensAt"] = Chance(0.3) ? null : Pick("09:30", "10:15:30.500", "10:15");
+            if (Chance(0.5)) fields["eventStart"] = Chance(0.3) ? null : Pick("2026-01-02T03:04:05+01:00", "2026-01-02T03:04:05Z");
+            if (Chance(0.5)) fields["price"] = Pick("0", "1.50", "12.340", "0.5");
+            if (Chance(0.5)) fields["status"] = Pick("draft", "published", "live", "inReview");
+            if (Chance(0.5)) fields["keywords"] = Chance(0.2) ? null : Chance(0.3) ? new JsonArray() : new JsonArray("one", "two");
+            if (Chance(0.5)) fields["scores"] = Chance(0.2) ? null : Chance(0.3) ? new JsonArray() : new JsonArray(1, 2);
+            if (Chance(0.5)) fields["history"] = Chance(0.2) ? null : Chance(0.3) ? new JsonArray() : new JsonArray("live", "draft");
+            if (Chance(0.5)) fields["alias"] = Chance(0.3) ? null : "alias-" + random.Next(0, 50);
+            if (Chance(0.4)) fields["location"] = Chance(0.3) ? null : new JsonObject { ["lat"] = 59.9, ["lng"] = 10.7 };
+            return fields;
+        }
+
+        JsonObject PickAsset() =>
+            Chance(0.4)
+                ? new JsonObject { ["$asset"] = "@files/two.png", ["alt"] = "Two" }
+                : Chance(0.5)
+                    ? new JsonObject { ["$key"] = "pic" }
+                    : new JsonObject { ["id"] = Id(ns, "pic") };
+
+        JsonObject DeriveDoc(string text) => Doc(Paragraph(text));
+
+        var author = new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = "Kari " + tag } };
+        var authorTwo = new JsonObject { ["create"] = "author", ["key"] = "ola", ["fields"] = new JsonObject { ["name"] = "Ola " + tag } };
+        var tagOne = new JsonObject { ["create"] = "tag", ["key"] = "tag-a", ["fields"] = new JsonObject { ["label"] = "Tag A " + tag } };
+        var tagTwo = new JsonObject { ["create"] = "tag", ["id"] = Id(ns, "tag-two"), ["fields"] = new JsonObject { ["label"] = "Tag Two " + tag } };
+        var blob = new JsonObject { ["$blob"] = "@files/dot.png" };
+        if (Chance(0.7)) blob["name"] = "dot.png";
+        if (Chance(0.7)) blob["focalPoint"] = new JsonObject { ["x"] = 0.25 + random.Next(0, 3) * 0.25, ["y"] = 0.25 + random.Next(0, 3) * 0.25 };
+        var imageFields = new JsonObject { ["blob"] = blob };
+        if (Chance(0.7)) imageFields["alt"] = "Dot " + random.Next(0, 3);
+        if (Chance(0.3)) imageFields["caption"] = Chance(0.4) ? null : "A caption";
+        var image = new JsonObject { ["create"] = "image", ["key"] = "pic", ["fields"] = imageFields };
+        var sharedFields = new JsonObject { ["headline"] = "Shared " + random.Next(0, 100) };
+        if (Chance(0.5)) sharedFields["attribution"] = Chance(0.3) ? null : "By shared";
+        if (Chance(0.5)) sharedFields["words"] = null;
+        if (Chance(0.4)) sharedFields["raw"] = JsonEdit();
+        var shared = new JsonObject { ["create"] = "hero", ["key"] = "sharedh", ["fields"] = sharedFields };
+        var root = new JsonObject
+        {
+            ["create"] = "landingPage",
+            ["key"] = "front",
+            ["id"] = RootId,
+            ["site"] = "docs",
+            ["fields"] = new JsonObject { ["slug"] = "front-" + tag, ["heading"] = "Front " + tag, ["publishedOn"] = "2026-01-01" },
+        };
+
+        var articles = new List<string> { "art-json", "art-md", "art-file", "art-obj" };
+        var articleFields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var key in articles)
+        {
+            articleFields[key] = ArticleFields(key, key + "-" + tag, richSections: key == "art-json");
+        }
+        if (!articleFields.Values.Any(f => !f.ContainsKey("content")))
+        {
+            var removeFrom = articleFields[Pick("art-md", "art-file", "art-obj")];
+            removeFrom.Remove("content");
+        }
+        if (articleFields["art-json"]["content"] is not null) articleFields["art-json"].Remove("content");
+
+        var localeArticles = articles.Where(_ => Chance(0.5)).ToList();
+        if (localeArticles.Count == 0)
+        {
+            localeArticles.Add(Pick("art-json", "art-md", "art-file", "art-obj"));
+        }
+        var steps = new JsonArray();
+        void AddArticle(string key)
+        {
+            var fields = articleFields[key];
+            steps.Add(new JsonObject
+            {
+                ["create"] = "article",
+                ["key"] = key,
+                ["site"] = "docs",
+                ["parent"] = new JsonObject { ["$key"] = "front" },
+                ["locale"] = "en",
+                ["fields"] = fields,
+            });
+            if (!localeArticles.Contains(key))
+            {
+                return;
+            }
+            var localized = new JsonObject
+            {
+                ["slug"] = key + "-nb-" + tag,
+                ["heading"] = key + " norsk " + random.Next(0, 100),
+            };
+            if (Chance(0.5)) localized["summary"] = Chance(0.4) ? null : "Sammendrag";
+            if (Chance(0.5)) localized["body"] = Chance(0.5)
+                ? new JsonObject { ["$markdown"] = "Norsk _tekst_ " + random.Next(0, 100) + "." }
+                : Doc(Paragraph("Norsk " + random.Next(0, 100)));
+            if (Chance(0.4)) localized["content"] = new JsonObject { ["$markdown"] = "Norsk innhold " + random.Next(0, 100) + "." };
+            if (Chance(0.5)) localized["extra"] = JsonEdit() ?? new JsonObject { ["nb"] = true, ["null"] = null };
+            if (Chance(0.4)) localized["keywords"] = new JsonArray("norsk");
+            if (Chance(0.4)) localized["price"] = Pick("2.50", "0", "1.0");
+            if (Chance(0.4)) localized["status"] = Pick("draft", "published", "live");
+            steps.Add(new JsonObject
+            {
+                ["set"] = new JsonObject { ["$key"] = key },
+                ["locale"] = "nb",
+                ["fields"] = localized,
+            });
+        }
+
+        steps.Add(root);
+        steps.Add(author);
+        steps.Add(authorTwo);
+        steps.Add(tagOne);
+        steps.Add(tagTwo);
+        steps.Add(image);
+        steps.Add(shared);
+        foreach (var key in articles)
+        {
+            AddArticle(key);
+        }
         return new JsonObject
         {
             ["version"] = 1,
@@ -477,204 +659,413 @@ public sealed class PlanExportRandomTests
         }
     }
 
-    /// <summary>Edits one to three things at random through the API and returns the entries it touched.</summary>
-    private static async Task<List<string>> EditAsync(AroniaTestHost host, Random random, string ns, string uploadedSha, string dotSha, CancellationToken ct)
+    private const int ActionCount = 14;
+
+    /// <summary>Edits one to three things at random through the API and returns the top-level fields it touched.</summary>
+    private static async Task<HashSet<(string Entry, string Locale, string Field)>> EditAsync(AroniaTestHost host, Random random, Random shuffle, string ns,
+        string uploadedSha, string dotSha, JsonObject planBefore, List<int> deck, CancellationToken ct)
     {
         var artJson = Id(ns, "art-json");
         var artMd = Id(ns, "art-md");
         var artFile = Id(ns, "art-file");
         var artObj = Id(ns, "art-obj");
         var image = Id(ns, "pic");
-        Task Update(string entry, JsonObject set, string? locale = null) => UpdateAsync(host, entry, set, locale, ct);
-        Task Publish(string[] entries) => PublishAsync(host, entries, ct);
+        var shared = Id(ns, "sharedh");
+        var articles = new[] { artJson, artMd, artFile, artObj };
+        var touchedFields = new HashSet<(string, string, string)>();
+        bool Chance(double p) => random.NextDouble() < p;
+        T Pick<T>(params T[] options) => options[random.Next(options.Length)];
+
+        JsonObject? CreateFields(string key) => planBefore["steps"]!.AsArray().OfType<JsonObject>()
+            .FirstOrDefault(s => s["create"] is not null && s["key"] is JsonValue k && k.TryGetValue<string>(out var name) && name == key)?["fields"] as JsonObject;
+        string? NullWordsKey()
+        {
+            if (CreateFields("art-json")?["sections"] is not JsonArray sections)
+            {
+                return null;
+            }
+            return sections.OfType<JsonObject>().FirstOrDefault(i => i["fields"] is JsonObject f && f.ContainsKey("words") && f["words"] is null
+                && i["key"] is JsonValue k && k.TryGetValue<string>(out _))?["key"]?.GetValue<string>();
+        }
+        var nullKey = NullWordsKey();
+        var missingContent = articles.Where(id => CreateFields((string?)id == artJson ? "art-json" : (string?)id == artMd ? "art-md" : (string?)id == artFile ? "art-file" : "art-obj") is { } fields && !fields.ContainsKey("content")).ToList();
+        if (missingContent.Count == 0)
+        {
+            missingContent.Add(artJson);
+        }
+
+        async Task<JsonObject> ReadFields(string id)
+        {
+            var read = await GetAsync(host, id, null, ct);
+            return (JsonObject)read["fields"]!.DeepClone();
+        }
+        async Task Update(string entry, JsonObject set, string? locale = null)
+        {
+            var loc = locale ?? "en";
+            foreach (var (path, _) in set)
+            {
+                touchedFields.Add((entry, loc, path.Split('.', '[')[0]));
+            }
+            await UpdateAsync(host, entry, set, locale, ct);
+        }
+        static bool Inline(JsonObject item) => !(item["sys"] is JsonObject sys && sys["ref"] is not null);
+        static string? KeyOf(JsonObject item) => item["key"] is JsonValue k && k.TryGetValue<string>(out var key) ? key : null;
+        string NewListKey() => "u" + random.Next(100000, 999999);
+        JsonObject LinkForApi()
+        {
+            if (Chance(0.5))
+            {
+                return new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/edited" + random.Next(0, 9) };
+            }
+            var link = new JsonObject { ["kind"] = "internal", ["ref"] = Id(ns, Pick("art-md", "art-json")) };
+            if (Chance(0.7)) link["anchor"] = "team";
+            if (Chance(0.7)) link["query"] = "tab=2";
+            return link;
+        }
+        JsonObject FreshJson()
+        {
+            return new JsonObject
+            {
+                ["a"] = 1,
+                ["new" + random.Next(0, 1000)] = null,
+                ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/json", ["url"] = "https://example.org/json" },
+                ["empty"] = new JsonArray(),
+                ["nested"] = new JsonObject { ["deep"] = new JsonArray(1, null, ""), ["obj"] = new JsonObject() },
+            };
+        }
+        JsonObject NewSection()
+        {
+            var fields = new JsonObject { ["headline"] = "Added " + random.Next(0, 100) };
+            if (Chance(0.5)) fields["words"] = null;
+            return Component("hero", Chance(0.5) ? NewListKey() : null, fields);
+        }
+        JsonObject NewLinkItem()
+        {
+            var fields = new JsonObject { ["label"] = "Added " + random.Next(0, 100) };
+            if (Chance(0.7)) fields["target"] = LinkForApi();
+            var item = new JsonObject { ["fields"] = fields };
+            if (Chance(0.5)) item["key"] = NewListKey();
+            return item;
+        }
+        JsonObject NewFaqItem()
+        {
+            var item = Component("faqItem", Chance(0.5) ? NewListKey() : null, new JsonObject
+            {
+                ["question"] = "Added " + random.Next(0, 100) + "?",
+                ["answer"] = Doc(Paragraph("Added answer.")),
+            });
+            return item;
+        }
+        bool ListOp(JsonArray list, int op, Func<JsonObject> make, Func<JsonObject, bool>? selectable = null)
+        {
+            var indexes = Enumerable.Range(0, list.Count).Where(i => list[i] is JsonObject o && (selectable is null || selectable(o))).ToList();
+            if (op == 0)
+            {
+                if (indexes.Count == 0 || list.Count <= 1) return false;
+                list.RemoveAt(indexes[random.Next(indexes.Count)]);
+                return true;
+            }
+            if (op == 1)
+            {
+                list.Insert(random.Next(list.Count + 1), make());
+                return true;
+            }
+            if (op == 2)
+            {
+                if (list.Count < 2) return false;
+                var first = list[0]!.DeepClone();
+                list.RemoveAt(0);
+                list.Add(first);
+                return true;
+            }
+            if (indexes.Count == 0) return false;
+            var item = (JsonObject)list[indexes[random.Next(indexes.Count)]]!.DeepClone();
+            if (Chance(0.5)) item["key"] = NewListKey();
+            else item.Remove("key");
+            if (item["fields"] is JsonObject itemFields && itemFields["items"] is JsonArray nested)
+            {
+                foreach (var child in nested.OfType<JsonObject>())
+                {
+                    child.Remove("key");
+                }
+            }
+            list.Insert(random.Next(list.Count + 1), item);
+            return true;
+        }
+        async Task<string> MutateList(int op, JsonArray list, string article, string field)
+        {
+            await Update(article, new JsonObject { [field] = list });
+            return article;
+        }
+        async Task<string> MutateAnyList(int op)
+        {
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                var target = random.Next(0, 3);
+                if (target == 0)
+                {
+                    var id = Pick(articles);
+                    var fields = await ReadFields(id);
+                    var sections = fields["sections"] is JsonArray current ? (JsonArray)current.DeepClone() : op == 1 ? new JsonArray() : null;
+                    if (sections is not null)
+                    {
+                        if (op == 1 || ListOp(sections, op, NewSection, Inline))
+                        {
+                            return await MutateList(op, sections, id, "sections");
+                        }
+                    }
+                }
+                else if (target == 1)
+                {
+                    var id = Pick(articles);
+                    var fields = await ReadFields(id);
+                    var links = fields["links"] is JsonArray current ? (JsonArray)current.DeepClone() : op == 1 ? new JsonArray() : null;
+                    if (links is not null)
+                    {
+                        if (op == 1 || ListOp(links, op, NewLinkItem))
+                        {
+                            return await MutateList(op, links, id, "links");
+                        }
+                    }
+                }
+                else
+                {
+                    var fields = await ReadFields(artJson);
+                    if (fields["sections"] is JsonArray raw)
+                    {
+                        var sections = (JsonArray)raw.DeepClone();
+                        var faq = sections.OfType<JsonObject>().FirstOrDefault(i => (string?)i["type"] == "faq" && i["fields"]?["items"] is JsonArray);
+                        if (faq?["fields"]?["items"] is JsonArray itemsRaw)
+                        {
+                            var items = (JsonArray)itemsRaw.DeepClone();
+                            if (op == 1 || ListOp(items, op, NewFaqItem))
+                            {
+                                faq["fields"]!["items"] = items;
+                                return await MutateList(op, sections, artJson, "sections");
+                            }
+                        }
+                    }
+                }
+            }
+            var fallback = (JsonArray)((await ReadFields(artJson))["sections"] as JsonArray ?? new JsonArray()).DeepClone();
+            if (fallback.Count == 0)
+            {
+                fallback.Add(NewSection());
+            }
+            else
+            {
+                ListOp(fallback, op == 0 ? 3 : op, NewSection);
+            }
+            return await MutateList(op, fallback, artJson, "sections");
+        }
+
+        JsonNode FillValue(string field) => field switch
+        {
+            "summary" => JsonValue.Create("Filled summary " + random.Next(0, 50)),
+            "rating" => JsonValue.Create(1.5),
+            "opensAt" => JsonValue.Create("09:30"),
+            "eventStart" => JsonValue.Create("2026-01-02T03:04:05Z"),
+            "alias" => JsonValue.Create("filled-" + random.Next(0, 50)),
+            "location" => new JsonObject { ["lat"] = 59.9, ["lng"] = 10.7 },
+            "keywords" => new JsonArray("filled"),
+            "scores" => new JsonArray(7),
+            "history" => new JsonArray("published"),
+            "extra" => FreshJson(),
+            "links" => new JsonArray(NewLinkItem()),
+            "social" => new JsonObject { ["title"] = "Filled", ["noIndex"] = false, ["robots"] = null },
+            "callToAction" => LinkForApi(),
+            "tagline" => JsonValue.Create("Filled"),
+            "readingMinutes" => JsonValue.Create(7),
+            "views" => JsonValue.Create(77),
+            "featured" => JsonValue.Create(true),
+            "price" => JsonValue.Create("7.70"),
+            "status" => JsonValue.Create("published"),
+            "related" => JsonValue.Create(Id(ns, "art-md")),
+            "hero" => JsonValue.Create(Id(ns, "pic")),
+            "tags" => new JsonArray(Id(ns, "tag-a")),
+            _ => throw new InvalidOperationException($"No filled value for {field}."),
+        };
+        JsonNode? EmptyValue(string field) => field switch
+        {
+            "summary" => Chance(0.5) ? null : JsonValue.Create(""),
+            "rating" or "opensAt" or "eventStart" or "alias" or "location" or "social" or "callToAction" or "related" => null,
+            "keywords" or "scores" or "history" or "links" or "tags" or "sections" => new JsonArray(),
+            "extra" => new JsonObject(),
+            "tagline" => JsonValue.Create(""),
+            "readingMinutes" or "views" => JsonValue.Create(0),
+            "featured" => JsonValue.Create(false),
+            "price" => JsonValue.Create("0"),
+            "status" => JsonValue.Create("draft"),
+            "seo" => new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
+            _ => null,
+        };
 
         var actions = new List<Func<Task<string>>>
         {
             async () =>
             {
+                var useTwo = Chance(0.5);
                 await Update(image, new JsonObject
                 {
-                    ["blob"] = new JsonObject { ["sha256"] = uploadedSha, ["name"] = "two.png", ["focalPoint"] = new JsonObject { ["x"] = 0.4, ["y"] = 0.6 } },
+                    ["blob"] = new JsonObject
+                    {
+                        ["sha256"] = useTwo ? uploadedSha : dotSha,
+                        ["name"] = useTwo ? "two.png" : "dot.png",
+                        ["focalPoint"] = new JsonObject { ["x"] = 0.1 + random.Next(0, 4) * 0.2, ["y"] = 0.1 + random.Next(0, 4) * 0.2 },
+                    },
                 });
                 return image;
             },
             async () =>
             {
-                await Update(image, new JsonObject
+                var id = Pick(articles);
+                var fields = await ReadFields(id);
+                if (Chance(0.5) && fields["sections"] is JsonArray raw)
                 {
-                    ["blob"] = new JsonObject { ["sha256"] = dotSha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = random.Next(1, 4) * 0.2, ["y"] = random.Next(1, 4) * 0.2 } },
-                });
-                return image;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["sections[k:h1].note"] = Doc(Paragraph("Nested note " + random.Next(0, 100))),
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["extra"] = new JsonObject
+                    var sections = (JsonArray)raw.DeepClone();
+                    var hero = sections.OfType<JsonObject>().FirstOrDefault(i => Inline(i) && (string?)i["type"] == "hero" && i["fields"] is JsonObject);
+                    if (hero is not null)
                     {
-                        ["a"] = 1,
-                        ["b"] = null,
-                        ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/x", ["url"] = "https://example.org/x" },
-                        ["extra"] = random.Next(0, 2) == 0 ? new JsonObject { ["deep"] = new JsonArray(1, null, "") } : null,
-                    },
-                });
-                return artJson;
+                        hero["fields"]!["raw"] = FreshJson();
+                        return await MutateList(0, sections, id, "sections");
+                    }
+                }
+                await Update(id, new JsonObject { ["extra"] = FreshJson() });
+                return id;
             },
             async () =>
             {
-                await Update(artJson, new JsonObject { ["extra"] = new JsonObject { ["a"] = 1 } }, "nb");
-                return artJson;
+                var id = Pick([.. missingContent]);
+                await Update(id, new JsonObject { ["content"] = new JsonObject { ["$markdown"] = "New _markdown_ text " + random.Next(0, 50) + "." } });
+                return id;
             },
             async () =>
             {
-                await Update(artJson, new JsonObject
+                var fields = await ReadFields(artJson);
+                var sections = (JsonArray)(fields["sections"] as JsonArray ?? new JsonArray()).DeepClone();
+                var item = sections.OfType<JsonObject>().FirstOrDefault(i => Inline(i) && (string?)KeyOf(i) == nullKey && i["fields"] is JsonObject)
+                    ?? sections.OfType<JsonObject>().FirstOrDefault(i => Inline(i) && i["fields"] is JsonObject);
+                if (item is null)
                 {
-                    ["sections[k:h1].raw"] = new JsonObject
+                    item = NewSection();
+                    sections.Add(item);
+                }
+                item["fields"]!["note"] = Doc(Paragraph("Nested note " + random.Next(0, 100)));
+                if (Chance(0.5)) item["fields"]!["words"] = null;
+                return await MutateList(0, sections, artJson, "sections");
+            },
+            async () =>
+            {
+                var fields = await ReadFields(artJson);
+                var sections = (JsonArray)(fields["sections"] as JsonArray ?? new JsonArray()).DeepClone();
+                var inlineItems = sections.OfType<JsonObject>().Where(i => Inline(i) && i["fields"] is JsonObject && (string?)KeyOf(i) != nullKey).ToList();
+                if (inlineItems.Count == 0)
+                {
+                    inlineItems = sections.OfType<JsonObject>().Where(i => Inline(i) && i["fields"] is JsonObject).ToList();
+                }
+                if (inlineItems.Count == 0)
+                {
+                    var added = NewSection();
+                    sections.Add(added);
+                    inlineItems.Add(added);
+                }
+                var chosen = inlineItems[random.Next(inlineItems.Count)];
+                var chosenFields = chosen["fields"]!.AsObject();
+                if ((string?)chosen["type"] == "faq" && chosenFields["items"] is JsonArray faqItems && faqItems.Count > 0 && faqItems[0] is JsonObject faqItem)
+                {
+                    faqItem["fields"]!["question"] = "Changed question " + random.Next(0, 50) + "?";
+                }
+                else if (chosenFields.ContainsKey("headline"))
+                {
+                    chosenFields["headline"] = "Changed " + random.Next(0, 100);
+                }
+                else
+                {
+                    chosenFields["attribution"] = "Changed " + random.Next(0, 50);
+                }
+                return await MutateList(0, sections, artJson, "sections");
+            },
+            () => MutateAnyList(0),
+            () => MutateAnyList(1),
+            () => MutateAnyList(2),
+            () => MutateAnyList(3),
+            async () =>
+            {
+                var candidates = new List<(string Id, string Field)>();
+                for (var i = 0; i < articles.Length; i++)
+                {
+                    var key = i == 0 ? "art-json" : i == 1 ? "art-md" : i == 2 ? "art-file" : "art-obj";
+                    var fields = CreateFields(key);
+                    foreach (var name in new[] { "summary", "rating", "opensAt", "eventStart", "alias", "location", "keywords", "scores", "history", "extra", "links", "social", "callToAction", "tagline", "readingMinutes", "views", "featured", "price", "status", "related", "hero", "tags" })
                     {
-                        ["x"] = 1,
-                        ["null"] = null,
-                        ["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/r", ["url"] = "https://example.org/r" },
-                        ["list"] = new JsonArray(1, null),
-                    },
-                    ["sections[k:h1].headline"] = "Nested note " + random.Next(0, 100),
-                    ["sections[k:h1].note"] = Doc(Paragraph("Nested again " + random.Next(0, 100))),
-                    ["sections[k:h1].attribution"] = random.Next(0, 2) == 0 ? null : "By " + random.Next(0, 50),
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["seo.title"] = random.Next(0, 3) == 0 ? null : "Title " + random.Next(0, 50),
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["callToAction"] = random.Next(0, 2) == 0
-                        ? new JsonObject { ["kind"] = "external", ["href"] = "https://example.net/" + random.Next(0, 9) }
-                        : new JsonObject { ["kind"] = "internal", ["ref"] = Id(ns, "art-md"), ["anchor"] = "team", ["query"] = "tab=3" },
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["readingMinutes"] = random.Next(0, 600),
-                    ["views"] = random.Next(0, 10000),
-                    ["rating"] = random.Next(0, 3) == 0 ? null : 2.5,
-                    ["price"] = random.Next(0, 2) == 0 ? "12.340" : "0.5",
-                    ["opensAt"] = random.Next(0, 3) == 0 ? null : "15:45:10",
-                    ["eventStart"] = random.Next(0, 3) == 0 ? null : "2026-02-03T04:05:06+02:00",
-                    ["status"] = random.Next(0, 2) == 0 ? "published" : "draft",
-                    ["featured"] = random.Next(0, 2) == 0,
-                    ["keywords"] = new JsonArray("a", "b", "c"),
-                    ["scores"] = new JsonArray(3, 4),
-                    ["history"] = new JsonArray("published"),
-                    ["alias"] = random.Next(0, 3) == 0 ? null : "the-alias",
-                    ["location"] = random.Next(0, 3) == 0 ? null : new JsonObject { ["lat"] = 60.1, ["lng"] = 11.2 },
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["tags"] = random.Next(0, 2) == 0
-                        ? new JsonArray(Id(ns, "tag-a"))
-                        : new JsonArray(Id(ns, "tag-two"), Id(ns, "tag-a")),
-                    ["author"] = random.Next(0, 2) == 0 ? Id(ns, "kari") : new JsonObject { ["id"] = Id(ns, "kari") },
-                });
-                return artJson;
-            },
-            async () =>
-            {
-                // The asset the plan makes with $asset (two.png): a reference to it from another field keeps that value.
-                var made = Id(ns, "asset:" + uploadedSha);
-                await Update(artMd, new JsonObject
-                {
-                    ["hero"] = random.Next(0, 2) == 0 ? made : new JsonObject { ["id"] = made },
-                });
-                return artMd;
-            },
-            async () =>
-            {
-                await Update(artMd, new JsonObject
-                {
-                    ["body"] = new JsonObject { ["$markdown"] = "Edited _markdown_ " + random.Next(0, 100) + ".\n\n:::hero{headline=\"Edited\"}\n:::\n" },
-                    ["summary"] = random.Next(0, 2) == 0 ? null : "Edited summary",
-                });
-                return artMd;
-            },
-            async () =>
-            {
-                await Update(artFile, new JsonObject
-                {
-                    ["body"] = new JsonObject { ["$markdown"] = "Text file edited " + random.Next(0, 100) + ".\n" },
-                });
-                return artFile;
-            },
-            async () =>
-            {
-                await Update(artObj, new JsonObject
-                {
-                    ["body"] = new JsonObject { ["$markdown"] = ":::hero{headline=\"Edited object file\"}\n:::\n" },
-                });
-                return artObj;
-            },
-            async () =>
-            {
-                await Update(artJson, new JsonObject
-                {
-                    ["sections"] = new JsonArray(
-                        Component("hero", "h1", new JsonObject
+                        if (fields?.ContainsKey(name) != true)
                         {
-                            ["headline"] = "Updated",
-                            ["attribution"] = null,
-                            ["note"] = Doc(Paragraph("Updated note.")),
-                        }),
-                        Component("hero", null, new JsonObject { ["headline"] = "New keyless", ["attribution"] = null }),
-                        Component("faq", null, new JsonObject
-                        {
-                            ["items"] = new JsonArray(Component("faqItem", null, new JsonObject
-                            {
-                                ["question"] = "Changed?",
-                                ["answer"] = Doc(Paragraph("Changed answer.")),
-                            })),
-                        })),
-                });
-                return artJson;
+                            candidates.Add((articles[i], name));
+                        }
+                    }
+                }
+                var pick = candidates.Count == 0 ? (Id: artJson, Field: "summary") : candidates[random.Next(candidates.Count)];
+                await Update(pick.Id, new JsonObject { [pick.Field] = FillValue(pick.Field) });
+                return pick.Id;
+            },
+            async () =>
+            {
+                var id = Pick(articles);
+                var fields = await ReadFields(id);
+                var key = id == artJson ? "art-json" : id == artMd ? "art-md" : id == artFile ? "art-file" : "art-obj";
+                var planFields = CreateFields(key) ?? [];
+                var candidateNames = planFields.Select(p => p.Key).Where(k => k is not ("slug" or "heading" or "publishedOn" or "author" or "body" or "content" or "hero")).ToList();
+                if (candidateNames.Count == 0)
+                {
+                    candidateNames.Add("summary");
+                }
+                var pick = candidateNames[random.Next(candidateNames.Count)];
+                var empty = EmptyValue(pick);
+                await Update(id, new JsonObject { [pick] = empty });
+                return id;
+            },
+            async () =>
+            {
+                var id = Pick(articles);
+                var fields = await ReadFields(id);
+                string? current = fields["author"] is JsonObject author && author["id"] is JsonValue aid && aid.TryGetValue<string>(out var idText)
+                    ? idText
+                    : fields["author"] is JsonValue av && av.GetValueKind() == System.Text.Json.JsonValueKind.String ? av.GetValue<string>() : null;
+                var other = string.Equals(current, Id(ns, "kari"), StringComparison.OrdinalIgnoreCase) ? Id(ns, "ola") : Id(ns, "kari");
+                await Update(id, new JsonObject { ["author"] = other });
+                return id;
+            },
+            async () =>
+            {
+                await Update(shared, new JsonObject { ["headline"] = "Shared changed " + random.Next(0, 100) });
+                return shared;
+            },
+            async () =>
+            {
+                var id = Pick(articles);
+                await Update(id, new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Edited *markdown* " + random.Next(0, 100) + " [link](https://example.org/edited)." } });
+                return id;
             },
         };
+
         var count = random.Next(1, 4);
-        var picked = new List<int>();
-        while (picked.Count < count)
+        var pickedActions = new List<int>();
+        while (pickedActions.Count < count)
         {
-            var index = random.Next(0, actions.Count);
-            if (!picked.Contains(index))
+            if (deck.Count == 0)
             {
-                picked.Add(index);
+                deck.AddRange(Enumerable.Range(0, ActionCount).OrderBy(_ => shuffle.Next()));
             }
+            pickedActions.Add(deck[0]);
+            deck.RemoveAt(0);
         }
-        var touched = new List<string>();
-        foreach (var index in picked)
+        var entries = new List<string>();
+        foreach (var index in pickedActions)
         {
-            touched.Add(await actions[index]());
+            entries.Add(await actions[index]());
         }
-        await Publish([.. touched]);
-        return touched;
+        await PublishAsync(host, [.. entries.Distinct(StringComparer.Ordinal)], ct);
+        return touchedFields;
     }
 
     /// <summary>The component and list-item keys the plan writes; a key the host generated for a keyless plan item is not content the plan names.</summary>
@@ -765,6 +1156,36 @@ public sealed class PlanExportRandomTests
         return contents;
     }
 
+    private static string EntryIdOf(JsonObject step, string ns)
+    {
+        if (step["create"] is not null)
+        {
+            if (step["id"] is JsonValue id && id.TryGetValue<string>(out var explicitId))
+            {
+                return explicitId;
+            }
+            return step["key"] is JsonValue key && key.TryGetValue<string>(out var named) ? Id(ns, named) : "";
+        }
+        var target = step["set"];
+        if (target is JsonObject obj)
+        {
+            if (obj["$key"] is JsonValue key && key.TryGetValue<string>(out var named))
+            {
+                return Id(ns, named);
+            }
+            if (obj["id"] is JsonValue id && id.TryGetValue<string>(out var explicitId))
+            {
+                return explicitId;
+            }
+        }
+        return target is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
+    }
+
+    private static string StepKey(JsonObject step, string ns) =>
+        (step["create"] is not null ? "c:" : "s:") + EntryIdOf(step, ns) + ":" + ((string?)step["locale"] ?? "en");
+
+    private static string StepLocale(JsonObject step) => (string?)step["locale"] ?? "en";
+
     [Fact]
     public async Task Random_plans_export_to_the_same_content_on_an_empty_host_and_where_they_came_from()
     {
@@ -776,22 +1197,24 @@ public sealed class PlanExportRandomTests
         await to.LoginAsync();
         var seed = Seed;
         var count = Iterations;
+        var deck = new List<int>();
+        var shuffle = new Random(unchecked(seed * 7919 + 17));
         for (var round = 0; round < count; round++)
         {
             var roundSeed = unchecked(seed + round);
             try
             {
-                await RoundAsync(roundSeed, source, target, from, to);
+                await RoundAsync(roundSeed, source, target, from, to, deck, shuffle);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 throw new InvalidOperationException(
-                    $"PlanExportRandomTests failed (ARONIA_PROPERTY_SEED={roundSeed} ARONIA_PROPERTY_ITERATIONS=1 replays this round)\n{e.Message}", e);
+                    $"PlanExportRandomTests failed (ARONIA_PROPERTY_SEED={seed} ARONIA_PROPERTY_ITERATIONS={round + 1} replays this round)\n{e.Message}", e);
             }
         }
     }
 
-    private static async Task RoundAsync(int seed, AroniaTestHost source, AroniaTestHost target, CliSession from, CliSession to)
+    private static async Task RoundAsync(int seed, AroniaTestHost source, AroniaTestHost target, CliSession from, CliSession to, List<int> deck, Random shuffle)
     {
         var random = new Random(seed);
         var ct = TestContext.Current.CancellationToken;
@@ -807,8 +1230,17 @@ public sealed class PlanExportRandomTests
         Directory.CreateDirectory(Path.Combine(folder, "texts"));
         await File.WriteAllBytesAsync(Path.Combine(folder, "files", "dot.png"), dot, ct);
         await File.WriteAllBytesAsync(Path.Combine(folder, "files", "two.png"), two, ct);
-        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Text file body _text_.\n", ct);
-        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "object.md"), ":::hero{headline=\"Object file\"}\n:::\n", ct);
+        foreach (var articleKey in new[] { "art-json", "art-md", "art-file", "art-obj" })
+        {
+            foreach (var field in new[] { "body", "content" })
+            {
+                var prefix = articleKey + "-" + field;
+                await File.WriteAllTextAsync(Path.Combine(folder, "texts", prefix + ".md"), $"Text file {prefix} *text* with [a link](aronia:$art-md).\n", ct);
+                await File.WriteAllTextAsync(Path.Combine(folder, "texts", prefix + "-object.md"), $":::hero{{headline=\"Object file {prefix}\"}}\n:::\n", ct);
+                await File.WriteAllTextAsync(Path.Combine(folder, "texts", prefix + ".html"), $"<p>Page <strong>HTML</strong> {prefix} <a href=\"https://example.org/page\">link</a>.</p>\n", ct);
+            }
+        }
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "nested.md"), "Nested *markdown* with [a link](aronia:$art-json).\n", ct);
         var plan = Path.Combine(folder, "plan.yaml");
         var planObject = Plan(random, ns, tag);
         await File.WriteAllTextAsync(plan, Aronia.Cli.Plans.YamlWriter.Write(planObject), ct);
@@ -822,15 +1254,107 @@ public sealed class PlanExportRandomTests
         var initial = await SnapshotAsync(folder, plan);
         (await from.RunAsync(Export())).Ok();
         await AssertSameAsync("unchanged", initial, folder, plan, ct);
+        var beforePlan = Aronia.Cli.Plans.Yaml.Parse(await File.ReadAllTextAsync(plan, ct), plan)!.AsObject();
 
         (await from.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();
-        await EditAsync(source, random, ns, twoSha, dotSha, ct);
+        var touched = await EditAsync(source, random, shuffle, ns, twoSha, dotSha, beforePlan, deck, ct);
         (await from.RunAsync(Export())).Ok();
         var edited = await SnapshotAsync(folder, plan);
         var planJson = Aronia.Cli.Plans.Yaml.Parse(await File.ReadAllTextAsync(plan, ct), plan)!.AsObject();
+
+        var beforeSteps = beforePlan["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var afterSteps = planJson["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.True(beforeSteps.Count == afterSteps.Count, $"round {seed}: step count changed {beforeSteps.Count} -> {afterSteps.Count}");
+        var afterByKey = afterSteps.ToDictionary(s => StepKey(s, ns), s => s);
+        foreach (var beforeStep in beforeSteps)
+        {
+            var stepKey = StepKey(beforeStep, ns);
+            Assert.True(afterByKey.TryGetValue(stepKey, out var afterStep), $"round {seed}: step {stepKey} is missing");
+            var entryId = EntryIdOf(beforeStep, ns);
+            var locale = StepLocale(beforeStep);
+            if (!touched.Any(t => t.Entry == entryId))
+            {
+                Assert.True(JsonNode.DeepEquals(beforeStep, afterStep),
+                    $"round {seed}: untouched step {stepKey} changed\nbefore: {beforeStep.ToJsonString()}\nafter: {afterStep!.ToJsonString()}");
+                continue;
+            }
+            foreach (var (name, value) in beforeStep)
+            {
+                if (name != "fields")
+                {
+                    Assert.True(afterStep!.TryGetPropertyValue(name, out var now) && JsonNode.DeepEquals(value, now), $"round {seed}: step property {name} changed on {stepKey}");
+                }
+            }
+            var beforeFields = beforeStep["fields"] as JsonObject ?? [];
+            var afterFields = afterStep!["fields"] as JsonObject ?? [];
+            foreach (var (name, value) in beforeFields)
+            {
+                if (touched.Contains((entryId, locale, name)))
+                {
+                    continue;
+                }
+                Assert.True(afterFields.TryGetPropertyValue(name, out var now) && JsonNode.DeepEquals(value, now),
+                    $"round {seed}: untouched field {name} changed on {stepKey}");
+            }
+            foreach (var (name, value) in afterFields)
+            {
+                if (touched.Contains((entryId, locale, name)))
+                {
+                    continue;
+                }
+                Assert.True(beforeFields.TryGetPropertyValue(name, out var old) && JsonNode.DeepEquals(old, value),
+                    $"round {seed}: new field {name} appeared on {stepKey}");
+            }
+        }
+
+        foreach (var afterStep in afterSteps.Where(s => s["create"] is not null))
+        {
+            var entryId = EntryIdOf(afterStep, ns);
+            var beforeStep = beforeSteps.FirstOrDefault(s => s["create"] is not null && EntryIdOf(s, ns) == entryId);
+            if (beforeStep is null)
+            {
+                continue;
+            }
+            var beforeFields = beforeStep["fields"] as JsonObject ?? [];
+            var afterFields = afterStep["fields"] as JsonObject ?? [];
+            foreach (var rich in new[] { "body", "content" })
+            {
+                if (!beforeFields.ContainsKey(rich) && afterFields.TryGetPropertyValue(rich, out var added))
+                {
+                    Assert.True(added is JsonObject addedObj && addedObj["$markdown"] is JsonValue markdown
+                        && markdown.TryGetValue<string>(out _), $"round {seed}: new rich text {rich} on {entryId} became {added?.ToJsonString()}");
+                }
+            }
+            foreach (var (entry, locale, field) in touched)
+            {
+                if (entry != entryId || field != "author")
+                {
+                    continue;
+                }
+                var fields = afterFields;
+                if (locale != StepLocale(afterStep) && afterSteps.FirstOrDefault(s => s["set"] is not null && EntryIdOf(s, ns) == entryId && StepLocale(s) == locale) is { } setStep)
+                {
+                    fields = setStep["fields"] as JsonObject ?? [];
+                }
+                Assert.True(fields["author"] is JsonObject authorRef && authorRef["$key"] is JsonValue authorKey
+                    && authorKey.TryGetValue<string>(out _), $"round {seed}: changed author on {entryId} is {fields["author"]?.ToJsonString()} before {beforeStep["fields"]?["author"]?.ToJsonString()}");
+            }
+        }
+
+        foreach (var step in afterSteps)
+        {
+            foreach (var node in Walk(step["fields"]))
+            {
+                if (node is JsonObject obj && obj["sys"] is JsonObject sys && sys["ref"] is { } sharedRef && sharedRef is not null)
+                {
+                    Assert.True(sharedRef is JsonObject reference && reference["$key"] is JsonValue sharedKey && sharedKey.TryGetValue<string>(out _),
+                        $"round {seed}: shared component reference is {sharedRef.ToJsonString()}");
+                }
+            }
+        }
+
         var planKeys = PlanKeys(planJson);
         var expected = await ContentsAsync(source, planJson, ns, planKeys, ct);
-
         (await to.RunAsync("apply", plan)).Ok();
         var actual = await ContentsAsync(target, planJson, ns, planKeys, ct);
         foreach (var (id, locales) in expected)
