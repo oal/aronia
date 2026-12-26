@@ -27,7 +27,9 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
     public override (string Sql, object[] Parameters) Published(ContentTypeSchema type, string site, IReadOnlyList<string> chain, IReadOnlyCollection<string>? visible)
     {
         const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc, pd.sort_keys";
-        var parameters = new List<object> { chain.Count == 1 ? chain[0] : new JsonArray([.. chain.Select(l => (JsonNode)l)]).ToJsonString(), site };
+        // The chain's locales are the first parameters, then the site and what the reader sees.
+        var parameters = new List<object>(chain) { site };
+        var siteParameter = $"{{{chain.Count}}}";
         var seen = "";
         if (visible is not null)
         {
@@ -35,33 +37,45 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
             parameters.Add(new JsonArray([.. visible.Select(v => (JsonNode)v)]).ToJsonString());
         }
         var table = Schema + ".published_documents";
-        // The site's documents, and the shared entries' where the type may have them. The type key is a manifest identifier and
-        // inlined, so the planner matches the fields' partial indexes. published_documents_key is on coalesce(site_id, ''),
-        // which a join from the app's rows seeks by in one locale; the field indexes are on site_id itself, so a type that can't be shared
-        // names the site twice. For both sets it is one condition on one SELECT: SQLite pushes a join into a UNION ALL in
-        // some statements only, and reads both halves in full in the others.
-        var sites = type.SiteScoped ? "pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}" : "coalesce(pd.site_id, '') IN ({1}, '')";
-        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND {sites}";
-        // As QuerySql.From: the first locale of the chain that has a document, per entry (an entry is the site's or shared,
-        // never both). For a type that may be shared the chain is the outer loop (CROSS JOIN keeps SQLite's order), so the
-        // documents are sought by type and locale: left to itself SQLite takes published_documents_key, where only the
-        // site's part of the condition narrows, and reads every type of the site. A type that can't be shared keeps that
-        // plan: it reads in entry order, so a Take stops early where the type is most of the site.
-        var chained = type.SiteScoped
-            ? $"{table} pd JOIN json_each({{0}}) chain"
-            : $"json_each({{0}}) chain CROSS JOIN {table} pd";
-        var from = chain.Count == 1
-            ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
-            : $$"""
-                SELECT {{columns}} FROM (
-                    SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
-                    FROM {{chained}} ON chain.value = pd.locale
-                    WHERE {{where}}
-                ) pd WHERE pd.chain_rank = 1
-                """;
+        // The type key is a manifest identifier and inlined, so the planner matches the fields' partial indexes. The result
+        // is one SELECT on one table, however long the chain: SQLite then merges it into the app's statement, so a join
+        // seeks each entry, a left join too.
+        var typed = $"pd.type = {DocumentSql.Literal(type.Key)}";
+        var from = chain.Count == 1 ? OneLocale() : Chain();
         // Visibility after the fallback chain, with the read model's own rule.
-        var sql = visible is null ? from : $"{from} AND visibility_admits(pd.visibility, {seen})";
+        var sql = $"SELECT {columns} FROM {table} pd WHERE {from}" + (visible is null ? "" : $" AND visibility_admits(pd.visibility, {seen})");
         return (sql, [.. parameters]);
+
+        // published_documents_key is on coalesce(site_id, ''), which a join from the app's rows seeks by, and the field
+        // indexes are on site_id itself, so a type that can't be shared names the site twice. For the site's and the shared
+        // entries it is one condition: SQLite pushes a join into a UNION ALL in some statements only, and reads both halves
+        // in full in the others.
+        string OneLocale() => typed + " AND " + (type.SiteScoped
+            ? $"pd.site_id = {siteParameter} AND coalesce(pd.site_id, '') = {siteParameter}"
+            : $"coalesce(pd.site_id, '') IN ({siteParameter}, '')") + " AND pd.locale = {0}";
+
+        // As QuerySql.From: the first locale of the chain that has a document, per entry (an entry is the site's or shared,
+        // never both). A locale's documents are those no earlier locale of the chain has one for, asked per document, so
+        // nothing is ranked over the type before a join. Each locale and site is a branch of the OR with all three
+        // equalities, so SQLite seeks them in the listing indexes and reads no other site's documents. Its condition is
+        // repeated in each on purpose: what all branches share, SQLite factors out, and then skips through the site.
+        string Chain()
+        {
+            var branches = new List<string>();
+            for (var i = 0; i < chain.Count; i++)
+            {
+                var first = i == 0 ? "" :
+                    $" AND NOT EXISTS (SELECT 1 FROM {table} earlier WHERE coalesce(earlier.site_id, '') = coalesce(pd.site_id, '')" +
+                    $" AND earlier.entry_id = pd.entry_id AND earlier.locale IN ({string.Join(", ", Enumerable.Range(0, i).Select(j => $"{{{j}}}"))}))";
+                foreach (var owner in type.SiteScoped ? [$"= {siteParameter}"] : new[] { $"= {siteParameter}", "IS NULL" })
+                {
+                    branches.Add($"(pd.site_id {owner} AND {typed} AND pd.locale = {{{i}}}{first})");
+                }
+            }
+            var anyOf = $"({string.Join(" OR ", branches)})";
+            // A join of a type that can't be shared seeks published_documents_key by the site too.
+            return type.SiteScoped ? $"coalesce(pd.site_id, '') = {siteParameter} AND {anyOf}" : anyOf;
+        }
     }
 
     public override void ApplyServices(IServiceCollection services)

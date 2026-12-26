@@ -1098,9 +1098,9 @@ what differs.
   fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and
   only the visibilities the reader sees (`Reader.Anonymous` by default: public). A site the host doesn't serve, a
   locale the site lacks, or a type not allowed in the site (`[AllowedIn]`) is an `ArgumentException`. The type key is
-  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. A filter or sort on a
-  field through a fallback chain of several locales doesn't use the field's index: each entry's locale is chosen before
-  either applies. For a type whose entries may be shared, both sets are read through indexes, but no index
+  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. A sort on a
+  field through a fallback chain of several locales doesn't use the field's index, and on Postgres a filter doesn't
+  either: each entry's locale is chosen before either applies ([SQLite](#on-sqlite-storage) reads a chain another way). For a type whose entries may be shared, both sets are read through indexes, but no index
   gives one order across the two, so a sort with `Take` reads the site's and the shared documents of the type and sorts
   them. `UseAronia` refuses a host on the other storage when the context's options are built.
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
@@ -1195,13 +1195,16 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 - **Aronia's own file is refused** as the app's database.
 - **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
   that takes the file again makes the bridge attach it anew to the pooled connections.
-- **A type whose entries may be shared** is read by one condition, `coalesce(site_id, '') IN (site, '')`. In one locale a
-  join from the app's rows seeks each entry by id, and a filter on a field uses its index. Through a fallback chain each
-  entry's locale is chosen first, so a join or a listing reads the documents of the type in the chain's locales, every
-  site's. A listing that sorts by `PublishedAt` or a field reads all the site's and the shared documents of the type and
-  sorts them. Before the bridge read a site's own entries, these listings were fast, but they returned the shared entries
-  only. A `UNION ALL` of the two sets sorts some listings from the indexes, but SQLite pushes a join into it in some
-  statements only, and reads both halves in full in the others.
+- **A type whose entries may be shared** is read by one condition, `coalesce(site_id, '') IN (site, '')`, in one locale.
+  A join from the app's rows seeks each entry by id, and a filter on a field uses its index. A listing that sorts by
+  `PublishedAt` or a field reads all the site's and the shared documents of the type and sorts them. A sorted listing, a
+  count or a filter that no field index narrows also skips through the other sites' index entries of the type. A
+  `UNION ALL` of the two sets sorts some listings from the indexes, but SQLite pushes a join into it in some statements
+  only, and reads both halves in full in the others.
+- **A fallback chain** reads, for each locale, the documents whose entry has none in an earlier locale, asked per
+  document (`NOT EXISTS`), for any type. A join from the app's rows seeks each entry by id, however many times it joins
+  the type, and a filter on an indexed field uses the index. A listing reads only the site's and the shared documents of
+  the type. A join from very many rows to a type with few entries costs a seek for each row.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
