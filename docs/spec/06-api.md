@@ -790,10 +790,10 @@ five new tries. Only claims since the checkpoint that counts them are counted (i
 `conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
 last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
 a run takes time with its steps, however many there are. The publish
-the plan asks for is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset was published or abandoned meanwhile. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
+the plan asks for is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
 deleting a user ends theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
-published or abandoned since. A worker writes a run's checkpoint with a fenced update (the run must still be running
+published, abandoned or deleted since. A worker writes a run's checkpoint with a fenced update (the run must still be running
 under the worker's claim; `attempts` is the fencing token) that never touches `cancel_requested`, so a cancel is never
 lost and a worker whose lease ran out rolls its chunk back instead of writing beside the worker that took the run over. A dry run of a plan over the limit is
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by

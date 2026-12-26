@@ -115,16 +115,23 @@ internal static class PlanRuns
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
         foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
+            var earlierId = Guid.Parse((string)earlier.Input["changeset"]!);
+            var resumable = earlier.State is RunStates.Failed or RunStates.Cancelled;
+            // Under its lock, so a run that ends meanwhile and would delete the changeset sees this one waiting, or has deleted it.
+            var into = resumable ? await ctx.Content.LockChangesetAsync(earlierId, exclusive: false, ct).ConfigureAwait(false) : null;
+            if (resumable && into is null)
+            {
+                // Another run deleted the changeset it had made: there is nothing to resume into, so the plan starts afresh.
+                break;
+            }
             // A run's actor doesn't always see its changeset: a plan can apply into a changeset someone else owns, and its
             // entries can change site by site since. A run or its result is handed over only when the actor sees it.
-            var earlierId = Guid.Parse((string)earlier.Input["changeset"]!);
             await ChangesetAccess.RequireSeenAsync(ctx, earlierId, ct).ConfigureAwait(false);
-            if (earlier.State is RunStates.Failed or RunStates.Cancelled)
+            if (resumable)
             {
-                // Under its lock, so a run that ends meanwhile and would delete the changeset sees this one waiting, or has deleted it.
-                if (await ctx.Content.LockChangesetAsync(earlierId, exclusive: false, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
+                if (into!.State != ChangesetStates.Open)
                 {
-                    // Its changeset was published, abandoned or deleted since: there is nothing to resume into, so the plan starts afresh.
+                    // Published or abandoned since: the plan starts afresh too.
                     break;
                 }
                 await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
@@ -200,8 +207,12 @@ internal static class PlanRuns
                 return null;
             }
             var id = Guid.Parse((string)earlier.Input["changeset"]!);
+            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } into)
+            {
+                break;
+            }
             await ChangesetAccess.RequireSeenAsync(ctx, id, ct).ConfigureAwait(false);
-            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { State: ChangesetStates.Open })
+            if (into.State == ChangesetStates.Open)
             {
                 return id;
             }

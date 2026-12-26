@@ -3,8 +3,11 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Operations.Runs;
 using Aronia.Plans;
 using Aronia.Search;
 using Aronia.Storage;
@@ -296,6 +299,97 @@ public sealed class PlanRunEmptyChangesetTests
         Assert.Equal("succeeded", (string?)run["state"]);
         Assert.Equal(changeset.ToString(), (string?)run["result"]!["changeset"]);
         Assert.Equal("succeeded", (string?)(await host.Authoring.GetJson($"runs/{first["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_actor_of_one_site_applies_a_cancelled_plan_afresh_and_reads_their_runs_after_its_changeset_was_deleted(bool publish)
+    {
+        const string editor = "editor@example.com", auditor = "auditor@example.com";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Plans:DryRunStepLimit"] = "1",
+                ["Aronia:Plans:ChunkSize"] = "1",
+                [$"Aronia:Access:Grants:{editor}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{editor}:Site"] = "main",
+                ["Aronia:Access:Roles:auditor:0"] = "audit.read",
+                ["Aronia:Access:Grants:audit:User"] = auditor,
+                ["Aronia:Access:Grants:audit:Roles:0"] = "auditor",
+                ["Aronia:Access:Grants:viewer:User"] = auditor,
+                ["Aronia:Access:Grants:viewer:Roles:0"] = "viewer",
+                ["Aronia:Access:Grants:viewer:Site"] = "main",
+            });
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var own = new ExecutionOptions(Actor.ForUser(editor, access, ["*"]));
+        var audit = new ExecutionOptions(Actor.ForUser(auditor, access, ["*"]));
+        var runs = host.Services.GetRequiredService<RunProcessor>();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = Guid.NewGuid();
+        ApplyPlan Plan() => new()
+        {
+            Plan = new PlanDocument
+            {
+                Version = 1,
+                Namespace = Guid.NewGuid(),
+                Changeset = new PlanChangeset { Id = changeset, Title = "Nothing to do" },
+                Publish = publish,
+                Steps =
+                [
+                    new PlanStep { Set = page, Locale = "en", Fields = new JsonObject { ["slug"] = "home" } },
+                    new PlanStep { Set = page, Locale = "en", Fields = new JsonObject { ["heading"] = "Home" } },
+                ],
+            },
+        };
+        var first = (await host.Executor.ExecuteAsync(Plan(), own, Ct)).Run!;
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var plan = Plan();
+        var second = (await host.Executor.ExecuteAsync(plan, own, Ct)).Run!;
+        await host.Executor.ExecuteAsync(new CancelRun { Run = second.Id }, own, Ct);
+        await runs.RunPendingAsync(Ct);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
+
+        // Their own run says what it warned of; someone else's, whose sites nobody can tell any more, withholds it.
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            var row = (await session.Operations.GetRunAsync(first.Id, Ct))!;
+            Assert.Equal("succeeded", row.State);
+            var result = (JsonObject)row.Result!.DeepClone();
+            result["warnings"] = new JsonArray(new JsonObject { ["code"] = "note", ["path"] = null, ["message"] = "About the page" });
+            await session.Operations.UpdateRunAsync(row with { Result = result }, Ct);
+            var failed = (await session.Operations.GetRunAsync(second.Id, Ct))!;
+            await session.Operations.UpdateRunAsync(failed with
+            {
+                State = "failed",
+                Problem = new JsonObject { ["code"] = "conflict", ["reason"] = "stale", ["title"] = "Stopped", ["detail"] = "About the step", ["errors"] = new JsonArray() },
+            }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        foreach (var (reader, shown) in new[] { (own, true), (audit, false) })
+        {
+            var list = (await host.Executor.ExecuteAsync(new ListRuns { All = !shown }, reader, Ct)).Items;
+            foreach (var view in new[] { await host.Executor.ExecuteAsync(new GetRun { Run = first.Id }, reader, Ct), list.Single(r => r.Id == first.Id) })
+            {
+                Assert.Equal(shown, (string?)view.Result!["warnings"]![0]!["message"] == "About the page");
+            }
+            foreach (var view in new[] { await host.Executor.ExecuteAsync(new GetRun { Run = second.Id }, reader, Ct), list.Single(r => r.Id == second.Id) })
+            {
+                Assert.Equal(shown, (string?)view.Problem!["detail"] == "About the step");
+            }
+        }
+
+        // The stopped plan starts afresh, its dry run included.
+        if (publish)
+        {
+            // Only an agent has one for a plan this long: it gives the token its start is confirmed with.
+            await host.Executor.ExecuteAsync(plan, new ExecutionOptions(own.Actor with { Agent = true }) { DryRun = true }, Ct);
+        }
+        var again = (await host.Executor.ExecuteAsync(plan, own, Ct)).Run!;
+        Assert.NotEqual(second.Id, again.Id);
+        await runs.RunPendingAsync(Ct);
+        Assert.Equal("succeeded", (await host.Executor.ExecuteAsync(new GetRun { Run = again.Id }, own, Ct)).State);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
     }
 
     /// <summary>Until so many of the host's transactions wait for a lock, or <paramref name="work"/> is done without waiting.</summary>
