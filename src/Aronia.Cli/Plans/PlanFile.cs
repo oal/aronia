@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Json;
 
 namespace Aronia.Cli.Plans;
 
@@ -48,6 +49,8 @@ internal static class PlanFile
             try
             {
                 document = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                // A property given twice and half a surrogate pair are otherwise thrown only when first read.
+                RequestJson.Check(document);
             }
             catch (JsonException e)
             {

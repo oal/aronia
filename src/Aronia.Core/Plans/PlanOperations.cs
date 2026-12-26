@@ -566,7 +566,7 @@ internal static class PlanExecutor
             }
         }
 
-        var expanded = step.Fields is null ? null : (JsonObject?)await ExpandAssetsAsync(ctx, step.Fields, step.Locale, changeset, idOf, ct).ConfigureAwait(false);
+        var expanded = step.Fields is null ? null : (JsonObject?)await ExpandAssetsAsync(ctx, step.Fields, step.Locale, changeset, idOf, names, ct).ConfigureAwait(false);
         var fields = expanded is null ? null : (JsonObject)ResolveKeys(expanded, idOf, names, null)!;
         switch (step.Action)
         {
@@ -1320,7 +1320,7 @@ internal static class PlanExecutor
     /// again updates it) in the plan's changeset, and puts a reference to it in the value's place. The asset's type is the
     /// one named, else the built-in type of the blob's kind (image, video, audio, file).
     /// </summary>
-    private static async ValueTask<JsonNode?> ExpandAssetsAsync(OperationContext ctx, JsonObject fields, string? locale, Guid changeset, Func<string, Guid> idOf, CancellationToken ct)
+    private static async ValueTask<JsonNode?> ExpandAssetsAsync(OperationContext ctx, JsonObject fields, string? locale, Guid changeset, Func<string, Guid> idOf, PlanNames names, CancellationToken ct)
     {
         var assets = AssetValues(fields).ToList();
         if (assets.Count == 0)
@@ -1334,9 +1334,13 @@ internal static class PlanExecutor
             var blob = await ctx.Platform.GetBlobAsync(asset.Sha256, ct).ConfigureAwait(false)
                 ?? throw Fail.NotFound(NotFoundReason.Blob, $"'$asset' names the blob {asset.Sha256[..12]}…, which isn't uploaded.", "Upload the file first (aronia apply uploads the files a plan names).");
             var type = asset.Type ?? Media.MediaTypes.Category(blob.MediaType);
-            _ = CheckAssetType(ctx.Schema, type);
+            var assetType = CheckAssetType(ctx.Schema, type);
             var id = AssetId(asset.Sha256, idOf);
-            var assetFields = (JsonObject)asset.Fields.DeepClone();
+            var assetFields = new JsonObject();
+            foreach (var (key, value) in asset.Fields)
+            {
+                assetFields[key] = TakesKeys(assetType, key) ? ResolveKeys(value, idOf, names, key) : value?.DeepClone();
+            }
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
             if (await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false) is null)
             {
@@ -1358,6 +1362,14 @@ internal static class PlanExecutor
             _ => node?.DeepClone(),
         };
     }
+
+    /// <summary>
+    /// Whether <c>$key</c> (and the other directives of field values) are read in an asset's field: where a reference can
+    /// go. A field that holds no reference keeps the object, so writing it refuses it.
+    /// </summary>
+    internal static bool TakesKeys(ContentTypeSchema type, string field) =>
+        type.FindField(EntryWrites.TopField(field))?.Kind is not (FieldKind.Text or FieldKind.Number or FieldKind.Boolean or FieldKind.Date
+            or FieldKind.Time or FieldKind.Instant or FieldKind.Slug or FieldKind.Decimal or FieldKind.Enum or FieldKind.Geo or FieldKind.Blob);
 
     private static async ValueTask<string> UpdateAsync(OperationContext ctx, Guid id, string? locale, JsonObject? fields, Guid changeset,
         Action<EntryWriteResult> written, CancellationToken ct)

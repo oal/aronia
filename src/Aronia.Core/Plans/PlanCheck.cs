@@ -1518,7 +1518,10 @@ internal sealed class PlanChecker
             JsonNode? resolved;
             try
             {
-                resolved = PlanExecutor.ResolveKeys(group, key => _names.IdOf(key), _names, null, linkKeys);
+                // In an asset's field that holds no reference, nothing is resolved, as applying does.
+                resolved = asset && type is not null && !PlanExecutor.TakesKeys(type, top)
+                    ? group
+                    : PlanExecutor.ResolveKeys(group, key => _names.IdOf(key), _names, null, linkKeys);
             }
             catch (ProblemException ex)
             {
@@ -1748,9 +1751,35 @@ internal sealed class PlanChecker
             if (asset.Type is null)
             {
                 _extraNotChecked.Add("asset types of $asset values without a type (they follow the uploaded blob's media kind)");
+                CheckUntypedAsset(index, asset.Fields, path);
             }
         }
         return JsonValue.Create(assetId.ToString());
+    }
+
+    /// <summary>
+    /// What applying refuses among the fields of a <c>$asset</c> without a type, whatever asset type its blob turns out to
+    /// be: a name starting with <c>$</c>, and a mapping in a field that holds no reference in any asset type that has it.
+    /// </summary>
+    private void CheckUntypedAsset(int index, JsonObject fields, PlanPath path)
+    {
+        var assetTypes = _ctx.Schema.Types.Where(t => t.Manifest.AssetKind is not null).ToList();
+        foreach (var (key, value) in fields)
+        {
+            Visit();
+            var top = EntryWrites.TopField(key);
+            var holders = assetTypes.Where(t => t.FindField(top) is not null).ToList();
+            var type = key.StartsWith('$')
+                ? assetTypes.FirstOrDefault()
+                : value is JsonObject && holders.Count > 0 && !holders.Exists(t => PlanExecutor.TakesKeys(t, top)) ? holders[0] : null;
+            if (type is not null)
+            {
+                ChargeCopy(value);
+                var one = new JsonObject { [key] = value?.DeepClone() };
+                _ = ApplyFieldsAsync(index, new PlanStep { Fields = one }, type, null, type.CreateDefaults(), true, new HashSet<string>(StringComparer.Ordinal), path, _ct, asset: true)
+                    .GetAwaiter().GetResult();
+            }
+        }
     }
 
     /// <summary>The keys no step defines in a written value, but for those in or around what has a problem.</summary>
