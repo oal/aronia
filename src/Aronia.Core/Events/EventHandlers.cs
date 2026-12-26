@@ -488,13 +488,6 @@ public sealed partial class EventHandlers(
             // attempt counted.
             return Step.Stop;
         }
-        if (storage.IsBusy(failed!))
-        {
-            // Another operation holds what the handler's needs: the next run tries again, with no attempt counted, so a long
-            // writer never parks an event.
-            LogBusy(logger, failed!, handler.Definition.Name, target.Event.Type, target.Event.Id);
-            return Step.Stop;
-        }
         // Recorded after the attempt's session is gone: its claim (and anything a stuck statement held) is released.
         return await FailAsync(handler, from, before, target, failure, failed!, cancellationToken).ConfigureAwait(false);
     }
@@ -516,10 +509,14 @@ public sealed partial class EventHandlers(
             return Step.Stop;
         }
         var now = clock.GetUtcNow();
-        var attempts = (failure?.Attempts ?? 0) + 1;
-        var park = definition.OnFailure == HandlerFailureMode.Park && attempts >= definition.MaxAttempts;
+        // Another operation holding what the handler's needs is no attempt of the handler's, so a long writer never parks an
+        // event. It is recorded all the same: a handler that waits for itself would otherwise look merely behind, with nothing
+        // to skip.
+        var busy = storage.IsBusy(ex);
+        var attempts = (failure?.Attempts ?? 0) + (busy ? 0 : 1);
+        var park = !busy && definition.OnFailure == HandlerFailureMode.Park && attempts >= definition.MaxAttempts;
         // 30 s, doubling; a blocking handler waits at most an hour between attempts.
-        var backoff = TimeSpan.FromSeconds(Math.Min(30 * Math.Pow(2, Math.Min(attempts - 1, 20)), 3600));
+        var backoff = TimeSpan.FromSeconds(busy ? 30 : Math.Min(30 * Math.Pow(2, Math.Min(attempts - 1, 20)), 3600));
         var error = Describe(ex);
         await session.Events.SaveHandlerFailureAsync(new HandlerFailureRow(definition.Name, target.Event.Id, target.Cursor, target.Event.Type,
             park ? HandlerFailureStates.Parked : HandlerFailureStates.Retrying, attempts, error, failure?.FirstFailedAt ?? now, now, park ? null : now + backoff),
@@ -538,7 +535,14 @@ public sealed partial class EventHandlers(
             LogParked(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts);
             return Step.Moved;
         }
-        LogFailed(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts, now + backoff);
+        if (busy)
+        {
+            LogBusy(logger, ex, definition.Name, target.Event.Type, target.Event.Id);
+        }
+        else
+        {
+            LogFailed(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts, now + backoff);
+        }
         return Step.Stop;
     }
 

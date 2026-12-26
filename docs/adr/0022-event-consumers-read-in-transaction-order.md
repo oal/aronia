@@ -259,8 +259,10 @@ A wait for one of these locks ends. Left alone, Npgsql's command timeout (30 sec
   `Aronia:Storage:EntriesWait` for it answers `writeBusy`. A background loop's session waits as long as it takes, as before.
 - **Loops** try again: a due changeset stays scheduled, a plan's run waits, the authorization server answers
   `temporarily_unavailable` and the other loops take their next tick. A job's operation is tried again until the job's timeout, and
-  an event handler that meets it keeps its event with no attempt counted, so someone else's long write never fails a run or parks
-  an event. A handler's own timeout still counts, as it did.
+  an event handler that meets it keeps its event with no attempt counted
+  ([10](../spec/10-platform.md#event-handlers)).
+- **What has acted outside Aronia** never answers as a wait, `entriesBusy` included: it is `conflict`/`concurrentChange`, with no
+  `Retry-After`, as for any other failure after acting.
 - **Idempotency keys** have no lock of their own. A second call with the same key waits for the first where it writes (an entry's
   or a changeset's lock), and then replays it.
 

@@ -13,6 +13,7 @@ using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
+using Aronia.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -208,24 +209,201 @@ public sealed class LockWaitTests
 
     // What runs outside a call
 
-    [Fact]
-    public async Task A_handler_that_is_busy_is_not_counted_as_having_failed()
-    {
-        var probe = new BusyProbe { Busy = true };
-        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+    private static Task<AroniaTestHost> StartHandlerAsync<THandler>(BusyProbe probe, string actor = "system:test.busy-handler")
+        where THandler : class, IEventHandler =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.Services.AddSingleton(probe);
-            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddEventHandler<BusyHandler>();
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddEventHandler<THandler>();
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Storage:EntriesWait"] = "00:00:01",
+            ["Aronia:Access:Grants:handler:User"] = actor,
+            ["Aronia:Access:Grants:handler:Roles:0"] = "admin",
         });
+
+    private static async Task<JsonNode?> WaitingOnAsync(AroniaTestHost host, string handler) =>
+        (await host.Authoring.GetJson("handlers")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Single(h => (string?)h!["name"] == handler)!["waitingOn"];
+
+    [Fact]
+    public async Task A_busy_handler_shows_what_it_waits_on_keeps_its_attempts_and_can_be_skipped()
+    {
+        var probe = new BusyProbe { Fails = true };
+        await using var host = await StartHandlerAsync<BusyHandler>(probe);
         var page = await Routes.PageAsync(host, "home");
+        async Task RunAsync()
+        {
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
+            host.Clock.Advance(TimeSpan.FromHours(1));
+        }
 
-        await host.RunEventHandlersAsync(cancellationToken: Ct);
-        await host.RunEventHandlersAsync(cancellationToken: Ct);
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
+        // One failure of its own, then busy: the count stays.
+        await RunAsync();
+        (probe.Fails, probe.Busy) = (false, true);
+        await RunAsync();
+        await RunAsync();
+        var waiting = (await WaitingOnAsync(host, "test.busy-handler"))!;
+        Assert.Equal(1, (int)waiting["attempts"]!);
+        Assert.Contains("changeset", (string)waiting["error"]!, StringComparison.Ordinal);
 
+        // Handled: nothing is left of it.
         probe.Busy = false;
         Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Equal(Guid.Parse(page), Assert.Single(probe.Handled));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
+
+        // Busy from the start: no attempt, and it can be skipped.
+        probe.Busy = true;
+        await Routes.PageAsync(host, "second", page);
+        await RunAsync();
+        Assert.Equal(0, (int)(await WaitingOnAsync(host, "test.busy-handler"))!["attempts"]!);
+        (await host.Authoring.PostConfirmed("handlers/test.busy-handler/skip")).Expect(HttpStatusCode.OK);
+        Assert.Null(await WaitingOnAsync(host, "test.busy-handler"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'parked'"));
+    }
+
+    [Fact]
+    public async Task A_handler_that_waits_for_itself_can_be_seen_and_skipped()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "On SQLite an operation a handler runs joins the handler's transaction, so it doesn't wait for it.");
+        await using var host = await StartHandlerAsync<SelfWaitingHandler>(new BusyProbe(), "system:test.self-waiting");
+        await Routes.PageAsync(host, "home");
+
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+
+        var waiting = (await WaitingOnAsync(host, "test.self-waiting"))!;
+        Assert.Equal(0, (int)waiting["attempts"]!);
+        (await host.Authoring.PostConfirmed("handlers/test.self-waiting/skip")).Expect(HttpStatusCode.OK);
+        Assert.Null(await WaitingOnAsync(host, "test.self-waiting"));
+    }
+
+    // What has acted outside Aronia is never run again for a wait
+
+    [Theory]
+    [InlineData("job")]
+    [InlineData("handler")]
+    [InlineData("http")]
+    public async Task A_message_that_was_sent_is_not_sent_again_because_the_write_after_it_waited(string by)
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var probe = new BusyProbe();
+        var logs = new ConcurrentQueue<string>();
+        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.Services.AddSingleton(probe);
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddJob<SendJob>().AddEventHandler<SendingHandler>();
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Storage:EntriesWait"] = "00:00:01",
+            ["Aronia:Access:Grants:job:User"] = "system:test.send",
+            ["Aronia:Access:Grants:job:Roles:0"] = "admin",
+            ["Aronia:Access:Grants:handler:User"] = "system:test.sending-handler",
+            ["Aronia:Access:Grants:handler:Roles:0"] = "admin",
+        });
+        if (!SqliteTestStorage.Selected)
+        {
+            // No advisory lock stands between the message and its record: the database's own limit ends the wait here.
+            await Database.ExecuteAsync(host, "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET lock_timeout = %L', current_database(), '500ms'); END $$");
+            host = await host.RestartAsync();
+        }
+        await using var disposing = host;
+        probe.Webhook = Guid.Parse((string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = receiver.Url(), ["events"] = new JsonArray("entry.*"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!);
+
+        // The receiver takes what the send's record needs before it answers.
+        var held = new TaskCompletionSource<IAsyncDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.Respond = async context =>
+        {
+            if (!held.Task.IsCompleted)
+            {
+                held.TrySetResult(await HoldDeliveriesAsync(host));
+            }
+            context.Response.StatusCode = 204;
+        };
+
+        if (by == "handler")
+        {
+            await Routes.PageAsync(host, "home");
+        }
+        else if (by == "job")
+        {
+            (await host.Authoring.PostJson("jobs/test.send/run", new JsonObject())).Expect(HttpStatusCode.Accepted);
+        }
+        var path = $"webhooks/{probe.Webhook}/test";
+        Task working = by switch
+        {
+            "job" => host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct),
+            "handler" => host.RunEventHandlersAsync(cancellationToken: Ct),
+            _ => host.Authoring.PostConfirmed(path),
+        };
+        var hold = await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // Several times what a write waits here.
+        await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+        await hold.DisposeAsync();
+        await working.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Single(receiver.Requests);
+        if (by == "handler")
+        {
+            // A failure like any other, so the handler's attempts bound what it sends again.
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT attempts FROM aronia.handler_failures"));
+        }
+        if (working is Task<Reply> call)
+        {
+            var reply = await call;
+            reply.Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+            Assert.Null(reply.Header("Retry-After"));
+        }
+    }
+
+    private static async Task<IAsyncDisposable> HoldDeliveriesAsync(AroniaTestHost host)
+    {
+        if (SqliteTestStorage.Selected)
+        {
+            // Any write lock is the one right to write.
+            return await HoldAsync(host, async s => await s.Content.LockChangesetAsync(First, exclusive: true, CancellationToken.None));
+        }
+        var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("LOCK TABLE aronia.webhook_deliveries IN EXCLUSIVE MODE", connection, transaction);
+        await command.ExecuteNonQueryAsync();
+        return connection;
+    }
+
+    [Fact]
+    public async Task A_job_that_times_out_while_it_waits_says_what_it_waited_for()
+    {
+        var probe = new BusyProbe();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.Services.AddSingleton(probe);
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddJob<ImpatientJob>();
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Storage:EntriesWait"] = "00:00:01",
+            ["Aronia:Access:Grants:busy:User"] = "system:test.impatient-write",
+            ["Aronia:Access:Grants:busy:Roles:0"] = "admin",
+        });
+        probe.Entry = Guid.Parse(await Routes.PageAsync(host, "home"));
+        probe.Changeset = Guid.Parse(await Cs.CreateAsync(host, "Held"));
+        var run = (await host.Authoring.PostJson("jobs/test.impatient-write/run", new JsonObject())).Expect(HttpStatusCode.Accepted);
+
+        var working = host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await using (await HoldAsync(host, async s => await s.Content.LockChangesetAsync(probe.Changeset, exclusive: true, Ct)))
+        {
+            probe.Go.SetResult();
+            // Past the job's timeout.
+            await Task.Delay(TimeSpan.FromSeconds(7), Ct);
+        }
+        // On SQLite the outcome is written once the writer is free.
+        await working.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var view = (await host.Authoring.GetJson($"jobs/runs/{(string)run.Json["id"]!}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("longer than the job's timeout", (string)view["error"]!, StringComparison.Ordinal);
+        Assert.Contains("waiting for another operation", (string)view["error"]!, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -246,10 +424,11 @@ public sealed class LockWaitTests
         probe.Changeset = Guid.Parse(await Cs.CreateAsync(host, "Held"));
         var run = (await host.Authoring.PostJson("jobs/test.busy-write/run", new JsonObject())).Expect(HttpStatusCode.Accepted);
 
-        Task<int> working;
+        var working = host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         await using (await HoldAsync(host, async s => await s.Content.LockChangesetAsync(probe.Changeset, exclusive: true, Ct)))
         {
-            working = host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+            probe.Go.SetResult();
             // Longer than a write waits here (a second), several times over.
             await Task.Delay(TimeSpan.FromSeconds(4), Ct);
             Assert.False(working.IsCompleted);
@@ -333,6 +512,21 @@ public sealed class BusyProbe
 {
     public volatile bool Busy;
 
+    public volatile bool Fails;
+
+    /// <summary>Set by a job once its run is claimed; it writes when <see cref="Go"/> is.</summary>
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Go { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task GateAsync()
+    {
+        Started.TrySetResult();
+        await Go.Task;
+    }
+
+    public Guid Webhook { get; set; }
+
     public Guid Entry { get; set; }
 
     public Guid Changeset { get; set; }
@@ -343,10 +537,14 @@ public sealed class BusyProbe
 /// <summary>Fails as an operation it runs would while another holds what it needs.</summary>
 public sealed class BusyHandler(BusyProbe probe) : IEventHandler
 {
-    public static EventHandlerDefinition Definition => new("test.busy-handler", ["entry.published"]) { MaxAttempts = 1 };
+    public static EventHandlerDefinition Definition => new("test.busy-handler", ["entry.published"]) { MaxAttempts = 3 };
 
     public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
     {
+        if (probe.Fails)
+        {
+            throw new InvalidOperationException("Not this time.");
+        }
         if (probe.Busy)
         {
             throw Fail.ChangesetBusy();
@@ -362,6 +560,54 @@ public sealed class BusyJob(BusyProbe probe) : IJob
 
     public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
     {
+        await probe.GateAsync();
+        await context.ExecuteAsync(new UpdateEntry
+        {
+            Entry = new EntryRef(probe.Entry), Changeset = probe.Changeset, Set = new JsonObject { ["summary"] = "From a job" },
+        }, cancellationToken);
+        return null;
+    }
+}
+
+/// <summary>Locks an entry in its own transaction and then runs an operation that writes it: it waits for itself.</summary>
+public sealed class SelfWaitingHandler : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.self-waiting", ["entry.published"]) { MaxAttempts = 1 };
+
+    public async Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        var entry = e.Event.EntryId!.Value;
+        await context.Session.Content.LockEntriesAsync([entry], cancellationToken);
+        await context.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(entry), Set = new JsonObject { ["summary"] = "Mine" } }, cancellationToken);
+    }
+}
+
+public sealed class SendingHandler(BusyProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.sending-handler", ["entry.published"]);
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) =>
+        context.ExecuteConfirmedAsync(new TestWebhook { Webhook = probe.Webhook }, cancellationToken);
+}
+
+public sealed class SendJob(BusyProbe probe) : IJob
+{
+    public static JobDefinition Definition => new("test.send", null) { Description = "Sends a test message." };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        await context.ExecuteConfirmedAsync(new TestWebhook { Webhook = probe.Webhook }, cancellationToken);
+        return null;
+    }
+}
+
+public sealed class ImpatientJob(BusyProbe probe) : IJob
+{
+    public static JobDefinition Definition => new("test.impatient-write", null) { Description = "Writes into a changeset.", Timeout = TimeSpan.FromSeconds(4) };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        await probe.GateAsync();
         await context.ExecuteAsync(new UpdateEntry
         {
             Entry = new EntryRef(probe.Entry), Changeset = probe.Changeset, Set = new JsonObject { ["summary"] = "From a job" },

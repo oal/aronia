@@ -517,9 +517,10 @@ public sealed partial class OperationExecutor(
         {
             throw;
         }
-        catch (ProblemException ex) when (!Fail.IsBusy(ex))
+        catch (ProblemException)
         {
-            // The call may not be made as things are now, or a claimed key has no result yet.
+            // The call may not be made as things are now, or the lookup waited too long: what already failed says more than
+            // either.
             return null;
         }
         catch (OperationCanceledException)
@@ -780,7 +781,14 @@ public sealed partial class OperationExecutor(
                 }
                 // Not a deadlock, so not an attempt.
                 attempt--;
-                call.Turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    call.Turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ProblemException waited) when (call.ExternalMayHaveActed)
+                {
+                    throw ExternalFailure(call, waited);
+                }
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -1122,7 +1130,9 @@ public sealed partial class OperationExecutor(
     /// </summary>
     private ProblemException ExternalFailure(Call call, Exception ex)
     {
-        if (ex is ProblemException problem)
+        // A wait that ran out says to try again and that nothing was changed, which would send a second time: what may have acted
+        // answers as any other failure after acting does.
+        if (ex is ProblemException problem && !IsWait(problem))
         {
             return new ProblemException(WithExternalWarning(problem.Problem, call)) { Entry = problem.Entry };
         }
@@ -1138,6 +1148,9 @@ public sealed partial class OperationExecutor(
         return Fail.Conflict(ConflictReason.ConcurrentChange,
             $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).", hint);
     }
+
+    /// <summary>A typed answer that says to wait and run the operation again.</summary>
+    private static bool IsWait(ProblemException problem) => Fail.IsBusy(problem) || problem.Problem.Reason == ReasonRef.From(UnavailableReason.EntriesBusy).Reason;
 
     private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
     {

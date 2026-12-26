@@ -70,6 +70,9 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
 {
     public JobRunRow Run { get; } = run;
 
+    /// <summary>What an operation of the job's is waiting for another one with, while it is.</summary>
+    internal string? WaitingFor { get; private set; }
+
     public TimeProvider Clock { get; } = clock;
 
     /// <summary>Storage, for Aronia's built-in jobs. A site's jobs change content only through <see cref="ExecuteAsync{TResult}"/> or <see cref="ExecuteConfirmedAsync{TResult}"/>.</summary>
@@ -87,7 +90,8 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// a retry of the run must not repeat it.
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
-        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)), cancellationToken);
+        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)),
+            waiting => WaitingFor = waiting, cancellationToken);
 
     /// <summary>
     /// Like <see cref="ExecuteAsync{TResult}"/>, for an operation that needs confirming: it runs the operation's dry
@@ -96,7 +100,8 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// change between the dry run and the call fails as a conflict and changes nothing.
     /// </summary>
     public Task<TResult> ExecuteConfirmedAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
-        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteConfirmedAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)), cancellationToken);
+        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteConfirmedAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)),
+            waiting => WaitingFor = waiting, cancellationToken);
 
     private sealed class EmptyServices : IServiceProvider
     {
@@ -113,16 +118,19 @@ internal static class CodeActors
     /// A job's operation that waited for another one for as long as a write waits is tried again, until the job's timeout cancels it:
     /// failing the run would spend one of its few attempts on what someone else holds (#730).
     /// </summary>
-    public static async Task<TResult> WaitingOutBusyAsync<TResult>(Func<Task<TResult>> call, CancellationToken cancellationToken)
+    public static async Task<TResult> WaitingOutBusyAsync<TResult>(Func<Task<TResult>> call, Action<string?> waiting, CancellationToken cancellationToken)
     {
         while (true)
         {
             try
             {
-                return await call().ConfigureAwait(false);
+                var result = await call().ConfigureAwait(false);
+                waiting(null);
+                return result;
             }
             catch (Problems.ProblemException ex) when (Problems.Fail.IsBusy(ex))
             {
+                waiting(ex.Problem.Detail);
                 await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
             }
         }
@@ -665,11 +673,12 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         using var beating = new CancellationTokenSource();
         var beater = BeatAsync(Heartbeat, beating.Token);
         var succeeded = false;
+        JobContext? context = null;
         string outcome;
         try
         {
             await using var scope = services.CreateAsyncScope();
-            var context = new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider);
+            context = new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider);
             // A job always runs on the thread pool: one that blocks synchronously before its first await must not keep the
             // scheduler from starting other runs beside it. InsideJob marks the job's flow for RunPendingAsync/RunDueAsync.
             var result = await Task.Run(() =>
@@ -703,7 +712,9 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
                 // Another worker took the run over (this one's lease ran out): it records the outcome.
                 return;
             }
-            var message = timeout.IsCancellationRequested ? $"The run took longer than the job's timeout ({job.Definition.Timeout})." : StoredText.Of(ex.Message);
+            var message = !timeout.IsCancellationRequested ? StoredText.Of(ex.Message)
+                : $"The run took longer than the job's timeout ({job.Definition.Timeout})."
+                    + (context?.WaitingFor is { } held ? $" It was still waiting for another operation: {held}" : "");
             var retry = run.Attempts < job.Definition.MaxAttempts;
             LogJobFailed(logger, ex, run.Job, run.Id, run.Attempts, retry);
             if (!await FinishAsync(run, retry ? JobRunStates.Queued : JobRunStates.Failed, null, message,
