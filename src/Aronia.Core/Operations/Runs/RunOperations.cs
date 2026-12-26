@@ -92,11 +92,14 @@ internal static class Runs
         {
             return RunView.From(ctx.Actor, row, NoUnseen);
         }
-        var unseen = await ChangesetAccess.UnseenAsync(ctx, ChangesetAccess.StoredChangesets(row), ct).ConfigureAwait(false);
-        return RunView.From(ctx.Actor, row, unseen);
+        return (await ViewsAsync(ctx, [row], ct).ConfigureAwait(false))[0];
     }
 
-    /// <summary>The views of stored runs for this actor: one read for all rows of a list, none for an actor who reads every site.</summary>
+    /// <summary>
+    /// The views of stored runs for this actor: one read for all rows of a list, none for an actor who reads every site. The
+    /// changeset of their own run that is deleted since (<see cref="Plans.PlanRuns"/>) hides nothing from them; whoever reads the
+    /// run with <c>audit.read</c> can't be told whose sites it was about, so for them it stays one they don't see.
+    /// </summary>
     public static async ValueTask<IReadOnlyList<RunView>> ViewsAsync(OperationContext ctx, IReadOnlyList<RunRow> rows, CancellationToken ct)
     {
         if (ctx.Actor.ReadableSites is null)
@@ -105,7 +108,16 @@ internal static class Runs
         }
         var ids = rows.SelectMany(ChangesetAccess.StoredChangesets).ToHashSet();
         var unseen = await ChangesetAccess.UnseenAsync(ctx, ids, ct).ConfigureAwait(false);
-        return [.. rows.Select(row => RunView.From(ctx.Actor, row, unseen))];
+        var asked = rows.Where(row => IsOwn(ctx, row)).Select(ChangesetAccess.RunChangeset).OfType<Guid>().Where(unseen.Contains).ToHashSet();
+        if (asked.Count == 0)
+        {
+            return [.. rows.Select(row => RunView.From(ctx.Actor, row, unseen))];
+        }
+        var existing = await ctx.Content.GetChangesetsAsync(asked, ct).ConfigureAwait(false);
+        return [.. rows.Select(row => RunView.From(ctx.Actor, row,
+            IsOwn(ctx, row) && ChangesetAccess.RunChangeset(row) is { } own && asked.Contains(own) && !existing.ContainsKey(own)
+                ? unseen.Where(id => id != own).ToHashSet()
+                : unseen))];
     }
 
     /// <summary>A run to read: the actor's own, or anyone's with <c>audit.read</c>.</summary>

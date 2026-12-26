@@ -170,6 +170,9 @@ public interface IOperationStore
     /// <summary>How many of an actor's runs wait or run.</summary>
     ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken cancellationToken);
 
+    /// <summary>Whether a queued or running run other than <paramref name="runId"/> has this changeset as its own.</summary>
+    ValueTask<bool> HasOtherUnfinishedRunWithChangesetAsync(Guid runId, Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>An actor's runs of the plan with a hash (<c>input.planHash</c>) that haven't succeeded, newest first.</summary>
     ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken cancellationToken);
 

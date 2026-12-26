@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
+using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
@@ -114,15 +115,23 @@ internal static class PlanRuns
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
         foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
+            var earlierId = Guid.Parse((string)earlier.Input["changeset"]!);
+            var resumable = earlier.State is RunStates.Failed or RunStates.Cancelled;
+            // Under its lock, so a run that ends meanwhile and would delete the changeset sees this one waiting, or has deleted it.
+            var into = resumable ? await ctx.Content.LockChangesetAsync(earlierId, exclusive: false, ct).ConfigureAwait(false) : null;
+            if (resumable && into is null)
+            {
+                // Another run deleted the changeset it had made: there is nothing to resume into, so the plan starts afresh.
+                break;
+            }
             // A run's actor doesn't always see its changeset: a plan can apply into a changeset someone else owns, and its
             // entries can change site by site since. A run or its result is handed over only when the actor sees it.
-            var earlierId = Guid.Parse((string)earlier.Input["changeset"]!);
             await ChangesetAccess.RequireSeenAsync(ctx, earlierId, ct).ConfigureAwait(false);
-            if (earlier.State is RunStates.Failed or RunStates.Cancelled)
+            if (resumable)
             {
-                if (await ctx.Content.GetChangesetAsync(earlierId, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
+                if (into!.State != ChangesetStates.Open)
                 {
-                    // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
+                    // Published or abandoned since: the plan starts afresh too.
                     break;
                 }
                 await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
@@ -146,14 +155,18 @@ internal static class PlanRuns
         await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
 
         Guid changesetId;
-        if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
+        var createdHere = false;
+        var existing = plan.Changeset?.Id is { } named
+            ? await ctx.Content.LockChangesetAsync(named, exclusive: false, ct).ConfigureAwait(false)
+            : null;
+        if (existing is not null)
         {
-            await ChangesetAccess.RequireSeenAsync(ctx, named, ct).ConfigureAwait(false);
-            if (open.State != ChangesetStates.Open)
+            await ChangesetAccess.RequireSeenAsync(ctx, existing.Id, ct).ConfigureAwait(false);
+            if (existing.State != ChangesetStates.Open)
             {
-                throw ChangesetRules.NotOpen(open, "Apply the plan into a new changeset (leave out changeset.id).");
+                throw ChangesetRules.NotOpen(existing, "Apply the plan into a new changeset (leave out changeset.id).");
             }
-            changesetId = open.Id;
+            changesetId = existing.Id;
         }
         else
         {
@@ -165,10 +178,15 @@ internal static class PlanRuns
                 Id = plan.Changeset?.Id,
             }, ct).ConfigureAwait(false);
             changesetId = created.Id;
+            createdHere = true;
         }
 
         var run = new RunRow(ctx.NewId(), ApplyOperation, ctx.Actor, RunStates.Queued,
-            new JsonObject { ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
+            new JsonObject
+            {
+                ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash,
+                ["createdChangeset"] = createdHere,
+            },
             new JsonObject { ["next"] = 0 },
             new JsonObject { ["done"] = 0, ["total"] = plan.Steps.Count },
             null, null, false, 0, null, ctx.Now, ctx.Now, null);
@@ -189,8 +207,12 @@ internal static class PlanRuns
                 return null;
             }
             var id = Guid.Parse((string)earlier.Input["changeset"]!);
+            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } into)
+            {
+                break;
+            }
             await ChangesetAccess.RequireSeenAsync(ctx, id, ct).ConfigureAwait(false);
-            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { State: ChangesetStates.Open })
+            if (into.State == ChangesetStates.Open)
             {
                 return id;
             }
@@ -223,6 +245,10 @@ internal static class PlanRuns
 
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
         new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run.Actor, run), Migration = migration };
+
+    /// <summary>Whether the run made its changeset itself, rather than applying into one that existed before; kept in its input for a worker resuming it.</summary>
+    private static bool MadeChangeset(RunRow run, PlanDocument plan) =>
+        run.Input["createdChangeset"] is JsonValue value && value.TryGetValue<bool>(out var made) ? made : plan.Changeset?.Id is null;
 
     /// <summary>The keyless create entries earlier chunks made, kept in the run's checkpoint so a resumed run doesn't report them.</summary>
     private static List<Guid> KeylessIn(JsonObject checkpoint) =>
@@ -270,6 +296,7 @@ internal static class PlanRuns
         var names = new PlanNames(plan);
         var assets = PlanExecutor.AssetIndex.Build(plan);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
+        var createdHere = MadeChangeset(run, plan);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;
         var chunk = Math.Max(1, options.ChunkSize);
@@ -349,14 +376,28 @@ internal static class PlanRuns
                     return;
                 }
                 ctx.SeenChangesets.Add(changesetId);
+                if (plan.Publish)
+                {
+                    // The final publish takes the publish lock first, as every publish does (ADR 0022).
+                    await ctx.Content.AcquirePublishLockAsync(token).ConfigureAwait(false);
+                }
+                // What the changeset holds is read under its lock: someone may have written to it while the run worked.
+                var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, token).ConfigureAwait(false);
                 var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
                 var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
+                // Only a changeset nobody else has touched goes: still as its creation left it, no live lease, no version of a draft discarded in it, no other unfinished run naming it.
+                var deleting = !hasContent && createdHere && changeset.State == ChangesetStates.Open && changeset.Version == 1
+                    && !await ctx.Content.AnyLeaseInChangesetAsync(changesetId, ctx.Now, token).ConfigureAwait(false)
+                    && !await ctx.Content.AnyVersionOfChangesetAsync(changesetId, token).ConfigureAwait(false)
+                    && !await ctx.Session.Operations.HasOtherUnfinishedRunWithChangesetAsync(run.Id, changesetId, token).ConfigureAwait(false);
                 var resultWarnings = new List<Content.WriteWarning>(warnings);
                 if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)
                 {
                     resultWarnings.Add(unnamed);
                 }
                 var published = false;
+                var assetTypes = await PlanExecutor.ResolveAssetTypesAsync(ctx, names, assets, changesetId, token).ConfigureAwait(false);
+                resultWarnings.AddRange(PlanExecutor.AssetConflictWarnings(assets, assetTypes, names, ctx.Schema));
                 if (plan.Publish && hasContent)
                 {
                     // The atomic step: everything the run wrote goes live in one transaction, or nothing does.
@@ -367,9 +408,16 @@ internal static class PlanRuns
                 {
                     await ctx.Session.Schema.RecordContentMigrationAsync(migration, changesetId, ctx.Now, ctx.Actor.ToRef(), token).ConfigureAwait(false);
                 }
-                var assetTypes = await PlanExecutor.ResolveAssetTypesAsync(ctx, names, assets, changesetId, token).ConfigureAwait(false);
-                resultWarnings.AddRange(PlanExecutor.AssetConflictWarnings(assets, assetTypes, names, ctx.Schema));
-                var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false)
+                if (deleting)
+                {
+                    // Nothing drifted: the changeset the run made goes, as in a plan applied in one transaction.
+                    // Its readers learn it is gone from the event, as one abandoned in place.
+                    var abandoned = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.Abandoned };
+                    ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+                    await ctx.Content.DeleteChangesetAsync(changesetId, token).ConfigureAwait(false);
+                }
+                var ended = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned;
+                var result = new PlanApplyResult(deleting || (!hasContent && ended) ? null : changesetId, [], published, false)
                 {
                     Migration = migration,
                     Warnings = PlanExecutor.CapWarnings(resultWarnings),
