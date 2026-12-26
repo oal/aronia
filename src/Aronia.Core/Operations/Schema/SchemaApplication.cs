@@ -65,7 +65,8 @@ internal static class SchemaRules
     /// <summary>Where a person approves a schema plan in a browser (M8-C serves it), relative to the host.</summary>
     public static string ApprovalPath(string planHash) => "/admin/schema/plans/" + Uri.EscapeDataString(planHash);
 
-    public static async ValueTask CheckDestructiveAsync(OperationContext ctx, ISchemaPolicy policy, SchemaPlan plan, bool requested, string? approvedPlan, CancellationToken ct)
+    public static async ValueTask CheckDestructiveAsync(OperationContext ctx, ISchemaPolicy policy, SchemaPlan plan, bool requested, string? approvedPlan, CancellationToken ct,
+        bool lockAccess = true)
     {
         var destructive = plan.Steps.Where(s => s.Destructive).ToList();
         if (destructive.Count == 0)
@@ -100,7 +101,7 @@ internal static class SchemaRules
         {
             try
             {
-                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ctx.Now, ct).ConfigureAwait(false);
+                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ctx.Now, ct, lockAccess).ConfigureAwait(false);
                 if (approver.HasPermission(Access.Permissions.SchemaApply))
                 {
                     ctx.Observe("schema.approval", hash);
@@ -151,14 +152,15 @@ internal static class SchemaAnalysis
     private const int Named = 5;
 
     /// <param name="plan">The plan with the indexes it repairs (<see cref="RepairIndexesAsync"/>), which stored values can be too long for as well.</param>
-    public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct)
+    public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct,
+        bool computed = true)
     {
         if (applied is null)
         {
             return plan;
         }
         // Judged only where the plan can otherwise run: what it can't read it couldn't compute from either.
-        var uncomputed = plan.Steps.All(s => s.Supported) ? await UncomputedAsync(ctx, plan, code, ct).ConfigureAwait(false) : new UncomputedEntries();
+        var uncomputed = computed && plan.Steps.All(s => s.Supported) ? await UncomputedAsync(ctx, plan, code, ct).ConfigureAwait(false) : new UncomputedEntries();
         var tooLong = await TooLongToIndexAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         if (uncomputed.IsEmpty && tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
         {
@@ -227,24 +229,13 @@ internal static class SchemaAnalysis
         {
             foreach (var type in code.Types.Where(t => t.CanBeEntry && t.Computed.Count > 0 && plan.Steps.Any(s => UncomputedEntries.Projects(s, t, reroutes: false))))
             {
-                var gainsVariants = plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.CreateVariants && a.Type == type.Key));
                 var stored = StoredKey(plan, type.Key);
                 for (Guid? after = null; ;)
                 {
                     var ids = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.Active, after, Page, ct).ConfigureAwait(false);
-                    var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
-                    foreach (var input in inputs.Values.Where(i => i.Entry.CreatedIn is null))
+                    foreach (var (entry, fields) in await ProjectedFieldsAsync(ctx, plan, code, type, ids, ct).ConfigureAwait(false))
                     {
-                        // Its type may be stored under an earlier key still.
-                        var entry = EntryLoader.Load(ctx, input with { Entry = input.Entry with { Type = type.Key } }, null);
-                        foreach (var key in Publishing.DocumentKeys(code, entry.Entry))
-                        {
-                            // A variant the plan makes is published where the invariant part is.
-                            if (entry.IsLive(key.Locale) || (gainsVariants && entry.Invariant.Published is not null && !entry.Variants.ContainsKey(key.Locale)))
-                            {
-                                uncomputed.Project(ctx, type, type.Upgrade(Publishing.PublishedValues(entry, key.Locale)), entry.Entry.Id);
-                            }
-                        }
+                        uncomputed.Project(ctx, type, fields, entry);
                     }
                     if (ids.Count < Page)
                     {
@@ -259,6 +250,37 @@ internal static class SchemaAnalysis
             ctx.Schema = before;
         }
         return uncomputed;
+    }
+
+    /// <summary>
+    /// The published fields of these entries of a type as applying the plan would project them, one set for each published document: what the type's
+    /// computed getters are given. <paramref name="ctx"/> reads with <paramref name="code"/>.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<(Guid Entry, JsonObject Fields)>> ProjectedFieldsAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code,
+        ContentTypeSchema type, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var gainsVariants = plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.CreateVariants && a.Type == type.Key));
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var projected = new List<(Guid, JsonObject)>();
+        // In id order, as the ids are, so that "the first that threw" is the same entry each time.
+        foreach (var id in ids)
+        {
+            if (!inputs.TryGetValue(id, out var input) || input.Entry.CreatedIn is not null)
+            {
+                continue;
+            }
+            // Its type may be stored under an earlier key still.
+            var entry = EntryLoader.Load(ctx, input with { Entry = input.Entry with { Type = type.Key } }, null);
+            foreach (var key in Publishing.DocumentKeys(code, entry.Entry))
+            {
+                // A variant the plan makes is published where the invariant part is.
+                if (entry.IsLive(key.Locale) || (gainsVariants && entry.Invariant.Published is not null && !entry.Variants.ContainsKey(key.Locale)))
+                {
+                    projected.Add((id, type.Upgrade(Publishing.PublishedValues(entry, key.Locale))));
+                }
+            }
+        }
+        return projected;
     }
 
     /// <summary>What helps where an editor can still change the values.</summary>

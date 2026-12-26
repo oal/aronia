@@ -163,6 +163,35 @@ public sealed class SqliteStorage : IStorage, IDisposable
         }
     }
 
+    /// <summary>
+    /// Refuses a database that a running host has, as a host would, and opens it read-only otherwise. The database and its log stay as they were;
+    /// SQLite may leave the empty files it keeps beside a database it reads.
+    /// </summary>
+    public async ValueTask<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_path))
+        {
+            return null;
+        }
+        if (ProcessLock.HeldByAnother(_path) is { } holder)
+        {
+            throw new StorageHeldException(
+                $"Another process has the database '{_path}' open: {holder}. SQLite storage is for one process at a time: run the check on a copy of the " +
+                "database (the storage.backup job's copy, or the file copied while the host is stopped), or stop the host first.");
+        }
+        _connections.OpenToRead();
+        var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _migrator.Check(db);
+            return Migrator.IsEmpty(db) ? SystemSchemaState.Empty : _migrator.Pending(db).Count == 0 ? SystemSchemaState.Current : SystemSchemaState.Older;
+        }
+        finally
+        {
+            _connections.Return(db);
+        }
+    }
+
     public async ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken)
     {
         var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);

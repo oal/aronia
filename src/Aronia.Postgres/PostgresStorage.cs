@@ -337,6 +337,9 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) =>
         new(_migrator.IsMigratedAsync(cancellationToken));
 
+    public ValueTask<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken) =>
+        new(_migrator.InspectAsync(cancellationToken));
+
     public async ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken) =>
         await _migrator.FindNewerAsync(((PostgresSession)session).Connection, cancellationToken).ConfigureAwait(false) is { } newer ? new StorageStatus("postgres", [newer]) : null;
 

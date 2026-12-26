@@ -210,6 +210,8 @@ internal static class DatabaseFile
         }
     }
 
-    public static string ConnectionString(string path) =>
-        new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, Mode = SqliteOpenMode.ReadWrite, DefaultTimeout = SqliteDb.BusySeconds }.ConnectionString;
+    public static string ConnectionString(string path, bool readOnly = false) => new SqliteConnectionStringBuilder
+    {
+        DataSource = path, Pooling = false, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite, DefaultTimeout = SqliteDb.BusySeconds,
+    }.ConnectionString;
 }

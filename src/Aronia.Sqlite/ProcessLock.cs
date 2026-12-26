@@ -67,6 +67,31 @@ internal sealed partial class ProcessLock : IDisposable
         }
     }
 
+    /// <summary>
+    /// Who has the database when another process does, else null. It takes nothing: the lock is asked for and given back, and nothing is written, not
+    /// even the lock file when there is none (a copy of a database has none).
+    /// </summary>
+    public static string? HeldByAnother(string path)
+    {
+        lock (Gate)
+        {
+            if (Held.ContainsKey(path) || !File.Exists(path + "-lock"))
+            {
+                return null;
+            }
+            var opened = raw.sqlite3_open_v2(path + "-lock", out var connection, raw.SQLITE_OPEN_READWRITE, null);
+            using (connection)
+            {
+                var taken = opened == raw.SQLITE_OK ? raw.sqlite3_exec(connection, "BEGIN IMMEDIATE") : opened;
+                if (taken == raw.SQLITE_OK)
+                {
+                    raw.sqlite3_exec(connection, "ROLLBACK");
+                }
+                return taken is raw.SQLITE_BUSY or raw.SQLITE_LOCKED ? Holder(path) : null;
+            }
+        }
+    }
+
     private static ProcessLock? TryTake(string path, string named, Action first)
     {
         lock (Gate)

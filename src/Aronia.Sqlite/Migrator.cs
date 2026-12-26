@@ -57,7 +57,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
 
     private static string Number(long version) => "version " + version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    private static bool IsEmpty(SqliteDb db) => Version(db) == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
+    public static bool IsEmpty(SqliteDb db) => Version(db) == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
 
     /// <param name="db">A connection of its own, outside a transaction: foreign keys are off on it meanwhile.</param>
     public void Run(SqliteDb db, CancellationToken cancellationToken)

@@ -3,6 +3,21 @@ using Aronia.Schema;
 
 namespace Aronia.Storage;
 
+/// <summary>Another process has the database, where storage is for one at a time (<see cref="IStorage.InspectAsync"/>).</summary>
+public sealed class StorageHeldException(string message) : Exception(message);
+
+/// <summary>A database's system schema beside this build's (<see cref="IStorage.InspectAsync"/>). A newer one is refused.</summary>
+public enum SystemSchemaState
+{
+    /// <summary>Aronia has made nothing in it: startup makes everything.</summary>
+    Empty,
+
+    /// <summary>It lacks migrations that startup applies.</summary>
+    Older,
+
+    Current,
+}
+
 /// <summary>The storage provider (Aronia.Postgres). The domain core talks to storage only through these interfaces.</summary>
 public interface IStorage
 {
@@ -17,6 +32,14 @@ public interface IStorage
     /// asks <see cref="NewerDatabase"/> as <see cref="MigrateAsync"/> does.
     /// </summary>
     ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// For what reads a database that no host of this process has started on (<c>schema check</c>): says how its system schema compares with this
+    /// build's, and makes <see cref="BeginReadAsync"/> work without writing anything, not a file beside the database's and not a lock that stays.
+    /// Refuses as startup would (<see cref="NewerDatabase"/>). Null: there is no database, so nothing to read.
+    /// </summary>
+    async ValueTask<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken) =>
+        await IsMigratedAsync(cancellationToken).ConfigureAwait(false) ? SystemSchemaState.Current : SystemSchemaState.Older;
 
     /// <summary>
     /// Whether the storage works in the caller's thread, so that its calls return only when they are done. Site code that uses it then may not return to
