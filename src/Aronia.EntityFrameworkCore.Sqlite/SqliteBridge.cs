@@ -37,19 +37,25 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
         var table = Schema + ".published_documents";
         // The site's documents, and the shared entries' where the type may have them. The type key is a manifest identifier and
         // inlined, so the planner matches the fields' partial indexes. published_documents_key is on coalesce(site_id, ''),
-        // which a join from the app's rows seeks by; the field indexes are on site_id itself, so a type that can't be shared
+        // which a join from the app's rows seeks by in one locale; the field indexes are on site_id itself, so a type that can't be shared
         // names the site twice. For both sets it is one condition on one SELECT: SQLite pushes a join into a UNION ALL in
         // some statements only, and reads both halves in full in the others.
         var sites = type.SiteScoped ? "pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}" : "coalesce(pd.site_id, '') IN ({1}, '')";
         var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND {sites}";
         // As QuerySql.From: the first locale of the chain that has a document, per entry (an entry is the site's or shared,
-        // never both).
+        // never both). For a type that may be shared the chain is the outer loop (CROSS JOIN keeps SQLite's order), so the
+        // documents are sought by type and locale: left to itself SQLite takes published_documents_key, where only the
+        // site's part of the condition narrows, and reads every type of the site. A type that can't be shared keeps that
+        // plan: it reads in entry order, so a Take stops early where the type is most of the site.
+        var chained = type.SiteScoped
+            ? $"{table} pd JOIN json_each({{0}}) chain"
+            : $"json_each({{0}}) chain CROSS JOIN {table} pd";
         var from = chain.Count == 1
             ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
             : $$"""
                 SELECT {{columns}} FROM (
                     SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
-                    FROM {{table}} pd JOIN json_each({0}) chain ON chain.value = pd.locale
+                    FROM {{chained}} ON chain.value = pd.locale
                     WHERE {{where}}
                 ) pd WHERE pd.chain_rank = 1
                 """;

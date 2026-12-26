@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
 using Aronia.Content;
@@ -343,16 +345,54 @@ public sealed partial class EntityFrameworkTests
             var plan = await ExplainAsync(db, commands.Last!);
             var searches = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal)
                 && line.Contains("INDEX published_documents_", StringComparison.Ordinal)).ToList();
-            // The documents are read once, through the key that starts with the site.
-            Assert.Contains("INDEX published_documents_key (<expr>=?", Assert.Single(searches), StringComparison.Ordinal);
+            var search = Assert.Single(searches);
             Assert.DoesNotContain("SCAN pd USING", plan, StringComparison.Ordinal);
             if (locale == "en")
             {
                 // Each of the app's rows seeks its entry, and nothing is read ahead into a temporary table or index.
-                Assert.Contains("entry_id=? AND locale=?", searches[0], StringComparison.Ordinal);
+                Assert.Contains("INDEX published_documents_key (<expr>=? AND entry_id=? AND locale=?", search, StringComparison.Ordinal);
                 Assert.DoesNotContain("MATERIALIZE", plan, StringComparison.Ordinal);
                 Assert.DoesNotContain("AUTOMATIC", plan, StringComparison.Ordinal);
             }
+            else
+            {
+                // A chain's documents are read before the join, so what bounds the read is the type: without it, every
+                // published document of the site.
+                Assert.Contains("type=?", search, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("en", "INDEX aronia_f_note_summary (ANY(site_id) AND locale=? AND <expr>=?)")]
+    // A chain picks each entry's locale before the filter applies, so it reads the type's documents.
+    [InlineData("nb", "type=?")]
+    public async Task A_filter_on_a_field_of_a_type_that_may_be_shared_does_not_read_other_types(string locale, string expected)
+    {
+        // The test model with the note's summary filterable, so that a type that may be shared has a field index.
+        await using var host = await SqliteHost.StartAsync(model: cms => cms.AddContentModel<FilterableNotes>().AddSite<Model.MainSite>().AddSite<Model.DocsSite>());
+        await using var db = await ShopAsync(host);
+        var notes = db.Published<Model.Note>(Model.DocsSite.Definition, locale);
+
+        // The site is no column of the field's index that the condition can seek: SQLite skips through it (Statistics.cs).
+        var plan = await PlanAsync(db, notes.Where(d => d.Field(n => n.Summary) == "Ridge").Select(d => d.Id));
+
+        var search = Assert.Single(plan.Split('\n'), line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal));
+        Assert.Contains(expected, search, StringComparison.Ordinal);
+    }
+
+    private sealed class FilterableNotes : IContentModel
+    {
+        public static ContentModel Model { get; } = Build();
+
+        private static ContentModel Build()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            var note = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "note")!;
+            note["fields"]!.AsArray().Single(f => (string?)f!["key"] == "summary")!["filterable"] = true;
+            var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+            manifest["hash"] = hash;
+            return new ContentModel(manifest.ToJsonString(), hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
         }
     }
 

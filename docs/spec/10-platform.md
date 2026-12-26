@@ -1195,12 +1195,13 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 - **Aronia's own file is refused** as the app's database.
 - **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
   that takes the file again makes the bridge attach it anew to the pooled connections.
-- **A type whose entries may be shared** is read by one condition, `coalesce(site_id, '') IN (site, '')`, so a join from
-  the app's rows seeks each entry by id, and a filter on a field still uses its index. A listing of such a type that sorts
-  by `PublishedAt` or a field reads all the site's and the shared documents of the type and sorts them, and so does a
-  `Take` without a sort through a fallback chain. Before the bridge read a site's own entries, these listings were fast,
-  but they returned the shared entries only. A `UNION ALL` of the two sets sorts some listings from the indexes, but
-  SQLite pushes a join into it in some statements only, and reads both halves in full in the others.
+- **A type whose entries may be shared** is read by one condition, `coalesce(site_id, '') IN (site, '')`. In one locale a
+  join from the app's rows seeks each entry by id, and a filter on a field uses its index. Through a fallback chain each
+  entry's locale is chosen first, so a join or a listing reads the documents of the type in the chain's locales, every
+  site's. A listing that sorts by `PublishedAt` or a field reads all the site's and the shared documents of the type and
+  sorts them. Before the bridge read a site's own entries, these listings were fast, but they returned the shared entries
+  only. A `UNION ALL` of the two sets sorts some listings from the indexes, but SQLite pushes a join into it in some
+  statements only, and reads both halves in full in the others.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
