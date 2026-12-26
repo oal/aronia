@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Json;
 
 namespace Aronia.Cli.Plans;
 
@@ -48,6 +49,8 @@ internal static class PlanFile
             try
             {
                 document = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                // A property given twice and half a surrogate pair are otherwise thrown only when first read.
+                RequestJson.Check(document);
             }
             catch (JsonException e)
             {
@@ -121,6 +124,10 @@ internal static class PlanFile
     private static string ResolveReference(string reference, string folder, string display, bool asset, bool filesGiven)
     {
         var relative = reference[1..];
+        if (relative.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new CliProblemException(new CliProblem("usage", "badPlan", $"{display}: a file reference holds a NUL character.", Hint: "See docs/spec/08-agents.md#plans."));
+        }
         if (relative[0] is '/' or '\\' || relative.Contains(':', StringComparison.Ordinal) || relative.Split('/', '\\').Any(s => s == ".."))
         {
             throw Escapes(reference, display, asset, filesGiven);

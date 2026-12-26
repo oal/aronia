@@ -23,6 +23,12 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal static class PlanMerge
 {
+    private static readonly HashSet<string> StepProperties = new(StringComparer.Ordinal)
+    {
+        "create", "set", "move", "delete", "unpublish", "key", "id", "site", "locale", "mode", "parent", "after", "before", "fields",
+        "visibility", "publishedAt",
+    };
+
     /// <summary>
     /// The merged plan, the keys it added and removed, the text files it wrote, and whether comments inside it were
     /// dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
@@ -36,6 +42,8 @@ internal static class PlanMerge
         var (original, full, text) = PlanFile.ReadRaw(context, planPath);
         var folder = Path.GetDirectoryName(full)!;
         var display = context.Display(full);
+        // Before anything is read further, fetched or written: everything below takes the file's values as these kinds.
+        PlanShape.Check(original, display);
         if (!Guid.TryParse((string?)original["namespace"], out var ns))
         {
             throw new CliProblemException(new CliProblem("usage", "badPlan", $"{display} has no namespace, so its keys name no ids to export into.",
@@ -45,19 +53,19 @@ internal static class PlanMerge
 
         // The plan's keys: each create step's entry is its id, or UUIDv5(namespace, key).
         var explicitIds = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var step in steps.Where(s => s.ContainsKey("create") && (string?)s["key"] is not null && (string?)s["id"] is not null))
+        foreach (var step in steps.Where(s => s["create"] is not null && (string?)s["key"] is not null && (string?)s["id"] is not null))
         {
-            explicitIds.TryAdd((string)step["key"]!, ((string)step["id"]!).ToLowerInvariant());
+            explicitIds.TryAdd((string)step["key"]!, IdText((string)step["id"]!));
         }
         string IdOfKey(string key) => explicitIds.TryGetValue(key, out var id) ? id : DeterministicIds.Create(ns, key).ToString();
-        string? EntryOf(JsonObject step) => step.ContainsKey("create")
-            ? (string?)step["id"] is { } id ? id.ToLowerInvariant() : (string?)step["key"] is { } key ? IdOfKey(key) : null
+        string? EntryOf(JsonObject step) => step["create"] is not null
+            ? (string?)step["id"] is { } id ? IdText(id) : (string?)step["key"] is { } key ? IdOfKey(key) : null
             : Target(step["set"]);
         string? Target(JsonNode? target) => target switch
         {
             JsonObject o when (string?)o["$key"] is { } key => IdOfKey(key),
-            JsonObject o when (string?)o["id"] is { } id => id.ToLowerInvariant(),
-            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>().ToLowerInvariant(),
+            JsonObject o when (string?)o["id"] is { } id => IdText(id),
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => IdText(v.GetValue<string>()),
             _ => null,
         };
         var keyOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -68,7 +76,7 @@ internal static class PlanMerge
         foreach (var step in steps)
         {
             var entry = EntryOf(step);
-            if (step.ContainsKey("create") && entry is not null)
+            if (step["create"] is not null && entry is not null)
             {
                 originals.TryAdd(entry, step);
                 if ((string?)step["key"] is { } key)
@@ -78,7 +86,7 @@ internal static class PlanMerge
                     idOf.TryAdd(key, entry);
                 }
             }
-            else if (step.ContainsKey("set") && entry is not null && (string?)step["locale"] is { } locale)
+            else if (step["set"] is not null && entry is not null && (string?)step["locale"] is { } locale)
             {
                 originalSets.TryAdd((entry, locale), step);
             }
@@ -105,7 +113,7 @@ internal static class PlanMerge
             {
                 continue;
             }
-            var name = step.ContainsKey("create") ? "create" : "set:" + (string?)step["locale"];
+            var name = step["create"] is not null ? "create" : "set:" + (string?)step["locale"];
             foreach (var (field, value) in fields)
             {
                 if (value is JsonObject { Count: 1 } markdown && markdown["$markdown"] is JsonValue file && file.GetValueKind() == JsonValueKind.String
@@ -236,7 +244,7 @@ internal static class PlanMerge
                     ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, createFields),
                 });
             }
-            units[id] = unit;
+            units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
         }
 
         // The steps: each in its place, an exported entry's create step standing for its new steps and its old set steps
@@ -256,14 +264,14 @@ internal static class PlanMerge
         foreach (var step in steps)
         {
             var entry = EntryOf(step);
-            if (step.ContainsKey("create") && entry is not null && exported.Contains(entry))
+            if (step["create"] is not null && entry is not null && exported.Contains(entry))
             {
                 if (placed.Add(entry))
                 {
                     sequence.Add(entry);
                 }
             }
-            else if (entry is not null && (step.ContainsKey("create") || step.ContainsKey("set")) && (exported.Contains(entry) || gone.Contains(entry)))
+            else if (entry is not null && (step["create"] is not null || step["set"] is not null) && (exported.Contains(entry) || gone.Contains(entry)))
             {
                 // Written again with its entry, or its entry is gone.
             }
@@ -310,8 +318,10 @@ internal static class PlanMerge
         var plan = new JsonObject();
         foreach (var (key, value) in original)
         {
-            plan[key] = key == "steps" ? new JsonArray([.. final.Select(s => (JsonNode)s.Item1.DeepClone())]) : value?.DeepClone();
+            plan[key] = value?.DeepClone();
         }
+        // A plan may leave its steps out, or give none.
+        plan["steps"] = new JsonArray([.. final.Select(s => (JsonNode)s.Item1.DeepClone())]);
         var (header, dropped) = Header(text);
         string? merged = null;
         if (original["steps"] is JsonArray all && all.Count == steps.Count && PlanText.Split(text, all, display) is { } planText)
@@ -319,6 +329,33 @@ internal static class PlanMerge
             merged = planText.Write(final, out dropped);
         }
         return new Result(plan, header, added, removed, written, dropped, merged);
+    }
+
+    /// <summary>An id as the export writes one: a plan may give a target's without hyphens or in braces.</summary>
+    private static string IdText(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
+
+    /// <summary>The properties of a plan's step this CLI doesn't know (a newer host's), carried to the step written again, each after the one it followed.</summary>
+    private static JsonObject KeepUnknown(JsonObject written, JsonObject? before)
+    {
+        if (before is null || before.All(p => StepProperties.Contains(p.Key)))
+        {
+            return written;
+        }
+        var properties = written.ToList();
+        var after = 0;
+        foreach (var (name, value) in before)
+        {
+            var at = properties.FindIndex(p => p.Key == name);
+            if (at >= 0)
+            {
+                after = at + 1;
+            }
+            else if (!StepProperties.Contains(name))
+            {
+                properties.Insert(after++, KeyValuePair.Create(name, value));
+            }
+        }
+        return new JsonObject(properties.Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
     }
 
     /// <summary>The file's leading comment lines (kept), and whether it has comments after them (which aren't).</summary>
@@ -456,7 +493,7 @@ internal static class PlanMerge
         }
         switch (written, plan)
         {
-            case (JsonObject doc, JsonObject { Count: 1 } markdown) when (string?)doc["type"] == "doc" && Text(markdown["$markdown"]) is { } source:
+            case (JsonObject doc, JsonObject { Count: 1 } markdown) when Text(doc["type"]) == "doc" && Text(markdown["$markdown"]) is { } source:
                 if (PlanFile.IsFileReference(source))
                 {
                     var path = PlanFile.ResolveReference(source, folder, display);
@@ -464,7 +501,7 @@ internal static class PlanMerge
                 }
                 return ReadsAs(source, doc, schema, links);
             case (JsonObject value, JsonObject { Count: 1 } html) when Text(html["$html"]) is { } htmlSource
-                && (Text(value["$markdown"]) is not null || (string?)value["type"] == "doc"):
+                && (Text(value["$markdown"]) is not null || Text(value["type"]) == "doc"):
             {
                 if (PlanFile.IsHtmlFileReference(htmlSource))
                 {

@@ -98,8 +98,15 @@ internal sealed class PlanText
     public string Write(IEnumerable<(JsonObject Step, int? Original)> steps, out bool droppedComments)
     {
         droppedComments = false;
+        var list = steps.ToList();
         var text = new StringBuilder(_before);
-        foreach (var (step, original) in steps)
+        if (list.Count == 0)
+        {
+            // A bare "steps:" is null, which applying refuses.
+            text.Insert(_before.LastIndexOf('\n', _before.Length - 2) + 1 + "steps:".Length, " []");
+            droppedComments = _items.Exists(i => HasComment(i.Leading) || HasComment(i.Body));
+        }
+        foreach (var (step, original) in list)
         {
             if (original is { } m)
             {

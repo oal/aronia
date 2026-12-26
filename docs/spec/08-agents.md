@@ -489,7 +489,9 @@ publish: true
     rule and `FieldValues` rules as applying: unknown fields, retired or newer-model fields (`usage`/`readOnlyField`,
     including inside components and plain objects), shapes, patterns, formats, limits, components, embedded or
     disallowed rich-text nodes, Markdown (`$markdown`, including key links and file references), `$asset` and `$blob`
-    values, `$key` references, duplicate component keys and rich-text node totals. An existing entry's create update
+    values, `$key` references (in a `$asset`'s own fields as applying reads them; for a `$asset` without a `type`, only
+    what applying refuses whatever the blob's kind: a field no asset type can hold a reference in, such as `alt`, given
+    an object, a nested `$asset`, or a name starting with `$`), duplicate component keys and rich-text node totals. An existing entry's create update
     checks only the fields the step gives (untouched required fields are in `notChecked`), while a fresh entry's final
     state is checked for required fields and constraints as publishing would. `set`: the target resolves; its type
     comes from the plan or the stored head in bulk (a target whose entry isn't found or readable has its fields' values
@@ -685,7 +687,13 @@ publish: true
   so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
-  its leading comments. The result names the keys `added` and `removed` and the `texts` rewritten. The YAML writer puts a
+  its leading comments. A step written again keeps the properties the CLI doesn't know (a newer host's), and a plan left
+  with no steps gets `steps: []`. A target's id is read as a GUID however it is written. Export reads the file itself, so
+  it first checks the values it reads: `namespace`, `steps` (a list; a bare `steps:` is refused), each step, its `create`,
+  `key`, `id`, `locale`, targets and `fields`, and the `$asset`, `$markdown` and `$html` values in the fields. A wrong
+  kind there is `usage`/`badPlan`, naming the file and the place as a JSON Pointer, before anything is fetched or
+  written. It refuses nothing the host takes and leaves names it doesn't know alone: everything else in the file is the
+  host's to judge when the plan is applied. The result names the keys `added` and `removed` and the `texts` rewritten. The YAML writer puts a
   short mapping or list of scalars or short mappings on one line (`{ $key: front }`, `[{ $key: a }, { $key: b }]`),
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
   project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's (Halvard Outdoor's site, in en
@@ -719,7 +727,10 @@ publish: true
   identity, never by a key a plan could write; a plan with `$localFile` is `usage`/`badPlan`). The
   domain core upserts one asset entry per blob (id UUIDv5(namespace, `asset:{sha256}`), so applying the plan again
   updates it; the plan needs a namespace), of the type named or the built-in type of the blob's kind (image, video,
-  audio, file), with the value's other keys as its fields, in the plan's changeset, and puts a reference to it in the
+  audio, file), with the value's other keys as its fields (`$key`, `$markdown` and `$html` are read there as in any
+  field that takes them, so a site's own asset type can name a plan's entry: `photographer: { $key: kari }`; a text
+  field such as `alt` refuses the object, a `$asset` among them is refused, as is a name starting with `$`, and `blob`
+  is replaced by the file's), in the plan's changeset, and puts a reference to it in the
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
