@@ -25,8 +25,8 @@ const blossom: Json = { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image
 /** The types the fields point at. */
 const targets: Json[] = [
   { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
-  { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true }] },
-  { key: "landingPage", kind: "page", name: "Landing page", label: "Landing page", localized: true, titleField: "title", route: { pattern: "{parent}/{slug}", tree: true }, fields: [{ key: "title", kind: "text", label: "Title", required: true }] },
+  { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }] },
+  { key: "landingPage", kind: "page", name: "Landing page", label: "Landing page", localized: true, titleField: "title", route: { pattern: "{parent}/{slug}", tree: true }, fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }] },
   { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }, { key: "file", kind: "blob" }] },
 ];
 

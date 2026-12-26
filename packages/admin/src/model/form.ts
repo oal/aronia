@@ -65,6 +65,7 @@ export interface TypeDef {
   kind: string;
   label: string | null;
   description: string | null;
+  /** Whether its entries have languages: some field is localized. */
   localized: boolean;
   titleField: string | null;
   singleton: boolean;
@@ -213,7 +214,9 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       kind: str(t["kind"]) ?? "entry",
       label: str(t["label"]) ?? str(t["name"]),
       description: str(t["description"]),
-      localized: t["localized"] === true,
+      // The type's own flag is only its fields' default: it has languages when any field is localized, as the core
+      // says (ContentTypeSchema.HasVariants, retired fields included, computed values not).
+      localized: fields.some((f) => f.localized),
       titleField: str(t["titleField"]),
       singleton: t["singleton"] === true,
       singletonKey: str(t["singletonKey"]),

@@ -746,6 +746,11 @@ form's layer); the core decides the rules again on create.
   published value), with a "copy" action per field. Invariant fields aren't repeated.
 - The preview follows the form's locale.
 
+A type has languages when any of its fields is localized, as the core decides which types have variants. The manifest's
+`types[].localized` is only the default for the type's fields, so the admin doesn't go by it: it works the answer out
+where it reads the manifest (`readForm`, `model/form.ts`), and the switcher, translation mode, creating, publishing and
+the type lists all follow it. The sample's `author`, with only its `bio` localized, has languages.
+
 *As built (M12-B)*: the **locale switcher** is a menu beside the status in the editor's header
 (`editor/locales.tsx`): the site's locales (the entry's own first when it has no site) in the site's order, each
 existing variant with its status in the form's layer, and under "Not translated yet" **Add {language}…** (when the actor
