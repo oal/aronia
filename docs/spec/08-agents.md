@@ -697,7 +697,10 @@ publish: true
   and compares values in the form a write stores: numbers by value, a link's `anchor` and `query` without a leading `#`
   or `?` and empty ones absent, an instant in UTC with `Z`, a time as `HH:mm:ss` with a fraction when present, a
   decimal without trailing zeros, an earlier enum member as its current key, a reference id as a canonical GUID, a
-  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. When `Same`, the
+  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. Outside JSON
+  fields, `null` and a missing value compare alike and a `null` list compares as `[]`. A `json` field compares exactly
+  and is written in full, with no link, null or value rules at any depth. An asset's blob keeps the plan's own `$blob`
+  path while its hash is the same; another file writes the exported `$blob` reference. When `Same`, the
   plan's node stays untouched; otherwise the stored value is mapped one level down against the matching parts of the
   plan's value, and what has no plan value is written as before (a reference to an asset the plan makes with `$asset`
   gets the first `$asset` value written for it, else `{ $key }`, else its id). Below a field's own value, a key the plan
@@ -716,7 +719,7 @@ publish: true
   another table separator, or a directive without the key its component has in that place, is the same), inline
   otherwise; a JSON document with a `$asset` directive stays JSON; a JSON document without `$asset` or a new field is
   Markdown when Markdown can say it and JSON otherwise. Nested rich text that changed becomes a JSON document. Markdown
-  that names an asset no step left in the plan makes stays Markdown naming its id, as on main. Items of a list are
+  that names an asset no step left in the plan makes stays Markdown naming its id. Items of a list are
   matched once by one scored assignment: the same key, else `Same`, else the same type with the most fields `Same`,
   else the same place. Better scores go first over the whole list, equal scores prefer the nearest place, and no plan
   item is used twice; an item matched only by its place lends its `$asset` values only to references to that same asset
@@ -730,7 +733,7 @@ publish: true
   value that still says what the file says keeps the reference, and one that says something different is written inline
   with a warning. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
-  (a `$key`) without the fields read with it. A field at its default is left out of a step unless that entry and locale's
+  (a `$key`) without the fields read with it. A `json` field is written as it is stored, at every depth. A field at its default is left out of a step unless that entry and locale's
   own steps set it; a set step's fields are its locale's localized fields only. Empty values inside a field are left out
   unless the plan set them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
   plan's order. A step that

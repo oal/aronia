@@ -381,7 +381,7 @@ internal static class PlanMerge
                 {
                     continue;
                 }
-                result[key] = mapper.MapField(value, beforeHas ? beforeValue : null, field, true, $"{id}.{name}.{key}");
+                result[key] = mapper.MapField(value, beforeHas ? beforeValue : null, beforeHas, field, $"{id}.{name}.{key}");
             }
             return result;
         }

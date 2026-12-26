@@ -35,7 +35,8 @@ internal sealed class PlanValues(SchemaManifest schema)
         "object" => node is JsonObject o && ObjectFields(field.Object) is { } fields ? Fields(o, before as JsonObject, fields) : Ordered(node, before),
         "objects" when ObjectFields(field.Object) is { } item => Each(node, before, (o, plan) => Envelope(o, plan, item)),
         "richText" => Document(node, before),
-        "json" or null => Ordered(node, before),
+        "json" => node?.DeepClone(),
+        null => Ordered(node, before),
         _ => Short(node, before),
     };
 
@@ -156,68 +157,6 @@ internal sealed class PlanValues(SchemaManifest schema)
         foreach (var (name, extra) in plan.Where(p => !ReferenceNames.Contains(p.Key) && !written.ContainsKey(p.Key)))
         {
             written[name] = extra?.DeepClone();
-        }
-    }
-
-    /// <summary>
-    /// The plan's step's fields with what it leaves out of those <paramref name="written"/> gives, so that leaving a value
-    /// out and giving an empty one compare as applying takes them: a create step's missing field is its default, a set
-    /// step's what the create step gives (<paramref name="fallback"/>).
-    /// </summary>
-    public JsonObject Completed(JsonObject plan, JsonObject written, List<ManifestField> fields, JsonObject? fallback = null)
-    {
-        var result = (JsonObject)plan.DeepClone();
-        foreach (var (key, value) in written)
-        {
-            var field = fields.FirstOrDefault(f => f.Key == key);
-            if (field is null)
-            {
-                continue;
-            }
-            if (!result.ContainsKey(key))
-            {
-                var missing = fallback?[key] is { } other ? other.DeepClone() : Fill(field);
-                if (!IsEmpty(missing))
-                {
-                    result[key] = missing;
-                }
-                continue;
-            }
-            Complete(result[key], value, field);
-        }
-        return result;
-    }
-
-    private void Complete(JsonNode? plan, JsonNode? written, ManifestField field)
-    {
-        void Inner(JsonObject? mine, JsonObject? theirs, List<ManifestField>? fields)
-        {
-            if (mine is null || theirs?["fields"] is not JsonObject values || fields is null)
-            {
-                return;
-            }
-            mine["fields"] = Completed(mine["fields"] as JsonObject ?? [], values, fields);
-        }
-        switch (field.Kind)
-        {
-            case "object" when plan is JsonObject mine && written is JsonObject theirs && ObjectFields(field.Object) is { } fields:
-                foreach (var (key, value) in Completed(mine, theirs, fields))
-                {
-                    if (!mine.ContainsKey(key) || !JsonNode.DeepEquals(mine[key], value))
-                    {
-                        mine[key] = value?.DeepClone();
-                    }
-                }
-                break;
-            case "component" when plan is JsonObject mine && written is JsonObject theirs:
-                Inner(mine, theirs, TypeFields(theirs["type"]));
-                break;
-            case "components" or "objects" when plan is JsonArray mine && written is JsonArray theirs:
-                for (var i = 0; i < mine.Count && i < theirs.Count; i++)
-                {
-                    Inner(mine[i] as JsonObject, theirs[i] as JsonObject, field.Kind == "objects" ? ObjectFields(field.Object) : TypeFields(theirs[i]?["type"]));
-                }
-                break;
         }
     }
 

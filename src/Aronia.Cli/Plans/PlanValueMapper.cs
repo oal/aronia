@@ -32,11 +32,16 @@ internal sealed class PlanValueMapper
     private readonly PlanValues _values;
     private readonly Dictionary<JsonNode, JsonNode> _origin = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<JsonNode> _storedRefs = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<JsonNode, JsonNode> _stored = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<JsonNode> _defaults = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<JsonNode> _fieldObjects = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
 
     private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "HH:mm:ss.FFFFFFF"];
+    private static readonly ManifestField RefField = new() { Kind = "ref" };
 
     /// <summary>Creates the mapper for one plan folder and its keys, assets and file hashes.</summary>
     public PlanValueMapper(SchemaManifest schema, string folder, string display, PlanLinks links, Dictionary<string, List<JsonObject>> assetValues,
@@ -65,29 +70,16 @@ internal sealed class PlanValueMapper
     public List<(string Path, string Text)> TextWrites => _pendingWrites;
 
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
-    public JsonNode? MapField(JsonNode? stored, JsonNode? before, ManifestField? field, bool lendFiles, string where)
+    public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where)
     {
-        _origin.Clear();
-        _storedRefs.Clear();
+        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
         var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
         var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
-        JsonNode? mapped;
-        if (field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc")
-        {
-            mapped = MapRichTextField(storedDoc, expanded, before, field, lendFiles, where);
-        }
-        else if (before is null)
-        {
-            mapped = WriteMain(normalizedStored);
-        }
-        else if (Equal(normalizedStored, expanded))
-        {
-            return before.DeepClone();
-        }
-        else
-        {
-            mapped = MapValue(normalizedStored, expanded);
-        }
+        var richText = beforePresent && field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
+        if (beforePresent && !richText && Equal(normalizedStored, expanded)) return before?.DeepClone();
+        var mapped = richText ? MapRichTextField((JsonObject)normalizedStored!, expanded, before, field!, where)
+            : !beforePresent ? WriteMain(normalizedStored)
+            : MapValue(normalizedStored, expanded);
         return _values.Shape(mapped, before, field);
     }
 
@@ -98,17 +90,21 @@ internal sealed class PlanValueMapper
         {
             return null;
         }
+        if (field?.Kind == "json")
+        {
+            var copy = node.DeepClone();
+            _json.Add(copy);
+            return fromPlan ? Record(copy, node, true, record) : copy;
+        }
         if (field is not null && node is JsonValue)
         {
             return Scalar(node, field.Kind, field.Enum, fromPlan, record);
         }
         if (field?.Kind is "list" or "refs" && node is JsonArray items)
         {
-            var result = new JsonArray([.. items.Select(value => value is JsonValue scalar && field.Item is not null
-                ? Scalar(scalar, field.Item.Kind, field.Item.Enum, fromPlan, record)
-                : value is JsonValue text && field.Kind == "refs"
-                    ? Scalar(text, "ref", null, fromPlan, record)
-                    : Expand(value, null, fromPlan, record))]);
+            var item = field.Kind == "refs" ? RefField
+                : field.Item is { } defined ? new ManifestField { Kind = defined.Kind, Format = defined.Format, Enum = defined.Enum } : null;
+            var result = new JsonArray([.. items.Select(value => Expand(value, item, fromPlan, record))]);
             return fromPlan ? Record(result, node, true, record) : result;
         }
         if (node is JsonObject obj)
@@ -123,6 +119,8 @@ internal sealed class PlanValueMapper
             {
                 return Record(JsonValue.Create(_idOfKey(key))!, obj, true, record);
             }
+            if (fromPlan && field?.Kind is ("ref" or "asset") && Text(obj["id"]) is { } referenceId)
+                return Record(JsonValue.Create(Guid.TryParse(referenceId, out var guid) ? guid.ToString() : referenceId)!, obj, true, record);
             if (obj.ContainsKey("$blob"))
             {
                 return Blob(obj, fromPlan, record);
@@ -340,7 +338,9 @@ internal sealed class PlanValueMapper
             {
                 continue;
             }
-            var expanded = Expand(value, null, fromPlan, record);
+            var expanded = name == "ref" && fromPlan && value is JsonObject referenceObject && Text(referenceObject["id"]) is not null
+                ? Expand(referenceObject, RefField, fromPlan, record)
+                : Expand(value, null, fromPlan, record);
             if (name == "href" && expanded is JsonValue hrefValue && hrefValue.GetValueKind() == JsonValueKind.String)
             {
                 var original = hrefValue.GetValue<string>();
@@ -463,6 +463,7 @@ internal sealed class PlanValueMapper
     private JsonObject NormalizeFields(JsonObject? source, List<ManifestField>? fields, bool fromPlan, bool record)
     {
         var result = new JsonObject();
+        if (fromPlan) _fieldObjects.Add(result);
         var known = new HashSet<string>(StringComparer.Ordinal);
         if (source is not null)
         {
@@ -493,6 +494,7 @@ internal sealed class PlanValueMapper
             {
                 if (!known.Contains(field.Key) && PlanValues.Fill(field) is { } fill && Expand(fill, field, fromPlan, false) is { } expanded)
                 {
+                    if (fromPlan) _defaults.Add(expanded);
                     result[field.Key] = expanded;
                 }
             }
@@ -572,16 +574,18 @@ internal sealed class PlanValueMapper
                 result[name] = expanded;
             }
         }
-        return Record(result, obj, fromPlan, record);
+        Record(result, obj, fromPlan, record);
+        if (!fromPlan) _stored[result] = obj;
+        return result;
     }
 
     // Step 2: stored and expanded are plain JSON trees in the applied form.
     private JsonNode? MapValue(JsonNode? stored, JsonNode? expanded, bool sameShape = true)
     {
         if (Equal(stored, expanded))
-        {
             return expanded is not null && _origin.TryGetValue(expanded, out var origin) ? MergeHostKeys(origin, stored) : expanded?.DeepClone();
-        }
+        if ((stored is not null && _json.Contains(stored)) || (expanded is not null && _json.Contains(expanded)))
+            return WriteMain(stored);
         if (expanded is not null && _origin.TryGetValue(expanded, out var source) && source is JsonObject directive
             && (directive.ContainsKey("$markdown") || directive.ContainsKey("$html") || directive.ContainsKey("$blob")))
         {
@@ -604,18 +608,18 @@ internal sealed class PlanValueMapper
                     }
                     continue;
                 }
-                if (Equal(storedValue, planValue) && (planValue is null || !_origin.ContainsKey(planValue)))
+                if (Equal(storedValue, planValue))
                 {
+                    if (planValue is null) result[name] = null;
+                    else if (!_defaults.Contains(planValue)) result[name] = MapValue(storedValue, planValue, objectShape);
+                    else if (!_fieldObjects.Contains(planObj)) result[name] = WriteMain(storedValue);
                     continue;
                 }
-                result[name] = MapValue(storedValue, planValue, objectShape);
+                result[name] = planValue is not null && _defaults.Contains(planValue) ? WriteMain(storedValue) : MapValue(storedValue, planValue, objectShape);
             }
             foreach (var (name, storedValue) in storedObj)
             {
-                if (!done.Contains(name))
-                {
-                    result[name] = WriteMain(storedValue);
-                }
+                if (!done.Contains(name)) result[name] = WriteMain(storedValue);
             }
             return result;
         }
@@ -887,42 +891,41 @@ internal sealed class PlanValueMapper
         }
     }
 
-    private static bool Equal(JsonNode? stored, JsonNode? plan)
+    private bool Equal(JsonNode? stored, JsonNode? plan)
     {
+        if ((stored is not null && _json.Contains(stored)) || (plan is not null && _json.Contains(plan)))
+            return JsonNode.DeepEquals(stored, plan);
         if (stored is null || plan is null)
-        {
-            return stored is null && plan is null;
-        }
+            return (stored is null && (plan is null || plan is JsonArray { Count: 0 })) || (plan is null && stored is JsonArray { Count: 0 });
         if (stored is JsonObject storedObj && plan is JsonObject planObj)
         {
             var ignoreKey = LooksLikeItem(planObj) && !planObj.ContainsKey("key") && storedObj.ContainsKey("key");
-            var count = 0;
             foreach (var (name, value) in planObj)
             {
-                if (!storedObj.TryGetPropertyValue(name, out var other) || !Equal(other, value))
+                if (ignoreKey && name == "key")
+                {
+                    continue;
+                }
+                if (!storedObj.TryGetPropertyValue(name, out var other) ? value is not null : !Equal(other, value))
                 {
                     return false;
                 }
-                else
+            }
+            foreach (var (name, value) in storedObj)
+            {
+                if (value is not null && !(ignoreKey && name == "key") && !planObj.ContainsKey(name))
                 {
-                    count++;
+                    return false;
                 }
             }
-            return count == storedObj.Count - (ignoreKey ? 1 : 0);
+            return true;
         }
         if (stored is JsonArray storedArray && plan is JsonArray planArray)
         {
             return storedArray.Count == planArray.Count && Enumerable.Range(0, storedArray.Count).All(i => Equal(storedArray[i], planArray[i]));
         }
-        return JsonNode.DeepEquals(stored, plan) || EqualNumber(stored, plan);
+        return JsonNode.DeepEquals(stored, plan);
     }
-
-    private static bool EqualNumber(JsonNode? stored, JsonNode? plan) =>
-        stored is JsonValue left && plan is JsonValue right
-        && left.GetValueKind() == JsonValueKind.Number && right.GetValueKind() == JsonValueKind.Number
-        && decimal.TryParse(left.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var first)
-        && decimal.TryParse(right.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var second)
-        && first == second;
 
     private static bool LooksLikeItem(JsonObject obj) =>
         obj["fields"] is JsonObject
@@ -974,6 +977,7 @@ internal sealed class PlanValueMapper
         {
             return null;
         }
+        if (_stored.TryGetValue(stored, out var raw)) return raw.DeepClone();
         if (stored is JsonValue value && value.TryGetValue<string>(out var id)
             && (_referenceNodes.Contains(value) || _storedRefs.Contains(value)))
         {
@@ -992,7 +996,7 @@ internal sealed class PlanValueMapper
         return stored.DeepClone();
     }
 
-    private JsonNode? MapRichTextField(JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, bool lendFiles, string where)
+    private JsonNode? MapRichTextField(JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, string where)
     {
         if (before is null)
         {
@@ -1004,11 +1008,7 @@ internal sealed class PlanValueMapper
         {
             if (before is JsonObject file && file.Count == 1 && Text(file["$markdown"]) is { } reference && PlanFile.IsFileReference(reference))
             {
-                return !lendFiles
-                    ? MarkdownFor(storedDoc, field) is { } inline
-                        ? new JsonObject { ["$markdown"] = inline }
-                        : WriteMain(storedDoc)
-                    : Claim(reference, storedDoc, MarkdownFor(storedDoc, field), where, file, field);
+                return Claim(reference, storedDoc, MarkdownFor(storedDoc, field), where, file, field);
             }
             return before.DeepClone();
         }
@@ -1018,7 +1018,7 @@ internal sealed class PlanValueMapper
         }
         if (MarkdownFor(storedDoc, field) is { } markdown)
         {
-            return lendFiles && before is JsonObject file2 && file2.Count == 1
+            return before is JsonObject file2 && file2.Count == 1
                 && Text(file2["$markdown"]) is { } ref2 && PlanFile.IsFileReference(ref2)
                 ? Claim(ref2, storedDoc, markdown, where, file2, field)
                 : new JsonObject { ["$markdown"] = markdown };

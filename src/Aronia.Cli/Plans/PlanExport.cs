@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Host;
+using Aronia.Cli.Manifest;
 
 namespace Aronia.Cli.Plans;
 
@@ -126,7 +127,7 @@ internal static class PlanExport
                 FirstPublished(first);
                 create["publishedAt"] = null;
             }
-            create["fields"] = Fields(first["fields"] as JsonObject, computed, null, references, referenceNodes);
+            create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
             if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)
             {
                 // The file goes beside the plan (when the asset is published, so the Query API serves it).
@@ -161,7 +162,7 @@ internal static class PlanExport
                     FirstPublished(read);
                 }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, computed, localized, references, referenceNodes) });
+                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes) });
             }
             if (publishedAt && firstPublished.Count > 0)
             {
@@ -409,8 +410,8 @@ internal static class PlanExport
         return ids;
     }
 
-    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given.</summary>
-    private static JsonObject Fields(JsonObject? fields, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
+    private static JsonObject Fields(JsonObject? fields, SchemaManifest schema, ManifestType type, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
     {
         var result = new JsonObject();
         foreach (var (key, value) in fields ?? [])
@@ -419,7 +420,8 @@ internal static class PlanExport
             {
                 continue;
             }
-            result[key] = Ids(value, references, nodes);
+            var field = type.Fields.FirstOrDefault(f => f.Key == key);
+            result[key] = Ids(value, references, nodes, schema, field);
         }
         return result;
     }
@@ -432,8 +434,16 @@ internal static class PlanExport
         _ => false,
     };
 
-    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes)
+    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema, ManifestField? field)
     {
+        if (field?.Kind == "json")
+        {
+            return node?.DeepClone();
+        }
+        if (field?.Kind == "list" && field.Item?.Kind == "json" && node is JsonArray jsonItems)
+        {
+            return new JsonArray([.. jsonItems.Select(i => i?.DeepClone())]);
+        }
         switch (node)
         {
             case JsonObject stub when stub["id"] is JsonValue id && id.TryGetValue<string>(out var text) && Guid.TryParse(text, out _)
@@ -446,7 +456,7 @@ internal static class PlanExport
                 // A link as a write takes it: the url (and its locale) the host computes left out, and an internal link's empty
                 // anchor and query.
                 return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
-                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
             case JsonObject obj:
                 if (obj["sys"] is JsonObject sys && sys.All(p => p.Key is "ref" or "locale") && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
                 {
@@ -456,13 +466,44 @@ internal static class PlanExport
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
                     return new JsonObject(obj.Where(p => p.Key != "fields")
-                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes))));
+                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, schema, null))));
                 }
-                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+                if (field?.Kind == "object" && ObjectFields(schema, field.Object) is { } objectFields)
+                {
+                    return IdsFields(obj, objectFields, references, nodes, schema);
+                }
+                if (field?.Kind is "component" or "components" or "objects" && obj["fields"] is JsonObject componentFields)
+                {
+                    var componentFieldsDefs = field.Kind == "objects" ? ObjectFields(schema, field.Object) : TypeFields(schema, Text(obj["type"]));
+                    return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
+                        p.Key == "fields" && componentFieldsDefs is not null
+                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, schema)
+                            : Ids(p.Value, references, nodes, schema, null))));
+                }
+                if (obj["componentType"] is JsonValue componentTypeValue && componentTypeValue.TryGetValue<string>(out var richComponent)
+                    && obj["fields"] is JsonObject richFields)
+                {
+                    return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
+                        p.Key == "fields" ? IdsFields(richFields, TypeFields(schema, richComponent), references, nodes, schema) : Ids(p.Value, references, nodes, schema, null))));
+                }
+                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
+            case JsonArray array when field?.Kind is "components" or "objects":
+                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, schema, field) : Ids(i, references, nodes, schema, null))]);
             case JsonArray array:
-                return new JsonArray([.. array.Select(i => Ids(i, references, nodes))]);
+                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, schema, null))]);
             default:
                 return node?.DeepClone();
         }
     }
+
+    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema) =>
+        new(fields.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, definitions?.FirstOrDefault(f => f.Key == p.Key)))));
+
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
+
+    private static List<ManifestField>? TypeFields(SchemaManifest schema, string? key) =>
+        key is null ? null : schema.Types.FirstOrDefault(t => t.Key == key)?.Fields;
+
+    private static List<ManifestField>? ObjectFields(SchemaManifest schema, string? name) =>
+        name is null ? null : schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
 }
