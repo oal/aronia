@@ -1,3 +1,4 @@
+using Aronia.Postgres;
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Content;
@@ -25,9 +26,14 @@ public sealed class PlanPublishChangesetTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null, RetryLogs? logs = null) =>
+    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null, RetryLogs? logs = null, int? commandTimeout = null) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
+            if (commandTimeout is { } seconds && !SqliteTestStorage.Selected)
+            {
+                var postgres = (PostgresStorageOptions)cms.Services.Single(d => d.ServiceType == typeof(PostgresStorageOptions)).ImplementationInstance!;
+                postgres.ConnectionString = new Npgsql.NpgsqlConnectionStringBuilder(postgres.ConnectionString) { CommandTimeout = seconds }.ConnectionString;
+            }
             cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>();
             if (logs is not null)
             {
@@ -565,7 +571,9 @@ public sealed class PlanPublishChangesetTests
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's advisory and placement locks can deadlock; SQLite has one writer.");
         var logs = new RetryLogs();
-        await using var host = await StartAsync(logs: logs);
+        // A plan holds its changeset for its whole transaction, and a create can queue behind two: on a slow machine longer than
+        // a write waits by default. Only a hang is stopped here, since retries and deadlocks are what this is about.
+        await using var host = await StartAsync(new() { ["Aronia:Storage:EntriesWait"] = "00:05:00" }, logs, commandTimeout: 600);
         var root = Guid.Parse(await Routes.PageAsync(host, "home"));
         var parents = new List<string>();
         for (var i = 0; i < 6; i++)
@@ -616,10 +624,10 @@ public sealed class PlanPublishChangesetTests
             }
         });
         await Task.WhenAll(plans.Concat(singles));
-        Assert.DoesNotContain(logs.Messages, message => message.Contains("Retrying", StringComparison.Ordinal));
-        Assert.DoesNotContain(logs.Messages, message => message.Contains("gave up waiting", StringComparison.Ordinal));
         // The whole problems: Assert.Empty cuts them off before the reason.
         Assert.True(failures.IsEmpty, string.Join("\n", failures));
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("Retrying", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("gave up waiting", StringComparison.Ordinal));
     }
 
     [Fact]

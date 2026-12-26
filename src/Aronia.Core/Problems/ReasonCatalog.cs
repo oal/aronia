@@ -62,6 +62,8 @@ public static class ReasonCatalog
         ReasonRef.From(UnavailableReason.DatabaseUnavailable),
         ReasonRef.From(UnavailableReason.LockTableFull),
         ReasonRef.From(UnavailableReason.EntriesBusy),
+        ReasonRef.From(UnavailableReason.ChangesetBusy),
+        ReasonRef.From(UnavailableReason.WriteBusy),
     ];
 
     public static IReadOnlyList<ReasonInfo> All { get; } =
@@ -177,7 +179,7 @@ public static class ReasonCatalog
         Info(ConflictReason.SyncSourceChanged, "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
             "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."),
         Info(ConflictReason.HandlerDeclared, "The event handler is declared by this host, so its cursor and parked events stay.", "Remove the handler from the host's code and deploy first; forget it after that."),
-        Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on a failing event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
+        Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on an event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
         Info(ConflictReason.ChangesetNotPublished, "The changeset isn't published, so it has no versions a version overlay could read.", "Preview an open changeset with changesets (and shared), or name a published one."),
         Info(ConflictReason.PreviewOutdated, "The preview token reads a version overlay built for a model that is no longer applied.", "Make a new preview token with the same versions: it builds the overlay again for the applied model."),
         Info(ConflictReason.TurnRunning, "The admin assistant is already answering the person, in this tab or another: one turn runs at a time.", "Wait until it ends or stop it, then send again. A turn whose host died stops counting after half a minute."),
@@ -226,6 +228,8 @@ public static class ReasonCatalog
             "Retry in a moment (Retry-After); the host reconnects by itself."),
         Info(UnavailableReason.LockTableFull, "The database had no room for another lock, so the operation was rolled back.", "Try again when less is running; if it happens again, raise max_locks_per_transaction on the Postgres server and restart it."),
         Info(UnavailableReason.EntriesBusy, "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."),
+        Info(UnavailableReason.ChangesetBusy, "Another operation held the changeset (a schema plan, a large publish or a plan into it) for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After)."),
+        Info(UnavailableReason.WriteBusy, "Another operation held something the write needs (the publish lock, an entry, a place in the tree, the draft routes, a user's access) for longer than it waits; on SQLite, the database's one right to write. Nothing was changed.", "Try again when it is done (Retry-After); the detail says what was held."),
         Info(UnavailableReason.AssistantOff, "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.", "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."),
         Info(UnavailableReason.RunInterrupted, "A run was taken up several times and never finished its next steps: its worker stopped, or lost the database, each time. What it finished before is kept in its changeset, unpublished.",
             "See the host's log for why it stopped, then apply the plan again, which resumes the run."),

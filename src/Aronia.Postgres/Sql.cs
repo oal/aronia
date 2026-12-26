@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
@@ -282,6 +283,9 @@ internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransacti
 
     private readonly List<NpgsqlBatchCommand> _commands = [];
 
+    /// <summary>How long each of the transaction's advisory locks is waited for, in milliseconds (<see cref="AdvisoryLocks"/>).</summary>
+    public int LockWaitMs { get; init; }
+
     public bool Deferring { get; set; }
 
     public int Count => _commands.Count;
@@ -339,12 +343,77 @@ internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransacti
 }
 
 /// <summary>
+/// The bound on a wait for an advisory lock (ADR 0022's <i>Waiting</i>): <c>lock_timeout</c>, set and put back by the statement
+/// that takes the lock, so that it costs no round trip and never bounds a row lock or a schema change that waits on purpose. A
+/// shorter <c>lock_timeout</c> of the database or its role stands. The statement's first column is <c>set_config</c>'s, then
+/// the lock's own.
+/// </summary>
+internal static class AdvisoryLocks
+{
+    /// <summary>The lock_timeout the connection had, as <c>p.v</c>: read before <see cref="Set"/> changes it (OFFSET 0 keeps it so).</summary>
+    public const string Previous = "(SELECT current_setting('lock_timeout') AS v OFFSET 0) p";
+
+    public const string Restore = "set_config('lock_timeout', p.v, true)";
+
+    public static string Set(int ms) =>
+        $"set_config('lock_timeout', least(nullif(extract(epoch FROM p.v::interval) * 1000, 0), {ms})::bigint || 'ms', true)";
+
+    public static string Bounded(int ms, string locks) => $"SELECT {Set(ms)}, {locks}, {Restore} FROM {Previous}";
+
+    /// <summary>
+    /// <see cref="Storage.StorageOptions.EntriesWait"/>, held under the command timeout, which would otherwise end the wait
+    /// first and read as the database not answering.
+    /// </summary>
+    public static int WaitMs(TimeSpan wait, int commandTimeoutSeconds)
+    {
+        var ms = wait < TimeSpan.Zero ? int.MaxValue : wait.TotalMilliseconds;
+        if (commandTimeoutSeconds > 0)
+        {
+            ms = Math.Min(ms, commandTimeoutSeconds * 900d);
+        }
+        return (int)Math.Clamp(ms, 1, int.MaxValue);
+    }
+}
+
+/// <summary>
 /// A store bound to one connection and transaction. Every statement goes through it, so the session's held-back writes
 /// (<see cref="PendingWrites"/>) are sent before anything else runs.
 /// </summary>
 internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTransaction? transaction, PendingWrites writes)
 {
     protected PendingWrites Writes => writes;
+
+    /// <summary>A statement that takes advisory locks, each waited for no longer than the transaction's bound.</summary>
+    protected string Bounded(string locks) => AdvisoryLocks.Bounded(writes.LockWaitMs, locks);
+
+    /// <summary>
+    /// Whether a statement that only takes locks gave up on what another transaction holds: its <c>lock_timeout</c> ran out, or,
+    /// waiting on one holder after another, the command's own did. The second counts only where the server answered the cancel,
+    /// which leaves the connection open: one that stopped answering breaks it, and is the database not answering.
+    /// </summary>
+    protected bool GaveUpWaiting(NpgsqlException exception) =>
+        exception is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable }
+        || (exception.InnerException is TimeoutException && connection.FullState.HasFlag(ConnectionState.Open) && !connection.FullState.HasFlag(ConnectionState.Broken));
+
+    /// <summary>
+    /// Sends the held-back writes. Before a statement <see cref="GaveUpWaiting"/> is asked about: a timeout of theirs says nothing
+    /// about locks.
+    /// </summary>
+    protected ValueTask FlushAsync(CancellationToken ct) => writes.FlushAsync(ct);
+
+    /// <summary>Takes advisory locks within the bound; <paramref name="busy"/> says what was held when it runs out.</summary>
+    protected async ValueTask LockAsync(string locks, Func<ProblemException> busy, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        await FlushAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await ExecuteAsync(Bounded(locks), ct, parameters).ConfigureAwait(false);
+        }
+        catch (NpgsqlException ex) when (GaveUpWaiting(ex))
+        {
+            throw busy();
+        }
+    }
 
     /// <summary>A batch to run now: held-back writes are sent first.</summary>
     protected async ValueTask<NpgsqlBatch> BatchAsync(CancellationToken ct)

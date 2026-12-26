@@ -198,7 +198,7 @@ internal static class Publisher
             {
                 await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, ct).ConfigureAwait(false);
             }
-            catch (ProblemException ex)
+            catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
                 // Named, so a caller that publishes many entries (environment sync) can tell which one failed.
                 var named = ex.Entry is null

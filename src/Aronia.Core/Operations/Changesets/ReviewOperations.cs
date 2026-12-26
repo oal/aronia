@@ -305,7 +305,7 @@ public static class ChangesetReviews
                     {
                         approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Actor, ctx.Now, ct, lockAccess).ConfigureAwait(false);
                     }
-                    catch (ProblemException) when (approvers is not null)
+                    catch (ProblemException ex) when (approvers is not null && !Fail.IsBusy(ex))
                     {
                         approver = null;
                     }
@@ -326,7 +326,7 @@ public static class ChangesetReviews
                     }
                 }
             }
-            catch (ProblemException)
+            catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
                 // The approver can't act any more: their approval doesn't count.
             }
@@ -702,7 +702,7 @@ internal sealed class ApprovalPlaces(OperationContext ctx, IReadOnlyList<Changes
                     var plans = await ChangesetPublishing.LoadPlansAsync(ctx, row, null, lockEntries: false, ct, entries?.Invoke(row.Id), read).ConfigureAwait(false);
                     _outcomes[row.Id] = Publisher.Prepare(ctx, plans, row.Id);
                 }
-                catch (ProblemException ex)
+                catch (ProblemException ex) when (!Fail.IsBusy(ex))
                 {
                     // That changeset's approvals don't count; the others' do.
                     _failed[row.Id] = ex;

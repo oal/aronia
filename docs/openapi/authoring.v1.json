@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:61431f7161fdb3406ce152e6d78e603d00eb864f0a3ada7d52d4e83e56a2fadc"
+    "x-aronia-catalog-hash": "sha256:ba98b7e2e413aa59ca84aedfcd95e57369a155b8cdc51e5116f621fe8e573459"
   },
   "servers": [
     {
@@ -6328,7 +6328,7 @@
     "/handlers": {
       "get": {
         "operationId": "handlers.list",
-        "summary": "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).",
+        "summary": "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and the event it waits on (one it failed on, or one whose handling waits for another operation); handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).",
         "tags": [
           "handlers"
         ],
@@ -6680,7 +6680,7 @@
     "/handlers/{handler}/skip": {
       "post": {
         "operationId": "handlers.skip",
-        "summary": "Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run.",
+        "summary": "Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all, or one whose handling keeps waiting for another operation): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run.",
         "tags": [
           "handlers"
         ],
@@ -38088,6 +38088,12 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -38099,7 +38105,8 @@
                 "error",
                 "firstFailedAt",
                 "lastFailedAt",
-                "nextAttemptAt"
+                "nextAttemptAt",
+                "reason"
               ]
             }
           }
@@ -38299,6 +38306,12 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -38310,7 +38323,8 @@
                     "error",
                     "firstFailedAt",
                     "lastFailedAt",
-                    "nextAttemptAt"
+                    "nextAttemptAt",
+                    "reason"
                   ]
                 }
               },
@@ -38454,6 +38468,12 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -38465,7 +38485,8 @@
               "error",
               "firstFailedAt",
               "lastFailedAt",
-              "nextAttemptAt"
+              "nextAttemptAt",
+              "reason"
             ]
           },
           "cursor": {
@@ -50315,6 +50336,7 @@
               "breaksScheduled",
               "budgetSpent",
               "changeset",
+              "changesetBusy",
               "changesetNotOpen",
               "changesetNotPublished",
               "client",
@@ -50444,6 +50466,7 @@
               "variantExists",
               "version",
               "webhook",
+              "writeBusy",
               null
             ]
           },
@@ -51119,7 +51142,7 @@
           {
             "code": "conflict",
             "reason": "handlerNotBlocked",
-            "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
+            "description": "The event handler isn't waiting on an event, so there is nothing to skip.",
             "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
           },
           {
@@ -51361,6 +51384,18 @@
             "reason": "entriesBusy",
             "description": "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.",
             "hint": "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."
+          },
+          {
+            "code": "unavailable",
+            "reason": "changesetBusy",
+            "description": "Another operation held the changeset (a schema plan, a large publish or a plan into it) for longer than a write waits. Nothing was changed.",
+            "hint": "Try again when it is done (Retry-After)."
+          },
+          {
+            "code": "unavailable",
+            "reason": "writeBusy",
+            "description": "Another operation held something the write needs (the publish lock, an entry, a place in the tree, the draft routes, a user's access) for longer than it waits; on SQLite, the database's one right to write. Nothing was changed.",
+            "hint": "Try again when it is done (Retry-After); the detail says what was held."
           },
           {
             "code": "unavailable",

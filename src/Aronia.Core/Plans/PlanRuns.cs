@@ -369,6 +369,10 @@ internal static class PlanRuns
         {
             // Another worker took the run over (this one's lease ran out), or it ended: this worker's chunk rolled back.
         }
+        catch (ProblemException ex) when (executor.Storage.IsBusy(ex))
+        {
+            // A wait ran out outside a chunk's own retries: the run stays running, and the next worker takes it up.
+        }
         catch (ProblemException) when (!executor.AcceptsWork)
         {
             // Another host applied a model this one can't write beside: the run goes on from its last checkpoint on a host that has
@@ -469,7 +473,7 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException
-                                       && (executor.Storage.IsTransient(ex) || executor.Storage.IsUnavailable(ex) || !executor.AcceptsWork))
+                                       && (executor.Storage.IsTransient(ex) || executor.Storage.IsUnavailable(ex) || executor.Storage.IsBusy(ex) || !executor.AcceptsWork))
             {
                 // The database went away under the chunk (a restart, a failover): its transaction rolled back, and the
                 // run stays running (as it does when this host may no longer work on it) from its last checkpoint. Its lease runs out, and the next worker takes it over.

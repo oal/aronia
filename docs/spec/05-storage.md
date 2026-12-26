@@ -268,8 +268,9 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 - A unique violation is mapped to the typed conflict it means (`entryExists`, `routeTaken`, otherwise
   `concurrentChange`), never a 500.
 - Writes run in `READ COMMITTED` transactions with explicit locks on the entries and changesets they change
-  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor, as do serialization failures and a lock wait cut short by a `lock_timeout` the database sets (four attempts; a plan's run then goes on
-  later, as after an interruption).
+  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor, as do serialization failures (four attempts; a plan's run then goes on
+  later, as after an interruption). A wait for what another transaction holds is bounded and answered, not retried
+  ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#waiting-730)).
 - **Work before the transaction.** A write operation may have a preparation step (`IOperationPreparer`: `sync.fetchFiles`
   asks sync sources for files, `uploads.create` puts its file in the blob store, `webhooks.test` posts its test delivery).
   The executor runs it once per call, after authorization, validation, an idempotency key's replay and the confirm

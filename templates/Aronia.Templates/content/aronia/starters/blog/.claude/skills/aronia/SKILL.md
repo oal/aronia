@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:f3a51ccda42a9da5a57c103816b07830
+aronia-skill-hash: sha256:f7a21546c41433974fb36c2133816438
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:a97d1aede275c8a4ea8f58c52963f21f
+aronia-skill-hash: sha256:660d845fbb0ce23c56e13524a56b0e6f
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:d8eba6dfe6b38bcf43af1318ed08f9cb
+aronia-skill-hash: sha256:76a4d6aaadb70141a803805ebd1a0d6b
 <!--#else -->
-aronia-skill-hash: sha256:0e058945e822e9a32abb2ce239da80c3
+aronia-skill-hash: sha256:79df5bd8b6cc2f6fe3770b1c9f48df1c
 <!--#endif -->
 ---
 # Aronia
@@ -197,9 +197,9 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia graphql register`: Register trusted documents with the host (graphql.registerDocuments): each is checked against its schema and stored by the SHA-256 of its text; registering one again changes nothing.
 - `aronia handlers failures`: The events handlers failed on: parked (the handler moved on), retrying (it waits) or waiting to be replayed, with the error (handlers.failures).
 - `aronia handlers forget`: Remove the cursor and parked events of an event handler that is no longer declared (handlers.forget).
-- `aronia handlers ls`: List the event handlers: events, cursor and lag, parked events, the failing event one waits on, and handlers no longer declared (handlers.list).
+- `aronia handlers ls`: List the event handlers: events, cursor and lag, parked events, the event one waits on, and handlers no longer declared (handlers.list).
 - `aronia handlers replay`: Replay a handler's parked events (one, or all): the worker handles them again before the events at its cursor (handlers.replay).
-- `aronia handlers skip`: Move a handler past the failing event it waits on (a blocking handler's above all); the event is parked, so it can still be replayed.
+- `aronia handlers skip`: Move a handler past the event it waits on, one it keeps failing on (a blocking handler's above all) or waits for another operation on; the event is parked, so it can still be replayed.
 - `aronia history`: An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when.
 - `aronia jobs ls`: List the declared jobs: schedule, whether destructive, the next run and the latest (jobs.list).
 - `aronia jobs run`: Queue a run of a job now and follow it to its end (jobs.run, then jobs.getRun); a worker runs it.

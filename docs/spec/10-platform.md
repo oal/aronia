@@ -397,7 +397,11 @@ A small scheduler kept in the database, with no external dependency.
   heartbeat that fails (the database briefly away) is logged and doesn't fault the run; a heartbeat that finds the run
   no longer its own (the lease ran out and another worker took it over) cancels the job, and the other worker records
   the outcome. A run past its timeout
-  is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3); a worker that died
+  is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3). An operation a job runs
+  that waited too long for another one (`changesetBusy`, `writeBusy`,
+  [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#waiting-730)) is no failure: the job waits and runs it
+  again until its timeout, and an attempt that ends then says what it waited for. One that may already have acted outside
+  Aronia is not run again; a worker that died
   leaves its run to be taken over when the lease runs out. `jobs.list`, `jobs.get`, `jobs.run` (202, queued; a
   destructive job needs `allowDestructive: true`) and `jobs.getRun` need `jobs.run`; `aronia jobs ls|show|run` wraps
   them. *M18-C*: a destructive run from a session-bound token (the admin's) also needs a step-up within
@@ -523,6 +527,16 @@ public sealed class NotifySlack : IEventHandler
   with the error and attempts) and the cursor moves on. `OnFailure = Block` keeps today's consumers' behaviour (retry
   forever) for a handler that needs strict order. The core's own consumers (search, vector, webhook dispatch) keep
   blocking: skipping an event there would corrupt derived data.
+- **Waiting for another operation.** A failure with `changesetBusy` or `writeBusy` is no attempt: someone else's long
+  write never parks an event. It is recorded as a `retrying` row with the busy error and the attempts the event had, and
+  tried again after 30 s, so `handlers.list` (`waitingOn`), doctor and the admin show it and `handlers.skip` can move the
+  handler on. The row's `reason` (`changesetBusy` or `writeBusy`, null for a failure of the handler's own) is how they
+  tell a wait from a failure and word it, never the error's text. A **replay** that waited is parked again with the busy
+  error, its reason and the attempts it had, as any failed replay is, and the replays behind it go on in the same run.
+  It is not left marked `replay`: it would be tried on every run, hold up the replays behind it, and one that waits for
+  itself would never end, with nothing to show why. A handler that waits for itself, having locked in its own session what an operation it runs needs, stays
+  there until it is skipped. The handler's own timeout still counts as an attempt, and so does an operation that may
+  already have acted outside Aronia, which fails as a `conflict`.
 - **Where it starts.** A new handler starts at the end of the log, not at its beginning; `StartAt = Beginning` asks for
   a backfill. A renamed handler is a new one. A handler no longer declared keeps its cursor row, shown as "no longer
   declared" by `handlers.list` and doctor until `handlers.forget` removes it and its parked events.
@@ -562,7 +576,7 @@ public sealed class NotifySlack : IEventHandler
   (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
   the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
   replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
-  `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
+  `DELETE`). Doctor reports parked events, a handler waiting on a failing event or for another operation, and handlers no longer declared.
   Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
   session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`, which
   waits until the backend is gone) before the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped

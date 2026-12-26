@@ -106,6 +106,15 @@ public interface IStorage
     /// connection meanwhile.
     /// </summary>
     bool IsEntriesBusy(Exception exception) => false;
+
+    /// <summary>
+    /// Whether the database gave up waiting for a lock outside the places that name what was held (<see cref="Problems.Fail.WriteBusy"/>):
+    /// nothing was written, and running it again at once would only wait again.
+    /// </summary>
+    bool IsLockTimeout(Exception exception) => false;
+
+    /// <summary>Whether a wait for something another transaction holds ran out: nothing was written, so a loop tries again later.</summary>
+    bool IsBusy(Exception exception) => Problems.Fail.IsBusy(exception) || IsLockTimeout(exception);
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>
@@ -141,6 +150,15 @@ public interface IStorageSession : IAsyncDisposable
     /// statement stuck in a lock wait or a sleep is cancelled by the database, not left holding the transaction).
     /// </summary>
     ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Makes this session give up a wait for another writer after <see cref="StorageOptions.EntriesWait"/>, with
+    /// <see cref="Problems.Fail.WriteBusy"/>: for an operation's session, whose caller is waiting. Postgres bounds every session's
+    /// waits already; on SQLite a loop's session waits as long as it takes.
+    /// </summary>
+    void LimitLockWaits()
+    {
+    }
 
     /// <summary>
     /// Ends the session's connection server side when it can't be rolled back (a statement still runs on it): the
@@ -1403,7 +1421,8 @@ public sealed record HandlerFailureRow(
     string Error,
     DateTimeOffset FirstFailedAt,
     DateTimeOffset LastFailedAt,
-    DateTimeOffset? NextAttemptAt);
+    DateTimeOffset? NextAttemptAt,
+    string? Reason = null);
 
 public static class HandlerFailureStates
 {

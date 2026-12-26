@@ -321,6 +321,9 @@ internal sealed class SqliteDb : IDisposable
 /// </summary>
 internal sealed partial class SqliteConnections(string path, SqliteStorageOptions options, ILogger logger) : IDisposable
 {
+    /// <summary>How long an operation waits to be the writer, in milliseconds (<see cref="Storage.StorageOptions.EntriesWait"/>).</summary>
+    public int WriterWaitMs { get; init; } = 30_000;
+
     /// <summary>The database file.</summary>
     public string Path => path;
 

@@ -240,6 +240,32 @@ A deadlock or serialization failure is still possible between unrelated orders t
 upgrading the same changeset lock, say): the executor retries the operation, and the authorization server retries a
 token request or a consent decision once and then answers with an OAuth error (`temporarily_unavailable`), never a 500.
 
+## Waiting (#730)
+
+A wait for one of these locks ends. Left alone, Npgsql's command timeout (30 seconds) ended it, and the host answered
+`unavailable`/`databaseUnavailable` although the database was answering.
+
+- **Postgres.** The statement that takes an advisory lock sets `lock_timeout` and puts it back, so it costs no round trip and never
+  bounds a row lock or a schema change that waits on purpose (the schema lock, the sort keys' and the migrator's). The time is
+  `Aronia:Storage:EntriesWait`, held under nine tenths of the command timeout: 27 seconds by default. A shorter `lock_timeout` of the
+  database or its role stands. The bound is on each lock. A statement that waits for several holders one after the other can outlast
+  the command timeout itself: if the server then answers Npgsql's cancel, the wait is busy too, and a connection it doesn't answer on
+  is the database not answering.
+- **The answer** is `unavailable`/`changesetBusy` for a changeset's lock (and an agent's changeset's), and
+  `unavailable`/`writeBusy` for every other, its detail naming what was held, both with `Retry-After`. The operation is not run
+  again, which would only wait again. A `lock_timeout` of the database or its role that ends a row lock's wait is `writeBusy` too (it
+  was run again as for a deadlock, four times, and then answered 500). `FOR SHARE NOWAIT` on a token being revoked is still run again.
+- **SQLite** has one right to write and can't say what its holder is doing, so an operation that waits longer than
+  `Aronia:Storage:EntriesWait` for it answers `writeBusy`. A background loop's session waits as long as it takes, as before.
+- **Loops** try again: a due changeset stays scheduled, a plan's run waits, the authorization server answers
+  `temporarily_unavailable` and the other loops take their next tick. A job's operation is tried again until the job's timeout, and
+  an event handler that meets it keeps its event with no attempt counted
+  ([10](../spec/10-platform.md#event-handlers)).
+- **What has acted outside Aronia** never answers as a wait, `entriesBusy` included: it is `conflict`/`concurrentChange`, with no
+  `Retry-After`, as for any other failure after acting.
+- **Idempotency keys** have no lock of their own. A second call with the same key waits for the first where it writes (an entry's
+  or a changeset's lock), and then replays it.
+
 ## Many entries (#179)
 
 Postgres keeps every advisory lock in one table in shared memory, whose size follows `max_locks_per_transaction` ×
@@ -289,10 +315,8 @@ larger operations run beside the writers of other entries.
   began to wait after the writer had its share (before it, the share would have queued behind it) and so after the writer's statement
   began, and it looks for a deadlock `deadlock_timeout` later. The writer's waits for its entries in the same statement, with no round trip
   between, end within half of that, whatever the network and the setting, so it gives up first and the holder goes on. A writer in its turn
-  with more than 64 entries (a large operation that found no share) still only tries for them. A `lock_timeout` the database or its role
-  sets runs out elsewhere as `55P03`; the executor runs the operation again, as for a deadlock, four times, and then answers 500. A plan's
-  run that meets it four times is taken as interrupted: its worker gives up its lease, and the run goes on when one takes it up again
-  (it used to fail).
+  with more than 64 entries (a large operation that found no share) still only tries for them. Any other wait that runs out is
+  [bounded](#waiting-730) and answered `changesetBusy` or `writeBusy`.
 - **Event order holds.** The covering lock is advisory and comes before the first write, as the entry locks do, so it assigns no
   transaction id. Once a transaction holds it exclusively, no entry lock it asks for can wait, so one asked for after its first
   write is fine.
