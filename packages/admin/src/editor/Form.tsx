@@ -131,6 +131,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const heldId = held.length > 0 ? `${id}-refused` : null;
   const required = field.required && !readOnly;
   const shared = isTop && ctx.localized && !field.localized;
+  const sharedHint = shared && ctx.sharedHint && !readOnly;
   // The asterisk and the globe are hidden from screen readers; these say the same in the field's description.
   const reqId = required ? `${id}-required` : null;
   const sharedId = shared ? `${id}-shared` : null;
@@ -225,7 +226,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           </span>
         ) : null}
       </div>
-      {shared && ctx.sharedHint && !readOnly ? (
+      {sharedHint ? (
         <p className="field-shared-hint" aria-hidden="true">
           <Icon name="globe" />
           {t("form.sharedChange")}

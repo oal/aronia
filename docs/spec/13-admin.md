@@ -338,8 +338,9 @@ spark, or a neutral *Shared draft*), the type, the locale switcher, Translate, w
 agent as its spark) and, at its end, the amber "{n} problems to fix", which opens the Problems tab. **The form** takes
 M16's look: flat sections, hairline fields with 6 px radii, a red asterisk after the label of a required field and
 a small grey globe after an invariant one's (both explained by a one-line legend above the form, and said in the field's
-description for screen readers; in a locale other than the site's first, focusing an invariant field says a change
-reaches every locale), help text, the slug in a box with the page's place before it (host and parent
+description for screen readers; in a locale other than the site's first, focusing an invariant field shows a hint
+under its label saying a change reaches every locale, in a row kept at all times so nothing moves), help text, the
+slug in a box with the page's place before it (host and parent
 path, hidden from screen readers), the conflict and conflict-marker boxes in amber with the two values side by side
 (stacked in a column under 560 px: the inspector), and leases as neutral notes (an agent's by its spark and name, no
 tinted box). In a changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from
@@ -431,6 +432,17 @@ Required fields and constraints are marked from the manifest; they are hints, an
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
 form changes the invariant part.
+
+*As built (#741)*: in a locale other than the site's first, a shared field renders `.field-shared-hint` in its own
+row directly under `.form-field-head` from the start and shows it on focus by toggling `visibility` only. The row is
+always in the form's grid (one line, or two where the column is narrow, such as a phone or a chip's popover), so
+showing the hint never moves the field, its editor or anything below it, and it never overlaps a control. At rest it
+adds one hint line plus the form's 8 px gap (about 25 px, or 42 px where it wraps) to a shared field in another
+language. The single-field surface hides it and shows "Shared by all languages" in the field head instead. Messages
+(`FieldProblems`, `RefusedBox`, `ConflictBox`, `MarkerBox`) stay directly under the editor with the normal gap after
+them. Uploads, list buttons, the rich-text toolbar, write mode's places and chip popover, and a phone's width keep
+the same row. `firstClickFlow` in `scripts/admin-shots.mjs` clicks once with a real mouse at the centre and bottom
+edge of controls in shared fields and checks that the hint's box doesn't overlap the field's other children.
 
 *As built (typing with many fields)*: a field's row (`FieldRow`) and a list's item (`ListItem`) are memoised, so a key
 press renders only the row it changes and what depends on it (the heading, slug, counts, state, preview and warnings),

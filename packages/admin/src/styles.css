@@ -3155,14 +3155,18 @@ table.list tbody tr:hover td {
   width: 16px;
   height: 16px;
 }
-/* In a language other than the site's first, focusing a shared field says what a change does. */
+/* In a language other than the site's first, focusing a shared field says what a change does. The hint keeps its row
+   between the field's head and its editor at all times (hidden, not removed), so showing it on focus moves nothing in
+   the field or below it, and it never covers what is pressed. Messages below the editor stay next to their field. */
 .field-shared-hint {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-sm);
+  line-height: 1.25;
+  visibility: hidden;
 }
 .field-shared-hint .icon {
   width: 15px;
@@ -3170,7 +3174,7 @@ table.list tbody tr:hover td {
   color: var(--text-3);
 }
 .form-field:focus-within > .field-shared-hint {
-  display: flex;
+  visibility: visible;
 }
 /* Required: an asterisk after the label, explained by the legend above the form. */
 .field-required-mark {
@@ -5575,6 +5579,10 @@ a.editor-layer:hover {
   top: var(--space-3);
   right: var(--space-3);
   z-index: 1;
+}
+/* Its marks sit in the box's corner, so the shared hint goes under the box instead of over it. */
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) > .field-shared-hint {
+  order: 1;
 }
 /* A picture's place, empty: what it is, large and dashed, with the ways to fill it. */
 .asset-editor-place.asset-editor-empty {

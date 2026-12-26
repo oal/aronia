@@ -160,7 +160,7 @@ describe("the entry editor's form", () => {
     expect(within(screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).getByText("*")).toBeTruthy();
     expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared by all languages");
     expect(screen.queryByText("Optional")).toBeNull();
-    // In the site's first language, focusing a shared field adds nothing.
+    // In the site's first language, a shared field has no focus hint.
     expect(publishedRow.querySelector(".field-shared-hint")).toBeNull();
     expect(screen.queryByText("secret")).toBeNull();
     // Computed and rich text are shown, not edited.
@@ -205,7 +205,8 @@ describe("the entry editor's form", () => {
     await open(fake, `/admin/entries/${ID}?locale=nb`);
     const publishedOn = screen.getByLabelText("Published on");
     const row = publishedOn.closest("[data-path]") as HTMLElement;
-    // Once the site's languages are read (its first is English).
+    // Once the site's languages are read (its first is English). The hint is in the row from the start, so its room is
+    // kept in the layout and showing it on focus moves nothing (the layout is held by firstClickFlow in the browser).
     await waitFor(() => expect(row.querySelector(".field-shared-hint")?.textContent).toBe("Shared by all languages: a change here changes every language."));
     expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(
       "Shared by all languages: a change here changes every language.",
