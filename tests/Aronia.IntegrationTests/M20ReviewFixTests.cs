@@ -175,6 +175,7 @@ public sealed class M20ReviewFixTests
     private static async Task<List<JsonObject>> DeliveriesAsync(AroniaTestHost host, string webhook, Func<List<JsonObject>, bool> done)
     {
         var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
@@ -321,6 +322,7 @@ public sealed class M20ReviewFixTests
         var (author, root) = await Entries.DocsRootAsync(host);
         var notes = await Entries.CreateAndPublishAsync(host, Entries.Article("notes", "Notes", author, parent: root));
         // The feed trails the commits a moment (the consumer horizon).
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         var changes = await host.ExecuteAsync(new GetSyncChanges { Limit = 500 });
         while (!changes.Items.Any(i => i.Entry == Guid.Parse(notes)))

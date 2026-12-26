@@ -24,6 +24,7 @@ public sealed class SyncCommandTests
         }
         // Every file the seed's assets have (its three pictures), once the source's feed shows them.
         var files = 0;
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while ((files = (await source.ExecuteAsync(new Sync.GetSyncChanges { Limit = 500 })).Items.Where(i => i.Live && i.Blobs is { Count: > 0 }).Select(i => i.Blobs![0].Sha256).Distinct().Count()) < 3)
         {

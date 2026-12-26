@@ -185,6 +185,7 @@ public sealed class M12AFixTests
 
     private static async Task<SyncChanges> WaitForFeedAsync(AroniaTestHost source, string? since, Func<SyncChanges, bool> shows)
     {
+        await source.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {

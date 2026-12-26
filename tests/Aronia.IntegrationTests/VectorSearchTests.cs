@@ -187,6 +187,7 @@ public sealed class VectorSearchTests
             ids.Add(await Entries.CreateAndPublishAsync(host, Entries.Article($"bike-{i}", $"Bike {i}", author, parent: root,
                 extra: new JsonObject { ["summary"] = "Bike route" })));
         }
+        await host.WaitForEventsAsync(Ct);
         for (var deadline = DateTime.UtcNow.AddSeconds(15); ; await Task.Delay(50, Ct))
         {
             await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
@@ -780,6 +781,7 @@ public sealed class VectorSearchTests
             ["summary"] = "Bike near", ["publishedOn"] = "2020-01-01",
         }));
         await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", hidden);
+        await host.WaitForEventsAsync(Ct);
         for (var deadline = DateTime.UtcNow.AddSeconds(15); ; await Task.Delay(50, Ct))
         {
             await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
@@ -1212,6 +1214,7 @@ public sealed class VectorSearchTests
         (await Cs.PatchAsync(host, cakes, null, new JsonObject { ["summary"] = "Sailing on the sea near the coast." })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{cakes}/publish")).Expect(HttpStatusCode.OK);
         // The publish's event may be held back for a moment (see IndexUntilAsync): run until the indexer reaches it and fails.
+        await host.WaitForEventsAsync(Ct);
         var failed = false;
         for (var deadline = DateTime.UtcNow.AddSeconds(15); !failed && DateTime.UtcNow < deadline; await Task.Delay(50, Ct))
         {

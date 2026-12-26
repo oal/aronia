@@ -96,6 +96,7 @@ public sealed class SyncTests : IDisposable
     /// </summary>
     private static async Task WaitForFeedAsync(AroniaTestHost source, Func<IReadOnlyList<SyncItem>, bool> shows, string? since = null)
     {
+        await source.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!shows((await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since })).Items))
         {

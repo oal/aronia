@@ -317,6 +317,7 @@ public sealed class PlanStepPermissionTests
     private static async Task WaitForFeedAsync(AroniaTestHost source, string entry, bool live, string? since = null)
     {
         var id = Guid.Parse(entry);
+        await source.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!(await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since })).Items.Any(i => i.Entry == id && i.Live == live))
         {

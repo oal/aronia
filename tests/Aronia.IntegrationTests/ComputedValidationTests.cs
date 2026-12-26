@@ -336,6 +336,7 @@ public sealed class ComputedValidationTests
         var kari = await PublishedAsync(source, "Unlucky Kari");
         var ola = await PublishedAsync(source, "Ola");
         var deadline = DateTime.UtcNow.AddSeconds(30);
+        await source.WaitForEventsAsync(Ct);
         SyncChanges changes;
         while ((changes = await source.ExecuteAsync(new GetSyncChanges())).Items.Count < 2)
         {

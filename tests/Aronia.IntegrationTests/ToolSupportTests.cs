@@ -221,6 +221,7 @@ public sealed class ToolSupportTests
 
         // The deliveries are queued, not sent (the receiver is never called before the reset).
         var dispatcher = host.Services.GetRequiredService<Aronia.Webhooks.WebhookDispatcher>();
+        await host.WaitForEventsAsync(ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries WHERE state = 'pending' AND payload::text LIKE '%' || $1 || '%'", kari) == 0)
         {
@@ -245,6 +246,7 @@ public sealed class ToolSupportTests
         // What goes out from now: the reset itself (to the events webhook, and as a purge of every site to the front end),
         // nothing queued before it.
         var sender = host.Services.GetRequiredService<Aronia.Webhooks.WebhookSender>();
+        await host.WaitForEventsAsync(ct);
         deadline = DateTime.UtcNow.AddSeconds(30);
         while (receiver.Requests.Count < 2)
         {
