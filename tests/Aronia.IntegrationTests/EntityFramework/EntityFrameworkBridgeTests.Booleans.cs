@@ -52,6 +52,14 @@ public sealed class BooleanTrio
     public PublishedDocument<Model.LandingPage> L { get; set; } = null!;
 }
 
+public sealed class BooleanPair
+{
+    public int Id { get; set; }
+    public bool? V { get; set; }
+    public bool? W { get; set; }
+    public bool S { get; set; }
+}
+
 public sealed partial class EntityFrameworkBridgeTests
 {
     private static readonly ParameterExpression BooleanParameter = Expression.Parameter(typeof(BooleanTrio), "x");
@@ -381,7 +389,7 @@ public sealed partial class EntityFrameworkBridgeTests
             Assert.Equal(rows.Where(expected).Select(r => r.Id).Order().ToList(), deleted);
         }
 
-        // Review finding 1: deletes and filters over stored and app booleans.
+        // Deletes and filters over stored and app booleans must match ordinary nullable columns.
         await AssertDelete(r => arts.Any(d => d.Id == r.Art && d.Field(a => a.MemberPick) != r.C), r => r.A != r.C);
         await AssertDelete(r => arts.Any(d => d.Id == r.Art && d.Field(a => a.MemberPick) == r.C), r => r.A == r.C);
         await AssertDelete(r => !arts.Any(d => d.Id == r.Art && d.Field(a => a.MemberPick) == r.C), r => r.A != r.C);
@@ -403,7 +411,7 @@ public sealed partial class EntityFrameworkBridgeTests
         var selectedNotP = await query.OrderBy(x => x.R.Id).Select(x => x.D.Field(a => a.MemberPick) != x.R.C).ToListAsync(Ct);
         Assert.Equal(rows.OrderBy(r => r.Id).Select(r => r.A != r.C), selectedNotP);
 
-        // Review finding 4: mixed COALESCE/CASE, set operations, and comparisons.
+        // Mixed COALESCE/CASE values, set operations and comparisons must match ordinary nullable columns.
         var nn = (bool?)null;
         var nt = (bool?)true;
         var bt = true;
@@ -449,6 +457,174 @@ public sealed partial class EntityFrameworkBridgeTests
         // All(f) is true when the remaining rows are null or missing: they match neither f nor !f.
         Assert.False(await query.AllAsync(x => x.L.Field(a => a.Featured), Ct));
         Assert.True(await query.Where(x => x.R.B != false).AllAsync(x => x.L.Field(a => a.Featured), Ct));
+    }
+
+    private static Expression<Func<BooleanTrio, BooleanPair>> BooleanPairOf(Expression v, Expression w, Expression s)
+    {
+        static Expression Nullable(Expression e) => e.Type == typeof(bool?) ? e : Expression.Convert(e, typeof(bool?));
+        return Expression.Lambda<Func<BooleanTrio, BooleanPair>>(
+            Expression.MemberInit(Expression.New(typeof(BooleanPair)),
+                Expression.Bind(typeof(BooleanPair).GetProperty(nameof(BooleanPair.Id))!, Expression.Property(Expression.Property(BooleanParameter, nameof(BooleanTrio.R)), nameof(BooleanRow.Id))),
+                Expression.Bind(typeof(BooleanPair).GetProperty(nameof(BooleanPair.V))!, Nullable(v)),
+                Expression.Bind(typeof(BooleanPair).GetProperty(nameof(BooleanPair.W))!, Nullable(w)),
+                Expression.Bind(typeof(BooleanPair).GetProperty(nameof(BooleanPair.S))!, Expression.Coalesce(Nullable(s), Expression.Constant(false)))),
+            BooleanParameter);
+    }
+
+    [Fact]
+    public async Task Generated_boolean_predicates_work_in_derived_tables_join_keys_and_inline_lists()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, query, rows) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        var iterations = BooleanIterations;
+        static string L<T>(IEnumerable<T> x) => string.Join(",", x.Select(v => v?.ToString() ?? "null").Order(StringComparer.Ordinal));
+        var shapes = new List<(string Name, Func<IQueryable<BooleanPair>, IQueryable<BooleanPair>, Task<string>> Run)>
+        {
+            ("distinct", async (d, _) => L(await d.Distinct().Where(y => y.V == true).Select(y => y.Id).ToListAsync(Ct))),
+            ("distinct negated", async (d, _) => L(await d.Distinct().Where(y => !(y.V ?? false)).Select(y => y.Id).ToListAsync(Ct))),
+            ("group key", async (d, _) => L(await d.GroupBy(y => y.V).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(Ct))),
+            ("union", async (d, e) => L(await d.Union(e).Where(y => y.V == y.W).Select(y => y.Id).ToListAsync(Ct))),
+            ("join key app", async (d, _) => L(await (from y in d join r in db.Rows on new { y.Id, V = y.S } equals new { r.Id, V = r.G } select y.Id).ToListAsync(Ct))),
+            ("join key derived", async (d, e) => L(await (from y in d join z in e on new { y.Id, V = y.S } equals new { z.Id, V = z.S } select y.Id).ToListAsync(Ct))),
+            ("correlated take", async (d, _) => L(await (from y in d where db.Rows.Where(r => r.Id == y.Id && r.C != y.V).OrderBy(r => r.Id).Take(1).Any() select y.Id).ToListAsync(Ct))),
+            ("inline computed constant", async (d, _) => L(await d.Where(y => new[] { y.V ?? false, true }.Count(v => v) == 2).Select(y => y.Id).ToListAsync(Ct))),
+            ("inline computed constant equal", async (d, _) => L(await d.Where(y => new[] { y.V ?? false, true }.Count(v => v == true) == 2).Select(y => y.Id).ToListAsync(Ct))),
+            ("inline column constant", async (d, _) => L(await d.Where(y => new[] { y.V, y.W, true }.Count(v => v == true) >= 2).Select(y => y.Id).ToListAsync(Ct))),
+            ("union constant", async (d, _) => L(await d.Select(y => new { y.Id, y.V }).Concat(db.Rows.Select(r => new { r.Id, V = (bool?)true })).Where(y => y.V != false).Select(y => y.Id).ToListAsync(Ct))),
+            ("inline computed column constant", async (d, _) => L(await (from y in d join r in db.Rows on y.Id equals r.Id where new[] { y.V ?? false, r.G, true }.Count(v => v) >= 2 select y.Id).ToListAsync(Ct))),
+            ("inline stored and app column", async (d, _) => L(await (from y in d join r in db.Rows on y.Id equals r.Id where new[] { y.V, r.C }.Count(v => v == true) == 2 select y.Id).ToListAsync(Ct))),
+            ("inline contains", async (d, _) => L(await (from y in d join r in db.Rows on y.Id equals r.Id where new[] { y.V, r.C, !y.S }.Contains(true) select y.Id).ToListAsync(Ct))),
+        };
+        // SQLite has no APPLY, which a correlated Take(1) in FROM needs.
+        if (!SqliteTestStorage.Selected)
+        {
+            shapes.Add(("lateral take", async (d, _) => L(await (from y in d from r in db.Rows.Where(r => r.Id == y.Id && r.C != y.V).OrderBy(r => r.Id).Take(1) select y.Id).ToListAsync(Ct))));
+            shapes.Add(("lateral take value", async (d, _) => L(await (from y in d from r in db.Rows.Where(r => r.Id == y.Id).OrderBy(r => r.Id).Select(r => new { r.Id, Same = y.V == r.C }).Take(1) select new { r.Id, r.Same }).ToListAsync(Ct))));
+        }
+        var names = shapes.Select(s => s.Name).ToList();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var failures = new List<string>();
+        int tested = 0, wrong = 0, thrown = 0, refused = 0;
+        for (var seed = BooleanSeed; tested < iterations; seed++)
+        {
+            var random = new Random(seed);
+            var depth = tested < names.Count * 2 ? 0 : 1 + random.Next(2);
+            var a = BooleanGen(random, random.Next(3) > 0, depth);
+            var b = BooleanGen(random, true, depth);
+            var sNode = BooleanGen(random, false, depth);
+            var text = $"{names[tested % names.Count]}: V={a.Text} W={b.Text} S={sNode.Text}";
+            if (!seen.Add(text))
+            {
+                continue;
+            }
+            var shape = shapes[tested % shapes.Count];
+            tested++;
+            var contentProj = BooleanPairOf(a.Content, b.Content, sNode.Content);
+            var twinProj = BooleanPairOf(a.Twin, b.Twin, sNode.Twin);
+            var contentSecond = BooleanPairOf(b.Content, a.Content, a.Content);
+            var twinSecond = BooleanPairOf(b.Twin, a.Twin, a.Twin);
+            try
+            {
+                var content = await shape.Run(query.Select(contentProj), query.Select(contentSecond));
+                var twin = await shape.Run(query.Select(twinProj), query.Select(twinSecond));
+                if (content != twin)
+                {
+                    wrong++;
+                    failures.Add($"{text}: got {content} want {twin}");
+                }
+            }
+            catch (NotSupportedException ex)
+            {
+                refused++;
+                failures.Add($"{text}: refused {ex.Message.Split('\n')[0]}");
+            }
+            catch (Exception ex)
+            {
+                thrown++;
+                failures.Add($"{text}: threw {ex.GetType().Name} {ex.Message.Split('\n')[0]}");
+            }
+        }
+        var report = $"generated derived-table boolean predicates: {tested} tested, {wrong} wrong, {thrown} thrown, {refused} refused";
+        TestContext.Current.TestOutputHelper?.WriteLine(report);
+        TestContext.Current.SendDiagnosticMessage(report);
+        Assert.True(failures.Count == 0, report + "\n" + string.Join("\n", failures.Take(20)));
+    }
+
+    [Fact]
+    public async Task Derived_boolean_columns_work_in_joins_groups_unions_and_laterals()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, query, rows) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        var arts = db.Published<Model.Article>(Model.MainSite.Definition, "en");
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var sub = arts.Select(d => new { d.Id, P = d.Field(a => a.MemberPick) ?? false }).Distinct();
+
+        Assert.Equal(rows.Count(r => (r.A ?? false) == r.G),
+            await (from r in db.Rows join y in sub on new { A = r.Art, B = r.G } equals new { A = y.Id, B = y.P } select r.Id).CountAsync(Ct));
+        Assert.Equal(rows.GroupBy(r => r.Art.Id).Count(g => g.Any(r => (r.A ?? false) == r.G)),
+            await (from y in sub where db.Rows.Any(r => r.Art == y.Id && r.G == y.P) select y.Id).CountAsync(Ct));
+        Assert.Equal(rows.Count, await (from r in db.Rows join g in arts.GroupBy(d => d.Field(a => a.MemberPick) ?? false)
+            .Select(g => new { g.Key, N = g.Count() }) on r.G equals g.Key select r.Id).CountAsync(Ct));
+        var negated = arts.Select(d => new { d.Id, P = !d.Field(a => a.MemberPick) }).Distinct();
+        Assert.Equal(rows.GroupBy(r => r.Art.Id).Count(g => g.Any(r => !r.A == true)), await negated.CountAsync(y => y.P == true, Ct));
+        Assert.Equal(rows.Count(r => (!r.A ?? false) == r.G),
+            await (from r in db.Rows join y in negated on new { A = r.Art, B = r.G } equals new { A = y.Id, B = y.P ?? false } select r.Id).CountAsync(Ct));
+        Assert.Equal(2, await sub.Select(y => y.P).Union(arts.Select(d => d.Field(a => a.MemberPick) == true)).CountAsync(Ct));
+
+        Assert.Equal(4, await arts.CountAsync(d => new[] { d.Field(a => a.MemberPick) ?? false, true }.Count(v => v) == 2, Ct));
+        Assert.Equal(4, await arts.CountAsync(d => new[] { d.Field(a => a.MemberPick) ?? false, true }.Count(v => v == true) == 2, Ct));
+        Assert.Equal(rows.Count(r => r.A == true && r.C == true),
+            await query.CountAsync(x => new[] { x.D.Field(a => a.MemberPick), x.R.C }.Count(v => v == true) == 2, Ct));
+        Assert.Equal(rows.Count(r => r.A == true || r.C == true),
+            await query.CountAsync(x => new[] { x.D.Field(a => a.MemberPick), x.R.C }.Contains(true), Ct));
+    }
+
+    [Fact]
+    public async Task Unsupported_join_key_refuses_with_a_clear_message()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, _, _) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        var arts = db.Published<Model.Article>(Model.MainSite.Definition, "en");
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            (from r in db.Rows join d in arts on new { A = r.Art, B = r.C } equals new { A = d.Id, B = d.Field(a => a.MemberPick) } select r.Id).CountAsync(Ct));
+        Assert.Contains("== true", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("read the value", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unsupported_mixed_list_refuses_with_a_clear_message()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, query, rows) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        bool?[] values = [true, null];
+        if (SqliteTestStorage.Selected)
+        {
+            // SQLite translates this list form; Postgres refuses its type inference.
+            Assert.Equal(rows.Count(r => r.A == r.C && r.C != false),
+                await query.Where(x => values.Any(v => v == x.D.Field(a => a.MemberPick) && v == x.R.C)).CountAsync(Ct));
+            return;
+        }
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            query.Where(x => values.Any(v => v == x.D.Field(a => a.MemberPick) && v == x.R.C)).CountAsync(Ct));
+        Assert.Contains("== true", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("read the value", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Correlated_take_one_over_a_derived_boolean_column_works()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "EF Core's SQLite provider does not support APPLY for a correlated Take(1).");
+        await using var host = await Hosts.StartAsync();
+        var (db, _, rows) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        var arts = db.Published<Model.Article>(Model.MainSite.Definition, "en");
+        var sub = arts.Select(d => new { d.Id, P = d.Field(a => a.MemberPick) ?? false }).Distinct();
+        Assert.Equal(rows.GroupBy(r => r.Art.Id).Count(g => g.Any(r => (r.A ?? false) == r.G)),
+            await (from y in sub from r in db.Rows.Where(r => r.Art == y.Id && r.G == y.P).OrderBy(r => r.Id).Take(1) select r.Id).CountAsync(Ct));
     }
 
     [Fact]

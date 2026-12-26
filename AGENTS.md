@@ -613,13 +613,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` or `DocumentSql.SortKey` is a change to the plugin too.
   On SQLite `AroniaSqlGenerator` writes `Aronia.Sqlite.DocumentSql`'s own text (and `NULLS LAST`/`FIRST` on orderings by
   content), and `AttachedContent` attaches Aronia's file to the app's connections, read-only and no other way (anew after a host
-  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap). `ContentTextGuard` refuses, on every
-  statement of the translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a
-  content instant, decimal, time or id meeting another text form (EF Core's own), or being
-  cast or computed with. What is content is where a value comes from (unknown counts as content), never what a mapping writes, and
-  a statement that reads none is left alone, as are the app's converters. A new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
-  SQLite holds as text of its own a `Kind`. Its tests are
-  `EntityFrameworkBridgeTests` on both storages and `Aronia.Sqlite.Tests`' `EntityFrameworkTests`.
+  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap). `BooleanGuard`, also wrapping each provider's postprocessor,
+  turns a stored boolean field into a SQL boolean only in statements that read content: a plain equality in filter positions (WHERE, JOIN ON, HAVING, aggregate FILTER,
+  searched CASE test, and their AND/OR operands) keeps the field's index, and on Postgres `jsonb_eq(value, 'true'::jsonb)` gives EF Core's null handling everywhere else.
+  `ContentTextGuard` refuses, on every statement of the translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a content
+  instant, decimal, time or id meeting another text form (EF Core's own) or being cast or computed with, and compares bool, DateOnly and string fields, collection parameters
+  and inline lists, app converters and app decimal arithmetic by the forms their mappings write. What is content is where a value comes from (unknown counts as content), never
+  what a mapping writes; a statement that reads none is left alone, and two app values written by the same mapping or converter compare. A new way for two expressions to meet
+  in SQL gets a case in `Meet`'s callers, and a new kind of value SQLite holds as text of its own a `Kind`. Its tests are `EntityFrameworkBridgeTests` on both storages and
+  `Aronia.Sqlite.Tests`' `EntityFrameworkTests`.
   A direct `OrderBy`/`ThenBy` (and descending forms) on `d.Field(x => x.SomeText)` of a `[Sortable]` text field is
   rewritten before translation (`FieldRewriter`) to `AroniaFunctions.SortKey`, the stored key column
   `nullif(sort_keys ->> 'key', '!!') COLLATE "C"` (`Published<T>` selects `sort_keys` internally); every other shape

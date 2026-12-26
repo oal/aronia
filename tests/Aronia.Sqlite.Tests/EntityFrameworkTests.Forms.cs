@@ -29,6 +29,9 @@ public sealed partial class EntityFrameworkTests
         public string? Nick { get; set; }
         public string Upper { get; set; } = "Full";
         public string Same { get; set; } = "Full";
+        public string Code { get; set; } = "Full";
+        public string? Code2 { get; set; } = "Full";
+        public DateTime Day { get; set; } = new(2027, 3, 1, 4, 5, 6);
         public bool Flag { get; set; } = true;
         public bool YN { get; set; } = true;
         public bool One { get; set; } = true;
@@ -57,6 +60,8 @@ public sealed partial class EntityFrameworkTests
                 s => DateOnly.Parse(s, CultureInfo.InvariantCulture));
             e.Property(c => c.Upper).HasConversion(v => v.ToUpperInvariant(), s => s);
             e.Property(c => c.Same).HasConversion(v => v, s => s);
+            e.Property(c => c.Code).HasConversion(v => v.ToUpperInvariant(), s => s);
+            e.Property(c => c.Code2).HasConversion(v => v == null ? null : v.ToUpperInvariant(), s => s);
             e.Property(c => c.Cents).HasConversion(v => (long)(v * 100), s => s / 100m);
             e.Property(c => c.Color).HasConversion<string>();
             e.OwnsOne(c => c.J, j => j.ToJson());
@@ -142,17 +147,24 @@ public sealed partial class EntityFrameworkTests
     }
 
     [Fact]
-    public async Task Decimal_setters_are_allowed_only_on_ef_cores_own_decimal_mapping()
+    public async Task Decimal_setters_check_the_target_columns_form()
     {
         var (host, db, rows, pages, _, _) = await FormsAsync();
         await using var _ = host;
         await using var __ = db;
         var q = from r in rows from d in pages select new { r, d };
+        var ps = new[] { 20m };
 
         Assert.Equal(1, await q.CountAsync(x => x.r.Price * x.d.Field(p => p.ReadingMinutes) == 140m, Ct));
         Assert.Equal(1, await q.CountAsync(x => x.r.Price * x.d.Field(p => p.ReadingMinutes) > 100m, Ct));
-        await RefusedAsync("converted decimal update", () => rows
+        await RefusedAsync("converted decimal update from computed content", () => rows
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Cents, r => r.Price * pages.Select(d => d.Field(p => p.ReadingMinutes)).First()), Ct));
+        Assert.Equal(20m, await rows.Select(r => r.Cents).SingleAsync(Ct));
+
+        // Setting a converted decimal column to a constant or a variable that took its converter works.
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Cents, 30m), Ct));
+        Assert.Equal(30m, await rows.Select(r => r.Cents).SingleAsync(Ct));
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Cents, r => ps[0]), Ct));
         Assert.Equal(20m, await rows.Select(r => r.Cents).SingleAsync(Ct));
 
         await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
@@ -219,5 +231,50 @@ public sealed partial class EntityFrameworkTests
         Refused(q.Where(x => x.r.Same == x.d.Field(p => p.Heading)));
         Refused(q.Where(x => x.r.Upper + "" == x.d.Field(p => p.Heading)));
         Refused(q.Where(x => x.r.Upper.Trim() == x.d.Field(p => p.Heading)));
+    }
+
+    [Fact]
+    public async Task Converted_columns_compare_with_their_own_converters_and_unconverted_lists_keep_working()
+    {
+        var (host, db, rows, pages, _, at) = await FormsAsync();
+        await using var _ = host;
+        await using var __ = db;
+        var q = from r in rows from d in pages select new { r, d };
+        var code = "Full";
+        var codes = new[] { "Full", "x" };
+        var days = new[] { new DateTime(2027, 3, 2, 4, 5, 6) };
+        var ps = new[] { 20m };
+
+        Assert.Equal(1, await q.CountAsync(x => x.r.Code == code, Ct));
+        Assert.Equal(1, await q.CountAsync(x => x.r.Code == "Full", Ct));
+        Assert.Equal(1, await q.CountAsync(x => x.r.Code != "z", Ct));
+        Assert.Equal(1, await q.CountAsync(x => x.r.Code == x.r.Code2, Ct));
+        Assert.Equal(1, await (from r in rows join s in rows on r.Code equals s.Code from d in pages select r).CountAsync(Ct));
+        Assert.Equal(1, await q.CountAsync(x => (x.r.Code2 ?? "x") == "Full", Ct));
+        Assert.Equal(1, await q.CountAsync(x => (x.r.Id == 1 ? x.r.Code : "x") == code, Ct));
+        Assert.Equal(1, await q.GroupBy(x => x.r.Code).Where(g => g.Key == code).Select(g => g.Key).CountAsync(Ct));
+        Assert.Equal(1, await q.Select(x => x.r.Code).Union(rows.Select(r => r.Code2!)).CountAsync(Ct));
+        Assert.Equal(1, await q.CountAsync(x => codes.Any(v => v == x.r.Label), Ct));
+        Assert.Equal(1, await q.CountAsync(x => codes.Any(v => v + "!" == x.r.Label + "!"), Ct));
+        Assert.Equal(1, await q.CountAsync(x => days.Any(v => v > x.r.Day.Date), Ct));
+        Assert.Equal(1, await q.CountAsync(x => days.Any(v => v == x.r.Day.AddDays(1)), Ct));
+        Assert.Equal(1, await q.CountAsync(x => ps.Any(v => v == x.r.Price), Ct));
+        Assert.Equal(1, await q.CountAsync(x => x.r.Code == x.r.Code2 && x.r.Code.StartsWith("FU"), Ct));
+
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Code, "Full"), Ct));
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Code, r => code), Ct));
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Code, r => r.Code2!), Ct));
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Cents, 20m), Ct));
+        Assert.Equal(1, await rows.ExecuteUpdateAsync(s => s.SetProperty(r => r.Cents, r => ps[0]), Ct));
+        await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
+        {
+            Assert.Equal(0, await rows.Where(r => !pages.Any(d => d.Field(p => p.Heading) == r.Label && r.Code == code)).ExecuteDeleteAsync(Ct));
+            await transaction.RollbackAsync(Ct);
+        }
+
+        // Differently written app values are still refused when they meet content or each other.
+        Refused(q.Where(x => x.r.Code == x.d.Field(p => p.Heading)));
+        Refused(q.Where(x => x.r.Code == x.r.Label));
+        Refused(q.Where(x => x.r.YN == (x.d.Field(p => p.ReadingMinutes) > 5)));
     }
 }

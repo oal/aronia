@@ -33,7 +33,18 @@ internal static class BooleanGuard
     {
         public override Expression Process(Expression query)
         {
-            var processed = inner.Process(query);
+            Expression processed;
+            try
+            {
+                processed = inner.Process(query);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("Conflicting type mappings were inferred for column", StringComparison.Ordinal)
+                && Rewriter.ReadsContent(query))
+            {
+                throw new InvalidOperationException(
+                    "A list or inline list compared with both a stored boolean field and an app boolean column can't be typed in SQL. "
+                    + "Compare each value with '== true' on the field, or read the value first and compare them in memory.", ex);
+            }
             var rewriter = new Rewriter(sql, isContentBoolean, contentMapping, booleanMapping, storedBooleansAreNative, extraFunction, extraExpression);
             return new StatementRewriter(rewriter).Visit(processed)!;
         }
@@ -105,43 +116,42 @@ internal static class BooleanGuard
             }
         }
 
+        public static bool ReadsContent(Expression query)
+        {
+            if (query is ShapedQueryExpression shaped)
+            {
+                query = shaped.QueryExpression;
+            }
+            var scan = new ContentScan();
+            scan.Visit(query);
+            return scan.Found;
+        }
+
         public Expression RewriteStatement(Expression statement)
         {
-            var scan = new ContentScan();
-            scan.Visit(statement);
-            return scan.Found ? Visit(statement) : statement;
+            _tables.Clear();
+            return ReadsContent(statement) ? Visit(statement) : statement;
         }
 
-        private static SqlExpression UnwrapBoolean(SqlExpression expression)
+        private void Register(TableExpressionBase table)
         {
-            while (expression is SqlUnaryExpression { OperatorType: ExpressionType.Convert } convert
-                && IsBooleanType(convert.Type) && IsBooleanType(convert.Operand.Type))
+            var source = table is JoinExpressionBase join ? join.Table : table;
+            if (source.Alias is { } alias)
             {
-                expression = convert.Operand;
+                _tables[alias] = source;
             }
-            return expression;
         }
 
-        private bool IsStoredLeaf(SqlExpression expression)
-        {
-            expression = UnwrapBoolean(expression);
-            return isContentBoolean(expression)
-                && expression is ColumnExpression or SqlFunctionExpression { Name: "NULLIF" or "aronia_field" };
-        }
+        private bool IsStoredLeaf(SqlExpression expression) =>
+            isContentBoolean(expression)
+            && expression is ColumnExpression or SqlFunctionExpression { Name: "NULLIF" or "aronia_field" };
 
-        private SqlExpression ToBoolean(SqlExpression expression)
+        private SqlExpression ToBoolean(SqlExpression expression) => expression switch
         {
-            if (storedBooleansAreNative)
-            {
-                return expression;
-            }
-            return expression switch
-            {
-                SqlConstantExpression { Value: bool value } => new SqlConstantExpression(value, booleanMapping),
-                SqlParameterExpression parameter => parameter.ApplyTypeMapping(booleanMapping),
-                _ => JsonbEq(expression),
-            };
-        }
+            SqlConstantExpression { Value: bool value } => new SqlConstantExpression(value, booleanMapping),
+            SqlParameterExpression parameter => parameter.ApplyTypeMapping(booleanMapping),
+            _ => JsonbEq(expression),
+        };
 
         /// <summary>The Postgres comparison whose operands are jsonb but whose result is a real SQL boolean.</summary>
         private SqlExpression JsonbEq(SqlExpression expression) =>
@@ -151,7 +161,7 @@ internal static class BooleanGuard
 
         /// <summary>A plain equality in the field's own stored form, as the field's index has it.</summary>
         private SqlExpression StoredEqual(SqlExpression expression, bool value) =>
-            new SqlBinaryExpression(ExpressionType.Equal, UnwrapBoolean(expression), sql.Constant(value, contentMapping), typeof(bool), booleanMapping);
+            new SqlBinaryExpression(ExpressionType.Equal, expression, sql.Constant(value, contentMapping), typeof(bool), booleanMapping);
 
         /// <summary>A boolean constant or parameter beside a stored boolean, in the stored boolean's mapping.</summary>
         private SqlExpression StoredConstant(SqlExpression expression) => expression switch
@@ -166,8 +176,8 @@ internal static class BooleanGuard
             : operatorType == ExpressionType.OrElse ? sql.OrElse(left, right)
             : new SqlBinaryExpression(operatorType, left, right, typeof(bool), booleanMapping);
 
-        private SqlExpression BooleanUnary(ExpressionType operatorType, SqlExpression operand, Type type) =>
-            new SqlUnaryExpression(operatorType, operand, type, booleanMapping);
+        private SqlExpression BooleanUnary(SqlExpression operand, Type type) =>
+            new SqlUnaryExpression(ExpressionType.Not, operand, type, booleanMapping);
 
         /// <summary>A boolean-valued expression in a context SQL requires a boolean in.</summary>
         private SqlExpression VisitBoolean(SqlExpression expression)
@@ -243,16 +253,8 @@ internal static class BooleanGuard
         private RelationalTypeMapping? SetProjectionMapping(SetOperationBase set, string name)
         {
             var at = set.Source1.Projection.ToList().FindIndex(p => p.Alias == name);
-            if (at < 0)
-            {
-                return null;
-            }
             var left = set.Source1.Projection[at].Expression;
             var right = at < set.Source2.Projection.Count ? set.Source2.Projection[at].Expression : null;
-            if (!IsBooleanType(left.Type))
-            {
-                return left.TypeMapping;
-            }
             var leftContent = IsContentBooleanExpression(left);
             var rightContent = right is not null && IsContentBooleanExpression(right);
             if (right is not null && !leftContent && !rightContent)
@@ -306,7 +308,7 @@ internal static class BooleanGuard
                     {
                         item = ToBoolean(item);
                     }
-                    if (values is not null && valueContents is not null)
+                    if (values is not null)
                     {
                         values = values.Select((v, i) => valueContents[i] ? ToBoolean(v) : v).ToList();
                     }
@@ -392,6 +394,18 @@ internal static class BooleanGuard
             }
             var rows = rowValues.Select(r => (RowValueExpression)Visit(r)).ToList();
             var parameter = e.ValuesParameter is { } p ? (SqlParameterExpression)Visit(p) : null;
+            if (!storedBooleansAreNative && rows.Count > 0 && rows[0].Values.Count > 0)
+            {
+                var width = rows[0].Values.Count;
+                var contents = Enumerable.Range(0, width)
+                    .Select(c => rows.Select(r => c < r.Values.Count && IsContentBooleanExpression(r.Values[c])).ToList())
+                    .ToList();
+                if (contents.Any(column => column.Any(c => c) && column.Any(c => !c)))
+                {
+                    rows = rows.Select((row, ri) => row.Update(row.Values.Select((value, ci) =>
+                        ci < width && contents[ci][ri] ? ToBoolean(value) : value).ToList())).ToList();
+                }
+            }
             return e.Update(rows, parameter);
         }
 
@@ -400,14 +414,12 @@ internal static class BooleanGuard
 
         protected override Expression VisitSelect(SelectExpression e)
         {
-            var tables = e.Tables.Select(t => (TableExpressionBase)Visit(t)).ToList();
-            foreach (var table in tables)
+            var tables = new List<TableExpressionBase>(e.Tables.Count);
+            foreach (var table in e.Tables)
             {
-                var source = table is JoinExpressionBase join ? join.Table : table;
-                if (source.Alias is { } alias)
-                {
-                    _tables[alias] = source;
-                }
+                var visitedTable = (TableExpressionBase)Visit(table);
+                tables.Add(visitedTable);
+                Register(visitedTable);
             }
             var projections = e.Projection.Select(p => (ProjectionExpression)Visit(p)).ToList();
             var groupBy = e.GroupBy.Select(g => (SqlExpression)Visit(g)).ToList();
@@ -419,22 +431,23 @@ internal static class BooleanGuard
             return e.Update(tables, predicate, groupBy, having, projections, orderings, offset, limit);
         }
 
-        protected override Expression VisitInnerJoin(InnerJoinExpression e)
-        {
-            var table = (TableExpressionBase)Visit(e.Table);
-            return e.Update(table, Filter(e.JoinPredicate));
-        }
+        protected override Expression VisitInnerJoin(InnerJoinExpression e) => Join(e.Table, e.JoinPredicate, (table, predicate) => e.Update(table, predicate));
 
-        protected override Expression VisitLeftJoin(LeftJoinExpression e)
-        {
-            var table = (TableExpressionBase)Visit(e.Table);
-            return e.Update(table, Filter(e.JoinPredicate));
-        }
+        protected override Expression VisitLeftJoin(LeftJoinExpression e) => Join(e.Table, e.JoinPredicate, (table, predicate) => e.Update(table, predicate));
 
-        protected override Expression VisitRightJoin(RightJoinExpression e)
+        protected override Expression VisitRightJoin(RightJoinExpression e) => Join(e.Table, e.JoinPredicate, (table, predicate) => e.Update(table, predicate));
+
+        private Expression Join(TableExpressionBase table, SqlExpression predicate, Func<TableExpressionBase, SqlExpression, Expression> make)
         {
-            var table = (TableExpressionBase)Visit(e.Table);
-            return e.Update(table, Filter(e.JoinPredicate));
+            var visited = (TableExpressionBase)Visit(table);
+            Register(visited);
+            if (predicate is SqlConstantExpression { Value: false })
+            {
+                throw new InvalidOperationException(
+                    "A join that compares a stored boolean field with an app boolean column in SQL can't be translated. "
+                    + "Compare the field with '== true', or read the value first and join in memory.");
+            }
+            return make(visited, Filter(predicate));
         }
 
         protected override Expression VisitSqlUnary(SqlUnaryExpression e)
@@ -446,11 +459,15 @@ internal static class BooleanGuard
                     {
                         return e.Update((SqlExpression)Visit(e.Operand));
                     }
-                    return BooleanUnary(ExpressionType.Not, VisitBoolean(e.Operand), e.Type);
+                    return BooleanUnary(VisitBoolean(e.Operand), e.Type);
                 case ExpressionType.Convert when IsBooleanType(e.Type):
                     {
                         var operand = (SqlExpression)Visit(e.Operand);
-                        return IsContentBooleanExpression(operand) ? operand : e.Update(operand);
+                        if (IsContentBooleanExpression(operand) || IsContentBooleanExpression(e))
+                        {
+                            return operand;
+                        }
+                        return e.Update(operand);
                     }
                 default:
                     return e.Update((SqlExpression)Visit(e.Operand));

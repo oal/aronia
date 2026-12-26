@@ -19,8 +19,8 @@ namespace Aronia.EntityFrameworkCore;
 /// (a <c>VALUES</c> or <c>json_each</c> column) has one form for all its values, so it may not meet both content and an
 /// app's column of another form either. A cast, <c>ToString()</c> or a function on such a value of content is refused too,
 /// except that an id's text is the same whether it is read as a reference or as a string. An app's <see cref="Ref{T}"/>
-/// holds an id of content, so another form of id can't meet it either. A statement that reads no content is left alone, as
-/// plain EF Core has it.
+/// holds an id of content, so another form of id can't meet it either. Two values of the app's own that one mapping or
+/// converter writes compare. A statement that reads no content is left alone, as plain EF Core has it.
 /// </summary>
 internal static class ContentTextGuard
 {
@@ -133,11 +133,6 @@ internal static class ContentTextGuard
         {
             return null;
         }
-        // Text of the app's behind a converter of its own can be anything; only the provider's own text is known.
-        if (kind == Kind.Text && mapping.Converter is not null)
-        {
-            return null;
-        }
         var type = Nullable.GetUnderlyingType(mapping.ClrType) ?? mapping.ClrType;
         try
         {
@@ -200,6 +195,7 @@ internal static class ContentTextGuard
         private RelationalTypeMapping? Ordinary(Kind? kind) => kind switch
         {
             Kind.Text => _textMapping,
+            Kind.Decimal => _decimalMapping,
             Kind.Bool => _boolMapping,
             Kind.Date => _dateMapping,
             _ => null,
@@ -207,21 +203,20 @@ internal static class ContentTextGuard
 
         private bool IsConvertedMapping(RelationalTypeMapping? mapping, Kind? kind)
         {
-            if (mapping is null || kind is not (Kind.Bool or Kind.Date or Kind.Text))
+            if (mapping is null || mapping.Converter is null || kind is not (Kind.Bool or Kind.Date or Kind.Text or Kind.Decimal))
             {
                 return false;
             }
             if (kind == Kind.Text)
             {
-                return mapping.Converter is not null;
+                return true;
             }
-            var ordinary = Ordinary(kind);
-            var text = Written(mapping);
-            if (text is null)
+            if (Ordinary(kind) is { } ordinary)
             {
-                return mapping.Converter is not null;
+                var text = Written(mapping);
+                return text is null || text != Written(ordinary);
             }
-            return ordinary is { } standard && text != Written(standard);
+            return true;
         }
 
         protected override Expression VisitExtension(Expression node)
@@ -279,13 +274,6 @@ internal static class ContentTextGuard
                 case UpdateExpression update:
                     foreach (var setter in update.ColumnValueSetters)
                     {
-                        var column = Of(setter.Column);
-                        if (column.Kind == Kind.Decimal && column.Mapping?.Converter is not null)
-                        {
-                            throw new NotSupportedException(
-                                $"A decimal column with a converter of the app's ({Print(setter.Column)}) can't be set from a query that reads content: "
-                                + "read the content value and set the column in memory.");
-                        }
                         Meet(setter.Column, setter.Value);
                     }
                     break;
@@ -362,13 +350,35 @@ internal static class ContentTextGuard
             {
                 return;
             }
-            if (anchor.Kind == other.Kind && anchor.Text is { } text && text == other.Text)
+            // A list's fixed form may be computed from an unconverted app column; that computation keeps
+            // the provider's ordinary form.
+            if (anchor.Fixed && !anchor.Origin.Equals(Origin.Content) && anchor.Mapping is not null
+                && other.Origin == Origin.App && other.Mapping is null)
             {
                 return;
             }
+            var sameForm = anchor.Kind == other.Kind && anchor.Text is { } text && text == other.Text;
+            if (!sameForm && anchor.Origin != Origin.Content && other.Origin != Origin.Content
+                && anchor.Mapping is { } anchorMapping && other.Mapping is { } otherMapping
+                && (ReferenceEquals(anchorMapping, otherMapping)
+                    || anchorMapping.Converter is not null && ReferenceEquals(anchorMapping.Converter, otherMapping.Converter)))
+            {
+                sameForm = true;
+            }
+            // An app-converted string may write its stored form for the probe values but still change
+            // another value, so it never meets content in SQL.
+            var convertedAgainstContent = anchor.Kind == Kind.Text
+                && ((anchor.Origin == Origin.Content && other.Converted)
+                    || (other.Origin == Origin.Content && anchor.Converted));
+            if (sameForm && !convertedAgainstContent)
+            {
+                return;
+            }
+            var leftText = Print(left);
+            var rightText = Print(right);
             throw new NotSupportedException(
-                $"A value ({Print(anchor.From)}) can't meet {Print(ReferenceEquals(anchor, a) ? right : left)} in SQL: SQLite holds the two as different "
-                + "forms, so the comparison would silently miss. Read the content value first and pass it to the query as a variable, or read both and compare them in memory.");
+                $"A value ({leftText}) can't meet {rightText} in SQL: SQLite writes them in different forms, so the comparison could read different rows. "
+                + "Write both values in the same form, or read them and compare them in memory.");
         }
 
         /// <summary>A cast, a function or arithmetic over a value of content would leave its form behind.</summary>
@@ -480,9 +490,9 @@ internal static class ContentTextGuard
                     var computedKind = KindOf(expression.Type);
                     if (computedKind is Kind.Bool or Kind.Date or Kind.Text)
                     {
-                        // A computed string, date or bool has the provider's ordinary form unless it comes from a
-                        // converted column, whose stored form can be anything.
-                        var converted = operandValues.Any(v => v.Kind == computedKind && (v.Converted || v.Fixed));
+                        // A computed string, date or bool has the provider's ordinary form unless it comes
+                        // from a converted column, whose stored form can be anything.
+                        var converted = operandValues.Any(v => v.Kind == computedKind && v.Converted);
                         return new(computedKind, origin, expression, converted ? null : Ordinary(computedKind), Converted: converted);
                     }
                     return new(computedKind, origin, expression);

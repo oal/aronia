@@ -1098,7 +1098,11 @@ what differs.
   stored boolean stays the stored value; a negated projection is null for a null or missing value (so materializing a
   non-nullable `bool` throws, as selecting any missing scalar does), and `p.GetValueOrDefault()` isn't translated by
   EF Core (use `p ?? false`). Full boolean expressions (`&&`, `||`, `!`, `?:` results including a projection) are SQL
-  booleans; a plain `Select(f)`, a sort or a grouping reads the stored value.
+  booleans; a plain `Select(f)`, a sort or a grouping reads the stored value. Two forms EF Core can't type are refused
+  with an `InvalidOperationException` that names the workaround: a join key comparing a stored boolean field with an
+  app boolean column in SQL (`join … on new { r.Art, r.C } equals new { d.Id, d.Field(a => a.MemberPick) }`), and on
+  Postgres a list or inline list compared with both a stored boolean field and an app boolean column
+  (`list.Any(v => v == p && v == r.C)`). Compare the field with `== true`, or read the value first.
   It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
@@ -1177,20 +1181,24 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
   properties, one in a JSON column (`ToJson()`) too, and a computed string or date from an unconverted column (`Trim`,
-  `Substring`, concatenation, `AddDays`) is the provider's ordinary form and compares. A converter of your own on a
-  `DateTimeOffset`, `decimal`, `TimeOnly` or `Guid` column that writes Aronia's form compares; any converter on a
-  `string` column is refused, as is a `bool` or `DateOnly` converter that changes the form, and a `DateTime` column,
-  whatever its converter writes, since it meets an instant only through a cast. A collection parameter or an inline list
-  (`new[] { … }`) has one form for all its values: a list compared with both content and the app's own columns
-  (`ats.Any(v => v == r.At && v == d.PublishedAt)`) is refused, since one of the two comparisons would silently miss.
-  Compare each side with `ats.Contains(…)` on its own, or read the value first. Refusal only happens when it matters: a
-  statement that reads no content is left alone, and a computed string or date from an unconverted column is not
-  refused. A converted `bool` column is refused against computed booleans too, in comparisons, CASE results and setters;
-  a `bool` column without a converter, or one that writes `1`/`0`, is allowed. A decimal setter is allowed only when the
-  target column uses EF Core's own decimal mapping.
+  `Substring`, concatenation, `AddDays`) is the provider's ordinary form and compares. Two values whose app mappings or
+  converters write the same form compare: a parameter or constant that took the column's mapping, another column with the
+  same converter, or two columns of the same unconverted type. A converted column is refused when it meets content, a
+  computed value, or a differently written column; a `bool` column with a converter that writes `1`/`0` is allowed, and
+  a `bool` or `DateOnly` converter that writes the same form compares. A `DateTime` column meets an instant only through a
+  cast. A collection parameter or an inline list (`new[] { … }`) has one form for all its values: comparing a list with
+  content and with an app column is refused only when the two write the type differently (for example `DateTimeOffset`,
+  `decimal` or a converted `bool`); a `string` or `bool` list in the same form compares on both. Compare each side with
+  `ats.Contains(…)` on its own, or read the value first. Refusal only happens when it matters: a statement that reads no
+  content is left alone, and a computed string or date from an unconverted column is not refused. A converted `bool`
+  column is refused against computed booleans too, in comparisons, CASE results and setters. A decimal setter follows the
+  same rule: setting a converted column from a constant, a variable or a column with the same converter works, while
+  setting it from a computed value in another form is refused.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
-    are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,
+    are, converters included: two of them written by the same mapping or converter compare, and a converted column is
+    refused only against content, a computed value or a differently written value. A statement that reads no content
+    isn't checked at all. In a query that does read it,
     another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
     content, nothing stops it.
   - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
