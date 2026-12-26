@@ -473,7 +473,7 @@ public sealed partial class EventHandlers(
                 {
                     await session.Events.DeleteHandlerFailureAsync(definition.Name, target.Event.Id, cancellationToken).ConfigureAwait(false);
                 }
-                await session.Events.MoveConsumerAsync(consumer, target.Cursor, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                await PassAsync(session, definition, target.Cursor, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return Step.Handled;
             }
@@ -524,7 +524,7 @@ public sealed partial class EventHandlers(
             cancellationToken).ConfigureAwait(false);
         if (park)
         {
-            await session.Events.MoveConsumerAsync(definition.Consumer, target.Cursor, now, cancellationToken).ConfigureAwait(false);
+            await PassAsync(session, definition, target.Cursor, cancellationToken).ConfigureAwait(false);
         }
         else if (before is { } passed)
         {
@@ -548,8 +548,9 @@ public sealed partial class EventHandlers(
     }
 
     /// <summary>
-    /// Moves the cursor past events the handler doesn't want (now): a retrying failure among them (an event it stopped
-    /// matching after a deploy) is dropped, since nothing would ever retry it.
+    /// Moves the cursor forward, and drops every retrying failure at or behind it: one of an event the handler stopped
+    /// matching after a deploy would stay for good, since nothing retries it. Every move goes through here, so a row left
+    /// behind earlier goes with the next one.
     /// </summary>
     private async Task PassAsync(IStorageSession session, EventHandlerDefinition definition, EventCursor passed, CancellationToken cancellationToken)
     {
