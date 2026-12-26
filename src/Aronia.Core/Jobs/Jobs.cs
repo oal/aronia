@@ -72,7 +72,7 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
 
     public TimeProvider Clock { get; } = clock;
 
-    /// <summary>Storage, for Aronia's built-in jobs. A site's jobs change content only through <see cref="ExecuteAsync{TResult}"/>.</summary>
+    /// <summary>Storage, for Aronia's built-in jobs. A site's jobs change content only through <see cref="ExecuteAsync{TResult}"/> or <see cref="ExecuteConfirmedAsync{TResult}"/>.</summary>
     public IStorage Storage { get; } = storage;
 
     /// <summary>The services of the run's scope.</summary>
@@ -88,6 +88,15 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
         CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
+
+    /// <summary>
+    /// Like <see cref="ExecuteAsync{TResult}"/>, for an operation that needs confirming: it runs the operation's dry
+    /// run and then the call with the token that gave, without exposing either. An operation that needs no
+    /// confirmation runs too. A retry with the same idempotency key returns its first result without a dry run; a
+    /// change between the dry run and the call fails as a conflict and changes nothing.
+    /// </summary>
+    public Task<TResult> ExecuteConfirmedAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
+        CodeActors.ExecuteConfirmedAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
 
     private sealed class EmptyServices : IServiceProvider
     {
@@ -107,6 +116,15 @@ internal static class CodeActors
         var access = services.GetService<Operations.Access.AccessOptions>() ?? new Operations.Access.AccessOptions();
         var actor = Actor.ForCode(name, access, origin);
         return await executor.ExecuteAsync(operation, new ExecutionOptions(actor) { IdempotencyKey = idempotencyKey }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<TResult> ExecuteConfirmedAsync<TResult>(IServiceProvider services, string name, Operations.IOperation<TResult> operation, string? idempotencyKey,
+        CancellationToken cancellationToken, string? origin = null)
+    {
+        var executor = services.GetRequiredService<OperationExecutor>();
+        var access = services.GetService<Operations.Access.AccessOptions>() ?? new Operations.Access.AccessOptions();
+        var actor = Actor.ForCode(name, access, origin);
+        return await executor.ExecuteConfirmedAsync(operation, new ExecutionOptions(actor) { IdempotencyKey = idempotencyKey }, cancellationToken).ConfigureAwait(false);
     }
 }
 

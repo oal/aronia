@@ -1,0 +1,35 @@
+{
+  "description": "A block quote's lazy continuation keeps a hard break from two trailing spaces.",
+  "markdown": "> a  \nb",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              },
+              {
+                "type": "hardBreak"
+              },
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

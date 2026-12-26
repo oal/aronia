@@ -1,0 +1,52 @@
+{
+  "description": "A directive straight after a quote starts its own block.",
+  "markdown": "> a\n:::callout\nx\n:::",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "callout",
+          "fields": {},
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

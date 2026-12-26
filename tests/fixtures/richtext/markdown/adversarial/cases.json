@@ -3022,6 +3022,87 @@
    "unsupported": []
   },
   {
+   "name": "quoteLazyContinuation",
+   "description": "a quote with 99 000 lazy continuation lines",
+   "parts": [
+    [
+     "> a\n",
+     1
+    ],
+    [
+     "b\n",
+     99000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 4,
+   "unsupported": []
+  },
+  {
+   "name": "nestedQuoteLazyContinuation",
+   "description": "a quote in a quote with 99 000 lazy continuation lines",
+   "parts": [
+    [
+     "> > a\n",
+     1
+    ],
+    [
+     "b\n",
+     99000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 5,
+   "unsupported": []
+  },
+  {
+   "name": "deepQuotesLazyContinuation",
+   "description": "six nested quotes followed by 99 000 lazy continuation lines",
+   "parts": [
+    [
+     "> > > > > > a\n",
+     1
+    ],
+    [
+     "b\n",
+     99000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 9,
+   "unsupported": []
+  },
+  {
+   "name": "alternatingQuoteMarkers",
+   "description": "33 000 alternating marked and lazy lines",
+   "parts": [
+    [
+     "> a\nb\n",
+     33000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 4,
+   "unsupported": []
+  },
+  {
+   "name": "quotesInListsInQuotes",
+   "description": "a quote in a list in a quote with 99 000 lazy continuation lines",
+   "parts": [
+    [
+     "> - > a\n",
+     1
+    ],
+    [
+     "b\n",
+     99000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 7,
+   "unsupported": []
+  },
+  {
    "name": "emptyItems",
    "description": "100 000 empty list items",
    "parts": [

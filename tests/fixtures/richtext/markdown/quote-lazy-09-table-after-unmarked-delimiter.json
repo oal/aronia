@@ -1,0 +1,28 @@
+{
+  "description": "An unmarked delimiter row in a quote stays paragraph text, with the row after it.",
+  "markdown": "> | a |\n| - |\n| 1 |",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "| a | | - | | 1 |"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

@@ -121,6 +121,53 @@ export const CreateNew: Story = {
   parameters: { fakeHost: formHost(scratch) },
 };
 
+const siteLimitedScratch: Scratch = {
+  fields: [],
+  values: {},
+  types: [
+    {
+      key: "quote",
+      kind: "entry",
+      name: "Quote",
+      label: "Quote",
+      titleField: "text",
+      allowedSites: ["main", "events"],
+      fields: [{ key: "text", kind: "text", label: "Text", required: true }],
+    },
+  ],
+  sys: { site: null },
+};
+
+/** Create new for a type allowed in several sites with no current site (under All sites, or from a shared entry): the step asks for the site. */
+export const CreateNewWithSite: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={siteLimitedScratch}>
+        {({ model }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreateStep types={[model.types.get("quote")!]} onCreated={() => undefined} onBack={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: {
+    fakeHost: formHost(siteLimitedScratch, (call) =>
+      new URL(call.path, "https://cms.example.com").pathname === "/api/authoring/v1/sites"
+        ? {
+            status: 200,
+            body: {
+              items: [
+                { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+                { id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Events", labels: { en: "Events", nb: "Arrangementer" } },
+              ],
+            },
+          }
+        : undefined),
+  },
+};
+
 /** Create new's second step: the new entry's form, and Done, which picks it. */
 export const CreateNewForm: Story = {
   args: Reference.args!,

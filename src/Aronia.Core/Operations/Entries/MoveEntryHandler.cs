@@ -93,8 +93,9 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
                 routes.Count == 0
                     ? "Moving a published page changes the order of pages on the live site now."
                     : $"Moving a published page changes the live site now: {routes.Count} {(routes.Count == 1 ? "URL changes" : "URLs change")}, and each old one redirects to the new one.",
-                "Run entries.move with dryRun=true, review its 'moved' routes (and 'visibility', the pages it makes more public), then repeat the call with its confirmToken (Aronia-Confirm-Token). " +
-                "Moves in a changeset need no confirming unless they make pages more public.");
+                OperationContext.ConfirmHint(ctx.Operation, ctx.Actor,
+                    "Run entries.move with dryRun=true, review its 'moved' routes (and 'visibility', the pages it makes more public), then repeat the call with its confirmToken (Aronia-Confirm-Token). " +
+                    "Moves in a changeset need no confirming unless they make pages more public."));
         }
         else if (visibility is { Widens: true })
         {
@@ -116,7 +117,8 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         var pages = visibility.Count == 1 ? "1 page" : $"{visibility.Count} pages";
         ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Making content more public needs confirming",
             live ? $"The move lets more readers read {pages} on the live site now." : $"The move lets more readers read {pages} once the changeset publishes.",
-            $"Run {ctx.Operation.Name} with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token).");
+            OperationContext.ConfirmHint(ctx.Operation, ctx.Actor,
+                $"Run {ctx.Operation.Name} with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token)."));
     }
 
     /// <summary>The canonical routes whose path changed, in entry, site and locale order.</summary>

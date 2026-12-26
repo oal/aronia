@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:83a8b111747de72a7388747cba28eb80
+aronia-skill-hash: sha256:687e09c4d472d655ba41f266b442f2e9
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:7edc04eb12c8da9e0a0a7c84ee26e31c
+aronia-skill-hash: sha256:6e8a2d556d431146274506e719dc0e9c
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:0510a32ef945a8a410fa8fd12079279e
+aronia-skill-hash: sha256:bd782cd5c29fe8c4ee8fe725ff11562e
 <!--#else -->
-aronia-skill-hash: sha256:05dc4d133fe56edbb94c68eab221c5b9
+aronia-skill-hash: sha256:84beffe7b9631a34d3ad8b9db1b3f370
 <!--#endif -->
 ---
 # Aronia
@@ -26,7 +26,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 6. Plans never apply a type's starting content: only `entries.create` does. A plan step that leaves a field out leaves it at its default.
 7. Use `select` and `--select` to keep responses small. Ask for full rich text only when it is needed.
 8. You can't approve. Where publishing needs a person's approval (production, by default, for agents), request a review (`request_review`, `aronia cs review`) and give the user the approval page it returns; publish only after a person approved it there, and ask again if an edit dropped the approval.
-9. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).
+9. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`, or `context.ExecuteConfirmedAsync` when the operation needs confirming).
 
 ## How to work
 

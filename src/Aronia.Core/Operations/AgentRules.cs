@@ -16,6 +16,6 @@ public static class AgentRules
         "Plans never apply a type's starting content: only `entries.create` does. A plan step that leaves a field out leaves it at its default.",
         "Use `select` and `--select` to keep responses small. Ask for full rich text only when it is needed.",
         "You can't approve. Where publishing needs a person's approval (production, by default, for agents), request a review (`request_review`, `aronia cs review`) and give the user the approval page it returns; publish only after a person approved it there, and ask again if an edit dropped the approval.",
-        "When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).",
+        "When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`, or `context.ExecuteConfirmedAsync` when the operation needs confirming).",
     ];
 }
