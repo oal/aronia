@@ -149,8 +149,8 @@ internal static class PlanMerge
         // What the plan's own assets ($asset) have as their visibility now: those an exported entry refers to and those the
         // selection names or finds. Read before any text file is written.
         var assetVisibility = new Dictionary<string, JsonArray>(StringComparer.OrdinalIgnoreCase);
-        foreach (var asset in export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).Concat(export.Skipped)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in held.Order(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
@@ -322,12 +322,13 @@ internal static class PlanMerge
             units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
         }
 
-        // The assets the plan makes from its files ($asset) have no create step to say their visibility: a set step does.
+        // The assets the plan makes from its files ($asset): the steps that say their visibility say what it is now, a create
+        // step the plan has for one too. Where none does, a set step of its own says it.
         var replaced = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var assetSteps = new List<JsonObject>();
         foreach (var (asset, own) in assetVisibility)
         {
-            var said = steps.Where(s => s["set"] is not null && s["visibility"] is not null && string.Equals(Target(s["set"]), asset, StringComparison.OrdinalIgnoreCase)).ToList();
+            var said = steps.Where(s => s["visibility"] is not null && string.Equals(EntryOf(s), asset, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var step in said)
             {
                 var copy = (JsonObject)step.DeepClone();
@@ -346,7 +347,7 @@ internal static class PlanMerge
         var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (everything)
         {
-            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key)))
+            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key) && !held.Contains(o.Key)))
             {
                 gone.Add(id);
                 removed.Add((string?)step["key"] ?? id);
@@ -374,17 +375,40 @@ internal static class PlanMerge
             }
         }
         sequence.AddRange(export.Order.Where(placed.Add));
-        var made = Walk(new JsonArray([.. sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).Select(s => (JsonNode)s.DeepClone())])).OfType<JsonObject>()
-            .Select(v => v["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String ? madeBy.GetValueOrDefault(file.GetValue<string>()) : null)
-            .SelectMany(found => found ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // A step that only says an asset's visibility comes after every step that makes it, and goes when nothing does.
-        var visibilityOnly = sequence.OfType<JsonObject>()
-            .Where(s => s["set"] is not null && s.All(p => p.Key is "set" or "visibility") && Target(s["set"]) is { } target && assets.ContainsKey(target)).ToList();
-        foreach (var step in visibilityOnly)
+        // Which of those assets a step of the plan makes, or names as it names any other entry.
+        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assets.ContainsKey(target);
+        var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).Where(s => !About(s)))
         {
-            sequence.Remove(step);
-            if (made.Contains(Target(step["set"])!))
+            if (step["create"] is not null && EntryOf(step) is { } entry)
             {
+                made.Add(entry);
+            }
+            foreach (var value in Walk(step))
+            {
+                if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                {
+                    made.Add(IdText(scalar.GetValue<string>()));
+                }
+                else if (value is JsonObject o && o["$asset"] is { } file)
+                {
+                    made.UnionWith(file is JsonValue && file.GetValueKind() == JsonValueKind.String ? madeBy.GetValueOrDefault(file.GetValue<string>()) ?? []
+                        : file is JsonObject blob && blob["sha256"] is JsonValue sha ? [DeterministicIds.Create(ns, "asset:" + sha).ToString()] : []);
+                }
+            }
+        }
+        // A step about such an asset goes when nothing makes it, and one that only says its visibility comes after every step that does.
+        foreach (var step in sequence.OfType<JsonObject>().Where(About).ToList())
+        {
+            var asset = Target(step["set"])!;
+            if (!made.Contains(asset))
+            {
+                sequence.Remove(step);
+                connection.Output.Warnings.Add($"No step of the plan makes or names the asset {asset} any more, so its set step is gone.");
+            }
+            else if (step.All(p => p.Key is "set" or "visibility"))
+            {
+                sequence.Remove(step);
                 sequence.Add(step);
             }
         }
@@ -595,6 +619,9 @@ internal static class PlanMerge
                     {
                         pending.Push(child);
                     }
+                    break;
+                case JsonValue v:
+                    yield return v;
                     break;
             }
         }
