@@ -2,9 +2,9 @@ using Aronia.Assets;
 using Aronia.Razor;
 using Aronia.Razor.Tests.Site;
 
-// What the site leaves out on purpose: the other tests cover a page type without a template (Orphan), and Aside is
-// rendered by no view.
-[assembly: WithoutView(typeof(Orphan), typeof(Aside))]
+// What the site leaves out on purpose: the other tests cover a page type without a template (Orphan), and the analyzer
+// doesn't warn about Aside because its missing view is tested in PackageViewTests.
+[assembly: WithoutView(typeof(Orphan))]
 
 namespace Aronia.Razor.Tests.Site;
 
@@ -140,8 +140,10 @@ public sealed partial record Fact : ISection
     public string? Text { get; init; }
 }
 
+#pragma warning disable ARN0034
 [Component("aside")]
 public sealed partial record Aside : ISection
 {
     public string? Text { get; init; }
 }
+#pragma warning restore ARN0034

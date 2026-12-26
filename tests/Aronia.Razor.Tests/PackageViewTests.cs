@@ -103,6 +103,52 @@ public sealed class PackageViewTests
     }
 
     [Fact]
+    public async Task A_page_template_in_an_assembly_registered_both_ways_is_refused()
+    {
+        var package = TestPackage.Compile("PackagePage", TestPackage.Page("HomePage", "Home"));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => SiteHost.StartAsync(
+            configure: o => o.Assemblies.Add(package),
+            more: cms => cms.AddComponentViews(package)));
+        var message = refused.ToString();
+        Assert.Contains(package.GetName().Name!, message, StringComparison.Ordinal);
+        Assert.Contains("HomePage", message, StringComparison.Ordinal);
+        Assert.Contains("A package brings component views only.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_assembly_registered_both_ways_with_views_only_counts_as_the_sites()
+    {
+        var both = TestPackage.Compile("RegisteredBothWays", TestPackage.View("AsideView", "Aside", "site-aside"));
+        var other = TestPackage.Compile("OtherPackage", TestPackage.View("AsideView", "Aside", "package-aside"));
+        await using var host = await SiteHost.StartAsync(
+            configure: o => o.Assemblies.Add(both),
+            more: cms => cms.AddComponentViews(both).AddComponentViews(other)).SeededAsync();
+
+        var page = await host.GetAsync("/en");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("class=\"site-aside\"", page.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("package-aside", page.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.Equal(both.GetType("AsideView", throwOnError: true), map.Current.Views[typeof(Aside)]);
+    }
+
+    [Fact]
+    public async Task A_package_whose_views_are_not_registered_is_not_seen()
+    {
+        var package = TestPackage.Compile("UnregisteredPackage", TestPackage.View("AsideView", "Aside", "package-aside"));
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+
+        var page = await host.GetAsync("/en");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.DoesNotContain("package-aside", page.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unseen", page.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.False(map.Current.Views.ContainsKey(typeof(Aside)));
+        Assert.Null(map.ViewFor(typeof(Aside)));
+        Assert.Contains(typeof(Aside), map.Missing().Components);
+    }
+
+    [Fact]
     public async Task A_package_view_for_the_exact_type_wins_before_a_site_view_for_an_interface()
     {
         var package = TestPackage.Compile("PackageAside", TestPackage.View("AsideView", "Aside", "package-aside"));

@@ -98,11 +98,12 @@ internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegist
     private Found Find(int version)
     {
         var siteAssemblies = options.Assemblies.Distinct().ToList();
-        var packageAssemblies = packages.Select(p => p.Assembly).Distinct().Except(siteAssemblies).ToList();
+        var registeredAssemblies = packages.Select(p => p.Assembly).Distinct().ToList();
+        var packageAssemblies = registeredAssemblies.Except(siteAssemblies).ToList();
+        RefusePackageTemplates(registeredAssemblies.SelectMany(a => a.GetTypes()));
         var allSiteTypes = siteAssemblies.SelectMany(a => a.GetTypes()).Concat(TemplateReload.Updated.Where(t => siteAssemblies.Contains(t.Assembly))).Distinct().ToList();
         var siteTypes = allSiteTypes.Where(Usable).ToList();
         var allPackageTypes = packageAssemblies.SelectMany(a => a.GetTypes()).Distinct().ToList();
-        RefusePackageTemplates(allPackageTypes);
         var packageTypes = allPackageTypes.Where(Usable).ToList();
         var templates = siteTypes.Select(t => (Model: ModelOf(t, typeof(PageTemplate<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
         var siteViews = siteTypes.Select(t => (Model: ModelOf(t, typeof(ComponentView<>)), Component: t)).Where(t => t.Model is not null)

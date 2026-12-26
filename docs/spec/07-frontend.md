@@ -793,8 +793,9 @@ app.Run();
   and so do two packages' views for one type the site has no view for. The nearest model type still wins before that: a view
   for the exact type goes before a view for an interface it implements, from either source. A package brings component views
   only: a page template in its assembly stops the host at startup. Errors name each view's assembly, and say that a view in
-  the site replaces a package's. `ReadIncludes` is made from the chosen views, so a replaced view adds nothing to a read. The
-  analyzer doesn't report a type a package has a view for.
+  the site replaces a package's. `ReadIncludes` is made from the chosen views, so a replaced view adds nothing to a read.
+  The build counts a view in any referenced assembly that references `Aronia.Razor`, registered or not, and the host at
+  startup goes by what is registered.
 - **The request** is `SiteRequest`, which any component can inject: the site's reader, the page, its locale, the canonical
   URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
   `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
