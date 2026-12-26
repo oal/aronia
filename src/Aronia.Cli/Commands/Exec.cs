@@ -60,6 +60,9 @@ internal sealed record ExecOptions(bool DryRun = false, string? Confirm = null, 
     /// nothing to ask about or run again, and the dry run's result is the answer.
     /// </summary>
     public Func<JsonNode?, bool>? ChangesNothing { get; init; }
+
+    /// <summary>Cancelling ends the wait for the answer to the confirmation (<c>aronia dev</c>'s seed).</summary>
+    public bool InterruptiblePrompt { get; init; }
 }
 
 /// <summary>
@@ -172,7 +175,9 @@ internal static class Exec
             context.Say($"{operation.Name} would do this ({connection.Name}{(output.Environment?.Kind is { } kind ? ", " + kind : "")}):");
             context.Say(Render.Text(dry.Data, indent: "  "));
             context.Error.Write("Go ahead? [y/N] ");
-            var answer = (await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
+            var answer = (options.InterruptiblePrompt
+                ? await context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false)
+                : await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
             if (answer is not ("y" or "yes"))
             {
                 throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed."));

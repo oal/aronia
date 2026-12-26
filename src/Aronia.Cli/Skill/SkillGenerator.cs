@@ -182,7 +182,7 @@ internal static class SkillGenerator
         text.Append("- Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it). `aronia redirects check <address>` says where an address leads, and `aronia redirects ls` lists the redirects there are.\n");
         text.Append("- Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. ");
         text.Append("As an agent your writes go to your per-client changeset; the result's `target` says which. ");
-        text.Append("Read what you changed there with `--changeset <id>`: without it, `aronia get` shows the shared draft. A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.\n");
+        text.Append("`aronia get` and `aronia history` read it there too (`meta.changeset` names the changeset read, and `--shared` reads the shared draft). A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.\n");
         text.Append("- Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it ");
         text.Append("and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).\n");
         text.Append("- Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.\n");

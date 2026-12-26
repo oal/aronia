@@ -317,10 +317,18 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Only a dev that passed the
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. `aronia dev` exits only when
+  that is done, however long it takes, and holds the project's lock until then, so a new `aronia dev` meanwhile is refused.
+  After two seconds it says it is still stopping. A second Ctrl+C (or SIGTERM) ends it at once, and the container may then
+  keep running; one within half a second of the first is taken for the same signal, which `npm run` and the `dotnet` host
+  pass on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
+  ends with `aronia dev`. A stop that leaves the container running is run once more; if it still runs, `aronia dev` says
+  how to stop it and ends with `internal`/`processFailed`. A container command that fails as Ctrl+C arrives is a stop,
+  not a failed start. Only a dev that passed the
   project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
   starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
-  Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
+  Ctrl+C or a timeout while Postgres starts still stops it (before that, dev leaves the container as it is and says so, with
+  `stopped: false`), and an already running container with no other dev using
   it is taken over and stopped at the end. `Host: ready` is printed only when `/health/ready` answers and the answer
   is from the host this run started: its `Aronia-Dev-Run` header has this run's `ARONIA_DEV_RUN` value, or (for an
   older host package) `GET /api/authoring/v1/meta` accepts the development token made for this run. A server that
