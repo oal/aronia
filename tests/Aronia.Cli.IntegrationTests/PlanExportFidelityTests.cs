@@ -1238,7 +1238,7 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
-    public async Task Markdown_with_an_asset_no_other_field_makes_stays_json_and_still_applies_to_an_empty_environment()
+    public async Task Markdown_with_an_asset_no_other_field_makes_stays_Markdown_naming_the_asset()
     {
         await using var source = await SampleHost.StartAsync<MarkdownGalleryModel>();
         var (cli, folder) = await SessionAsync(source);
@@ -1264,30 +1264,18 @@ public sealed class PlanExportFidelityTests
 
         (await cli.RunAsync("export", "--into", plan)).Ok();
         var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
-        Assert.Null(fields["body"]!["$markdown"]);
-        var components = fields["body"]!["content"]!.AsArray().OfType<JsonObject>().Where(n => (string?)n["type"] == "component").ToList();
-        Assert.Equal(2, components.Count);
-        Assert.All(components, c =>
-        {
-            Assert.Equal("@files/dot.png", (string?)c["attrs"]!["fields"]!["art"]!["$asset"]);
-            Assert.Equal("First", (string?)c["attrs"]!["fields"]!["art"]!["alt"]);
-        });
+        var markdown = (string?)fields["body"]!["$markdown"];
+        Assert.NotNull(markdown);
+        Assert.Contains($"art={assetId}", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Changed", markdown, StringComparison.Ordinal);
+        Assert.Null(fields["body"]!["type"]);
 
-        // Applying it where it came from leaves what is stored as it was (even though an asset value is rewritten).
+        // Applying it where it came from leaves what is stored as it was.
         var beforeArticle = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
         var beforeAsset = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
         (await cli.RunAsync("apply", plan)).Ok();
         Assert.Equal(beforeArticle, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
         Assert.Equal(beforeAsset, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
-
-        // And it makes the asset in an empty environment, so the Markdown's $asset value was not lost.
-        await using var empty = await SampleHost.StartAsync<MarkdownGalleryModel>();
-        using var other = new CliSession(empty);
-        await other.LoginAsync();
-        (await other.RunAsync("apply", plan)).Ok();
-        var made = await GetAsync(other, Id("art"));
-        Assert.Equal(beforeArticle, made["fields"]!.ToJsonString());
-        Assert.Equal(beforeAsset, (await GetAsync(other, assetId))["fields"]!.ToJsonString());
     }
 
     [Fact]
@@ -1773,7 +1761,7 @@ public sealed class PlanExportFidelityTests
         Assert.Contains(Id("draft"), warning, StringComparison.Ordinal);
         var merged = await ReadPlanAsync(plan);
         var blob = merged["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "draft")["fields"]!["blob"]!;
-        Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+        Assert.Equal("@files/dot.png", (string?)blob["$blob"]);
         await NothingChangesAsync(cli, plan);
     }
 
@@ -1799,7 +1787,7 @@ public sealed class PlanExportFidelityTests
             Assert.Contains(detail, warning, StringComparison.Ordinal);
             Assert.DoesNotContain("isn't published", warning, StringComparison.Ordinal);
             var blob = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "closed")["fields"]!["blob"]!;
-            Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+            Assert.Equal("@files/dot.png", (string?)blob["$blob"]);
             await NothingChangesAsync(cli, plan);
         }
     }

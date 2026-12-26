@@ -252,58 +252,6 @@ internal static class PlanMerge
         Dictionary<string, JsonNode?> BeforeFields(string id, string? locale) =>
             lastFields.TryGetValue(((id ?? "").ToLowerInvariant(), (locale ?? "").ToLowerInvariant()), out var found) ? found : noFields;
 
-        // Whether a plan value holds a $markdown file reference anywhere below it: such a value is walked even when Same,
-        // so every text file's claim is recorded and a conflicting one can be written inline.
-        var containsTextFile = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
-        bool MarkTextFile(JsonNode? node)
-        {
-            switch (node)
-            {
-                case JsonObject markdown when markdown.Count == 1 && markdown["$markdown"] is JsonValue markdownValue
-                    && markdownValue.TryGetValue<string>(out var source) && PlanFile.IsFileReference(source):
-                    containsTextFile.Add(markdown);
-                    return true;
-                case JsonObject obj:
-                {
-                    var holds = false;
-                    foreach (var (_, child) in obj)
-                    {
-                        holds |= MarkTextFile(child);
-                    }
-                    if (holds)
-                    {
-                        containsTextFile.Add(obj);
-                    }
-                    return holds;
-                }
-                case JsonArray array:
-                {
-                    var holds = false;
-                    foreach (var child in array)
-                    {
-                        holds |= MarkTextFile(child);
-                    }
-                    if (holds)
-                    {
-                        containsTextFile.Add(array);
-                    }
-                    return holds;
-                }
-                default:
-                    return false;
-            }
-        }
-        foreach (var step in steps)
-        {
-            if (step["fields"] is JsonObject stepFields)
-            {
-                foreach (var (_, fieldValue) in stepFields)
-                {
-                    MarkTextFile(fieldValue);
-                }
-            }
-        }
-
         // Each exported entry's steps, written again.
         var siblings = new Dictionary<(string?, string?), List<string>>();
         async Task<List<string>> SiblingsAsync(string? parent, string? entrySite) =>
@@ -356,7 +304,7 @@ internal static class PlanMerge
             return Target(target) is { } id ? (true, id) : (false, null);
         }
         var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        var mapper = new PlanValueMapper(export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection, containsTextFile);
+        var mapper = new PlanValueMapper(export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection);
         JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? stepBefore, string name, string locale, JsonObject? createFields)
         {
             var beforeFields = BeforeFields(id, locale);

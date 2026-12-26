@@ -17,7 +17,7 @@ internal sealed class PlanValues(SchemaManifest schema)
     private static readonly HashSet<string> ReferenceNames = new(StringComparer.Ordinal) { "$key" };
 
     /// <summary>What a field left out of a create step, a component or an object is when the plan is applied.</summary>
-    private static JsonNode? Fill(ManifestField field) =>
+    internal static JsonNode? Fill(ManifestField field) =>
         field.Default is { } d && d.ValueKind != JsonValueKind.Null ? JsonNode.Parse(d.GetRawText()) : Lists.Contains(field.Kind) ? new JsonArray() : null;
 
     private List<ManifestField>? ObjectFields(string? name) => schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
