@@ -85,7 +85,7 @@ public static class PlanCheck
         "stored fields the plan leaves alone: required fields and limits of stored values a step doesn't give",
         "published content: whether a change keeps live content whole: required references stay live and visible, a published entry keeps its invariant locale, a live page keeps its children, and references and constraints of stored values the plan doesn't write (publishing checks these)",
         "references to stored entries outside the actor's grants: they answer as missing, so their existence isn't checked",
-        "blobs: whether a $asset or blob value names a file already uploaded, and its media type the host checks when applying (a repeated file whose type cannot be known while its blob isn't uploaded and no type is named gives no assetValueConflict warning)",
+        "blobs: whether a $asset or blob value names a file already uploaded, and its media type (the host checks these when applying); a file that several $asset values name gives no assetValueConflict warning while it isn't uploaded and no type is named",
         "whether a write changes anything: a set or create that writes the value already stored (or the defaults a changeset shows for an unpublished part) drafts nothing, so applying can accept a plan or a later delete/unpublish while the check refuses it",
         "publishedAt on an existing entry: whether it equals the time the entry first published (applying refuses a different time, and refuses a shared entry never published)",
         "changesets: whether changeset.id names an open changeset (applying checks this)",

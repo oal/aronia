@@ -463,9 +463,8 @@ publish: true
   sibling), uniqueness, plan-wide permissions (`content.write`, `content.publish`, `content.visibility`,
   `content.backdate`), permissions on entries and field permissions, stored fields a step leaves alone, published
   content staying whole (required references stay live and visible, live children, invariant locale), references
-  outside the actor's grants, uploaded blobs and their media types the host checks when applying (a repeated file whose
-  type cannot be known while its blob isn't uploaded and no type is named gives no `assetValueConflict` warning), the
-  state of a named changeset, whether a write
+  outside the actor's grants, uploaded blobs and their media types (a file that several `$asset` values name gives no
+  `assetValueConflict` warning while it isn't uploaded and no type is named), the state of a named changeset, whether a write
   changes anything (a set or create writing the stored value or the defaults a changeset shows for an unpublished part
   drafts nothing), and `publishedAt` on an existing entry (whether it equals the first publish, or whether a shared
   entry was ever published). `unresolvedKeys` lists the keys a plan uses that no create step defines (`step`, `path`, `key`, `id`),
