@@ -1,0 +1,43 @@
+{
+  "description": "A lazy line in a block quote inside a directive's body continues the quote's paragraph.",
+  "markdown": ":::callout\n> a\nb\n:::",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "callout",
+          "fields": {},
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "blockquote",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "a b"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

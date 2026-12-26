@@ -409,6 +409,14 @@ export function allowedIn(type: TypeDef, site: string | null): boolean {
   return site === null || !type.sites || type.sites.includes(site);
 }
 
+/**
+ * Whether an entry of the type belongs to a site and can't be shared: a page, a singleton, a redirect, or a type
+ * limited with [AllowedIn]. The core refuses without a site what may not belong to no site.
+ */
+export function needsSite(type: TypeDef): boolean {
+  return type.kind === "page" || type.hasRoute || type.singleton || type.redirects === true || type.sites != null;
+}
+
 export function parentTypesFor(model: FormModel, child: TypeDef): string[] {
   if (!child.tree) return [];
   return [...model.types.values()]

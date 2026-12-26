@@ -119,6 +119,16 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task An_at_argument_is_not_a_response_file()
+    {
+        _cli.Write("args.txt", "codegen");
+        var result = await _cli.RunAsync("@args.txt");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("unknownCommand", (string?)result.Json["error"]!["reason"]);
+        Assert.Contains("'@args.txt'", (string?)result.Json["error"]!["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_unknown_command_is_a_usage_error_with_a_suggestion_in_the_envelope()
     {
         var result = await _cli.RunAsync("codegn");

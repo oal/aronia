@@ -1,0 +1,31 @@
+{
+  "description": "A thematic break after a quote starts its own block.",
+  "markdown": "> a\n---",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "horizontalRule"
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

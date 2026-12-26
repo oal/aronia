@@ -163,7 +163,7 @@ internal sealed class CliHarness : IDisposable
     /// <summary>The executable the CLI sees itself run as: a native binary on the PATH (it prints <c>aronia …</c>) unless a test says otherwise.</summary>
     public string? ProcessPath { get; set; } = "/usr/local/bin/aronia";
 
-    public CliContext Context(TextWriter output, TextWriter error, bool terminal = false) => new()
+    public CliContext Context(TextWriter output, TextWriter error, bool terminal = false, TimeSpan? devHostNotOursWait = null) => new()
     {
         Out = output,
         Error = error,
@@ -172,6 +172,12 @@ internal sealed class CliHarness : IDisposable
         ProcessPath = ProcessPath,
         CreateHttpHandler = () => new StubHandler(Http),
         WatchDebounce = TimeSpan.FromMilliseconds(50),
+        DevHostNotOursWait = devHostNotOursWait ?? TimeSpan.FromSeconds(10),
+        GetEnvironmentVariable = name => name switch
+        {
+            "ARONIA_DEV_LOCK_DIR" => System.IO.Path.Combine(Directory, ".aronia-dev-locks"),
+            _ => Environment.GetEnvironmentVariable(name),
+        },
     };
 
     public async Task<Result> RunAsync(params string[] args) => await RunAsync(terminal: false, args);

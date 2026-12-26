@@ -102,6 +102,7 @@ export function RefEditor(p: FieldEditorProps) {
         targets={p.field.targets}
         model={ctx.model}
         changeset={ctx.changeset}
+        reference={{ site: ctx.site, required: p.field.required }}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -202,6 +203,7 @@ export function RefsEditor(p: FieldEditorProps) {
         model={ctx.model}
         changeset={ctx.changeset}
         exclude={ids}
+        reference={{ site: ctx.site, required: p.field.required }}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -290,6 +292,7 @@ export function LinkEditor(p: FieldEditorProps) {
             targets={p.field.targets}
             model={ctx.model}
             changeset={ctx.changeset}
+            reference={{ site: ctx.site, required: p.field.required }}
             title={t("editor.link.pickTitle")}
             onPick={(entry) => {
               ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -501,6 +504,7 @@ export function AssetEditor(p: FieldEditorProps) {
         targets={assetTypes}
         model={ctx.model}
         changeset={ctx.changeset}
+        reference={{ site: ctx.site, required: p.field.required }}
         title={t("editor.asset.pickTitle", { label: p.label })}
         assets={{ site: ctx.site, locale: ctx.locale }}
         onPick={(entry) => {

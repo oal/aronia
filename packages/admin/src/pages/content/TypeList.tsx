@@ -14,6 +14,7 @@ import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, CheckboxField, EmptyState, PageHeader, RelativeTime, SelectField, type Option } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { useBreadcrumbs } from "../../components/frame.js";
+import { creationTarget, type CreationPlace } from "../../model/create.js";
 import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
 import { EntryActionDialog } from "./EntryActions.js";
@@ -77,9 +78,11 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
   const { api } = useApp();
   const access = useAccess();
   const navigate = useNavigate();
-  const { site, sites, allSites } = useSite();
+  const { site, sites, allSites, ready } = useSite();
   const { changeset, checking } = useWorkingIn();
   const label = typeLabel(model, type.key);
+  const place: CreationPlace = { from: "typeList", site: allSites ? null : site, locale: search.locale ?? sites.find((s) => s.id === site)?.defaultLocale ?? null };
+  const canCreate = creationTarget({ type, place, sites, sitesLoaded: ready }).offered;
   useDocumentTitle(label);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label }]);
   const input = typeListInput(type, site, changeset, search);
@@ -129,7 +132,7 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
         title={label}
         lede={changeset ? t("content.list.ledeChangeset") : t("content.list.lede")}
         actions={
-          mayRun(access.data, "entries.create") && !type.singleton ? (
+          mayRun(access.data, "entries.create") && !type.singleton && canCreate ? (
             <Button variant="primary" icon="plus" onPress={() => setCreating(true)}>
               {t("content.list.new")}
             </Button>
@@ -269,7 +272,13 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
           </Button>
         </div>
       ) : null}
-      <NewEntryDialog isOpen={creating} onClose={() => setCreating(false)} types={[type]} scope={{ model, site, changeset, locale: search.locale ?? null }} heading={t("content.list.newOf", { type: asNoun(label) })} />
+      <NewEntryDialog
+        isOpen={creating}
+        onClose={() => setCreating(false)}
+        types={[type]}
+        scope={{ model, site: place.site, changeset, locale: place.locale }}
+        heading={t("content.list.newOf", { type: asNoun(label) })}
+      />
       <EntryActionDialog
         action={restoring ? "restore" : null}
         entry={restoring?.id ?? ""}

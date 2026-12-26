@@ -456,7 +456,12 @@ on a schedule or queued.
   `aronia sync pull --scrub`, and shown only to holders of `jobs.run`.
 - **Changing content.** A site's jobs change content only through operations: `JobContext.ExecuteAsync` runs one as
   `system:{job name}`, an actor holding only what `Aronia:Access:Grants` gives it (reading content by default), with
-  every rule applying as for any caller. Built-in jobs keep their direct storage access.
+  every rule applying as for any caller. `JobContext.ExecuteConfirmedAsync` runs an operation that needs confirming
+  (such as `changesets.abandon`): it runs the operation's dry run and then the call with the token that gave, without
+  exposing either; an operation that needs no confirmation runs too. The plain `ExecuteAsync` still answers
+  `needs_confirmation`/`confirmTokenRequired`. With an idempotency key that already stored a result,
+  `ExecuteConfirmedAsync` returns it before the dry run; a change between its dry run and its call is
+  `conflict`/`approvalStale` and changes nothing. Built-in jobs keep their direct storage access.
 - **As built (M18-A).** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
   `static JsonTypeInfo<TInput> InputType` (its JSON schema comes from that contract, as operations' do); a job with a
   schedule and input sets `InputOptional = true`. `IJobQueue` is in DI (its own transaction) and is
@@ -471,8 +476,8 @@ on a schedule or queued.
   `IJobQueue` instead. A slot freed by a direct call wakes the worker loop. `jobs.get`
   shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
   `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
-  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` runs
-  an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
+  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` and
+  `JobContext.ExecuteConfirmedAsync` run an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
 
 ## Event handlers
 
@@ -525,7 +530,8 @@ public sealed class NotifySlack : IEventHandler
   says `RunsWhenRestored = true`); adoption moves every outbound consumer's cursor to the end of the log (the reset
   that today names `webhooks` only).
 - **Changing content.** Only through operations: `EventHandlerContext.ExecuteAsync` runs one as `system:{handler name}`,
-  holding only what `Aronia:Access:Grants` gives it (reading content by default). A handler skips events its own actor
+  holding only what `Aronia:Access:Grants` gives it (reading content by default), and `EventHandlerContext.ExecuteConfirmedAsync`
+  runs one that needs confirming, as jobs do. A handler skips events its own actor
   caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself. The
   same goes for the recommended pattern, a job that does the edit: a run queued through the handler's context records
   the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
@@ -550,7 +556,9 @@ public sealed class NotifySlack : IEventHandler
   `webhooks`. `system:{name}` actors (`Actor.ForCode`) take their grants from `Aronia:Access:Grants` under that id, and
   are not Aronia itself (`Actor.IsAronia`: no approval, lease or confirmation is waived for them); `StoredActors`
   derives them again. Deviations: an operation a handler runs through `ExecuteAsync` commits in its own transaction
-  (the executor owns one per operation), so it is at least once, not tied to the cursor; `context.IdempotencyKey`
+  (the executor owns one per operation), so it is at least once, not tied to the cursor; on SQLite it joins the
+  handler's transaction once the handler has written in its session, and the dry run `ExecuteConfirmedAsync` runs there
+  also leaves that transaction as it was. `context.IdempotencyKey`
   (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
   the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
   replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a

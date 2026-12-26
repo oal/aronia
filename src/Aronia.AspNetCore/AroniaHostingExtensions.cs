@@ -62,6 +62,8 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<UnappliedForwardingHeaders>();
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnappliedForwardingHeadersStartupFilter>();
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnreadableHostNames>();
+        // /health/ready says which aronia dev run started the host, when ARONIA_DEV_RUN is set.
+        services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, DevRunHeader>();
         // A path the APIs don't have, or a method a path doesn't take, answers as a problem rather than an empty body.
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, ApiFallbackProblems>();
 

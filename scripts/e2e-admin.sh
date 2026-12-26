@@ -174,6 +174,14 @@
 #      Norwegian and dark, phone; comparison frames and static pictures hide the hints they carry and published pages
 #      carry none. Screenshots in artifacts/admin-shots/hints/. E2E_ONLY=hints.
 #
+# ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
+# `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.
+# Every flow is in exactly one part, which the run checks. A part signs in and seeds, then runs only its flows (the
+# entry editor's too where they need its article, as set-up) and the restarts they need. Parts run at the same time when
+# each gets its own ARONIA_E2E_ADMIN_{PG,CMS,OIDC,WEB,MODEL}_PORT. It can't be used with E2E_ONLY.
+# ARONIA_E2E_PREBUILT=1 says the tree is built already (dotnet build, pnpm install, pnpm build): the sample host and front
+# end aren't built here, so runs at the same time write nothing into shared folders.
+#
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
 # stopped and removed on exit (by PID, in a uniquely named container); it changes no tracked file. It builds the sample
@@ -187,6 +195,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
+SHARD="${ARONIA_E2E_ADMIN_SHARD:-}"
+# The part's flows; node checks the table (every flow in exactly one part) as it prints them.
+SHARD_FLOWS=""
+if [[ -n "$SHARD" ]]; then
+  [[ -z "${E2E_ONLY:-}" ]] || { echo "ARONIA_E2E_ADMIN_SHARD and E2E_ONLY can't be used together" >&2; exit 1; }
+  SHARD_FLOWS="$(node "$ROOT/scripts/admin-shots.mjs" --flows "$SHARD")"
+  SHARD_FLOWS=" ${SHARD_FLOWS//$'\n'/ } "
+fi
 PG_PORT="${ARONIA_E2E_ADMIN_PG_PORT:-55434}"
 CMS_PORT="${ARONIA_E2E_ADMIN_CMS_PORT:-5184}"
 OIDC_PORT="${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}"
@@ -196,7 +213,7 @@ PLAYWRIGHT="${ARONIA_E2E_ADMIN_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aroni
 PLAYWRIGHT_VERSION="1.65.0"
 STEP_UP_SECONDS=20
 CONTAINER="aronia-e2e-admin-pg-$$"
-WORK="$ROOT/artifacts/e2e-admin"
+WORK="$ROOT/artifacts/e2e-admin${SHARD:+/$SHARD}"
 CMS="http://localhost:$CMS_PORT"
 OIDC="http://127.0.0.1:$OIDC_PORT"
 # The preview site on localhost too: the same site as the host, as a front end beside its CMS usually is.
@@ -220,8 +237,14 @@ MODEL_PID=""
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 ok() { printf '  ok: %s\n' "$*"; }
-# Whether a later phase runs: always in a full pass; with E2E_ONLY, only for the milestones named.
-phase_runs() { [[ -z "${E2E_ONLY:-}" ]] || [[ " $* " == *" $E2E_ONLY "* ]]; }
+# Whether a later phase runs (its flow, then the milestones E2E_ONLY names it by): always in a full pass; in a part, when
+# the part has the flow; with E2E_ONLY, only for the milestones named.
+phase_runs() {
+  local flow="$1"
+  shift
+  if [[ -n "$SHARD" ]]; then [[ "$SHARD_FLOWS" == *" $flow "* ]]; return; fi
+  [[ -z "${E2E_ONLY:-}" ]] || [[ " $* " == *" $E2E_ONLY "* ]]
+}
 json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const $=JSON.parse(s);const v=eval(process.argv[1]);console.log(typeof v==="string"?v:JSON.stringify(v));})' "$@"; }
 
 cleanup() {
@@ -237,29 +260,37 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-rm -rf "$WORK"
+if [[ -n "$SHARD" ]]; then
+  rm -rf "$WORK"
+elif [[ -d "$WORK" ]]; then
+  # A part's folder stays: one may be running beside this.
+  PART_NAMES=" $(node "$ROOT/scripts/admin-shots.mjs" --parts | tr '\n' ' ')"
+  for entry in "$WORK"/* "$WORK"/.[!.]*; do
+    if [[ -e "$entry" && "$PART_NAMES" != *" ${entry##*/} "* ]]; then rm -rf "$entry"; fi
+  done
+fi
 mkdir -p "$WORK/mail"
 cd "$ROOT"
 
 step "Playwright and headless Chromium ($PLAYWRIGHT)"
-if [[ ! -f "$PLAYWRIGHT/node_modules/playwright-core/package.json" ]] || [[ "$(json '$.version' <"$PLAYWRIGHT/node_modules/playwright-core/package.json")" != "$PLAYWRIGHT_VERSION" ]]; then
-  mkdir -p "$PLAYWRIGHT"
-  (cd "$PLAYWRIGHT" && [[ -f package.json ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json")
-  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1) || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-fi
+e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing Playwright failed"; }
 export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
-node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "The database ($STORAGE), the fake OIDC provider, the sample host and its front end"
 [[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
-if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]]; then
+if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]] && ! prebuilt; then
   build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
     || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
 fi
-pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
+if ! prebuilt; then
+  pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
+else
+  require_built samples/web/dist/server/server.js
+  [[ -n "${ARONIA_E2E_HOST_BINARY:-}" ]] || require_built samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll
+fi
 [[ "$STORAGE" == sqlite ]] || for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 HOST_ENV=(
   ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$CMS"
@@ -329,7 +360,7 @@ USER_TOKEN="$(curl -fsS -X POST "$CMS/api/authoring/v1/auth/local" -H 'Content-T
 E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" E2E_DEMO_FLAG="$WORK/demo-fail.flag" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser.log" >&2) || fail "the browser run failed"
 
-if phase_runs m14a; then
+if phase_runs cross-site m14a; then
 step "The preview on another site: 127.0.0.1 framed by localhost"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -347,7 +378,7 @@ E2E_PHASE=cross-site E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB_CROSS" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-cross-site.log" >&2) || fail "the cross-site preview run failed"
 fi
 
-if phase_runs m15b; then
+if phase_runs four-eyes m15b; then
 step "Four-eyes: the host again with Aronia:Approvals:FourEyes"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -361,7 +392,7 @@ E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
 fi
 
-if phase_runs m22b m22; then
+if phase_runs m22b m22b m22 || phase_runs m22 m22b m22; then
 step "The assistant: the host again with a model"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -390,7 +421,13 @@ E2E_PHASE=assistant E2E_ASSISTANT_LIVE="$ASSISTANT_LIVE" E2E_HOST="$CMS" E2E_INV
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-assistant.log" >&2) || fail "the assistant run failed"
 fi
 
+# Every flow this run takes, after the restarts too: a pass that was never started fails here.
+node "$ROOT/scripts/admin-shots.mjs" --ran "$WORK/ran.txt" || fail "not every flow ran"
+if [[ -n "$SHARD" ]]; then
+  printf '\n\033[32mThe admin E2E part "%s" passed on %s:%s\033[0m\n' "$SHARD" "$STORAGE" "$SHARD_FLOWS"
+else
 printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; any field of the page opens over the full screen, beside its region, in a dialog or in a drawer on a phone; an open changeset is compared on its pages, scrolled together, ticked and approved from there, and a published one at the versions it replaced and published, with its notes and placeholders; the changeset page diffs rich text inline and shows each page before and after in static pictures, and Home lists what was published recently with Compare; the switcher changes the site, each site offers its own types and previews at its own address, the Changesets list follows it and a guide is published in Docs; an article is written in write mode, a banner added from its text with / and the way back taken, and published; Statistics lists what is worth a look on counts posted through the collect endpoint, dismisses and brings back a finding, starts a page and makes a redirect from findings, and shows pages, searches, missing pages and sources; Redirects follows an address step by step and gives one that leads nowhere a redirect, published and followed; empty fields show preview placeholders, edited on the page from empty and hidden from comparison, pictures and published pages; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b, m22-c, m23, m24, multisite, writemode, statistics and redirects).\033[0m\n'
+fi
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
   wait "$CMS_PID"

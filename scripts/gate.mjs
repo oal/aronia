@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
   looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
-  testArguments, mayRunFullGate,
+  testArguments, mayRunFullGate, runsAlone, e2eSlotsFor,
 } from "./gate-lib.mjs";
 const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_MIN_GROUP_MEMORY = 8 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,17 +62,18 @@ Without an option it is the quick check, which every branch passes before its re
   --base <ref>      compare against <ref> instead of origin/main
   --fresh           ignore kept passes
   -h, --help        show this help
-ARONIA_GATE_SLOTS changes the step queue limit (default 3). The queue and kept results are shared by all worktrees of
-one clone under its git common directory.`;
-function readSlots(options) {
-  if (options.slots !== undefined) {
-    if (!Number.isInteger(options.slots) || options.slots < 1) throw new Error("slots must be a positive integer");
-    return options.slots;
+E2E steps run beside the suites, longest first, in a queue of their own; timing and stress steps run alone.
+ARONIA_GATE_SLOTS changes the step queue limit (default 3), ARONIA_GATE_E2E_SLOTS the E2E one (default by CPU count).
+The queues and kept results are shared by all worktrees of one clone under its git common directory.`;
+function readCount(given, name, variable, fallback) {
+  if (given !== undefined) {
+    if (!Number.isInteger(given) || given < 1) throw new Error(`${name} must be a positive integer`);
+    return given;
   }
-  const raw = process.env.ARONIA_GATE_SLOTS;
-  if (raw === undefined || raw === "") return DEFAULT_SLOTS;
+  const raw = process.env[variable];
+  if (raw === undefined || raw === "") return fallback;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) throw new Error(`ARONIA_GATE_SLOTS '${raw}' is not a positive integer`);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${variable} '${raw}' is not a positive integer`);
   return n;
 }
 function createStop() {
@@ -144,12 +145,12 @@ async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
   } catch (e) { closeQuietly(fd); throw e; }
 }
 // A step takes one slot, never more: one that held a slot while it waited for the others kept every gate waiting for hours.
-async function acquireSlot(sharedDir, count, stop) {
+async function acquireSlot(sharedDir, count, stop, queue = "slots") {
   const waiters = [];
   let winner = null;
   try {
     for (let i = 0; i < count; i++) {
-      const fd = openLock(path.join(sharedDir, "slots", `slot-${i}.lock`));
+      const fd = openLock(path.join(sharedDir, queue, `slot-${i}.lock`));
       const waiter = { fd };
       waiters.push(waiter);
       Object.assign(waiter, startFlockWait(fd, stop));
@@ -515,6 +516,8 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish, locks = [
 const emptyRow = (name, result, extra = {}) => ({
   name, result, queueSeconds: 0, runSeconds: 0, failedTests: [], flakyTests: [], log: null, reused: false, reason: null, retries: 0, ...extra,
 });
+// E2E steps queue apart from the rest; a timing or stress step takes a plain slot.
+const queueOf = (step) => (step.kind === "e2e" && !step.exclusive ? "e2e" : "plain");
 async function executeStep(ctx, state) {
   const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [], stepFds = [];
   try {
@@ -531,7 +534,8 @@ async function executeStep(ctx, state) {
     stepFds.push(...(ports.lockFds || []));
     for (;;) {
       if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
-      const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
+      const e2e = queueOf(step) === "e2e";
+      const slot = await acquireSlot(ctx.sharedDir, e2e ? ctx.e2eSlots : ctx.slots, ctx.stop, e2e ? "e2e-slots" : "slots");
       if (!slot) return { aborted: true };
       if (memoryOk(ctx)) { releases.push(slot.release); stepFds.push(slot.fd); break; }
       slot.release();
@@ -604,7 +608,10 @@ function worktreeLock(sharedDir, root, stop, write) {
   const hash = crypto.createHash("sha256").update(fs.realpathSync(root)).digest("hex").slice(0, 16);
   return acquireNamedLock(sharedDir, `worktree-${hash}`, stop, write, `the gate in this worktree (${root})`);
 }
-function planText(item, sharedDir, tree, versions, callerEnv, fresh) {
+const readIn = (root) => (file) => { try { return fs.readFileSync(path.join(root, file), "utf8"); } catch { return ""; } };
+/** Nightly's share of the steps this run has, which the last line names beside the steps left to nightly. */
+const partsLeft = (items) => items.map((i) => i.step.nightlyPart).filter(Boolean);
+function planText(item, root, sharedDir, tree, versions, callerEnv, fresh) {
   const step = item.step, last = readLastResult(sharedDir, tree, step.name);
   const key = resultKey({ tree, name: step.name, definition: stepDefinition(step, callerEnv), dotnet: versions.dotnet, node: versions.node });
   let status = "never run";
@@ -619,7 +626,10 @@ function planText(item, sharedDir, tree, versions, callerEnv, fresh) {
       status = `last failed at ${last.when} in ${last.where}${last.failedTests?.length ? ` (${last.failedTests.join(", ")})` : ""}${last.reason ? ` — ${last.reason}` : ""}`;
     } else status = `last ${last.status} at ${last.when} in ${last.where}${last.reason ? ` (${last.reason})` : ""}`;
   }
-  return `${step.name}: selected (${item.reason}) — ${status}\n`;
+  const alone = runsAlone(step, readIn(root));
+  const note = alone && alone !== "exclusive" ? `; runs alone: ${alone}` : "";
+  const left = step.nightlyPart ? `; left to nightly: ${step.nightlyPart}` : "";
+  return `${step.name}: selected (${item.reason}) — ${status}${note}${left}\n`;
 }
 async function runGate(options) {
   const root = path.resolve(options.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -630,13 +640,14 @@ async function runGate(options) {
   if (options.plan) {
     if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
     const tree = git(root, ["rev-parse", "HEAD^{tree}"]).trim();
-    for (const item of selected) write(planText(item, sharedDir, tree, versions, callerEnv, fresh));
+    for (const item of selected) write(planText(item, root, sharedDir, tree, versions, callerEnv, fresh));
     for (const item of excluded) write(`${item.name}: left out (${item.reason})\n`);
     return { exitCode: 0 };
   }
   if (!selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0, lastLine: "No steps selected; nothing to run." }; }
   requireFlock();
-  const slots = readSlots(options), minMemoryBytes = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  const slots = readCount(options.slots, "slots", "ARONIA_GATE_SLOTS", DEFAULT_SLOTS), minMemoryBytes = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  const e2eSlots = readCount(options.e2eSlots, "e2eSlots", "ARONIA_GATE_E2E_SLOTS", e2eSlotsFor(os.availableParallelism()));
   const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS, stop = createStop();
   let lock = options.worktreeLock || null, ownLock = false;
   const clean = () => {
@@ -658,7 +669,7 @@ async function runGate(options) {
     const startedAt = new Date();
     fs.mkdirSync(logsDir, { recursive: true });
     const ctx = {
-      root, sharedDir, logsDir, options: { ...options, minMemoryBytes }, callerEnv, slots, stop, active: new Set(),
+      root, sharedDir, logsDir, options: { ...options, minMemoryBytes }, callerEnv, slots, e2eSlots, stop, active: new Set(),
       portOptions: options.portOptions || {}, write, sourceCache: new Map(), stopGraceMs, gateFds: options.gateFds || [],
     };
     let signalName = null, wakeResolve = null;
@@ -707,7 +718,7 @@ async function runGate(options) {
     const states = selected.map((item) => {
       const step = effectiveStep(item.step, { nightly: options.nightly });
       return {
-        step, reason: item.reason, status: "pending", row: null, readyAt: null,
+        step, reason: item.reason, status: "pending", row: null, readyAt: null, alone: runsAlone(step, readIn(root)),
         key: resultKey({ tree, name: step.name, definition: stepDefinition(step, callerEnv), dotnet: versions.dotnet, node: versions.node }),
       };
     });
@@ -728,6 +739,17 @@ async function runGate(options) {
       }
       if (state.status === "pending" && state.step.deps.length === 0) state.readyAt = Date.now();
     }
+    // Longest first, and a step others wait for counts theirs (a packing step before its parts).
+    const weights = new Map();
+    const weight = (s) => {
+      if (!weights.has(s)) {
+        weights.set(s, 0);
+        const after = states.filter((x) => x.step.deps.includes(s.step.name)).map(weight);
+        weights.set(s, (s.step.seconds ?? 0) + Math.max(0, ...after));
+      }
+      return weights.get(s);
+    };
+    const startOrder = [...states].sort((a, b) => weight(b) - weight(a));
     let running = 0;
     const startState = (state) => {
       state.status = "running";
@@ -783,17 +805,20 @@ async function runGate(options) {
           if (running === 0) break;
           await waitChange(); continue;
         }
+        // Side by side: up to `slots` plain steps and `e2eSlots` E2E ones. A step that runs alone starts when nothing
+        // runs and nothing else can start; nothing becomes ready while it runs.
         let started = false;
-        const normal = states.some((s) => s.status === "pending" && !s.step.exclusive);
-        if (normal) {
-          for (const s of states) {
-            if (s.status !== "pending" || s.step.exclusive) continue;
-            if (running >= slots) break;
-            if (!depsOk(s)) continue;
-            startState(s); started = true;
-          }
-        } else if (running === 0) {
-          const next = states.find((s) => s.status === "pending" && s.step.exclusive && depsOk(s));
+        const busy = () => states.filter((s) => s.status === "running");
+        for (const s of startOrder) {
+          if (s.status !== "pending" || s.alone || !depsOk(s)) continue;
+          const queue = queueOf(s.step);
+          if (busy().filter((x) => queueOf(x.step) === queue).length >= (queue === "e2e" ? e2eSlots : slots)) continue;
+          // One that would only wait for another's name lock would hold a place for nothing.
+          if (s.step.nameLocks?.some((name) => busy().some((x) => x.step.nameLocks?.includes(name)))) continue;
+          startState(s); started = true;
+        }
+        if (running === 0) {
+          const next = startOrder.find((s) => s.status === "pending" && s.alone && depsOk(s));
           if (next) { startState(next); started = true; }
         }
         if (states.every((s) => s.status === "done")) break;
@@ -824,18 +849,22 @@ async function runGate(options) {
     });
     if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
     const mode = options.mode || "changed";
-    const scopeSuffix = mode === "quick" ? "quick check only; the full gate runs on the batch" : mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}`
-      : (mode === "changed" || mode === "all") && excluded.length ? `left to nightly: ${excluded.map((e) => e.name).join(", ")}` : "";
+    const leftOut = [...excluded.map((e) => e.name), ...partsLeft(states)];
+    const nightlyLeft = mode === "changed" || mode === "all" ? leftOut : partsLeft(states);
+    const scopeSuffix = mode === "quick" ? "quick check only; the full gate runs on the batch" : [
+      mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}` : "",
+      nightlyLeft.length ? `left to nightly: ${nightlyLeft.join(", ")}` : "",
+    ].filter(Boolean).join("; ");
     const overall = summarize(ordered, scopeSuffix);
     let exitCode = overall.exitCode, lastLine = overall.lastLine;
     if (stop.stopped) { exitCode = signalName === "SIGINT" ? 130 : 143; lastLine = `INTERRUPTED (${signalName})${scopeSuffix ? ` (${scopeSuffix})` : ""}`; }
     const table = formatSummaryTable(ordered);
     const summary = {
       version: 2, mode: options.mode || "selected", base: options.base ?? null, head, tree,
-      startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), versions, slots,
+      startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), versions, slots, e2eSlots,
       exitCode, lastLine, flakyTests: overall.flakyTests,
       failedSteps: ordered.filter((r) => r.result === "failed").map((r) => r.name), worktreeChanged,
-      steps: ordered, excluded, leftOut: excluded.map((e) => e.name),
+      steps: ordered, excluded, leftOut,
     };
     const jsonPath = path.join(logsDir, "summary.json"), mdPath = path.join(logsDir, "summary.md");
     try {
@@ -928,7 +957,7 @@ async function runCli(argv, options = {}) {
         root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
         fresh: args.fresh, nightly: args.nightly, callerEnv: env, stdout: out, stderr: err, worktreeLock: lock,
         gateFds: fullLock ? [fullLock.fd] : [],
-        skipCleanCheck: true, slots: options.slots, minMemoryBytes: options.minMemoryBytes,
+        skipCleanCheck: true, slots: options.slots, e2eSlots: options.e2eSlots, minMemoryBytes: options.minMemoryBytes,
         availableMemoryBytes: options.availableMemoryBytes, memoryPollMs: options.memoryPollMs, stopGraceMs: options.stopGraceMs,
         logsDir: options.logsDir, sharedDir: options.sharedDir, versions: options.versions, portOptions: options.portOptions,
         handleSignals: options.handleSignals,

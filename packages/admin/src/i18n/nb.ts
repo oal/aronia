@@ -1022,6 +1022,7 @@ export const nb: Catalog = {
   "picker.create.open": "Lag ny …",
   "picker.create.heading": "Lag ny",
   "picker.create.type": "Type",
+  "picker.create.site": "Nettsted",
   "picker.create.of": "En ny {type}.",
   "picker.create.parentSearch": "Finn siden den skal ligge under",
   "picker.create.parentNone": "Ingen sider passer.",

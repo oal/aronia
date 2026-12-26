@@ -94,7 +94,7 @@ Read `AGENTS.md` first; the rules there win over this plan.
   `fieldPlacement`) if they fit, rather than a new popover.
 - Problems found by the check go to the Problems panel; "Go to field" focuses the place or opens the chip.
 - Strings in `src/i18n/en.ts` and `nb.ts` (Norwegian wording follows the existing nb file). Stories for every new component
-  (`test/story-coverage.test.ts`, `test/stories.test.tsx` with axe in en/light and nb/dark). Keyboard: every action reachable,
+  (`test/story-coverage.test.ts`, `test/stories*.test.tsx` with axe in en/light and nb/dark). Keyboard: every action reachable,
   focus rings, Escape semantics as M23 describes (an editor that takes Escape prevents its default). Tokens only from
   `styles.css`; keep `packages/admin/DESIGN.md` and its sidecar in step for new patterns (places, chips, the `/` menu).
 - The admin demonstration (`packages/admin/demo`): mark its article type `writeMode` so the demo opens in write mode; keep

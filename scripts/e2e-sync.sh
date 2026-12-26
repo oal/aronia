@@ -21,6 +21,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_SYNC_PG_PORT:-55441}"
 PROD_PORT="${ARONIA_E2E_SYNC_PROD_PORT:-5191}"
 DEV_PORT="${ARONIA_E2E_SYNC_DEV_PORT:-5192}"
@@ -113,10 +114,14 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$ROOT"
 
-step "Building the .NET solution"
-build_retry "$ROOT" "$WORK/build.log" dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/build.log" >&2; fail "the solution didn't build"; }
-ok "built"
+if prebuilt; then
+  require_built samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll src/Aronia.Cli/bin/Debug/net10.0/aronia.dll
+else
+  step "Building the .NET solution"
+  build_retry "$ROOT" "$WORK/build.log" dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the solution didn't build"; }
+  ok "built"
+fi
 
 step "Starting Postgres 18 ($CONTAINER on port $PG_PORT) with three databases"
 "$CONTAINER_CLI" rm -f "$CONTAINER" >/dev/null 2>&1 || true

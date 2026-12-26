@@ -184,10 +184,33 @@ Then the loop is:
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log when the worker's job sends them (the development sender).
-- **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
-  second one another port, in `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
-  name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
-  [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
+- **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory,
+  `aronia-dev-<folder>`. Two projects whose folders have the same name would share it, so Postgres takes a second
+  lock on the container's name as well as the project lock; the second is refused with
+  `conflict`/`devAlreadyRunning`, a message that names the container and says to stop the other dev, and nothing is
+  changed in the container or its data. There is no setting for the container's name: rename one folder to give it a
+  container of its own. Two projects with different folder names can run together: give the second another port, in
+  `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local
+  URL and `dev.webPort`). Browsers keep cookies per host name, not per port, so in development the host puts its port
+  in its sign-in cookies' names (`aronia_session_5280`, [09](09-security.md#identity)), and signing in to one doesn't
+  sign you out of the other.
+- **Stop `aronia dev` before `--reset`.** One `aronia dev` runs per project at a time. It holds a lock file in the
+  user's local application data, in `aronia/dev` (`ARONIA_DEV_LOCK_DIR` moves it for tests and scripts), named from
+  the project's real path, so the system releases it when the process ends, even after `kill -9`, and a leftover file
+  never blocks a new run. Only a real sharing violation reports `conflict`/`devAlreadyRunning`; when the lock folder
+  can't be made or written, dev warns and goes on with the port check alone. While a lock is held, a second
+  `aronia dev` for the same project, with or without `--reset`, `--dry-run` or `--confirm`, is refused before it
+  deletes, starts, changes or stops anything, and says to stop the first one. A host port something else is using is
+  refused with `usage`/`portInUse` before the reset confirmation and checked again after the confirmation and, on
+  Postgres, after the container is started or taken over and before it resets; a port in `TIME_WAIT` from a stopped
+  dev doesn't count. For SQLite storage, `--reset` also refuses a database whose `{file}-lock` is held by another
+  process (`conflict`/`databaseInUse`). `Host: ready` is printed only for the host this run started: `aronia dev`
+  sets `ARONIA_DEV_RUN` for the host, and `/health/ready` returns it in the `Aronia-Dev-Run` header whatever its
+  status is (the host reads the variable from the environment itself, not from configuration); a host that returns
+  this run's value, or an older host package that accepts this run's development token, is ours. A 503 or a failed
+  request is not fatal, and a 200 that isn't ours is not fatal at once: when `/health/ready` has kept answering 200
+  for 10 seconds without being ours, dev ends with `conflict`/`hostNotOurs`, saying what it saw and to stop what uses
+  the port.
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
   change that removes or renames them is refused at startup. In development the error says that if `aronia dev` runs
   this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (staging and
@@ -294,7 +317,15 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Each child runs in a process
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Only a dev that passed the
+  project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
+  starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
+  Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
+  it is taken over and stopped at the end. `Host: ready` is printed only when `/health/ready` answers and the answer
+  is from the host this run started: its `Aronia-Dev-Run` header has this run's `ARONIA_DEV_RUN` value, or (for an
+  older host package) `GET /api/authoring/v1/meta` accepts the development token made for this run. A server that
+  answers 200 without either is waited out for 10 seconds and then refused with `conflict`/`hostNotOurs`. Each child
+  runs in a process
   group of its own on Linux and macOS (through the CLI's hidden wrapper that calls `setpgid`): `aronia dev` gives the
   wrapper a stdin pipe it keeps open, and the wrapper gives the real child another that stays open and empty, so a child in the
   background group doesn't get SIGTTIN on the terminal, and a watcher that ends with its stdin (esbuild's, Tailwind's) keeps running. Stopping sends SIGTERM to each group (or to the wrapper before its group
@@ -366,7 +397,7 @@ There are two gates, because a full one takes long and many at once take longer 
 | | Quick check (`scripts/gate.sh`) | Full gate (`--full`, `--all`, `--nightly`) |
 |---|---|---|
 | For | one branch, before its review | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
-| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts |
+| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts (side by side) |
 | At once | as the slots allow | one in the clone; the next waits and is told who has it |
 
 The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge's shared and Postgres packages, vector search), the property suite for changes to
@@ -375,6 +406,26 @@ When a batch fails, the branch at fault is fixed or taken out, and the quick che
 
 Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
 of their own (`timing-*`), which run one test at a time, beside no other step of the same gate. A step never holds a slot while it waits for another.
+
+The E2E steps run side by side, beside the suites, longest first (a step's own time and that of the steps that wait for it). They have a queue of
+their own, since a suite keeps far more of the machine busy than a script does: one at once for each five CPU threads, at least one and at most eight
+(`ARONIA_GATE_E2E_SLOTS`), across the clone's worktrees. What makes that safe is that they share nothing they write. The gate sets
+`ARONIA_E2E_PREBUILT=1` on an E2E row, which says that the gate's own steps have restored, built and `pnpm build`-ed the tree (and the `playwright`
+step has installed the shared browser): the script skips those, checks that what it runs is there, and writes nothing that another step reads. A
+Release or AOT publish goes to `artifacts/e2e-build/<name>` (`--artifacts-path`), and the CLI's packaging packs a private copy of the npm
+workspace, since packing rewrites the packages' manifests. `scripts/prebuilt.sh` holds this contract. A script run by hand, without the variable,
+builds for itself. A script that doesn't read the variable yet (the gate looks) runs alone, as the timing and load steps do; a step that runs alone
+starts only when nothing else runs, so it comes last. Rows that need the same thing that only one can use (a fixed container name, a work folder)
+name a lock.
+
+The two longest scripts run as parts, a step each: the admin's by its flows (`e2e-admin-<part>`, `E2E_PARTS` in `scripts/admin-shots.mjs`) and the
+template's by its passes (`e2e-template-<part>`, `PARTS` in `scripts/e2e-template.sh`). Each script fails when a flow or a pass is in no part, and the
+gate's tests fail when a part has no step. `e2e-pack` packs the NuGet and npm packages once for the template's parts and both EF Core runs; a
+folder packed from another tree is refused.
+
+`e2e-aot`'s admin browser run is nightly: `--full` and `--all` publish the native host, check its APIs and images and run `e2e-mcp.sh` on it, and
+the last line names `e2e-aot's admin browser run` among what was left to nightly. The two have different result keys, so a full gate's pass is never
+reused as the nightly one. By hand the script runs everything.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
@@ -385,13 +436,13 @@ all .NET suites on both storages, generated-file checks, `e2e-m1`, gate-tests) p
 admin storybook/demo when `packages/admin` or its workspace dependencies (`client`, `react`, `richtext`, `preview`) change,
 `cli-aot-publish` for `src/Aronia.Cli`, E2E scripts by path and the helpers they use, and so on; root config and unknown paths run everything but the stress scripts, and docs prose
 keeps its own rule. `--plan`, the summary and the last line name what is left out (for example
-`PASSED (left to nightly: e2e-aot, e2e-template)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
+`PASSED (left to nightly: stress-load, stress-upgrade)`). `--all` runs everything but the stress scripts, and `--nightly` the load,
 upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storages; `--only <step,…>` cannot combine with them and names its scope in
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
-worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
-only while a step runs, memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
+worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, the longest starting first (`PLAIN_SECONDS` in `scripts/gate-lib.mjs`), a slot is held
+only while a step runs (E2E steps in their own queue), memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
 the computer, and 8 GB, or half the limit where that is less, within each cgroup v2 memory limit it can see on the session
 it runs in (a desktop's memory guard ends whole sessions that go over theirs), and queue/run times are reported
 separately. A supervisor per step holds a shared active lock, inherits the locks the step and gate hold (its slot, named and port locks, and the full-gate lock), and stops its process group (TERM, grace, KILL)
@@ -593,7 +644,10 @@ makes its own gate script or lock.
   approves; an edit after the approval shows it dropped; approved again, it publishes; the connections page revokes
   Claude's connection, the passkeys page adds and removes one, and she signs out. The host runs on `http://localhost`
   (WebAuthn takes no IP address); ports `ARONIA_E2E_ADMIN_{PG,CMS,OIDC}_PORT` (55434, 5184, 3291); screenshots in
-  `artifacts/e2e-admin/shots`. The UI's own logic is tested with Vitest and Testing Library on happy-dom
+  `artifacts/e2e-admin/shots`. `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of the parts its flows are split into
+  (`node scripts/admin-shots.mjs --parts` prints them), each with its own host, database and
+  `artifacts/e2e-admin/<part>/`, side by side when each gets its own ports (`ARONIA_E2E_ADMIN_{PG,CMS,OIDC,WEB,MODEL}_PORT`);
+  `ARONIA_E2E_PREBUILT=1` skips the script's builds. A run fails when a flow it takes never ran. The UI's own logic is tested with Vitest and Testing Library on happy-dom
   (`packages/admin/test`, against a fake host), and `AdminTests` checks what the host serves (`/admin`, assets, headers).
   `SignInBrowser.SignOutAsync(host, csrf)` signs a test browser out.
 - **The M7 end-to-end script** (`scripts/e2e-mcp.sh`, in CI) proves "Claude signs in as a user, edits into its

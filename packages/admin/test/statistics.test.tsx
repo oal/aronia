@@ -11,7 +11,7 @@ import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSea
 import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
-import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -161,6 +161,62 @@ describe("To do", () => {
     fireEvent.click(await within(dialog).findByText("Landing page"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("textbox", { name: /Title/ }).value).toBe("interlibrary loan"));
+  });
+
+  it("keeps a finding's locale when creating its page, when the site has that locale", async () => {
+    const madeId = "0195f3b0-0000-7000-8000-00000000ee11";
+    const entry: Json = {
+      id: madeId,
+      type: "landingPage",
+      locale: "nb",
+      sys: {
+        site: "main",
+        version: null,
+        revision: 1,
+        status: "unpublished",
+        title: "interlibrary loan",
+        url: null,
+        locales: ["en", "nb"],
+        createdAt: "2026-11-29T10:00:00Z",
+        updatedAt: "2026-11-29T10:00:00Z",
+        publishedAt: null,
+        firstPublishedAt: null,
+        parent: null,
+        leases: [],
+      },
+      fields: { title: "interlibrary loan", slug: "interlibrary-loan" },
+    };
+    const { host } = open("/statistics", {}, (inner) => (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path === `${BASE}/statistics/findings`) {
+        const answer = inner(call) as { status: number; body: { items: Json[] } };
+        return {
+          status: answer.status,
+          body: {
+            ...(answer.body as { [key: string]: Json }),
+            items: answer.body.items.map((finding) => (finding !== null && typeof finding === "object" && !Array.isArray(finding) && finding["id"] === "f1" ? { ...finding, locale: "nb" } : finding)),
+          },
+        };
+      }
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry } };
+      if (path === `${BASE}/entries/${madeId}` && call.method === "GET") return { status: 200, body: entry };
+      return inner(call);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Create a page: interlibrary loan" }));
+    const dialog = await screen.findByRole("dialog", { name: "New page for “interlibrary loan”" });
+    fireEvent.click(await within(dialog).findByText("Landing page"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.click(await within(step).findByRole("radio", { name: "No parent (the site's root)" }));
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/entries`)?.body).toMatchObject({
+        type: "landingPage",
+        site: "main",
+        locale: "nb",
+        target: "shared",
+      }),
+    );
   });
 
   it("shows what strangers typed as text", async () => {

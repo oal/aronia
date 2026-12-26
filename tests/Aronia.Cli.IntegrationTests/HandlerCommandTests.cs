@@ -40,6 +40,28 @@ public sealed class HandlerCommandTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Jobs_run_takes_its_input_from_a_file_named_with_at()
+    {
+        await using var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>().AddJob<CliPingJob, CliPingInput>());
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var entry = Guid.NewGuid();
+        var file = Path.Combine(cli.Home, "input.json");
+        File.WriteAllText(file, $$"""
+            {
+              "entry": "{{entry}}"
+            }
+            """);
+        var queued = await cli.RunAsync("jobs", "run", "cli.ping", "--input", $"@{file}", "--no-wait");
+        queued.Ok();
+        Assert.Equal(entry.ToString(), (string?)queued.Data!["input"]!["entry"]);
+
+        var missing = await cli.RunAsync("jobs", "run", "cli.ping", "--input", $"@{Path.Combine(cli.Home, "missing.json")}", "--no-wait");
+        Assert.Equal(1, missing.Exit);
+        Assert.Equal(("usage", "fileNotFound"), ((string?)missing.Problem["code"], (string?)missing.Problem["reason"]));
+    }
+
+    [Fact]
     public async Task Handlers_verbs_list_show_replay_and_forget_and_jobs_run_takes_input()
     {
         await using var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>().AddJob<CliPingJob, CliPingInput>().AddEventHandler<CliFailingHandler>());

@@ -2,7 +2,8 @@
 # The M6 proof (docs/spec/12-roadmap.md): `dotnet new aronia && aspire run` gives a working, previewable site that
 # revalidates on publish.
 #
-#   1. Pack every Aronia NuGet package (one shared version) into a local feed, and the npm packages as tarballs.
+#   1. Pack every Aronia NuGet package (one shared version) into a local feed, and the npm packages as tarballs
+#      (scripts/e2e-pack.sh).
 #   2. Install Aronia.Templates from the feed (into a private template hive) and run
 #      `dotnet new aronia -n Example --frontend tanstack --skill`; point the project at the feed and the tarballs
 #      (a nuget.config and npm overrides written here, never part of the template).
@@ -25,22 +26,30 @@
 #      warnings (and ARN0034, from the packed analyzer, when a content type loses its template), tested, then under
 #      aronia dev: the seeded page, a 404, preview (the handshake, the cookie, the draft, exit) and a publish seen on
 #      the next request; its `dotnet publish` output in Production over the same database; then under its own AppHost.
-#      ARONIA_E2E_TPL_ONLY=razor runs this pass alone (while iterating, never as the gate).
 #  10. The blog starter (`--starter blog`) with each front end, Razor, TanStack Start and Astro: built with zero warnings and a
 #      current manifest, types and skill, tested, then under aronia dev with the same checks for all three: the seeded front page with
 #      its photos and older posts, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
 #      the log. The built TanStack Start and Astro servers then run in production: a cached category that publishing a post purges, a
-#      feed no forged host gets into, and a 404 page from a CMS with nothing published. ARONIA_E2E_TPL_ONLY=blog runs this pass alone; blog-razor, blog-tanstack, blog-astro or blog-none one of them.
+#      feed no forged host gets into, and a 404 page from a CMS with nothing published.
 #  11. In 5 and 8 to 10, every front end in headless Chromium (scripts/site-browser.mjs): its pages, a missing one and the preview framed
 #      from the CMS's origin, under aronia dev (with hot reload) and built for production, where the policy is strict: anything the
 #      Content-Security-Policy blocks fails, a script nobody allowed must be blocked, and no other origin may frame the preview. A built
 #      JavaScript front end doesn't start without ARONIA_URL.
 #  12. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
-# Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
+# Parts. ARONIA_E2E_TPL_ONLY runs one part of this (PARTS below): tanstack (2 to 7, with the dotted name and the skills),
+# astro (8), razor (9), blog-razor, blog-tanstack, blog-astro or blog-none (10), and blog all four of those. Parts run at the
+# same time as each other and as e2e-efcore.sh: each has its own work folder (artifacts/e2e-template-parts/<part>), ports,
+# volumes, containers and NuGet package folder. Without it everything runs, one pass after the other, in
+# artifacts/e2e-template. ARONIA_E2E_PACKED=<folder> takes the packages scripts/e2e-pack.sh made there (from the same
+# commit and tree) instead of packing; ARONIA_E2E_PREBUILT=1 says dotnet build, pnpm install and pnpm build are done, and
+# then nothing is written into the tree's bin/, obj/ and dist/.
+#
+# Needs: podman (or docker), dotnet, node, npm, pnpm, curl, flock. The ports the template uses (5180, 5181, 15180, 19180,
 # 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
 # and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them, and
-# ARONIA_E2E_TPL_{VOLUME,ASTRO_VOLUME,RAZOR_VOLUME,DEV_CONTAINER,ASTRO_CONTAINER,RAZOR_CONTAINER,BLOG_CONTAINER} name its volumes and containers. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# ARONIA_E2E_TPL_{VOLUME,ASTRO_VOLUME,RAZOR_VOLUME,DEV_CONTAINER,ASTRO_CONTAINER,RAZOR_CONTAINER,BLOG_CONTAINER} name its volumes and containers. A part's
+# default ports are its own (from 6180 and 15180, a block of 10 each; on SQLite 100 higher). ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_TPL_PLAYWRIGHT is the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with the other scripts). ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
 # docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
@@ -50,24 +59,54 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
-WORK="$ROOT/artifacts/e2e-template"
+source "$ROOT/scripts/prebuilt.sh"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+ONLY="${ARONIA_E2E_TPL_ONLY:-}"
+# The parts, in the order a whole run does them: the part's name, its block of ports, and the passes it runs.
+PARTS=(
+  "tanstack      0 pass_tanstack"
+  "astro         1 pass_astro"
+  "razor         2 pass_razor"
+  "blog-razor    3 pass_blog:razor"
+  "blog-tanstack 4 pass_blog:tanstack"
+  "blog-astro    5 pass_blog:astro"
+  "blog-none     6 pass_blog:none"
+)
+SELECTED=() BLOCK=7
+for row in "${PARTS[@]}"; do
+  read -r part block pass <<<"$row"
+  if [[ -z "$ONLY" || "$ONLY" == "$part" || ( "$ONLY" == blog && "$part" == blog-* ) ]]; then SELECTED+=("$pass"); fi
+  if [[ "$ONLY" == "$part" ]]; then BLOCK="$block"; fi
+done
+[[ ${#SELECTED[@]} -gt 0 ]] || { echo "ARONIA_E2E_TPL_ONLY is '$ONLY': blog or one of $(for row in "${PARTS[@]}"; do read -r part _ <<<"$row"; printf '%s ' "$part"; done)" >&2; exit 2; }
+# uses PATTERN: whether a pass this run selected matches it.
+uses() { local pass; for pass in "${SELECTED[@]}"; do [[ "$pass" == $1 ]] && return 0; done; return 1; }
+if [[ -z "$ONLY" ]]; then
+  WORK="$ROOT/artifacts/e2e-template" PORT_BASE=5180 DASHBOARD_BASE=15180
+else
+  WORK="$ROOT/artifacts/e2e-template-parts/$ONLY" PORT_BASE=$((6180 + 10 * BLOCK)) DASHBOARD_BASE=$((15180 + 10 * BLOCK))
+  if [[ "$STORAGE" == sqlite ]]; then WORK="$WORK-sqlite" PORT_BASE=$((PORT_BASE + 100)) DASHBOARD_BASE=$((DASHBOARD_BASE + 100)); fi
+fi
+# The blog's project folder names aronia dev's container, so a blog part of its own has its own folder.
+BLOG_DIR="Acme.Blog"
+[[ "$ONLY" != blog-* ]] || BLOG_DIR="Acme.Blog-${ONLY#blog-}"
+blog_container="aronia-dev-${BLOG_DIR,,}"
+blog_container="${blog_container//./-}"
 PLAYWRIGHT="${ARONIA_E2E_TPL_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
 PLAYWRIGHT_VERSION="1.65.0"
-VERSION="0.1.0-e2e.$(date +%s)"
-CMS_PORT="${ARONIA_E2E_TPL_CMS_PORT:-5180}"
-WEB_PORT="${ARONIA_E2E_TPL_WEB_PORT:-5181}"
-ASTRO_PROD_PORT="${ARONIA_E2E_TPL_ASTRO_PORT:-5182}"
-DASHBOARD_PORT="${ARONIA_E2E_TPL_DASHBOARD_PORT:-15180}"
+CMS_PORT="${ARONIA_E2E_TPL_CMS_PORT:-$PORT_BASE}"
+WEB_PORT="${ARONIA_E2E_TPL_WEB_PORT:-$((PORT_BASE + 1))}"
+ASTRO_PROD_PORT="${ARONIA_E2E_TPL_ASTRO_PORT:-$((PORT_BASE + 2))}"
+DASHBOARD_PORT="${ARONIA_E2E_TPL_DASHBOARD_PORT:-$DASHBOARD_BASE}"
 CMS="http://localhost:$CMS_PORT"
 WEB="http://localhost:$WEB_PORT"
 PROJECT="$WORK/Example"
 SECRETS_ID="aronia-e2e-$$-$(date +%s)"
 VOLUME="${ARONIA_E2E_TPL_VOLUME:-example-apphost-cms-pgdata}"
-STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 no_containers() { [[ "$1" == rm || "${2:-}" == rm ]]; }
 if [[ "$STORAGE" == sqlite ]]; then CONTAINER_CLI=no_containers; else CONTAINER_CLI="$(command -v podman || command -v docker)"; fi
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0
+export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_DEV_LOCK_DIR="$WORK/aronia-dev-locks" ARONIA_AGENT=0
 [[ "$CONTAINER_CLI" == *podman ]] && export ASPIRE_CONTAINER_RUNTIME=podman
 
 APPHOST_PID=""
@@ -76,16 +115,19 @@ DEV_PID=""
 DEV_CONTAINER="${ARONIA_E2E_TPL_DEV_CONTAINER:-aronia-dev-example}"
 ASTRO_CONTAINER="${ARONIA_E2E_TPL_ASTRO_CONTAINER:-aronia-dev-astrosite}"
 RAZOR_CONTAINER="${ARONIA_E2E_TPL_RAZOR_CONTAINER:-aronia-dev-acme-web}"
-BLOG_CONTAINER="${ARONIA_E2E_TPL_BLOG_CONTAINER:-aronia-dev-acme-blog}" # one for each front end, after the other
+BLOG_CONTAINER="${ARONIA_E2E_TPL_BLOG_CONTAINER:-$blog_container}" # without a blog part of its own, one front end after the other
 VOLUME_MADE=0 ASTRO_VOLUME_MADE=0 RAZOR_VOLUME_MADE=0
 DEV_CONTAINER_MADE=0 ASTRO_CONTAINER_MADE=0 RAZOR_CONTAINER_MADE=0 BLOG_CONTAINER_MADE=0
 APPHOST_STARTED=0 APPHOST_VOLUME=""
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
-ONLY="${ARONIA_E2E_TPL_ONLY:-}"
+PACKED="${ARONIA_E2E_PACKED:-}"
+[[ -z "$PACKED" ]] || PACKED="$(realpath -m "$PACKED")"
+[[ "$PACKED/" != "$WORK/"* ]] || { echo "ARONIA_E2E_PACKED is inside $WORK, which this run empties." >&2; exit 2; }
 STANDARD_SKILLS_CHECKED=""
 BLOG_SKILLS_CHECKED=""
 export ASTRO_TELEMETRY_DISABLED=1
+STARTER_PAGES='{"/":"Welcome","/about":"About","/no-such-page":"Page not found"}'
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -114,6 +156,14 @@ build_in() {
   build_retry "$dir" "$log" dotnet build "$@"
 }
 
+# read_stream URL TOKEN FILE: the preview's event stream into FILE, until its first event (three seconds at most).
+read_stream() {
+  command curl -sS -N --max-time 3 -H "Cookie: aronia_preview=$2" "$1" >"$3" 2>/dev/null &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null && ! grep -q "event: ready" "$3" 2>/dev/null; do sleep 0.1; done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
 # in_browser JSON: what the site answers in headless Chromium (scripts/site-browser.mjs has the options).
 in_browser() { PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$ROOT/scripts/site-browser.mjs" "$PLAYWRIGHT" "$1" || fail "a site's pages in a browser"; }
 # listens PORT: whether anything has the port on this machine, by either address (Astro's dev server may have only the IPv6 one).
@@ -123,7 +173,7 @@ stop_pid() {
   local name="$1" pid="$2"
   if [[ -z "$pid" ]]; then return 0; fi
   kill -TERM "$pid" 2>/dev/null || true
-  for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  for _ in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$pid" 2>/dev/null; then
     kill -KILL "$pid" 2>/dev/null || true
     for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -146,6 +196,16 @@ free_after() {
     [[ $freed == 1 ]] || fail "$name still listens on port $port after it stopped"
   done
   return 0
+}
+# sqlite_closed DIR: waits until no process has the host's SQLite file open (DIR is the host's project). A host that stops frees
+# its port before it writes the last of its database, and a reset's confirm token is for the file as the dry run saw it.
+sqlite_closed() {
+  [[ "$STORAGE" == sqlite ]] || return 0
+  for _ in $(seq 1 300); do
+    [[ -n "$(find /proc/[0-9]*/fd -lname "$1/data/aronia.db*" -print -quit 2>/dev/null)" ]] || return 0
+    sleep 0.2
+  done
+  fail "a process still has $1/data/aronia.db open"
 }
 # refuses_without_url NAME DIR COMMAND…: a built front end ends at once, and says which variable it misses.
 refuses_without_url() {
@@ -194,7 +254,7 @@ stop_apphost() {
 stop_apphost_and_wait() {
   local name="$1"
   stop_apphost
-  for _ in $(seq 1 90); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 1; done
+  for _ in $(seq 1 450); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$APPHOST_PID" 2>/dev/null; then
     kill -KILL "$APPHOST_PID" 2>/dev/null || true
     for _ in $(seq 1 10); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 0.5; done
@@ -232,9 +292,10 @@ require_free_volume() {
 cleanup() {
   local status=$?
   set +e
+  trap '' INT TERM
   if [[ -n "$DEV_PID" ]] && kill -0 "$DEV_PID" 2>/dev/null; then
     kill -TERM "$DEV_PID"
-    for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
+    for _ in $(seq 1 300); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 0.2; done
     kill -0 "$DEV_PID" 2>/dev/null && kill -KILL "$DEV_PID"
   fi
   [[ -n "$PUBLISHED_PID" ]] && kill "$PUBLISHED_PID" 2>/dev/null && wait "$PUBLISHED_PID" 2>/dev/null
@@ -258,14 +319,14 @@ cleanup() {
   if [[ -n "$APPHOST_PID" ]] && kill -0 "$APPHOST_PID" 2>/dev/null; then
     # A graceful stop: the AppHost tells DCP to stop every resource it started (containers and processes).
     stop_apphost
-    for _ in $(seq 1 90); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 1; done
+    for _ in $(seq 1 450); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 0.2; done
     kill -0 "$APPHOST_PID" 2>/dev/null && kill -KILL "$APPHOST_PID"
     wait "$APPHOST_PID" 2>/dev/null
   fi
   if [[ $APPHOST_STARTED == 1 ]]; then
-    for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
+    for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
     # DCP and the processes it ran finish on their own once the AppHost is gone; anything still running is stopped.
-    for _ in $(seq 1 30); do pgrep -f "$WORK/nuget-packages/aspire" >/dev/null || break; sleep 1; done
+    for _ in $(seq 1 150); do pgrep -f "$WORK/nuget-packages/aspire" >/dev/null || break; sleep 0.2; done
     for pid in $(pgrep -f "$WORK/nuget-packages/aspire"); do kill "$pid" 2>/dev/null; done
     for c in $(apphost_containers "$APPHOST_VOLUME"); do "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1; done
   fi
@@ -282,18 +343,29 @@ cleanup() {
 for port in "$CMS_PORT" "$WEB_PORT" "$ASTRO_PROD_PORT" "$((ASTRO_PROD_PORT + 1))" "$DASHBOARD_PORT" $((DASHBOARD_PORT + 4000)) $((DASHBOARD_PORT + 5000)); do
   if listens "$port"; then fail "port $port is in use (see ARONIA_E2E_TPL_*_PORT)"; fi
 done
-existing_containers="$("$CONTAINER_CLI" ps -a --format '{{.Names}}' | grep -E '^cms-postgres-' || true)"
-[[ -z "$existing_containers" ]] || fail "containers named cms-postgres-* exist already: $existing_containers"
-for volume in "$VOLUME" "$ASTRO_VOLUME" "$RAZOR_VOLUME" "$DEV_CONTAINER-pgdata" "$ASTRO_CONTAINER-pgdata" "$RAZOR_CONTAINER-pgdata" "$BLOG_CONTAINER-pgdata"; do
+# The volumes and containers this run uses or was given names for: another part has its own.
+VOLUMES=() CONTAINERS=()
+claim_volume() { if uses "$1" || [[ -n "$2" ]]; then VOLUMES+=("$3"); fi; }
+claim_container() { if uses "$1" || [[ -n "$2" ]]; then CONTAINERS+=("$3"); VOLUMES+=("$3-pgdata"); fi; }
+claim_volume pass_tanstack "${ARONIA_E2E_TPL_VOLUME:-}" "$VOLUME"
+claim_volume pass_astro "${ARONIA_E2E_TPL_ASTRO_VOLUME:-}" "$ASTRO_VOLUME"
+claim_volume pass_razor "${ARONIA_E2E_TPL_RAZOR_VOLUME:-}" "$RAZOR_VOLUME"
+claim_container pass_tanstack "${ARONIA_E2E_TPL_DEV_CONTAINER:-}" "$DEV_CONTAINER"
+claim_container pass_astro "${ARONIA_E2E_TPL_ASTRO_CONTAINER:-}" "$ASTRO_CONTAINER"
+claim_container pass_razor "${ARONIA_E2E_TPL_RAZOR_CONTAINER:-}" "$RAZOR_CONTAINER"
+claim_container 'pass_blog:[!n]*' "${ARONIA_E2E_TPL_BLOG_CONTAINER:-}" "$BLOG_CONTAINER"
+for volume in "${VOLUMES[@]}"; do
   "$CONTAINER_CLI" volume exists "$volume" 2>/dev/null && fail "the volume $volume exists already"
 done
-for container in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER" "$BLOG_CONTAINER"; do
+for container in "${CONTAINERS[@]}"; do
   "$CONTAINER_CLI" container exists "$container" 2>/dev/null && fail "the container $container exists already"
 done
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 
 rm -rf "$WORK"
-mkdir -p "$WORK/feed" "$WORK/npm" "$WORK/hive"
+mkdir -p "$WORK/hive"
 cd "$ROOT"
 if [[ "$STORAGE" == sqlite ]]; then
   mkdir -p "$WORK/no-containers"
@@ -313,48 +385,39 @@ only_a_file() {
   ok "the content is in data/aronia.db, ignored by git, and nothing started a container"
 }
 
-step "Playwright and headless Chromium ($PLAYWRIGHT)"
-if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
-  mkdir -p "$PLAYWRIGHT"
-  [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
-  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-fi
-PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
-ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
+# What every part starts from: the browser, the packages, the template and the test's own NuGet configuration.
+prepare() {
+  step "Playwright and headless Chromium ($PLAYWRIGHT)"
+  e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing Playwright failed"; }
+  ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
-step "Packing the NuGet packages ($VERSION) and the npm packages"
-for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity src/Aronia.Mcp src/Aronia.Admin src/Aronia.Media.NetVips src/Aronia.Blobs.S3 src/Aronia.Blobs.Azure src/Aronia.Search.Vector src/Aronia.Assistant src/Aronia.Statistics src/Aronia.Razor src/Aronia.Testing \
-  src/Aronia.Aspire.Hosting src/Aronia.Cli templates/Aronia.Templates; do
-  build_retry "$ROOT" "$WORK/pack.log" env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" \
-    || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
-done
-[[ "$ONLY" == razor || "$ONLY" == blog-razor ]] || {
-pnpm install --frozen-lockfile --silent
-pnpm --filter "./packages/*" build >/dev/null
-node scripts/pack-npm.mjs "$VERSION" "$WORK/npm" || fail "packing the npm packages failed"
-for package in client richtext preview react tanstack-start astro; do
-  tarball="$WORK/npm/aronia-cms-$package-$VERSION.tgz"
-  [[ -f "$tarball" ]] || fail "no $tarball: the npm packages aren't stamped with the NuGet version"
-  tar -xzOf "$tarball" package/package.json | json '[$.version, ...Object.entries($.dependencies ?? {}).filter(([k]) => k.startsWith("@aronia-cms/")).map(([, v]) => v)].every(v => v === process.argv[2])' "$VERSION" \
-    | grep -qx true || fail "@aronia-cms/$package's package.json isn't at $VERSION throughout"
-done
-[[ -z "$(git status --porcelain -- packages)" ]] || fail "packing changed tracked files under packages/"
-}
-ok "$(ls "$WORK/feed" | wc -l) NuGet packages and $(ls "$WORK/npm" | wc -l) npm tarballs, all at $VERSION"
-# The generated project has no lock files yet (its first restore writes them), so CI's locked restore is for this repo only.
-unset ContinuousIntegrationBuild
+  step "The NuGet packages and the npm packages (scripts/e2e-pack.sh)"
+  npm_needed=(--npm) no_npm=()
+  [[ "$ONLY" != razor && "$ONLY" != blog-razor ]] || npm_needed=() no_npm=(--no-npm)
+  if [[ -z "$PACKED" ]]; then
+    PACKED="$WORK/packed"
+    "$ROOT/scripts/e2e-pack.sh" "${no_npm[@]}" "$PACKED" >"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing failed"; }
+  fi
+  VERSION="$("$ROOT/scripts/e2e-pack.sh" --check "${npm_needed[@]}" "$PACKED")"
+  FEED="$PACKED/feed" NPM="$PACKED/npm"
+  ok "$(find "$FEED" -name '*.nupkg' | wc -l) NuGet packages and $(find "$NPM" -name '*.tgz' 2>/dev/null | wc -l) npm tarballs, all at $VERSION"
+  # The generated project has no lock files yet (its first restore writes them), so CI's locked restore is for this repo only.
+  unset ContinuousIntegrationBuild
+  # The .NET CLI remembers where a tool's packages are, per user: kept here, so that runs at once don't share it.
+  export DOTNET_CLI_HOME="$WORK/dotnet-home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false
+  mkdir -p "$DOTNET_CLI_HOME"
 
-step "Installing Aronia.Templates"
-dotnet new install "$WORK/feed/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
+  step "Installing Aronia.Templates"
+  dotnet new install "$FEED/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
 
-# The test's own wiring, not the template's: the local feed (Aronia.* only) with nuget.org, and the user's package cache
-# as a read-only fallback.
-cat >"$WORK/nuget.config" <<XML
+  # The test's own wiring, not the template's: the local feed (Aronia.* only) with nuget.org, and the user's package cache
+  # as a read-only fallback.
+  cat >"$WORK/nuget.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
     <clear />
-    <add key="aronia-local" value="$WORK/feed" />
+    <add key="aronia-local" value="$FEED" />
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
   <packageSourceMapping>
@@ -366,6 +429,7 @@ cat >"$WORK/nuget.config" <<XML
   </fallbackPackageFolders>
 </configuration>
 XML
+}
 
 # The PATH without Node: folders that have it are stood in for by links to everything else in them.
 path_without_node() {
@@ -385,7 +449,7 @@ path_without_node() {
   printf '%s' "$out"
 }
 
-razor_pass() {
+pass_razor() {
   step "dotnet new aronia -n Acme.Web --frontend razor --skill: the Razor starter, without Node"
   local project="$WORK/Acme.Web" nodeless status cookie home changeset token confirm file
   nodeless="$(path_without_node)"
@@ -431,10 +495,10 @@ razor_pass() {
   RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --text) >"$WORK/dev-razor.log" 2>&1 &
   DEV_PID=$!
-  for _ in $(seq 1 300); do
+  for _ in $(seq 1 1500); do
     curl -fsS --max-time 3 -o "$WORK/razor.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-razor.log" >&2; fail "aronia dev exited (Razor project)"; }
-    sleep 1
+    sleep 0.2
   done
   expect_contains "$WORK/razor.html" "<h1>Welcome</h1>" "the host renders the seeded front page through its template"
   expect_contains "$WORK/razor.html" "<link rel=\"canonical\" href=\"$CMS/\"" "the page head has its canonical link, absolute on the site's origin (SiteHead)"
@@ -471,7 +535,7 @@ razor_pass() {
   grep -qiE "^cache-control: (private, no-store|no-store, private)" "$WORK/razor-preview.headers" || fail "a Razor preview page isn't private, no-store"
   curl -fsS -o "$WORK/razor-public.html" "$CMS/"
   expect_contains "$WORK/razor-public.html" "<h1>Welcome</h1>" "in preview the page shows the draft (private, no-store), outside it published content"
-  curl -sS -N --max-time 3 -H "Cookie: aronia_preview=$token" "$CMS/__aronia/preview/stream" >"$WORK/razor-stream.txt" 2>/dev/null || true
+  read_stream "$CMS/__aronia/preview/stream" "$token" "$WORK/razor-stream.txt"
   expect_contains "$WORK/razor-stream.txt" "event: ready" "the bridge's event stream answers with the cookie's token"
   curl -sS -o /dev/null -D "$WORK/razor-exit.headers" "$CMS/__aronia/preview/exit?path=/"
   grep -qi "^set-cookie: aronia_preview=;" "$WORK/razor-exit.headers" || fail "exiting preview (Razor) doesn't clear the cookie"
@@ -520,7 +584,7 @@ razor_pass() {
       dotnet Acme.Web.Cms.dll
   ) >"$WORK/production-razor.log" 2>&1 &
   PUBLISHED_PID=$!
-  for _ in $(seq 1 120); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$PUBLISHED_PID" 2>/dev/null || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host exited"; }; sleep 1; done
+  for _ in $(seq 1 600); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$PUBLISHED_PID" 2>/dev/null || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host exited"; }; sleep 0.2; done
   curl -fsS -D "$WORK/production-razor.headers" -o "$WORK/production-razor.html" "$CMS/" || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host doesn't serve the site"; }
   expect_contains "$WORK/production-razor.html" "<h1>Draft welcome</h1>" "the published output serves the site"
   grep -qi "^cache-tag:" "$WORK/production-razor.headers" && ! grep -q 'content="noindex"' "$WORK/production-razor.html" || { cat "$WORK/production-razor.headers" >&2; fail "the production page isn't cacheable by tag, or isn't indexable"; }
@@ -543,14 +607,14 @@ razor_pass() {
   APPHOST_VOLUME="$RAZOR_VOLUME"
   RAZOR_VOLUME_MADE=1
   start_apphost
-  for _ in $(seq 1 240); do
+  for _ in $(seq 1 1200); do
     curl -fsS --max-time 3 -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-apphost.html" && break
     kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Razor AppHost exited"
-    sleep 1
+    sleep 0.2
   done
   expect_contains "$WORK/razor-apphost.html" "<h1>Welcome</h1>" "the AppHost's host renders the seeded front page"
   stop_apphost_and_wait "the Razor AppHost"
-  for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
+  for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
   [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Razor AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
   free_after "the Razor AppHost" "$CMS_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
   "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
@@ -562,16 +626,17 @@ razor_pass() {
   sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$project/Acme.Web.Model/StarterModel.cs"
   sed -i 's/site: main/site: shop/g' "$project/seed/plan.yaml"
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
+  sqlite_closed "$project/Acme.Web.Cms"
   reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
   [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
   require_free_container "$RAZOR_CONTAINER"
   RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --confirm "$reset_token" --text) >"$WORK/dev-razor-reset.log" 2>&1 &
   DEV_PID=$!
-  for _ in $(seq 1 300); do
+  for _ in $(seq 1 1500); do
     curl -fsS --max-time 3 -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-razor-reset.log" >&2; fail "aronia dev --reset exited (renamed Razor site)"; }
-    sleep 1
+    sleep 0.2
   done
   expect_contains "$WORK/razor-reset.html" "<h1>Welcome</h1>" "aronia dev --reset starts the renamed Razor site"
   expect_contains "$WORK/razor-reset.html" "<link rel=\"canonical\" href=\"$CMS/\"" "the renamed Razor site's origin is the host's own address"
@@ -602,7 +667,7 @@ const fs = require("fs"); const dir = process.argv[1];
 const p = JSON.parse(fs.readFileSync("package.json", "utf8")); const map = {};
 for (const f of fs.readdirSync(dir)) { const m = /^aronia-cms-(.+)-\d+\.\d+\.\d+.*\.tgz$/.exec(f); if (m) map["@aronia-cms/" + m[1]] = "file:" + dir + "/" + f; }
 for (const k of Object.keys(p.dependencies)) if (map[k]) p.dependencies[k] = map[k];
-p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$WORK/npm")
+p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$NPM")
 }
 
 # update_skill_template FILE FRONTEND GENERATED: refresh the common skill text and this frontend's branch from GENERATED.
@@ -722,12 +787,12 @@ expect_status() {
   sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$3"
 }
 
-blog_pass() {
+pass_blog() {
   local frontend="$1" site="$WEB"
   [[ "$frontend" == razor ]] && site="$CMS"
   step "dotnet new aronia -n Acme.Blog --starter blog --frontend $frontend --skill: the blog starter"
-  rm -rf "$WORK/Acme.Blog"
-  local project="$WORK/Acme.Blog" file next image changeset token blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
+  rm -rf "$WORK/$BLOG_DIR"
+  local project="$WORK/$BLOG_DIR" file next image changeset token blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
   dotnet new aronia -n Acme.Blog --starter blog --frontend "$frontend" --storage "$STORAGE" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
   for file in Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
     [[ -f "$project/$file" ]] || fail "the blog has no $file"
@@ -747,7 +812,7 @@ blog_pass() {
   if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
     build_in "$project" "$WORK/build-blog-model.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model.log" >&2; fail "the blog's model didn't build"; }
     for file in aronia.schema.json aronia.graphql; do sed 's/Acme\.Blog/AroniaStarter/g' "$project/Acme.Blog.Model/$file" >"$blog/AroniaStarter.Model/$file"; done
-    build_retry "$ROOT" "$WORK/codegen-blog-update.log" dotnet run --project src/Aronia.Cli -- codegen --manifest "$blog/AroniaStarter.Model/aronia.schema.json" --out "$blog/web-shared/src/aronia.gen.ts" \
+    build_retry "$ROOT" "$WORK/codegen-blog-update.log" dotnet run ${ARONIA_E2E_PREBUILT:+--no-build} --project src/Aronia.Cli -- codegen --manifest "$blog/AroniaStarter.Model/aronia.schema.json" --out "$blog/web-shared/src/aronia.gen.ts" \
       || { tail -40 "$WORK/codegen-blog-update.log" >&2; fail "codegen failed (blog)"; }
     ok "wrote the blog's aronia.schema.json, aronia.graphql and aronia.gen.ts into the template"
   fi
@@ -772,10 +837,10 @@ blog_pass() {
   BLOG_CONTAINER_MADE=1
   (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
-  for _ in $(seq 1 300); do
+  for _ in $(seq 1 1500); do
     curl -fsS --max-time 3 -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog.log" >&2; fail "aronia dev exited (blog)"; }
-    sleep 1
+    sleep 0.2
   done
   expect_status 200 "$site/" "$WORK/blog.html"
   expect_contains "$WORK/blog.html" "<h1>Weekend projects, finished or not</h1>" "the front page is seeded"
@@ -809,7 +874,7 @@ blog_pass() {
   expect_status 200 "$site/tags/walks" "$WORK/blog-tag.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-tag.html" | wc -l)" == 3 ]] || fail "the tag doesn't list its three posts"
   ok "a category and a tag list their own posts"
-  for _ in $(seq 1 60); do expect_status 200 "$site/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 1; done
+  for _ in $(seq 1 300); do expect_status 200 "$site/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 0.2; done
   expect_contains "$WORK/blog-search.html" "/posts/the-loaf-that-survives-a-busy-week" "search finds a post by its text"
   expect_status 200 "$site/search" "$WORK/blog-search-empty.html"
   expect_status 200 "$site/search?q=%00" "$WORK/blog-search-nul.html"
@@ -887,413 +952,428 @@ blog_pass() {
   BLOG_CONTAINER_MADE=0
 }
 
-if [[ "$ONLY" == blog || "$ONLY" == blog-* ]]; then
-  for frontend in razor tanstack astro none; do
-    if [[ "$ONLY" == blog || "$ONLY" == "blog-$frontend" ]]; then blog_pass "$frontend"; fi
+pass_tanstack() {
+  step "dotnet new aronia -n Example --frontend tanstack --skill --cms-port $CMS_PORT --web-port $WEB_PORT"
+  dotnet new aronia -n Example --frontend tanstack --storage "$STORAGE" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
+  for path in aronia.json Example.slnx Example.AppHost/AppHost.cs Example.Cms/Program.cs Example.Model/aronia.schema.json Example.Tests/SiteTests.cs \
+    web/src/aronia.gen.ts web/src/routes/\$.tsx web/src/server.ts seed/plan.yaml .claude/skills/aronia/SKILL.md .config/dotnet-tools.json .mcp.json; do
+    [[ -f "$PROJECT/$path" ]] || fail "the project has no $path"
   done
-  printf '\n\033[32mThe blog pass of the template E2E passed (the other passes were skipped).\033[0m\n'
-  exit 0
-fi
+  grep -q "<AroniaVersion>$VERSION</AroniaVersion>" "$PROJECT/Directory.Packages.props" || fail "the template doesn't pin its own version"
+  json 'Object.entries($.dependencies).filter(([k]) => k.startsWith("@aronia-cms/")).every(([, v]) => v === process.argv[2])' "$VERSION" <"$PROJECT/web/package.json" \
+    | grep -qx true || fail "the front end's @aronia-cms/* dependencies aren't pinned to $VERSION"
+  ok "the layout of docs/spec/11-dx-testing.md#project-template, the NuGet and npm packages pinned to $VERSION"
 
-if [[ "$ONLY" == razor ]]; then
-  razor_pass
-  printf '\n\033[32mThe Razor pass of the template E2E passed (the other passes were skipped).\033[0m\n'
-  exit 0
-fi
+  # The test's own wiring again: the feed, the npm tarballs, a unique user-secrets id, and the ports.
+  cp "$WORK/nuget.config" "$PROJECT/nuget.config"
+  wire_npm "$PROJECT/web"
+  sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID</UserSecretsId>|" "$PROJECT/Example.AppHost/Example.AppHost.csproj"
+  # The ports come from --cms-port and --web-port: aronia.json, the host's launch profile, .mcp.json and cms.ts; the AppHost
+  # reads both from aronia.json. Only the dashboard's own ports are moved by hand.
+  for file in Example.Cms/Properties/launchSettings.json aronia.json .mcp.json web/src/server/cms.ts; do
+    grep -q "localhost:$CMS_PORT" "$PROJECT/$file" || fail "$file doesn't use --cms-port"
+  done
+  json '$.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$PROJECT/aronia.json" \
+    | grep -qx true || fail "aronia.json doesn't use --web-port"
+  grep -q "endpoint.Port = aronia.WebPort" "$PROJECT/Example.AppHost/AppHost.cs" || fail "the AppHost doesn't take the front end's port from aronia.json"
+  # The AppHost takes the host's port from aronia.json, not the launch profile: a different one there must not matter.
+  sed -i "s|localhost:$CMS_PORT|localhost:$((CMS_PORT + 1))|" "$PROJECT/Example.Cms/Properties/launchSettings.json"
+  sed -i "s|localhost:15180|localhost:$DASHBOARD_PORT|; s|localhost:19180|localhost:$((DASHBOARD_PORT + 4000))|; s|localhost:20180|localhost:$((DASHBOARD_PORT + 5000))|" \
+    "$PROJECT/Example.AppHost/Properties/launchSettings.json"
 
-step "dotnet new aronia -n Example --frontend tanstack --skill --cms-port $CMS_PORT --web-port $WEB_PORT"
-dotnet new aronia -n Example --frontend tanstack --storage "$STORAGE" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
-for path in aronia.json Example.slnx Example.AppHost/AppHost.cs Example.Cms/Program.cs Example.Model/aronia.schema.json Example.Tests/SiteTests.cs \
-  web/src/aronia.gen.ts web/src/routes/\$.tsx web/src/server.ts seed/plan.yaml .claude/skills/aronia/SKILL.md .config/dotnet-tools.json .mcp.json; do
-  [[ -f "$PROJECT/$path" ]] || fail "the project has no $path"
+  step "Restoring the CLI as a local tool, building, checking codegen, running the project's tests"
+  (cd "$PROJECT" && dotnet tool restore) >"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed"; }
+  build_in "$PROJECT" "$WORK/build.log" Example.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build.log" >&2; fail "the project didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build.log" || { grep -i "warning" "$WORK/build.log" | sort -u >&2; fail "the build has warnings"; }
+  ok "builds with zero warnings, and the committed manifest is current"
+  aronia codegen --check >"$WORK/codegen.log" 2>&1 || { cat "$WORK/codegen.log" >&2; fail "web/src/aronia.gen.ts isn't current"; }
+  ok "web/src/aronia.gen.ts is generated from the manifest"
+  if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
+    (cd "$PROJECT" && dotnet test Example.Tests --no-build) >"$WORK/test.log" 2>&1 || { tail -40 "$WORK/test.log" >&2; fail "the project's tests failed"; }
+    ok "Example.Tests passes (Aronia.Testing on $STORAGE)"
+  fi
+
+  step "dotnet new aronia -n Acme.Site --frontend none: a dotted name, no front end"
+  DOTTED="$WORK/Acme.Site"
+  dotnet new aronia -n Acme.Site --frontend none --storage "$STORAGE" -o "$DOTTED" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia -n Acme.Site failed"; }
+  [[ ! -e "$DOTTED/web" ]] || fail "--frontend none wrote a web folder"
+  json '[$.codegen, $.preview, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Site.Cms" && $.model === "Acme.Site.Model"' <"$DOTTED/aronia.json" \
+    | grep -qx true || { cat "$DOTTED/aronia.json" >&2; fail "aronia.json for --frontend none names a front end"; }
+  grep -q "Projects.Acme_Site_Cms" "$DOTTED/Acme.Site.AppHost/AppHost.cs" || fail "the AppHost doesn't name Aspire's Projects.Acme_Site_Cms"
+  cp "$WORK/nuget.config" "$DOTTED/nuget.config"
+  sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-dotted</UserSecretsId>|" "$DOTTED/Acme.Site.AppHost/Acme.Site.AppHost.csproj"
+  build_in "$DOTTED" "$WORK/build-dotted.log" Acme.Site.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-dotted.log" >&2; fail "the dotted, front-end-less project didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build-dotted.log" || { grep -i "warning" "$WORK/build-dotted.log" | sort -u >&2; fail "the dotted project's build has warnings"; }
+  ok "Acme.Site builds with zero warnings, with no front end and no dangling codegen, preview or dev.web settings"
+
+  step "Starting the AppHost ($STORAGE): the host, the seed, codegen and the front end"
+  require_free_volume "$VOLUME"
+  APPHOST_VOLUME="$VOLUME"
+  VOLUME_MADE=1
+  start_apphost
+  for _ in $(seq 1 900); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 0.2; done
+  curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
+  ok "the host is ready (/health/ready)"
+  MCP_URL="$(json '$.mcpServers.aronia.url' <"$PROJECT/.mcp.json")"
+  [[ "$MCP_URL" == "$CMS/mcp" ]] || fail ".mcp.json doesn't point at the host's MCP server ($MCP_URL)"
+  curl -sS -o /dev/null -D "$WORK/mcp.headers" -X POST -H 'Content-Type: application/json' --data '{}' "$MCP_URL"
+  grep -qi "^www-authenticate: Bearer resource_metadata=\"$CMS/.well-known/oauth-protected-resource/mcp\"" "$WORK/mcp.headers" || { cat "$WORK/mcp.headers" >&2; fail "/mcp doesn't challenge with its protected resource metadata"; }
+  [[ "$(curl -fsS "$CMS/.well-known/oauth-protected-resource/mcp" | json '$.authorization_servers[0]')" == "$CMS" ]] || fail "the protected resource metadata doesn't name the host as its authorization server"
+  [[ "$(curl -fsS "$CMS/.well-known/oauth-authorization-server" | json '$.client_id_metadata_document_supported')" == "true" ]] || fail "the authorization server doesn't support Client ID Metadata Documents"
+  ok ".mcp.json points at /mcp, which asks for OAuth sign-in (protected resource and authorization server metadata, CIMD)"
+  curl -fsS -D "$WORK/admin.headers" -o "$WORK/admin.html" "$CMS/admin/changesets/00000000-0000-0000-0000-000000000000" || fail "the host doesn't serve the review UI at /admin"
+  grep -q '<div id="root">' "$WORK/admin.html" && grep -qi "^content-security-policy: default-src 'none'; script-src 'self'" "$WORK/admin.headers" \
+    || { cat "$WORK/admin.headers" >&2; fail "/admin isn't the review UI with its CSP"; }
+  ok "the host serves the review and approval UI at /admin (AddAdmin())"
+  for _ in $(seq 1 600); do
+    curl -fsS --max-time 3 "$CMS/api/query/v1/sites/main/resolve?path=/" -o "$WORK/home.json" 2>/dev/null && break
+    sleep 0.2
+  done
+  [[ "$(json '$.entry.fields.heading' <"$WORK/home.json")" == "Welcome" ]] || fail "the seed wasn't applied"
+  HOME_ID="$(json '$.entry.id' <"$WORK/home.json")"
+  ok "the seed plan was applied on first run (the front page is published)"
+  for _ in $(seq 1 900); do
+    curl -fsS --max-time 3 -o "$WORK/page.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/page.html" && break
+    sleep 0.2
+  done
+  expect_contains "$WORK/page.html" "<h1>Welcome</h1>" "the front end renders the seeded front page"
+  # The AppHost makes the front end the site's origin (Aronia:Sites:main:Origin), so the head's links are absolute, and a
+  # development host's site isn't indexable.
+  expect_contains "$WORK/page.html" "<link rel=\"canonical\" href=\"$WEB/\"/>" "the page head has its canonical link, absolute on the site's origin"
+  expect_contains "$WORK/page.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data"
+  expect_contains "$WORK/page.html" '<meta name="robots" content="noindex"/>' "the page head asks not to be indexed (development)"
+  curl -fsS -o "$WORK/about.html" "$WEB/about"
+  expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
+
+  check_standard_skills
+
+  step "Preview: a draft in a changeset, seen only through the front end's preview"
+  CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset.id')"
+  aronia set "$HOME_ID" heading="Draft welcome" --changeset "$CHANGESET" >/dev/null
+  aronia cs preview "$CHANGESET" >"$WORK/preview.json"
+  PREVIEW_TOKEN="$(json '$.data.token' <"$WORK/preview.json")"
+  [[ "$(json '$.data.url' <"$WORK/preview.json")" == "$WEB/__aronia/preview?path=/#token=$PREVIEW_TOKEN" ]] || fail "the preview link isn't the front end's (Aronia:Sites:main:PreviewUrl, which aronia dev sets)"
+  ok "aronia cs preview gives the front end's link, with the token in the fragment"
+  curl -fsS -o "$WORK/bootstrap.html" "$WEB/__aronia/preview?path=/"
+  expect_contains "$WORK/bootstrap.html" "location.hash" "the bootstrap page posts the fragment's token"
+  status="$(curl -sS -o /dev/null -D "$WORK/enter.headers" -w '%{http_code}' --data-urlencode "token=$PREVIEW_TOKEN" --data-urlencode "path=/" "$WEB/__aronia/preview")"
+  [[ "$status" == "303" ]] || fail "entering preview answered $status"
+  grep -qi "^location: /" "$WORK/enter.headers" || fail "entering preview doesn't redirect to the path"
+  cookie="$(grep -i '^set-cookie:' "$WORK/enter.headers")"
+  for flag in "aronia_preview=$PREVIEW_TOKEN" HttpOnly Secure SameSite=None Partitioned Expires=; do
+    [[ "$cookie" == *"$flag"* ]] || fail "the preview cookie lacks $flag: $cookie"
+  done
+  ok "the handshake checks the token and swaps it for an HttpOnly, Secure, SameSite=None, Partitioned cookie"
+  curl -fsS -D "$WORK/preview.headers" -o "$WORK/preview.html" -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/"
+  expect_contains "$WORK/preview.html" "data-aronia=\"$HOME_ID:en:heading\">Draft welcome</h1>" "in preview the page shows the draft, with editable attributes"
+  grep -qi "^cache-control: private, no-store" "$WORK/preview.headers" || fail "a preview page isn't private, no-store"
+  ok "a preview page is private, no-store"
+  curl -fsS -o "$WORK/public.html" "$WEB/"
+  expect_contains "$WORK/public.html" "<h1>Welcome</h1>" "outside preview the page shows published content"
+  read_stream "$WEB/__aronia/preview/stream" "$PREVIEW_TOKEN" "$WORK/stream.txt"
+  expect_contains "$WORK/stream.txt" "event: ready" "the bridge's event stream is proxied with the cookie's token"
+  curl -sS -o /dev/null -D "$WORK/exit.headers" "$WEB/__aronia/preview/exit?path=/"
+  grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/exit.headers" || fail "exiting preview doesn't clear the cookie"
+  ok "exit clears the cookie"
+
+  step "The TanStack Start starter in a browser: the dev server with hot reload, and the build in production"
+  STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
+  in_browser '{"label":"the TanStack starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true,"edit":{"file":"'"$PROJECT"'/web/src/templates/PageTemplate.tsx","from":"<article>","to":"<article className=\"edited\">","selector":"article.edited"}}'
+  (cd "$PROJECT/web" && env -u ARONIA_URL npm run build) >"$WORK/web-build.log" 2>&1 || { tail -40 "$WORK/web-build.log" >&2; fail "the TanStack starter doesn't build without ARONIA_URL"; }
+  ok "it builds without ARONIA_URL"
+  refuses_without_url "the built TanStack starter" "$PROJECT/web" "${TANSTACK_SERVER[@]}"
+  (cd "$PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" "${TANSTACK_SERVER[@]}") >"$WORK/web-production.log" 2>&1 &
+  ASTRO_PROD_PID=$!
+  for _ in $(seq 1 60); do curl -fsS --max-time 3 -o /dev/null "http://localhost:$ASTRO_PROD_PORT/" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/web-production.log" >&2; fail "the built TanStack starter exited"; }; sleep 0.5; done
+  in_browser '{"label":"the built TanStack starter","site":"http://localhost:'"$ASTRO_PROD_PORT"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true}'
+  stop_pid "the built TanStack starter" "$ASTRO_PROD_PID"
+  ASTRO_PROD_PID=""
+  free_after "the built TanStack starter" "$ASTRO_PROD_PORT"
+
+  step "Revalidation: the dev server renders every request, and publishing sends the signed webhook"
+  curl -fsS -o /dev/null "$WEB/"
+  curl -fsS -D "$WORK/cached.headers" -o "$WORK/cached.html" "$WEB/"
+  grep -qi "^x-aronia-cache:" "$WORK/cached.headers" && fail "the dev server keeps a page cache (a changed template wouldn't show)"
+  expect_contains "$WORK/cached.html" "<h1>Welcome</h1>" "the dev server renders the page again, without a page cache"
+  confirm="$(aronia cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
+  aronia cs publish "$CHANGESET" --confirm "$confirm" >"$WORK/publish.json"
+  [[ "$(json '$.data.changeset.state' <"$WORK/publish.json")" == "published" ]] || fail "the changeset wasn't published"
+  for _ in $(seq 1 60); do
+    curl -fsS --max-time 3 -o "$WORK/after.html" "$WEB/" && grep -q "<h1>Draft welcome</h1>" "$WORK/after.html" && break
+    sleep 0.5
+  done
+  expect_contains "$WORK/after.html" "<h1>Draft welcome</h1>" "after the publish the front end serves the new content"
+  aronia webhooks ls >"$WORK/webhooks.json"
+  [[ "$(json '$.data.items.find(w => w.kind === "revalidate").source' <"$WORK/webhooks.json")" == "config" ]] || fail "the revalidate webhook isn't the one Aspire configured"
+  WEBHOOK="$(json '$.data.items.find(w => w.kind === "revalidate").id' <"$WORK/webhooks.json")"
+  aronia webhooks deliveries "$WEBHOOK" >"$WORK/deliveries.json"
+  [[ "$(json '$.data.items.some(d => d.type === "aronia.revalidate" && d.state === "succeeded")' <"$WORK/deliveries.json")" == "true" ]] || fail "no revalidate delivery succeeded"
+  ok "the host's revalidate webhook (from configuration, wired by the AppHost) delivered aronia.revalidate"
+
+  step "Stopping the AppHost and removing what it made"
+  stop_apphost_and_wait "the AppHost"
+  for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
+  [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
+  free_after "the AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
+  APPHOST_STARTED=0
+  ok "the AppHost stopped its containers and processes"
+  if [[ "$STORAGE" == sqlite ]]; then
+    only_a_file "$PROJECT/Example.Cms"
+  else
+    "$CONTAINER_CLI" volume exists "$VOLUME" || fail "the data volume $VOLUME wasn't persistent"
+    ok "the data volume persisted (removed now)"
+  fi
+
+  step "aronia dev: the same loop without Aspire"
+  # The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
+  for _ in $(seq 1 150); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 0.2; done
+  require_free_container "$DEV_CONTAINER"
+  DEV_CONTAINER_MADE=1
+  (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    curl -fsS --max-time 3 -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev.log" >&2; fail "aronia dev exited"; }
+    sleep 0.2
+  done
+  expect_contains "$WORK/dev.html" "<h1>Welcome</h1>" "aronia dev starts the database, the host (dotnet watch), the seed and the front end"
+  stop_pid "aronia dev" "$DEV_PID"
+  DEV_PID=""
+  free_after "aronia dev" "$CMS_PORT" "$WEB_PORT"
+  [[ "$STORAGE" == sqlite || "$("$CONTAINER_CLI" container inspect -f '{{.State.Running}}' "$DEV_CONTAINER")" == "false" ]] || fail "aronia dev left Postgres running"
+  ok "Ctrl+C (or SIGTERM) stops the processes and the container, and keeps the volume"
+
+  step "aronia dev --reset after renaming the starter's site and page type"
+  # The first real model change: replace the starter's site and page type (the old database still has live entries of both).
+  sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$PROJECT/Example.Model/StarterModel.cs"
+  sed -i 's/\[Page("page")/[Page("article")/' "$PROJECT/Example.Model/StarterModel.cs"
+  sed -i 's/site: main/site: shop/g; s/create: page/create: article/g' "$PROJECT/seed/plan.yaml"
+  sed -i 's/Types = \["page"\]/Types = ["article"]/' "$PROJECT/Example.Cms/Reactions/PagePublished.cs"
+  sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
+  sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
+  for _ in $(seq 1 150); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 0.2; done
+  sqlite_closed "$PROJECT/Example.Cms"
+  reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --dry-run --json) | json '$.meta.confirmToken')"
+  [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token"
+  (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    curl -fsS --max-time 3 -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-reset.log" >&2; fail "aronia dev --reset exited"; }
+    sleep 0.2
+  done
+  expect_contains "$WORK/dev-reset.html" "<h1>Welcome</h1>" "aronia dev --reset empties the database, reseeds the renamed model and serves the page"
+  curl -fsS "$CMS/api/query/v1/sites/shop/resolve?path=/" -o "$WORK/shop-home.json"
+  [[ "$(json '$.entry.fields.heading' <"$WORK/shop-home.json")" == "Welcome" ]] || fail "the renamed site doesn't serve the seeded page after --reset"
+  grep -q "Reset: starting from an empty database" "$WORK/dev-reset.log" || fail "aronia dev --reset didn't say what it loses"
+  ok "aronia dev --reset starts over on the renamed site and page type"
+  stop_pid "aronia dev --reset" "$DEV_PID"
+  DEV_PID=""
+  free_after "aronia dev --reset" "$CMS_PORT" "$WEB_PORT"
+  "$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
+  "$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
+  DEV_CONTAINER_MADE=0
+}
+
+pass_astro() {
+  step "dotnet new aronia -n AstroSite --frontend astro: the Astro starter"
+  ASTRO_PROJECT="$WORK/AstroSite"
+  dotnet new aronia -n AstroSite --frontend astro --storage "$STORAGE" --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$ASTRO_PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend astro failed"; }
+  for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/404.astro web/src/pages/500.astro web/src/middleware.ts web/src/aronia.gen.ts web/src/templates/PageTemplate.astro; do
+    [[ -f "$ASTRO_PROJECT/$path" ]] || fail "the Astro project has no $path"
+  done
+  [[ ! -e "$ASTRO_PROJECT/web/vite.config.ts" && ! -e "$ASTRO_PROJECT/web-astro" ]] || fail "the Astro project has the TanStack front end's files"
+  json '$.codegen.output === "web/src/aronia.gen.ts" && $.dev.web === "web" && $.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$ASTRO_PROJECT/aronia.json" \
+    | grep -qx true || { cat "$ASTRO_PROJECT/aronia.json" >&2; fail "aronia.json for --frontend astro doesn't name its front end"; }
+  grep -q 'AddJavaScriptApp("web", "../web")' "$ASTRO_PROJECT/AstroSite.AppHost/AppHost.cs" || fail "the AppHost doesn't run the Astro front end"
+  json 'Object.entries($.dependencies).filter(([k]) => k.startsWith("@aronia-cms/")).every(([, v]) => v === process.argv[2])' "$VERSION" <"$ASTRO_PROJECT/web/package.json" \
+    | grep -qx true || fail "the Astro front end's @aronia-cms/* dependencies aren't pinned to $VERSION"
+  cp "$WORK/nuget.config" "$ASTRO_PROJECT/nuget.config"
+  wire_npm "$ASTRO_PROJECT/web"
+  sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-astro</UserSecretsId>|" "$ASTRO_PROJECT/AstroSite.AppHost/AstroSite.AppHost.csproj"
+  sed -i "s|localhost:15180|localhost:$DASHBOARD_PORT|; s|localhost:19180|localhost:$((DASHBOARD_PORT + 4000))|; s|localhost:20180|localhost:$((DASHBOARD_PORT + 5000))|" \
+    "$ASTRO_PROJECT/AstroSite.AppHost/Properties/launchSettings.json"
+  grep -q "port: aronia.WebPort" "$ASTRO_PROJECT/AstroSite.AppHost/AppHost.cs" || fail "the Astro AppHost doesn't take the front end's port from aronia.json"
+  (cd "$ASTRO_PROJECT" && dotnet tool restore) >>"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed (Astro project)"; }
+  build_in "$ASTRO_PROJECT" "$WORK/build-astro.log" AstroSite.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-astro.log" >&2; fail "the Astro project didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build-astro.log" || { grep -i "warning" "$WORK/build-astro.log" | sort -u >&2; fail "the Astro project's build has warnings"; }
+  (cd "$ASTRO_PROJECT" && dotnet aronia codegen --check) >"$WORK/codegen-astro.log" 2>&1 || { cat "$WORK/codegen-astro.log" >&2; fail "the Astro project's web/src/aronia.gen.ts isn't current"; }
+  ok "the Astro project builds with zero warnings, its AppHost runs the front end, and web/src/aronia.gen.ts is current"
+  (cd "$ASTRO_PROJECT/web" && npm install --no-audit --no-fund && npm run typecheck && npm run build) >"$WORK/astro-web.log" 2>&1 || { tail -40 "$WORK/astro-web.log" >&2; fail "the Astro front end didn't install, type-check or build"; }
+  grep -q "0 errors" "$WORK/astro-web.log" || { tail -20 "$WORK/astro-web.log" >&2; fail "astro check reported errors"; }
+  ok "astro check passes and astro build builds the server (the Node adapter)"
+
+  step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
+  # A host name the host knows as an alias of main, to check a production build's redirect by the request's Host header.
+  ASTRO_ALIAS="alias.example.test"
+  require_free_container "$ASTRO_CONTAINER"
+  ASTRO_CONTAINER_MADE=1
+  (cd "$ASTRO_PROJECT" && exec env "Aronia__Sites__main__Aliases__0=$ASTRO_ALIAS" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    curl -fsS --max-time 3 -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-astro.log" >&2; fail "aronia dev exited (Astro project)"; }
+    sleep 0.2
+  done
+  grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" || { tail -30 "$WORK/dev-astro.log" >&2; head -c 2000 "$WORK/astro.html" >&2; fail "the Astro front end doesn't render the seeded front page"; }
+  ok "the Astro front end renders the seeded front page (the catch-all page over resolve)"
+  # The tanstack part checks them when this one runs alone.
+  [[ "$ONLY" == astro ]] || check_standard_skills
+  # aronia dev makes the front end the only site's origin, so SeoHead's links are absolute, and noindex in development.
+  expect_contains "$WORK/astro.html" "<link rel=\"canonical\" href=\"$WEB/\">" "the page head has its canonical link, absolute on the site's origin (SeoHead)"
+  expect_contains "$WORK/astro.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data (SeoHead)"
+  expect_contains "$WORK/astro.html" '<meta name="robots" content="noindex">' "the page head asks not to be indexed (development)"
+  curl -fsS -o "$WORK/astro-about.html" "$WEB/about"
+  grep -qE "<h1( [^>]*)?>About</h1>" "$WORK/astro-about.html" || fail "a page under the front page doesn't render through the catch-all page"
+  ok "a page under the front page renders through the catch-all page"
+  status="$(curl -sS -o "$WORK/astro-missing.html" -w '%{http_code}' "$WEB/no-such-page")"
+  [[ "$status" == "404" ]] && grep -q "Page not found" "$WORK/astro-missing.html" || fail "a missing page answered $status without the 404 page"
+  ok "a missing path is a 404 rendered by src/pages/404.astro"
+  aronia_astro() { (cd "$ASTRO_PROJECT" && dotnet aronia "$@"); }
+  aronia_astro login >"$WORK/login-astro.json"
+  ASTRO_HOME="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/" | json '$.entry.id')"
+  CHANGESET="$(aronia_astro cs new "Astro preview" | json '$.data.id ?? $.data.changeset.id')"
+  aronia_astro set "$ASTRO_HOME" heading="Draft welcome" --changeset "$CHANGESET" >/dev/null
+  PREVIEW_TOKEN="$(aronia_astro cs preview "$CHANGESET" | json '$.data.token')"
+  status="$(curl -sS -o /dev/null -D "$WORK/astro-enter.headers" -w '%{http_code}' -H "Origin: $WEB" --data-urlencode "token=$PREVIEW_TOKEN" --data-urlencode "path=/" "$WEB/__aronia/preview")"
+  [[ "$status" == "303" ]] || fail "entering preview (Astro) answered $status"
+  cookie="$(grep -i '^set-cookie:' "$WORK/astro-enter.headers")"
+  for flag in "aronia_preview=$PREVIEW_TOKEN" HttpOnly Secure SameSite=None Partitioned; do
+    [[ "$cookie" == *"$flag"* ]] || fail "the Astro preview cookie lacks $flag: $cookie"
+  done
+  ok "the middleware's handshake checks the token and sets the HttpOnly, Secure, SameSite=None, Partitioned cookie"
+  curl -fsS -D "$WORK/astro-preview.headers" -o "$WORK/astro-preview.html" -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/"
+  grep -qE "<h1 data-aronia=\"$ASTRO_HOME:en:heading\"[^>]*>Draft welcome</h1>" "$WORK/astro-preview.html" || { grep -o "<h1[^<]*</h1>" "$WORK/astro-preview.html" >&2; fail "in preview the Astro page doesn't show the draft with editable attributes"; }
+  grep -qi "^cache-control: private, no-store" "$WORK/astro-preview.headers" || fail "an Astro preview page isn't private, no-store"
+  grep -q "<aronia-preview" "$WORK/astro-preview.html" || fail "the Astro preview page doesn't mount AroniaPreview"
+  ok "in preview the page shows the draft with editable attributes and the preview element, private, no-store"
+  curl -fsS -o "$WORK/astro-public.html" "$WEB/"
+  grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-public.html" || fail "outside preview the Astro page doesn't show published content"
+  read_stream "$WEB/__aronia/preview/stream" "$PREVIEW_TOKEN" "$WORK/astro-stream.txt"
+  expect_contains "$WORK/astro-stream.txt" "event: ready" "the bridge's event stream is proxied by the middleware"
+  curl -sS -o /dev/null -D "$WORK/astro-exit.headers" "$WEB/__aronia/preview/exit?path=/"
+  grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/astro-exit.headers" || fail "exiting preview (Astro) doesn't clear the cookie"
+  ok "outside preview the page is published content; exit clears the cookie"
+  STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
+  in_browser '{"label":"the Astro starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"edit":{"file":"'"$ASTRO_PROJECT"'/web/src/templates/PageTemplate.astro","from":"<article>","to":"<article class=\"edited\">","selector":"article.edited"}}'
+  refuses_without_url "the built Astro starter" "$ASTRO_PROJECT/web" node ./dist/server/entry.mjs
+  # The built server (what npm start runs) in production keeps a page cache, purged by a revalidate webhook of its own.
+  ASTRO_PROD="http://localhost:$ASTRO_PROD_PORT"
+  aronia_astro webhooks create astro-production --url "$ASTRO_PROD/__aronia/revalidate" --kind revalidate >"$WORK/astro-webhook.json"
+  ASTRO_SECRET="$(json '$.data.secret' <"$WORK/astro-webhook.json")"
+  [[ "$ASTRO_SECRET" == whsec_* ]] || { cat "$WORK/astro-webhook.json" >&2; fail "webhooks create didn't print the revalidate webhook's secret"; }
+  (cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$ASTRO_SECRET" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
+  ASTRO_PROD_PID=$!
+  for _ in $(seq 1 60); do
+    curl -fsS --max-time 3 -o /dev/null "$ASTRO_PROD/" 2>/dev/null && break
+    kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited"; }
+    sleep 0.5
+  done
+  curl -fsS -D "$WORK/astro-prod-cached.headers" -o "$WORK/astro-prod-cached.html" "$ASTRO_PROD/" || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server doesn't answer"; }
+  grep -qi "^x-aronia-cache: hit" "$WORK/astro-prod-cached.headers" || { cat "$WORK/astro-prod-cached.headers" >&2; fail "the Astro production server doesn't cache the page"; }
+  grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-prod-cached.html" || fail "the Astro production server's cached page isn't the published one"
+  ok "the Astro production server keeps the page in its page cache (a revalidate secret, not development)"
+  status="$(curl -sS -o /dev/null -D "$WORK/astro-prod-alias.headers" -w '%{http_code}' -H "Host: $ASTRO_ALIAS" "$ASTRO_PROD/about")"
+  [[ "$status" == "308" ]] && grep -qi "^location: $WEB/about" "$WORK/astro-prod-alias.headers" || { cat "$WORK/astro-prod-alias.headers" >&2; fail "the Astro production server answered $status for an alias, without redirecting to the site's origin"; }
+  ok "the Astro production server redirects an alias named by the Host header to the site's origin"
+  in_browser '{"label":"the built Astro starter","site":"'"$ASTRO_PROD"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"'}'
+  curl -fsS -o /dev/null "$WEB/"
+  curl -fsS -D "$WORK/astro-cached.headers" -o /dev/null "$WEB/"
+  grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-cached.headers" >&2; fail "the Astro dev server keeps a page cache (a changed template wouldn't show)"; }
+  confirm="$(aronia_astro cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
+  aronia_astro cs publish "$CHANGESET" --confirm "$confirm" >/dev/null
+  for _ in $(seq 1 60); do
+    curl -fsS --max-time 3 -o "$WORK/astro-after.html" "$WEB/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" && break
+    sleep 0.5
+  done
+  grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" || fail "after the publish the Astro front end still serves the old page"
+  ok "the dev server keeps no page cache, and the published page shows on the next request"
+  for _ in $(seq 1 60); do
+    curl -fsS --max-time 3 -o "$WORK/astro-prod-after.html" "$ASTRO_PROD/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" && break
+    sleep 0.5
+  done
+  grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" || { tail -30 "$WORK/astro-production.log" >&2; fail "after the publish the Astro production server still serves its cached page (the revalidate webhook didn't purge it)"; }
+  ok "the publish's signed revalidate webhook purged the Astro production server's page cache"
+  stop_pid "the Astro production server" "$ASTRO_PROD_PID"
+  ASTRO_PROD_PID=""
+  free_after "the Astro production server" "$ASTRO_PROD_PORT"
+  # The CMS out of reach: the built starter answers 500 with its error page, no-store and the security headers, and
+  # nothing of the CMS's address in the body.
+  (cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://127.0.0.1:$((ASTRO_PROD_PORT + 1))" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
+  ASTRO_PROD_PID=$!
+  status=""
+  for _ in $(seq 1 60); do
+    status="$(curl -sS --max-time 10 -o "$WORK/astro-error.html" -D "$WORK/astro-error.headers" -w '%{http_code}' "$ASTRO_PROD/" 2>/dev/null)" || status=""
+    [[ "$status" == "500" ]] && break
+    kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited with the CMS out of reach"; }
+    sleep 0.5
+  done
+  [[ "$status" == "500" ]] || { cat "$WORK/astro-error.headers" >&2; fail "with the CMS out of reach the Astro starter answered $status, not a 500"; }
+  expect_contains "$WORK/astro-error.html" "Something went wrong" "with the CMS out of reach the Astro starter shows its 500 page"
+  grep -qi "^cache-control: no-store" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page isn't no-store"; }
+  grep -qi "^content-security-policy:" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page has no Content-Security-Policy header"; }
+  grep -q "$((ASTRO_PROD_PORT + 1))" "$WORK/astro-error.html" && fail "the Astro starter's 500 page names the CMS's address"
+  ok "with the CMS out of reach the built Astro starter answers 500 with its error page, no-store and the security headers"
+  stop_pid "the Astro production server" "$ASTRO_PROD_PID"
+  ASTRO_PROD_PID=""
+  free_after "the Astro production server" "$ASTRO_PROD_PORT"
+  stop_pid "the Astro dev server" "$DEV_PID"
+  DEV_PID=""
+  free_after "the Astro dev server" "$CMS_PORT" "$WEB_PORT"
+  ok "aronia dev stops the Astro dev server with the rest"
+  "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
+  "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
+  ASTRO_CONTAINER_MADE=0
+
+  step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
+  APPHOST_PROJECT="$ASTRO_PROJECT"
+  APPHOST_NAME="AstroSite.AppHost"
+  require_free_volume "$ASTRO_VOLUME"
+  APPHOST_VOLUME="$ASTRO_VOLUME"
+  ASTRO_VOLUME_MADE=1
+  start_apphost
+  for _ in $(seq 1 900); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 0.2; done
+  curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
+  for _ in $(seq 1 1200); do
+    curl -fsS --max-time 3 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
+    kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
+    sleep 0.2
+  done
+  grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" || { head -c 2000 "$WORK/astro-apphost.html" >&2; fail "the Astro AppHost's front end doesn't render the seeded front page"; }
+  ok "the AppHost runs the Astro front end (AddJavaScriptApp) beside the host, which applied the seed"
+  stop_apphost_and_wait "the Astro AppHost"
+  for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
+  [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Astro AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
+  free_after "the Astro AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
+  "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
+  ASTRO_VOLUME_MADE=0
+  APPHOST_STARTED=0
+  ok "the Astro AppHost stopped its containers and processes"
+}
+
+# A pass that is in no part would be skipped without a word; so would a front end of the template's without a blog.
+every_pass_is_in_a_part() {
+  local listed=" " row pass blogs
+  for row in "${PARTS[@]}"; do read -r _ _ pass <<<"$row"; listed+="$pass "; done
+  blogs="$(json '$.symbols.frontend.choices.map(c => "pass_blog:" + c.choice).join(" ")' <"$ROOT/templates/Aronia.Templates/content/aronia/.template.config/template.json")" \
+    && [[ -n "$blogs" ]] || fail "the template's front ends can't be read from its template.json"
+  for pass in $(compgen -A function pass_ | grep -vx pass_blog) $blogs; do
+    [[ "$listed" == *" $pass "* ]] || fail "$pass is in no part (PARTS)"
+  done
+  for pass in $listed; do declare -F "${pass%%:*}" >/dev/null || fail "PARTS names $pass, which there is no function for"; done
+}
+
+every_pass_is_in_a_part
+prepare
+for pass in "${SELECTED[@]}"; do
+  case "$pass" in
+    pass_blog:*) pass_blog "${pass#*:}" ;;
+    *) "$pass" ;;
+  esac
 done
-grep -q "<AroniaVersion>$VERSION</AroniaVersion>" "$PROJECT/Directory.Packages.props" || fail "the template doesn't pin its own version"
-json 'Object.entries($.dependencies).filter(([k]) => k.startsWith("@aronia-cms/")).every(([, v]) => v === process.argv[2])' "$VERSION" <"$PROJECT/web/package.json" \
-  | grep -qx true || fail "the front end's @aronia-cms/* dependencies aren't pinned to $VERSION"
-ok "the layout of docs/spec/11-dx-testing.md#project-template, the NuGet and npm packages pinned to $VERSION"
 
-# The test's own wiring again: the feed, the npm tarballs, a unique user-secrets id, and the ports.
-cp "$WORK/nuget.config" "$PROJECT/nuget.config"
-wire_npm "$PROJECT/web"
-sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID</UserSecretsId>|" "$PROJECT/Example.AppHost/Example.AppHost.csproj"
-# The ports come from --cms-port and --web-port: aronia.json, the host's launch profile, .mcp.json and cms.ts; the AppHost
-# reads both from aronia.json. Only the dashboard's own ports are moved by hand.
-for file in Example.Cms/Properties/launchSettings.json aronia.json .mcp.json web/src/server/cms.ts; do
-  grep -q "localhost:$CMS_PORT" "$PROJECT/$file" || fail "$file doesn't use --cms-port"
-done
-json '$.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$PROJECT/aronia.json" \
-  | grep -qx true || fail "aronia.json doesn't use --web-port"
-grep -q "endpoint.Port = aronia.WebPort" "$PROJECT/Example.AppHost/AppHost.cs" || fail "the AppHost doesn't take the front end's port from aronia.json"
-# The AppHost takes the host's port from aronia.json, not the launch profile: a different one there must not matter.
-sed -i "s|localhost:$CMS_PORT|localhost:$((CMS_PORT + 1))|" "$PROJECT/Example.Cms/Properties/launchSettings.json"
-sed -i "s|localhost:15180|localhost:$DASHBOARD_PORT|; s|localhost:19180|localhost:$((DASHBOARD_PORT + 4000))|; s|localhost:20180|localhost:$((DASHBOARD_PORT + 5000))|" \
-  "$PROJECT/Example.AppHost/Properties/launchSettings.json"
-
-step "Restoring the CLI as a local tool, building, checking codegen, running the project's tests"
-(cd "$PROJECT" && dotnet tool restore) >"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed"; }
-build_in "$PROJECT" "$WORK/build.log" Example.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build.log" >&2; fail "the project didn't build"; }
-grep -q " 0 Warning(s)" "$WORK/build.log" || { grep -i "warning" "$WORK/build.log" | sort -u >&2; fail "the build has warnings"; }
-ok "builds with zero warnings, and the committed manifest is current"
-aronia codegen --check >"$WORK/codegen.log" 2>&1 || { cat "$WORK/codegen.log" >&2; fail "web/src/aronia.gen.ts isn't current"; }
-ok "web/src/aronia.gen.ts is generated from the manifest"
-if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
-  (cd "$PROJECT" && dotnet test Example.Tests --no-build) >"$WORK/test.log" 2>&1 || { tail -40 "$WORK/test.log" >&2; fail "the project's tests failed"; }
-  ok "Example.Tests passes (Aronia.Testing on $STORAGE)"
-fi
-
-step "dotnet new aronia -n Acme.Site --frontend none: a dotted name, no front end"
-DOTTED="$WORK/Acme.Site"
-dotnet new aronia -n Acme.Site --frontend none --storage "$STORAGE" -o "$DOTTED" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia -n Acme.Site failed"; }
-[[ ! -e "$DOTTED/web" ]] || fail "--frontend none wrote a web folder"
-json '[$.codegen, $.preview, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Site.Cms" && $.model === "Acme.Site.Model"' <"$DOTTED/aronia.json" \
-  | grep -qx true || { cat "$DOTTED/aronia.json" >&2; fail "aronia.json for --frontend none names a front end"; }
-grep -q "Projects.Acme_Site_Cms" "$DOTTED/Acme.Site.AppHost/AppHost.cs" || fail "the AppHost doesn't name Aspire's Projects.Acme_Site_Cms"
-cp "$WORK/nuget.config" "$DOTTED/nuget.config"
-sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-dotted</UserSecretsId>|" "$DOTTED/Acme.Site.AppHost/Acme.Site.AppHost.csproj"
-build_in "$DOTTED" "$WORK/build-dotted.log" Acme.Site.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-dotted.log" >&2; fail "the dotted, front-end-less project didn't build"; }
-grep -q " 0 Warning(s)" "$WORK/build-dotted.log" || { grep -i "warning" "$WORK/build-dotted.log" | sort -u >&2; fail "the dotted project's build has warnings"; }
-ok "Acme.Site builds with zero warnings, with no front end and no dangling codegen, preview or dev.web settings"
-
-step "Starting the AppHost ($STORAGE): the host, the seed, codegen and the front end"
-require_free_volume "$VOLUME"
-APPHOST_VOLUME="$VOLUME"
-VOLUME_MADE=1
-start_apphost
-for _ in $(seq 1 180); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 1; done
-curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
-ok "the host is ready (/health/ready)"
-MCP_URL="$(json '$.mcpServers.aronia.url' <"$PROJECT/.mcp.json")"
-[[ "$MCP_URL" == "$CMS/mcp" ]] || fail ".mcp.json doesn't point at the host's MCP server ($MCP_URL)"
-curl -sS -o /dev/null -D "$WORK/mcp.headers" -X POST -H 'Content-Type: application/json' --data '{}' "$MCP_URL"
-grep -qi "^www-authenticate: Bearer resource_metadata=\"$CMS/.well-known/oauth-protected-resource/mcp\"" "$WORK/mcp.headers" || { cat "$WORK/mcp.headers" >&2; fail "/mcp doesn't challenge with its protected resource metadata"; }
-[[ "$(curl -fsS "$CMS/.well-known/oauth-protected-resource/mcp" | json '$.authorization_servers[0]')" == "$CMS" ]] || fail "the protected resource metadata doesn't name the host as its authorization server"
-[[ "$(curl -fsS "$CMS/.well-known/oauth-authorization-server" | json '$.client_id_metadata_document_supported')" == "true" ]] || fail "the authorization server doesn't support Client ID Metadata Documents"
-ok ".mcp.json points at /mcp, which asks for OAuth sign-in (protected resource and authorization server metadata, CIMD)"
-curl -fsS -D "$WORK/admin.headers" -o "$WORK/admin.html" "$CMS/admin/changesets/00000000-0000-0000-0000-000000000000" || fail "the host doesn't serve the review UI at /admin"
-grep -q '<div id="root">' "$WORK/admin.html" && grep -qi "^content-security-policy: default-src 'none'; script-src 'self'" "$WORK/admin.headers" \
-  || { cat "$WORK/admin.headers" >&2; fail "/admin isn't the review UI with its CSP"; }
-ok "the host serves the review and approval UI at /admin (AddAdmin())"
-for _ in $(seq 1 120); do
-  curl -fsS --max-time 3 "$CMS/api/query/v1/sites/main/resolve?path=/" -o "$WORK/home.json" 2>/dev/null && break
-  sleep 1
-done
-[[ "$(json '$.entry.fields.heading' <"$WORK/home.json")" == "Welcome" ]] || fail "the seed wasn't applied"
-HOME_ID="$(json '$.entry.id' <"$WORK/home.json")"
-ok "the seed plan was applied on first run (the front page is published)"
-for _ in $(seq 1 180); do
-  curl -fsS --max-time 3 -o "$WORK/page.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/page.html" && break
-  sleep 1
-done
-expect_contains "$WORK/page.html" "<h1>Welcome</h1>" "the front end renders the seeded front page"
-# The AppHost makes the front end the site's origin (Aronia:Sites:main:Origin), so the head's links are absolute, and a
-# development host's site isn't indexable.
-expect_contains "$WORK/page.html" "<link rel=\"canonical\" href=\"$WEB/\"/>" "the page head has its canonical link, absolute on the site's origin"
-expect_contains "$WORK/page.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data"
-expect_contains "$WORK/page.html" '<meta name="robots" content="noindex"/>' "the page head asks not to be indexed (development)"
-curl -fsS -o "$WORK/about.html" "$WEB/about"
-expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
-
-check_standard_skills
-
-step "Preview: a draft in a changeset, seen only through the front end's preview"
-CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset.id')"
-aronia set "$HOME_ID" heading="Draft welcome" --changeset "$CHANGESET" >/dev/null
-aronia cs preview "$CHANGESET" >"$WORK/preview.json"
-PREVIEW_TOKEN="$(json '$.data.token' <"$WORK/preview.json")"
-[[ "$(json '$.data.url' <"$WORK/preview.json")" == "$WEB/__aronia/preview?path=/#token=$PREVIEW_TOKEN" ]] || fail "the preview link isn't the front end's (Aronia:Sites:main:PreviewUrl, which aronia dev sets)"
-ok "aronia cs preview gives the front end's link, with the token in the fragment"
-curl -fsS -o "$WORK/bootstrap.html" "$WEB/__aronia/preview?path=/"
-expect_contains "$WORK/bootstrap.html" "location.hash" "the bootstrap page posts the fragment's token"
-status="$(curl -sS -o /dev/null -D "$WORK/enter.headers" -w '%{http_code}' --data-urlencode "token=$PREVIEW_TOKEN" --data-urlencode "path=/" "$WEB/__aronia/preview")"
-[[ "$status" == "303" ]] || fail "entering preview answered $status"
-grep -qi "^location: /" "$WORK/enter.headers" || fail "entering preview doesn't redirect to the path"
-cookie="$(grep -i '^set-cookie:' "$WORK/enter.headers")"
-for flag in "aronia_preview=$PREVIEW_TOKEN" HttpOnly Secure SameSite=None Partitioned Expires=; do
-  [[ "$cookie" == *"$flag"* ]] || fail "the preview cookie lacks $flag: $cookie"
-done
-ok "the handshake checks the token and swaps it for an HttpOnly, Secure, SameSite=None, Partitioned cookie"
-curl -fsS -D "$WORK/preview.headers" -o "$WORK/preview.html" -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/"
-expect_contains "$WORK/preview.html" "data-aronia=\"$HOME_ID:en:heading\">Draft welcome</h1>" "in preview the page shows the draft, with editable attributes"
-grep -qi "^cache-control: private, no-store" "$WORK/preview.headers" || fail "a preview page isn't private, no-store"
-ok "a preview page is private, no-store"
-curl -fsS -o "$WORK/public.html" "$WEB/"
-expect_contains "$WORK/public.html" "<h1>Welcome</h1>" "outside preview the page shows published content"
-curl -sS -N --max-time 3 -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/__aronia/preview/stream" >"$WORK/stream.txt" 2>/dev/null || true
-expect_contains "$WORK/stream.txt" "event: ready" "the bridge's event stream is proxied with the cookie's token"
-curl -sS -o /dev/null -D "$WORK/exit.headers" "$WEB/__aronia/preview/exit?path=/"
-grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/exit.headers" || fail "exiting preview doesn't clear the cookie"
-ok "exit clears the cookie"
-
-step "The TanStack Start starter in a browser: the dev server with hot reload, and the build in production"
-STARTER_PAGES='{"/":"Welcome","/about":"About","/no-such-page":"Page not found"}'
-STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
-in_browser '{"label":"the TanStack starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true,"edit":{"file":"'"$PROJECT"'/web/src/templates/PageTemplate.tsx","from":"<article>","to":"<article className=\"edited\">","selector":"article.edited"}}'
-(cd "$PROJECT/web" && env -u ARONIA_URL npm run build) >"$WORK/web-build.log" 2>&1 || { tail -40 "$WORK/web-build.log" >&2; fail "the TanStack starter doesn't build without ARONIA_URL"; }
-ok "it builds without ARONIA_URL"
-refuses_without_url "the built TanStack starter" "$PROJECT/web" "${TANSTACK_SERVER[@]}"
-(cd "$PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" "${TANSTACK_SERVER[@]}") >"$WORK/web-production.log" 2>&1 &
-ASTRO_PROD_PID=$!
-for _ in $(seq 1 60); do curl -fsS --max-time 3 -o /dev/null "http://localhost:$ASTRO_PROD_PORT/" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/web-production.log" >&2; fail "the built TanStack starter exited"; }; sleep 0.5; done
-in_browser '{"label":"the built TanStack starter","site":"http://localhost:'"$ASTRO_PROD_PORT"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true}'
-stop_pid "the built TanStack starter" "$ASTRO_PROD_PID"
-ASTRO_PROD_PID=""
-free_after "the built TanStack starter" "$ASTRO_PROD_PORT"
-
-step "Revalidation: the dev server renders every request, and publishing sends the signed webhook"
-curl -fsS -o /dev/null "$WEB/"
-curl -fsS -D "$WORK/cached.headers" -o "$WORK/cached.html" "$WEB/"
-grep -qi "^x-aronia-cache:" "$WORK/cached.headers" && fail "the dev server keeps a page cache (a changed template wouldn't show)"
-expect_contains "$WORK/cached.html" "<h1>Welcome</h1>" "the dev server renders the page again, without a page cache"
-confirm="$(aronia cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
-aronia cs publish "$CHANGESET" --confirm "$confirm" >"$WORK/publish.json"
-[[ "$(json '$.data.changeset.state' <"$WORK/publish.json")" == "published" ]] || fail "the changeset wasn't published"
-for _ in $(seq 1 60); do
-  curl -fsS --max-time 3 -o "$WORK/after.html" "$WEB/" && grep -q "<h1>Draft welcome</h1>" "$WORK/after.html" && break
-  sleep 0.5
-done
-expect_contains "$WORK/after.html" "<h1>Draft welcome</h1>" "after the publish the front end serves the new content"
-aronia webhooks ls >"$WORK/webhooks.json"
-[[ "$(json '$.data.items.find(w => w.kind === "revalidate").source' <"$WORK/webhooks.json")" == "config" ]] || fail "the revalidate webhook isn't the one Aspire configured"
-WEBHOOK="$(json '$.data.items.find(w => w.kind === "revalidate").id' <"$WORK/webhooks.json")"
-aronia webhooks deliveries "$WEBHOOK" >"$WORK/deliveries.json"
-[[ "$(json '$.data.items.some(d => d.type === "aronia.revalidate" && d.state === "succeeded")' <"$WORK/deliveries.json")" == "true" ]] || fail "no revalidate delivery succeeded"
-ok "the host's revalidate webhook (from configuration, wired by the AppHost) delivered aronia.revalidate"
-
-step "Stopping the AppHost and removing what it made"
-stop_apphost_and_wait "the AppHost"
-for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
-[[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
-free_after "the AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
-APPHOST_STARTED=0
-ok "the AppHost stopped its containers and processes"
-if [[ "$STORAGE" == sqlite ]]; then
-  only_a_file "$PROJECT/Example.Cms"
+if [[ -n "$ONLY" ]]; then
+  printf '\n\033[32mThe %s part of the template E2E passed (the other parts were skipped).\033[0m\n' "$ONLY"
 else
-  "$CONTAINER_CLI" volume exists "$VOLUME" || fail "the data volume $VOLUME wasn't persistent"
-  ok "the data volume persisted (removed now)"
+  printf '\n\033[32mThe template E2E passed (%s): dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor, and a blog.\033[0m\n' "$STORAGE"
 fi
-
-step "aronia dev: the same loop without Aspire"
-# The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
-for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
-require_free_container "$DEV_CONTAINER"
-DEV_CONTAINER_MADE=1
-(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
-DEV_PID=$!
-for _ in $(seq 1 300); do
-  curl -fsS --max-time 3 -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
-  kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev.log" >&2; fail "aronia dev exited"; }
-  sleep 1
-done
-expect_contains "$WORK/dev.html" "<h1>Welcome</h1>" "aronia dev starts the database, the host (dotnet watch), the seed and the front end"
-stop_pid "aronia dev" "$DEV_PID"
-DEV_PID=""
-free_after "aronia dev" "$CMS_PORT" "$WEB_PORT"
-[[ "$STORAGE" == sqlite || "$("$CONTAINER_CLI" container inspect -f '{{.State.Running}}' "$DEV_CONTAINER")" == "false" ]] || fail "aronia dev left Postgres running"
-ok "Ctrl+C (or SIGTERM) stops the processes and the container, and keeps the volume"
-
-step "aronia dev --reset after renaming the starter's site and page type"
-# The first real model change: replace the starter's site and page type (the old database still has live entries of both).
-sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$PROJECT/Example.Model/StarterModel.cs"
-sed -i 's/\[Page("page")/[Page("article")/' "$PROJECT/Example.Model/StarterModel.cs"
-sed -i 's/site: main/site: shop/g; s/create: page/create: article/g' "$PROJECT/seed/plan.yaml"
-sed -i 's/Types = \["page"\]/Types = ["article"]/' "$PROJECT/Example.Cms/Reactions/PagePublished.cs"
-sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
-sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
-for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
-reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --dry-run --json) | json '$.meta.confirmToken')"
-[[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token"
-(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
-DEV_PID=$!
-for _ in $(seq 1 300); do
-  curl -fsS --max-time 3 -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
-  kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-reset.log" >&2; fail "aronia dev --reset exited"; }
-  sleep 1
-done
-expect_contains "$WORK/dev-reset.html" "<h1>Welcome</h1>" "aronia dev --reset empties the database, reseeds the renamed model and serves the page"
-curl -fsS "$CMS/api/query/v1/sites/shop/resolve?path=/" -o "$WORK/shop-home.json"
-[[ "$(json '$.entry.fields.heading' <"$WORK/shop-home.json")" == "Welcome" ]] || fail "the renamed site doesn't serve the seeded page after --reset"
-grep -q "Reset: starting from an empty database" "$WORK/dev-reset.log" || fail "aronia dev --reset didn't say what it loses"
-ok "aronia dev --reset starts over on the renamed site and page type"
-stop_pid "aronia dev --reset" "$DEV_PID"
-DEV_PID=""
-free_after "aronia dev --reset" "$CMS_PORT" "$WEB_PORT"
-"$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
-"$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
-DEV_CONTAINER_MADE=0
-
-step "dotnet new aronia -n AstroSite --frontend astro: the Astro starter"
-ASTRO_PROJECT="$WORK/AstroSite"
-dotnet new aronia -n AstroSite --frontend astro --storage "$STORAGE" --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$ASTRO_PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend astro failed"; }
-for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/404.astro web/src/pages/500.astro web/src/middleware.ts web/src/aronia.gen.ts web/src/templates/PageTemplate.astro; do
-  [[ -f "$ASTRO_PROJECT/$path" ]] || fail "the Astro project has no $path"
-done
-[[ ! -e "$ASTRO_PROJECT/web/vite.config.ts" && ! -e "$ASTRO_PROJECT/web-astro" ]] || fail "the Astro project has the TanStack front end's files"
-json '$.codegen.output === "web/src/aronia.gen.ts" && $.dev.web === "web" && $.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$ASTRO_PROJECT/aronia.json" \
-  | grep -qx true || { cat "$ASTRO_PROJECT/aronia.json" >&2; fail "aronia.json for --frontend astro doesn't name its front end"; }
-grep -q 'AddJavaScriptApp("web", "../web")' "$ASTRO_PROJECT/AstroSite.AppHost/AppHost.cs" || fail "the AppHost doesn't run the Astro front end"
-json 'Object.entries($.dependencies).filter(([k]) => k.startsWith("@aronia-cms/")).every(([, v]) => v === process.argv[2])' "$VERSION" <"$ASTRO_PROJECT/web/package.json" \
-  | grep -qx true || fail "the Astro front end's @aronia-cms/* dependencies aren't pinned to $VERSION"
-cp "$WORK/nuget.config" "$ASTRO_PROJECT/nuget.config"
-wire_npm "$ASTRO_PROJECT/web"
-sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-astro</UserSecretsId>|" "$ASTRO_PROJECT/AstroSite.AppHost/AstroSite.AppHost.csproj"
-grep -q "port: aronia.WebPort" "$ASTRO_PROJECT/AstroSite.AppHost/AppHost.cs" || fail "the Astro AppHost doesn't take the front end's port from aronia.json"
-(cd "$ASTRO_PROJECT" && dotnet tool restore) >>"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed (Astro project)"; }
-build_in "$ASTRO_PROJECT" "$WORK/build-astro.log" AstroSite.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-astro.log" >&2; fail "the Astro project didn't build"; }
-grep -q " 0 Warning(s)" "$WORK/build-astro.log" || { grep -i "warning" "$WORK/build-astro.log" | sort -u >&2; fail "the Astro project's build has warnings"; }
-(cd "$ASTRO_PROJECT" && dotnet aronia codegen --check) >"$WORK/codegen-astro.log" 2>&1 || { cat "$WORK/codegen-astro.log" >&2; fail "the Astro project's web/src/aronia.gen.ts isn't current"; }
-ok "the Astro project builds with zero warnings, its AppHost runs the front end, and web/src/aronia.gen.ts is current"
-(cd "$ASTRO_PROJECT/web" && npm install --no-audit --no-fund && npm run typecheck && npm run build) >"$WORK/astro-web.log" 2>&1 || { tail -40 "$WORK/astro-web.log" >&2; fail "the Astro front end didn't install, type-check or build"; }
-grep -q "0 errors" "$WORK/astro-web.log" || { tail -20 "$WORK/astro-web.log" >&2; fail "astro check reported errors"; }
-ok "astro check passes and astro build builds the server (the Node adapter)"
-
-step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
-# A host name the host knows as an alias of main, to check a production build's redirect by the request's Host header.
-ASTRO_ALIAS="alias.example.test"
-require_free_container "$ASTRO_CONTAINER"
-ASTRO_CONTAINER_MADE=1
-(cd "$ASTRO_PROJECT" && exec env "Aronia__Sites__main__Aliases__0=$ASTRO_ALIAS" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
-DEV_PID=$!
-for _ in $(seq 1 300); do
-  curl -fsS --max-time 3 -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
-  kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-astro.log" >&2; fail "aronia dev exited (Astro project)"; }
-  sleep 1
-done
-grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" || { tail -30 "$WORK/dev-astro.log" >&2; head -c 2000 "$WORK/astro.html" >&2; fail "the Astro front end doesn't render the seeded front page"; }
-ok "the Astro front end renders the seeded front page (the catch-all page over resolve)"
-check_standard_skills
-# aronia dev makes the front end the only site's origin, so SeoHead's links are absolute, and noindex in development.
-expect_contains "$WORK/astro.html" "<link rel=\"canonical\" href=\"$WEB/\">" "the page head has its canonical link, absolute on the site's origin (SeoHead)"
-expect_contains "$WORK/astro.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data (SeoHead)"
-expect_contains "$WORK/astro.html" '<meta name="robots" content="noindex">' "the page head asks not to be indexed (development)"
-curl -fsS -o "$WORK/astro-about.html" "$WEB/about"
-grep -qE "<h1( [^>]*)?>About</h1>" "$WORK/astro-about.html" || fail "a page under the front page doesn't render through the catch-all page"
-ok "a page under the front page renders through the catch-all page"
-status="$(curl -sS -o "$WORK/astro-missing.html" -w '%{http_code}' "$WEB/no-such-page")"
-[[ "$status" == "404" ]] && grep -q "Page not found" "$WORK/astro-missing.html" || fail "a missing page answered $status without the 404 page"
-ok "a missing path is a 404 rendered by src/pages/404.astro"
-aronia_astro() { (cd "$ASTRO_PROJECT" && dotnet aronia "$@"); }
-aronia_astro login >"$WORK/login-astro.json"
-ASTRO_HOME="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/" | json '$.entry.id')"
-CHANGESET="$(aronia_astro cs new "Astro preview" | json '$.data.id ?? $.data.changeset.id')"
-aronia_astro set "$ASTRO_HOME" heading="Draft welcome" --changeset "$CHANGESET" >/dev/null
-PREVIEW_TOKEN="$(aronia_astro cs preview "$CHANGESET" | json '$.data.token')"
-status="$(curl -sS -o /dev/null -D "$WORK/astro-enter.headers" -w '%{http_code}' -H "Origin: $WEB" --data-urlencode "token=$PREVIEW_TOKEN" --data-urlencode "path=/" "$WEB/__aronia/preview")"
-[[ "$status" == "303" ]] || fail "entering preview (Astro) answered $status"
-cookie="$(grep -i '^set-cookie:' "$WORK/astro-enter.headers")"
-for flag in "aronia_preview=$PREVIEW_TOKEN" HttpOnly Secure SameSite=None Partitioned; do
-  [[ "$cookie" == *"$flag"* ]] || fail "the Astro preview cookie lacks $flag: $cookie"
-done
-ok "the middleware's handshake checks the token and sets the HttpOnly, Secure, SameSite=None, Partitioned cookie"
-curl -fsS -D "$WORK/astro-preview.headers" -o "$WORK/astro-preview.html" -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/"
-grep -qE "<h1 data-aronia=\"$ASTRO_HOME:en:heading\"[^>]*>Draft welcome</h1>" "$WORK/astro-preview.html" || { grep -o "<h1[^<]*</h1>" "$WORK/astro-preview.html" >&2; fail "in preview the Astro page doesn't show the draft with editable attributes"; }
-grep -qi "^cache-control: private, no-store" "$WORK/astro-preview.headers" || fail "an Astro preview page isn't private, no-store"
-grep -q "<aronia-preview" "$WORK/astro-preview.html" || fail "the Astro preview page doesn't mount AroniaPreview"
-ok "in preview the page shows the draft with editable attributes and the preview element, private, no-store"
-curl -fsS -o "$WORK/astro-public.html" "$WEB/"
-grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-public.html" || fail "outside preview the Astro page doesn't show published content"
-curl -sS -N --max-time 3 -H "Cookie: aronia_preview=$PREVIEW_TOKEN" "$WEB/__aronia/preview/stream" >"$WORK/astro-stream.txt" 2>/dev/null || true
-expect_contains "$WORK/astro-stream.txt" "event: ready" "the bridge's event stream is proxied by the middleware"
-curl -sS -o /dev/null -D "$WORK/astro-exit.headers" "$WEB/__aronia/preview/exit?path=/"
-grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/astro-exit.headers" || fail "exiting preview (Astro) doesn't clear the cookie"
-ok "outside preview the page is published content; exit clears the cookie"
-STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
-in_browser '{"label":"the Astro starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"edit":{"file":"'"$ASTRO_PROJECT"'/web/src/templates/PageTemplate.astro","from":"<article>","to":"<article class=\"edited\">","selector":"article.edited"}}'
-refuses_without_url "the built Astro starter" "$ASTRO_PROJECT/web" node ./dist/server/entry.mjs
-# The built server (what npm start runs) in production keeps a page cache, purged by a revalidate webhook of its own.
-ASTRO_PROD="http://localhost:$ASTRO_PROD_PORT"
-aronia_astro webhooks create astro-production --url "$ASTRO_PROD/__aronia/revalidate" --kind revalidate >"$WORK/astro-webhook.json"
-ASTRO_SECRET="$(json '$.data.secret' <"$WORK/astro-webhook.json")"
-[[ "$ASTRO_SECRET" == whsec_* ]] || { cat "$WORK/astro-webhook.json" >&2; fail "webhooks create didn't print the revalidate webhook's secret"; }
-(cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$ASTRO_SECRET" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
-ASTRO_PROD_PID=$!
-for _ in $(seq 1 60); do
-  curl -fsS --max-time 3 -o /dev/null "$ASTRO_PROD/" 2>/dev/null && break
-  kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited"; }
-  sleep 0.5
-done
-curl -fsS -D "$WORK/astro-prod-cached.headers" -o "$WORK/astro-prod-cached.html" "$ASTRO_PROD/" || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server doesn't answer"; }
-grep -qi "^x-aronia-cache: hit" "$WORK/astro-prod-cached.headers" || { cat "$WORK/astro-prod-cached.headers" >&2; fail "the Astro production server doesn't cache the page"; }
-grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-prod-cached.html" || fail "the Astro production server's cached page isn't the published one"
-ok "the Astro production server keeps the page in its page cache (a revalidate secret, not development)"
-status="$(curl -sS -o /dev/null -D "$WORK/astro-prod-alias.headers" -w '%{http_code}' -H "Host: $ASTRO_ALIAS" "$ASTRO_PROD/about")"
-[[ "$status" == "308" ]] && grep -qi "^location: $WEB/about" "$WORK/astro-prod-alias.headers" || { cat "$WORK/astro-prod-alias.headers" >&2; fail "the Astro production server answered $status for an alias, without redirecting to the site's origin"; }
-ok "the Astro production server redirects an alias named by the Host header to the site's origin"
-in_browser '{"label":"the built Astro starter","site":"'"$ASTRO_PROD"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"'}'
-curl -fsS -o /dev/null "$WEB/"
-curl -fsS -D "$WORK/astro-cached.headers" -o /dev/null "$WEB/"
-grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-cached.headers" >&2; fail "the Astro dev server keeps a page cache (a changed template wouldn't show)"; }
-confirm="$(aronia_astro cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
-aronia_astro cs publish "$CHANGESET" --confirm "$confirm" >/dev/null
-for _ in $(seq 1 60); do
-  curl -fsS --max-time 3 -o "$WORK/astro-after.html" "$WEB/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" && break
-  sleep 0.5
-done
-grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" || fail "after the publish the Astro front end still serves the old page"
-ok "the dev server keeps no page cache, and the published page shows on the next request"
-for _ in $(seq 1 60); do
-  curl -fsS --max-time 3 -o "$WORK/astro-prod-after.html" "$ASTRO_PROD/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" && break
-  sleep 0.5
-done
-grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" || { tail -30 "$WORK/astro-production.log" >&2; fail "after the publish the Astro production server still serves its cached page (the revalidate webhook didn't purge it)"; }
-ok "the publish's signed revalidate webhook purged the Astro production server's page cache"
-stop_pid "the Astro production server" "$ASTRO_PROD_PID"
-ASTRO_PROD_PID=""
-free_after "the Astro production server" "$ASTRO_PROD_PORT"
-# The CMS out of reach: the built starter answers 500 with its error page, no-store and the security headers, and
-# nothing of the CMS's address in the body.
-(cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://127.0.0.1:$((ASTRO_PROD_PORT + 1))" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
-ASTRO_PROD_PID=$!
-status=""
-for _ in $(seq 1 60); do
-  status="$(curl -sS --max-time 10 -o "$WORK/astro-error.html" -D "$WORK/astro-error.headers" -w '%{http_code}' "$ASTRO_PROD/" 2>/dev/null)" || status=""
-  [[ "$status" == "500" ]] && break
-  kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited with the CMS out of reach"; }
-  sleep 0.5
-done
-[[ "$status" == "500" ]] || { cat "$WORK/astro-error.headers" >&2; fail "with the CMS out of reach the Astro starter answered $status, not a 500"; }
-expect_contains "$WORK/astro-error.html" "Something went wrong" "with the CMS out of reach the Astro starter shows its 500 page"
-grep -qi "^cache-control: no-store" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page isn't no-store"; }
-grep -qi "^content-security-policy:" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page has no Content-Security-Policy header"; }
-grep -q "$((ASTRO_PROD_PORT + 1))" "$WORK/astro-error.html" && fail "the Astro starter's 500 page names the CMS's address"
-ok "with the CMS out of reach the built Astro starter answers 500 with its error page, no-store and the security headers"
-stop_pid "the Astro production server" "$ASTRO_PROD_PID"
-ASTRO_PROD_PID=""
-free_after "the Astro production server" "$ASTRO_PROD_PORT"
-stop_pid "the Astro dev server" "$DEV_PID"
-DEV_PID=""
-free_after "the Astro dev server" "$CMS_PORT" "$WEB_PORT"
-ok "aronia dev stops the Astro dev server with the rest"
-"$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
-"$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
-ASTRO_CONTAINER_MADE=0
-
-step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
-APPHOST_PROJECT="$ASTRO_PROJECT"
-APPHOST_NAME="AstroSite.AppHost"
-require_free_volume "$ASTRO_VOLUME"
-APPHOST_VOLUME="$ASTRO_VOLUME"
-ASTRO_VOLUME_MADE=1
-start_apphost
-for _ in $(seq 1 180); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
-curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
-for _ in $(seq 1 240); do
-  curl -fsS --max-time 3 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
-  kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
-  sleep 1
-done
-grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" || { head -c 2000 "$WORK/astro-apphost.html" >&2; fail "the Astro AppHost's front end doesn't render the seeded front page"; }
-ok "the AppHost runs the Astro front end (AddJavaScriptApp) beside the host, which applied the seed"
-stop_apphost_and_wait "the Astro AppHost"
-for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
-[[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Astro AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
-free_after "the Astro AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
-"$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
-ASTRO_VOLUME_MADE=0
-APPHOST_STARTED=0
-ok "the Astro AppHost stopped its containers and processes"
-
-razor_pass
-for frontend in razor tanstack astro none; do blog_pass "$frontend"; done
-
-printf '\n\033[32mThe template E2E passed (%s): dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor, and a blog.\033[0m\n' "$STORAGE"

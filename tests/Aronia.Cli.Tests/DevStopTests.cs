@@ -248,12 +248,28 @@ public sealed class DevStopTests
         cli.Write("Site.Cms/Program.cs", """
             using System.Net;
             var listener = new HttpListener();
+            var expected = Environment.GetEnvironmentVariable("Aronia__Authoring__DevelopmentToken");
             listener.Prefixes.Add(args[1] + "/");
             listener.Start();
             while (true)
             {
                 var request = await listener.GetContextAsync();
-                request.Response.StatusCode = request.Request.Url!.AbsolutePath == "/health/ready" ? 200 : 404;
+                if (request.Request.Url!.AbsolutePath == "/health/ready")
+                {
+                    request.Response.StatusCode = 200;
+                }
+                else if (request.Request.Url.AbsolutePath == "/api/authoring/v1/meta"
+                    && request.Request.Headers["Authorization"] == "Bearer " + expected)
+                {
+                    request.Response.StatusCode = 200;
+                    request.Response.ContentType = "application/json";
+                    var body = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { environment = "development", actor = new { id = "local-developer" } });
+                    await request.Response.OutputStream.WriteAsync(body);
+                }
+                else
+                {
+                    request.Response.StatusCode = 404;
+                }
                 request.Response.Close();
             }
             """);

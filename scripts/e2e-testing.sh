@@ -19,6 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_TESTING_PG_PORT:-55445}"
 CMS_PORT="${ARONIA_E2E_TESTING_CMS_PORT:-5195}"
 WEB_PORT="${ARONIA_E2E_TESTING_WEB_PORT:-3195}"
@@ -57,19 +58,25 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$ROOT"
 
-step "Building the host, the npm packages and the front end"
-build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/build.log" >&2; fail "the host didn't build"; }
-build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
-pnpm install --frozen-lockfile --silent
-pnpm --filter "./packages/*" build >/dev/null
-pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
-ok "built"
+if prebuilt; then
+  require_built samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll src/Aronia.Cli/bin/Debug/net10.0/aronia.dll samples/web/dist/server/server.js
+else
+  step "Building the host, the npm packages and the front end"
+  build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the host didn't build"; }
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
+  pnpm install --frozen-lockfile --silent
+  pnpm --filter "./packages/*" build >/dev/null
+  pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
+  ok "built"
+fi
 
 step "Playwright's headless Chromium ($PLAYWRIGHT)"
 export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
-(cd samples/web && pnpm exec playwright install chromium-headless-shell) >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+mkdir -p "$PLAYWRIGHT"
+# Under the folder's lock (scripts/prebuilt.sh): other E2E scripts install there too.
+(cd samples/web && flock "$PLAYWRIGHT/.install.lock" pnpm exec playwright install chromium-headless-shell) >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
 ok "headless Chromium for @playwright/test $(cd samples/web && pnpm exec playwright --version)"
 
 step "Postgres, the sample host and its seed, the front end"

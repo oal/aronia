@@ -36,6 +36,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_RAZOR_PG_PORT:-55447}"
 PORT="${ARONIA_E2E_RAZOR_PORT:-5197}"
 WEB_PORT="${ARONIA_E2E_RAZOR_WEB_PORT:-3197}"
@@ -155,24 +156,25 @@ SQL
 # Runs one flow of the checks against the site.
 check() { E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_SITE="${E2E_SITE:-$SITE}" E2E_ADMIN="$SITE" E2E_WEB="$WEB" E2E_DOCS="$DOCS" E2E_SHOTS="$WORK/shots" node scripts/razor-e2e.mjs "$1" || fail "$1"; }
 
-step "Building the Razor site, the CLI and the TanStack site"
-build_retry "$ROOT" "$WORK/build.log" dotnet publish samples/Example.Razor -c Release -o "$WORK/site" -m:2 -v q -clp:ErrorsOnly \
+step "Publishing the Razor site"
+publish_args razor
+build_retry "$ROOT" "$WORK/build.log" dotnet publish samples/Example.Razor -c Release -o "$WORK/site" "${PUBLISH_ARGS[@]}" -m:2 -v q -clp:ErrorsOnly \
   || { cat "$WORK/build.log" >&2; fail "the Razor site didn't build"; }
-build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -m:2 -v q -clp:ErrorsOnly \
-  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
-pnpm install --frozen-lockfile --silent
-pnpm --filter "./packages/*" build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the npm packages didn't build"; }
-pnpm --filter example-web build >>"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the TanStack site didn't build"; }
+if prebuilt; then
+  require_built src/Aronia.Cli/bin/Debug/net10.0/aronia.dll samples/web/dist/server/server.js
+else
+  step "Building the CLI and the TanStack site"
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -m:2 -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
+  pnpm install --frozen-lockfile --silent
+  pnpm --filter "./packages/*" build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the npm packages didn't build"; }
+  pnpm --filter example-web build >>"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the TanStack site didn't build"; }
+fi
 ok "built"
 
 step "Playwright and headless Chromium ($PLAYWRIGHT)"
-if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
-  mkdir -p "$PLAYWRIGHT"
-  [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
-  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-fi
+e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core and headless Chromium failed"; }
 export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
-node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "The database ($STORAGE), the Razor site with its admin, the seed, the TanStack site"
