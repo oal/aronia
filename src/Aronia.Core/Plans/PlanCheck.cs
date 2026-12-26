@@ -40,10 +40,9 @@ public sealed record PlanCheckResult(bool Valid, IReadOnlyList<PlanCheckProblem>
     /// <summary>What the check does not cover, in plain words.</summary>
     public IReadOnlyList<string> NotChecked { get; init; } = [];
 
-    /// <summary>Publishing-only problems a non-publishing plan may carry (at most 100; <see cref="WarningCount"/> is all).</summary>
+    /// <summary>Warnings a plan carries (at most 100; <see cref="WarningCount"/> is all), publishing-only and advisory.</summary>
     public IReadOnlyList<PlanCheckProblem> Warnings { get; init; } = [];
 
-    /// <summary>How many publishing-only problems a non-publishing plan carries.</summary>
     public int WarningCount { get; init; }
 
     /// <summary>Work counted for the cost tests (steps and fields visited, link keys collected, characters described).</summary>
@@ -57,11 +56,11 @@ public sealed record PlanCheckResult(bool Valid, IReadOnlyList<PlanCheckProblem>
     public int UnresolvedKeyCount { get; init; }
 }
 
-/// <summary>One problem a plan check found, with its step and field path.</summary>
+/// <summary>One problem a plan check found, with its step and field path; in <c>warnings</c> a warning's code is in <c>Code</c> and <c>Reason</c>.</summary>
 /// <param name="Step">The step's index, or null for a problem with the plan itself.</param>
 /// <param name="Path">A JSON Pointer into the plan (<c>/steps/3/fields/heading</c>).</param>
-/// <param name="Code">The problem code applying or publishing would answer with (<c>usage</c>, <c>validation</c>, ...).</param>
-/// <param name="Reason">The problem reason (<c>badInput</c>, <c>fieldInvalid</c>, <c>requiredMissing</c>, ...).</param>
+/// <param name="Code">The problem code applying or publishing would answer with (<c>usage</c>, <c>validation</c>, ...), or the warning code.</param>
+/// <param name="Reason">The problem reason (<c>badInput</c>, <c>fieldInvalid</c>, <c>requiredMissing</c>, ...), or the warning code.</param>
 /// <param name="Message">What is wrong, in a sentence.</param>
 /// <param name="PublishOnly">True when applying writes the value and only publishing (or validating the changeset) refuses it.</param>
 public sealed record PlanCheckProblem(int? Step, string Path, string Code, string Reason, string Message, bool PublishOnly);
@@ -566,6 +565,11 @@ internal sealed class PlanChecker
         // write, except where the normaliser itself refused the value above).
         CheckFinalStates();
         await CheckReferencesAsync(ct).ConfigureAwait(false);
+        foreach (var conflict in PlanExecutor.AssetConflicts(PlanExecutor.AssetIndex.Build(_plan), _ctx.Schema))
+        {
+            Visit();
+            _report.AddWarning(conflict.Step, PlanPath.Root.Append(conflict.Path), PlanExecutor.AssetConflictCode, conflict.Message);
+        }
 
         // Every problem is known: the keys no step defines are those in what was written that none of them is about.
         foreach (var (step, path, key) in _undefined)

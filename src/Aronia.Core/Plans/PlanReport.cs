@@ -36,6 +36,11 @@ internal sealed class PlanReport(bool publish)
         (publishOnly && !publish ? _warnings : _problems).Add(new Problem(step, path, code, reason, message, publishOnly));
     }
 
+    public void AddWarning(int? step, PlanPath path, string code, string message)
+    {
+        if (_seen.Add(path.HashWith(code, "warning", message))) _warnings.Add(new Problem(step, path, code, code, message, false));
+    }
+
     /// <summary>Whether the value at a place was refused itself.</summary>
     public bool IsRefused(PlanPath path) => _refused.Contains(path.Hash);
 

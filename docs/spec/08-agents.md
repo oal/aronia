@@ -454,7 +454,11 @@ publish: true
   now (unknown types, fields or target properties, value shapes, components and rich text nodes a field doesn't allow,
   Markdown, keys, references, order). With `publish: false`, `publishOnly` findings are `warnings` (at most 100 with
   `warningCount` the total): `valid` stays true when there are no apply-time problems, the CLI exits 0, and the
-  findings are still listed. With `publish: true` they are problems, as before. `notChecked` lists plainly what it did
+  findings are still listed. With `publish: true` they are problems, as before. `warnings` also carries advisory
+  warnings that never make the plan invalid, with `publishOnly: false` and the warning `code` in `code` and `reason`:
+  `assetValueConflict` when a `$asset` value sets a field a later value of the same file overrides with a different
+  value (see the `plans.apply` warnings below), once per file with the fields and the paths of the overridden value and
+  the last that sets that field. `notChecked` lists plainly what it did
   not check: routes and tree placement (including whether a parent takes this child type and whether a neighbour is a
   sibling), uniqueness, plan-wide permissions (`content.write`, `content.publish`, `content.visibility`,
   `content.backdate`), permissions on entries and field permissions, stored fields a step leaves alone, published
@@ -559,7 +563,7 @@ publish: true
     notes whose second-locale heading is set fit the relative budget.
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
-    prints the problems, publishing warnings, unresolved keys and the `notChecked` list (or in `--json`, the usual
+    prints the problems, warnings (publishing and advisory), unresolved keys and the `notChecked` list (or in `--json`, the usual
     `{"ok":true,"data":…}` envelope with the result). It exits 0 when valid (even with publishing warnings) and 5
     (validation) when there are problems. `--check` conflicts with `--dry-run`, `--confirm`, `--idempotency-key`,
     `--no-wait` and `--skip-refused-files`. The CLI's text for too-large dry runs suggests `--check`.
@@ -591,8 +595,14 @@ publish: true
   A plan that doesn't publish also warns for every `requiredMissing` and "enforced when publishing" field problem of
   the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
   last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
-  because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
-  `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
+  because publishing refuses them. A plan whose `$asset` values for one file set a field (the same field after renamed
+  keys; for a localized field only in the same locale, with the default filled in) and a later value overrides it with a
+  different value warns `assetValueConflict` once per file, naming the fields and the paths of the overridden value and
+  the last that sets that field and saying the last one counts; a field one value leaves out is no conflict, and the
+  `blob` field and file names never warn. `plans.check`, a dry run and a real apply, whole or in chunks, give each such
+  warning once. A result (the dry run included) carries at most 100 warnings and a closing `moreWarnings` warning whose
+  `count` is the rest; a plan applied as a run collects each chunk's own warnings and reports `assetValueConflict` once
+  at its end. `aronia cs validate` prints one
   line per problem with the entry's id and type, and the count when it stops at 100.
 - **Entries the plan doesn't name (issue 506).** *As built:* a plan applied into an existing open changeset (its
   `changeset.id`) warns `unnamedEntries` for every entry created in that changeset (its `create` changes) that no step
@@ -810,7 +820,15 @@ with what its changeset shows ([03](03-content-model.md#as-built-m2-b)), so valu
 changes. A plan forwards the notes of a rich-text conversion (`markdownUnsupported` and `htmlUnsupported`) from its
 create and set steps, at the step's path (`/steps/0/fields/body/content/1`) and with the step named in the message, on
 dry runs before the confirm token, in runs' chunks and their result, and in `aronia apply`'s warnings and text output;
-like all plan warnings, at most 100 are returned, with a closing `moreWarnings` warning carrying the count of the rest. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
+like all plan warnings, at most 100 are returned, with a closing `moreWarnings` warning carrying the count of the rest. When an
+`$asset` value updates an asset entry that already exists, it leaves out each field a later `$asset` value of the plan
+for the same file sets too: the same field after renamed keys, and for a localized field only when the later value's
+step has the same locale (with the default filled in), while a field that isn't localized counts across locales. The
+update uses the last value's file name in every case. A value that creates the entry writes all its own fields, as
+before; a later value still wins, so the end state is unchanged and applying the plan again leaves no draft for it. A
+plan indexes its `$asset` values for files used more than once once per apply and once per run (not per chunk). A wrong
+value that a later value overrides is no longer refused once the asset entry exists; `plans.check` still reports it. A
+plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
 already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
 keeps its changeset either way). The entries a plan names are
