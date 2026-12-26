@@ -117,6 +117,43 @@ public sealed class SiteAnalyzerTests
 
     private const string All = "public sealed class P : PageTemplate<Aronia.IPage>; public sealed class V : ComponentView<IPart>;";
 
+    [Fact]
+    public async Task A_type_a_package_renders_is_not_reported()
+    {
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        var token = TestContext.Current.CancellationToken;
+        List<MetadataReference> refs = [.. GeneratorHarness.References, MetadataReference.CreateFromFile(typeof(Aronia.Reading.IncludeAttribute).Assembly.Location)];
+        var razor = CSharpCompilation.Create("Aronia.Razor", [CSharpSyntaxTree.ParseText(Razor, Options, cancellationToken: token)], refs, options);
+        using var razorDll = new MemoryStream();
+        Assert.Empty(razor.Emit(razorDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(razorDll.ToArray()));
+
+        var model = CSharpCompilation.Create("Shop.Model", [CSharpSyntaxTree.ParseText(Model, Options, cancellationToken: token)], refs, options);
+        using var modelDll = new MemoryStream();
+        Assert.Empty(model.Emit(modelDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(modelDll.ToArray()));
+
+        var package = CSharpCompilation.Create("Shop.Package", [CSharpSyntaxTree.ParseText("""
+            using Aronia.Razor;
+            using Shop;
+            public sealed class PackageQuoteView : ComponentView<Quote>;
+            """, Options, cancellationToken: token)], refs, options);
+        using var packageDll = new MemoryStream();
+        Assert.Empty(package.Emit(packageDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(packageDll.ToArray()));
+
+        var site = CSharpCompilation.Create("Shop.Site", [CSharpSyntaxTree.ParseText("""
+            using Aronia.Razor;
+            using Shop;
+            public sealed class ArticlePage : PageTemplate<Article>;
+            public sealed class LandingPage : PageTemplate<Landing>;
+            public sealed class BannerView : ComponentView<Banner>;
+            """, Options, cancellationToken: token)], refs, options);
+        Assert.Empty(site.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var found = await site.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+        Assert.Empty(found);
+    }
+
     [Theory]
     [InlineData("nameof(Article.Author)")]
     [InlineData("\"author\", \"Boss\", \"Boss\"")]

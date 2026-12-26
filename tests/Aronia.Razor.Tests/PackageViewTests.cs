@@ -1,0 +1,133 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Razor.Tests.Site;
+
+namespace Aronia.Razor.Tests;
+
+/// <summary>Component views that a package brings, and the site's own view winning over them.</summary>
+public sealed class PackageViewTests
+{
+    private const string QuoteViewMarkup = """
+        using Aronia.Razor;
+        using Aronia.Reading;
+        using Aronia.Razor.Tests.Site;
+        using Microsoft.AspNetCore.Components;
+        using Microsoft.AspNetCore.Components.Rendering;
+
+        [Include("By", "Editor")]
+        public sealed class {{Name}} : ComponentView<Quote>
+        {
+            protected override void BuildRenderTree(RenderTreeBuilder builder)
+            {
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "package-quote");
+                builder.AddContent(2, "Package quote");
+                builder.CloseElement();
+            }
+        }
+        """;
+
+    private static string QuoteView(string name) => QuoteViewMarkup.Replace("{{Name}}", name, StringComparison.Ordinal);
+
+    [Fact]
+    public async Task A_package_view_renders_a_component_the_site_has_no_view_for()
+    {
+        var package = TestPackage.Compile("PackageAside", TestPackage.View("AsideView", "Aside", "package-aside"));
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(package));
+        await host.SeedAsync(SiteHost.Page("home", "home", null, "Home",
+            "\"sections\": [ { \"type\": \"aside\", \"key\": \"a\", \"fields\": { \"text\": \"From a package\" } } ]"));
+
+        var page = await host.GetAsync("/en");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("class=\"package-aside\"", page.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.Equal(package.GetType("AsideView", throwOnError: true), map.Current.Views[typeof(Aside)]);
+    }
+
+    [Fact]
+    public async Task A_sites_view_replaces_a_packages_view_for_the_same_type()
+    {
+        var package = TestPackage.Compile("PackageQuote", QuoteView("PackageQuoteView"));
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(package)).SeededAsync();
+
+        var story = await host.GetAsync("/en/jam");
+        Assert.Equal(HttpStatusCode.OK, story.Status);
+        Assert.Contains("<blockquote>Inside (Nora)</blockquote>", story.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("package-quote", story.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.Equal(typeof(QuoteView), map.Current.Views[typeof(Quote)]);
+        var paths = map.Current.Includes.Declared.Where(d => d.Model == typeof(Quote)).Select(d => string.Join(".", d.Path)).ToList();
+        Assert.Contains("By", paths);
+        Assert.DoesNotContain("By.Editor", paths);
+    }
+
+    [Fact]
+    public async Task Two_packages_with_a_view_for_one_type_are_refused()
+    {
+        var one = TestPackage.Compile("PackageOne", TestPackage.View("AsideView", "Aside", "package-one"));
+        var two = TestPackage.Compile("PackageTwo", TestPackage.View("AsideView", "Aside", "package-two"));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+            SiteHost.StartAsync(more: cms => cms.AddComponentViews(one).AddComponentViews(two)));
+        var message = refused.ToString();
+        Assert.Contains(one.GetName().Name!, message, StringComparison.Ordinal);
+        Assert.Contains(two.GetName().Name!, message, StringComparison.Ordinal);
+        Assert.Contains("are both component views for Aside", message, StringComparison.Ordinal);
+        Assert.Contains("A view in the site replaces a package's.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sites_view_settles_two_packages_with_a_view_for_one_type()
+    {
+        var one = TestPackage.Compile("PackageOne", QuoteView("PackageOneQuoteView"));
+        var two = TestPackage.Compile("PackageTwo", QuoteView("PackageTwoQuoteView"));
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(one).AddComponentViews(two)).SeededAsync();
+
+        var story = await host.GetAsync("/en/jam");
+        Assert.Equal(HttpStatusCode.OK, story.Status);
+        Assert.Contains("<blockquote>Inside (Nora)</blockquote>", story.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("package-quote", story.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.Equal(typeof(QuoteView), map.Current.Views[typeof(Quote)]);
+        Assert.DoesNotContain(map.Current.Includes.Declared, d => d.Model == typeof(Quote) && d.Path.Count > 1);
+    }
+
+    [Fact]
+    public async Task A_page_template_in_a_package_is_refused()
+    {
+        var package = TestPackage.Compile("PackagePage", TestPackage.Page("HomePage", "Home"));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => SiteHost.StartAsync(more: cms => cms.AddComponentViews(package)));
+        var message = refused.ToString();
+        Assert.Contains(package.GetName().Name!, message, StringComparison.Ordinal);
+        Assert.Contains("HomePage", message, StringComparison.Ordinal);
+        Assert.Contains("A package brings component views only.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_package_view_for_the_exact_type_wins_before_a_site_view_for_an_interface()
+    {
+        var package = TestPackage.Compile("PackageAside", TestPackage.View("AsideView", "Aside", "package-aside"));
+        var siteViews = TestPackage.Compile("SiteViews", TestPackage.View("SectionView", "ISection", "site-section"));
+        await using var host = await SiteHost.StartAsync(configure: o => o.Assemblies.Add(siteViews), more: cms => cms.AddComponentViews(package));
+        await host.SeedAsync(SiteHost.Page("home", "home", null, "Home",
+            "\"sections\": [ { \"type\": \"aside\", \"key\": \"a\", \"fields\": { \"text\": \"From a package\" } } ]"));
+
+        var page = await host.GetAsync("/en");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("class=\"package-aside\"", page.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("site-section", page.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_site_view_for_the_exact_type_wins_before_a_package_view_for_an_interface()
+    {
+        var package = TestPackage.Compile("PackageSections", TestPackage.View("SectionView", "ISection", "package-section"));
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(package)).SeededAsync();
+
+        var story = await host.GetAsync("/en/jam");
+        Assert.Equal(HttpStatusCode.OK, story.Status);
+        Assert.Contains("<blockquote>Inside (Nora)</blockquote>", story.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("package-section", story.Text, StringComparison.Ordinal);
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.Equal(typeof(QuoteView), map.Current.Views[typeof(Quote)]);
+    }
+}

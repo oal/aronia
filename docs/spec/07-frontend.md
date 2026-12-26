@@ -787,6 +787,14 @@ app.Run();
   two equally near, and an include that names no reference stop the host at startup; types nothing renders are one warning. A
   component without a view is left out of its page and logged once. `[assembly: WithoutView(typeof(Fact))]` says that a type
   needs none. The analyzer is in the package ([04](04-schema.md#analyzers), `ARN0034` and `ARN0035`).
+- **Views from packages.** A package registers an assembly of component views with `AddComponentViews(assembly)` from its
+  builder method, kept apart from `options.Assemblies`. A package's view renders a component type the site has no view for; a
+  view in the site for the same model type replaces a package's. Two views in the site for one type stop the host at startup,
+  and so do two packages' views for one type the site has no view for. The nearest model type still wins before that: a view
+  for the exact type goes before a view for an interface it implements, from either source. A package brings component views
+  only: a page template in its assembly stops the host at startup. Errors name each view's assembly, and say that a view in
+  the site replaces a package's. `ReadIncludes` is made from the chosen views, so a replaced view adds nothing to a read. The
+  analyzer doesn't report a type a package has a view for.
 - **The request** is `SiteRequest`, which any component can inject: the site's reader, the page, its locale, the canonical
   URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
   `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
