@@ -85,6 +85,10 @@ internal static class ChangesetCommands
         Verb.Connected(useCommand, context, output, async (parse, connection, ct) =>
         {
             var value = parse.GetValue(target)!;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new CliProblemException(new CliProblem("usage", "noChangeset", "Name the changeset, shared or none.", Hint: $"List them with {Invocation.Prefix} cs ls.", Fix: Invocation.Fix("cs ls")));
+            }
             if (value == "none")
             {
                 var none = await DefaultTargetAsync(connection, ct).ConfigureAwait(false);
@@ -391,8 +395,9 @@ internal static class ChangesetCommands
         {
             var result = await Exec.RunAsync(connection, operation, new JsonObject { ["changeset"] = await ChangesetAsync(connection, parse.GetValue(changeset), ct).ConfigureAwait(false) },
                 options?.From(parse) ?? new ExecOptions(), ct).ConfigureAwait(false);
-            // Publishing answers with the changeset in `changeset`, abandoning with the changeset itself.
-            var finished = name == "publish" ? result.Data?["changeset"] : result.Data;
+            // Publishing answers with the changeset in `changeset`, abandoning with the changeset itself. Showing a finished
+            // target changes nothing: the next write is still refused, instead of going to the shared draft.
+            var finished = name switch { "publish" => result.Data?["changeset"], "abandon" => result.Data, _ => null };
             string? cleared = null;
             if (!result.DryRun && (string?)finished?["state"] is "published" or "abandoned" && connection.Target is { } current && current == (string?)finished?["id"])
             {

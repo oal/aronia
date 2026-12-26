@@ -122,7 +122,7 @@ internal static class Exec
         return state is "published" or "abandoned"
             ? refused with
             {
-                Hint = $"It is this project's write target ({Invocation.Prefix} cs use), and a {state} changeset takes no more writes. Clear the target, then run the command again: writes go to {then}.",
+                Hint = $"It is this project's write target ({Invocation.Prefix} cs use), and a {state} changeset takes no more writes. Clear the target, and writes go to {then}.",
                 Fix = Invocation.Fix($"cs use none --env {connection.Name}"),
             }
             : null;

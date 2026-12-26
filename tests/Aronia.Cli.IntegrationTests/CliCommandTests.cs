@@ -508,6 +508,9 @@ public sealed class CliCommandTests
         (await cli.RunAsync("set", author, "name=Ola Nordmann")).Ok();
         (await someone.RunAsync("cs", finish, target, "--confirm", await ConfirmTokenAsync(someone, "cs", finish, target))).Ok();
 
+        // Looking at it changes nothing: the writes after it are still refused, not made in the shared draft.
+        Assert.Empty((await cli.RunAsync("cs", "show")).Ok().Envelope["meta"]?["warnings"]?.AsArray() ?? []);
+        Assert.Equal("noChangeset", (string?)(await cli.RunAsync("cs", "use", "")).Problem["reason"]);
         string[][] writes = [["set", author, "name=Kari"], ["create", "author", "name=Per"], ["cs", "add", author], ["cs", "publish"]];
         JsonObject? fix = null;
         foreach (var write in writes)
