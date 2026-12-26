@@ -43,10 +43,11 @@ public static class WebhookDocuments
     /// reasons). <paramref name="pointer"/> prefixes the error pointers (empty for an operation's input).
     /// </summary>
     public static void Check(QueryEngine? engine, string kind, IReadOnlyList<string> events, IReadOnlyList<string> types, string? include, JsonObject? where, string? select,
-        string pointer = "", string? visibility = null)
+        string pointer = "", string? visibility = null, EventCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(types);
+        catalog ??= EventCatalog.Core;
         if (include is not null && include != Document)
         {
             throw Fail.Usage(UsageReason.BadInput, $"include is '{Document}' or absent, not '{include}'.", errors: [new ProblemError($"{pointer}/include", "badInput", include)]);
@@ -77,10 +78,10 @@ public static class WebhookDocuments
         }
         foreach (var pattern in events)
         {
-            var matched = EventCatalog.Matching(pattern);
-            if (matched.Count == 0 || !matched.All(EventCatalog.IsEntryEvent))
+            var matched = catalog.Matching(pattern);
+            if (matched.Count == 0 || !matched.All(catalog.IsEntryEvent))
             {
-                var others = matched.Where(t => !EventCatalog.IsEntryEvent(t)).Take(3).ToList();
+                var others = matched.Where(t => !catalog.IsEntryEvent(t)).Take(3).ToList();
                 throw Fail.Usage(UsageReason.BadInput,
                     matched.Count == 0
                         ? $"'{pattern}' matches no event type, so a webhook carrying documents can't get it."
@@ -342,7 +343,7 @@ public static class WebhookDocuments
     /// (<paramref name="heads"/>: what <see cref="EntriesOf"/> names, read for a viewer with a site limit). Another host may have read the document by
     /// the applied model, so on a host on an older one that model's fields count too.
     /// </summary>
-    internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer, string type, IReadOnlyDictionary<Guid, EntryHead> heads)
+    internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer, string type, IReadOnlyDictionary<Guid, EntryHead> heads, EventCatalog? catalog = null)
     {
         var copy = (JsonObject)payload.DeepClone();
         WebhookPayloads.DropProblemText(copy);
@@ -350,7 +351,7 @@ public static class WebhookDocuments
         {
             return copy;
         }
-        if (!viewer.HasPermission(Permissions.ContentRead) || !LeaveOutOtherSites(copy, type, viewer, heads))
+        if (!viewer.HasPermission(Permissions.ContentRead) || !LeaveOutOtherSites(copy, type, viewer, heads, catalog))
         {
             data["document"] = null;
             data["documentReason"] = Withheld;
@@ -364,11 +365,11 @@ public static class WebhookDocuments
     }
 
     /// <summary>The entries a delivery's document is about and holds: what <see cref="LeaveOutOtherSites"/> has to know the sites of.</summary>
-    internal static void EntriesOf(JsonObject payload, string type, HashSet<Guid> ids)
+    internal static void EntriesOf(JsonObject payload, string type, HashSet<Guid> ids, EventCatalog? catalog = null)
     {
         if (payload["data"] is JsonObject data && data["document"] is JsonObject document)
         {
-            if (WebhookDocumentReader.EntryOfPayload(type, payload) is { } entry)
+            if (WebhookDocumentReader.EntryOfPayload(type, payload, catalog) is { } entry)
             {
                 ids.Add(entry);
             }
@@ -380,13 +381,13 @@ public static class WebhookDocuments
     /// Takes the entries of sites the reader doesn't read out of a delivery's document, as a reference to one that isn't live
     /// goes, and says whether the document is one the reader may have at all: its own entry known to be of a site they read.
     /// </summary>
-    internal static bool LeaveOutOtherSites(JsonObject payload, string type, Actor reader, IReadOnlyDictionary<Guid, EntryHead> heads)
+    internal static bool LeaveOutOtherSites(JsonObject payload, string type, Actor reader, IReadOnlyDictionary<Guid, EntryHead> heads, EventCatalog? catalog = null)
     {
         if (reader.ReadableSites is null)
         {
             return true;
         }
-        if (WebhookDocumentReader.EntryOfPayload(type, payload) is not { } entry || !heads.TryGetValue(entry, out var head) || !reader.ReadsSite(head.SiteId))
+        if (WebhookDocumentReader.EntryOfPayload(type, payload, catalog) is not { } entry || !heads.TryGetValue(entry, out var head) || !reader.ReadsSite(head.SiteId))
         {
             return false;
         }
@@ -472,8 +473,9 @@ internal sealed class DocumentGate
 /// the document read from the event type's source as the webhook's reader may read it now, filtered by its
 /// <c>where</c> and shaped by its <c>select</c>.
 /// </summary>
-internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine, AccessOptions access, TimeProvider clock)
+internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine, AccessOptions access, TimeProvider clock, EventCatalog? catalog = null)
 {
+    private readonly EventCatalog _catalog = catalog ?? EventCatalog.Core;
     private sealed record Item(WebhookRow Webhook, LoggedEvent Event, Guid Entry, DocumentSource Source, Guid? Layer, SiteDefinition Site, string Locale);
 
     private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, DocumentGate Gated)
@@ -497,7 +499,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     {
         var deliveries = new List<DeliveryRow>();
         var warnings = new Dictionary<Guid, string?>();
-        var candidates = events.Where(e => EventCatalog.IsEntryEvent(e.Event.Type) && WebhookDocuments.EntryOf(e.Event) is not null).ToList();
+        var candidates = events.Where(e => _catalog.IsEntryEvent(e.Event.Type) && WebhookDocuments.EntryOf(e.Event) is not null).ToList();
         if (webhooks.Count == 0 || candidates.Count == 0)
         {
             return (deliveries, warnings);
@@ -532,7 +534,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         {
             var e = logged.Event;
             var entry = WebhookDocuments.EntryOf(e)!.Value;
-            var source = EventCatalog.SourceOf(e.Type);
+            var source = _catalog.SourceOf(e.Type);
             var named = WebhookDocuments.LocalesOf(e);
             if (!heads.TryGetValue(entry, out var head))
             {
@@ -823,14 +825,14 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                     var held = new HashSet<Guid>();
                     foreach (var other in claimed)
                     {
-                        WebhookDocuments.EntriesOf(other.Payload, other.Type, held);
+                        WebhookDocuments.EntriesOf(other.Payload, other.Type, held, _catalog);
                     }
                     heads = await session.Content.GetEntryHeadsAsync(held, ct).ConfigureAwait(false);
                 }
                 var payload = delivery == claim ? (JsonObject)delivery.Payload.DeepClone() : delivery.Payload;
                 var data = (JsonObject)payload["data"]!;
                 var reads = false;
-                if (!Shaped(data, () => reads = WebhookDocuments.LeaveOutOtherSites(payload, delivery.Type, reader.Actor, heads)) || !reads)
+                if (!Shaped(data, () => reads = WebhookDocuments.LeaveOutOtherSites(payload, delivery.Type, reader.Actor, heads, _catalog)) || !reads)
                 {
                     data["document"] = null;
                     data["documentReason"] = WebhookDocuments.Withheld;
@@ -902,10 +904,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     }
 
     /// <summary>The entry an entry event's delivery is about.</summary>
-    private static Guid? EntryOfDelivery(DeliveryRow delivery) => EntryOfPayload(delivery.Type, delivery.Payload);
+    private Guid? EntryOfDelivery(DeliveryRow delivery) => EntryOfPayload(delivery.Type, delivery.Payload, _catalog);
 
-    internal static Guid? EntryOfPayload(string type, JsonObject payload) =>
-        EventCatalog.IsEntryEvent(type) && payload["data"] is JsonObject data &&
+    internal static Guid? EntryOfPayload(string type, JsonObject payload, EventCatalog? catalog = null) =>
+        (catalog ?? EventCatalog.Core).IsEntryEvent(type) && payload["data"] is JsonObject data &&
         (Id(data["entryId"]) ?? Id(At(data["payload"], "entry"))) is { } id ? id : null;
 
     /// <summary>A property of an object, and null for anything else (a value where an object was expected never throws).</summary>
@@ -1010,10 +1012,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         WebhookDocuments.EntryOf(logged.Event) is { } entry && visibilities is not null && visibilities.TryGetValue(entry, out var stored) &&
         Content.VisibilityRule.Parse(stored).IsPublic;
 
-    private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader,
+    private DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader,
         IReadOnlyDictionary<Guid, string>? visibilities)
     {
-        var payload = WebhookPayloads.ForEvent(logged, visibilities);
+        var payload = WebhookPayloads.ForEvent(logged, visibilities, _catalog);
         var data = (JsonObject)payload["data"]!;
         if (webhook.Visibility == WebhookDocuments.Public && (reason == WebhookDocuments.Withheld || !ReadByThePublic(logged, visibilities)))
         {

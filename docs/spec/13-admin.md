@@ -2291,7 +2291,8 @@ the dry run answers.
   refusals of a delivery's `types`, `where` and `select` now carry a pointer to the field (they had only a detail). The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
-  API) as checked boxes. Documents, `where` and `select` show only while every chosen pattern matches entry events
+  API) as checked boxes. Module event types from `events.types` appear under Other with their labels, and a stored
+  webhook whose module is no longer installed keeps its type's name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events
   alone (`onlyEntryEvents`, the same rule the core checks). Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
   once, after creating, in a dialog with Copy; closing it opens the new webhook's page.

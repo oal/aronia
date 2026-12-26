@@ -344,10 +344,11 @@ internal static partial class WebhookHandlers
     }
 }
 
-internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null) : IOperationHandler<CreateWebhook, WebhookCreated>
+internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null, Events.EventCatalog? eventCatalog = null) : IOperationHandler<CreateWebhook, WebhookCreated>
 {
     public async ValueTask<WebhookCreated> Handle(CreateWebhook op, OperationContext ctx, CancellationToken ct)
     {
+        var catalog = eventCatalog ?? Events.EventCatalog.Core;
         var kind = op.Kind ?? WebhookKinds.Events;
         if (kind is not (WebhookKinds.Events or WebhookKinds.Revalidate))
         {
@@ -365,7 +366,7 @@ internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? hos
         {
             throw Fail.Conflict(ConflictReason.ConcurrentChange, $"A webhook named '{op.Name}' exists.", "Pick another name, or update that webhook.");
         }
-        WebhookDocuments.Check(engine, kind, events, op.Types ?? [], op.Include, op.Where, op.Select, visibility: op.Visibility);
+        WebhookDocuments.Check(engine, kind, events, op.Types ?? [], op.Include, op.Where, op.Select, visibility: op.Visibility, catalog: catalog);
         var secret = WebhookHandlers.Secret(op.Secret);
         var row = new WebhookRow(ctx.NewId(), op.Name, kind, "api", url, events, op.Sites ?? [], op.Types ?? [], op.Locales ?? [], WebhookHandlers.Headers(op.Headers),
             secret, true, 0, null, ctx.Now, ctx.Actor.ToRef(), ctx.Now)
@@ -393,10 +394,11 @@ internal sealed class GetWebhookHandler : IOperationHandler<GetWebhook, WebhookV
         WebhookView.From(await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false));
 }
 
-internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null) : IOperationHandler<UpdateWebhook, WebhookView>
+internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null, Events.EventCatalog? eventCatalog = null) : IOperationHandler<UpdateWebhook, WebhookView>
 {
     public async ValueTask<WebhookView> Handle(UpdateWebhook op, OperationContext ctx, CancellationToken ct)
     {
+        var catalog = eventCatalog ?? Events.EventCatalog.Core;
         var row = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
         var enabling = op.Enabled == true && !row.Enabled;
         // Enabling again is allowed for configured webhooks too (it is how a disabled one comes back); nothing else is.
@@ -460,7 +462,7 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
         }
         if (settings)
         {
-            WebhookDocuments.Check(engine, updated.Kind, updated.Events, updated.Types, updated.Include, updated.Where, updated.Select, visibility: updated.Visibility);
+            WebhookDocuments.Check(engine, updated.Kind, updated.Events, updated.Types, updated.Include, updated.Where, updated.Select, visibility: updated.Visibility, catalog: catalog);
             // Whoever saves a webhook's settings is whose rights read its documents from now on: a change of URL or filter
             // never sends documents with someone else's rights (enabling it again alone changes nothing).
             updated = updated with { Reader = updated.Include is null ? null : ctx.Actor, DocumentWarning = null, DocumentWarningAt = null };
@@ -572,10 +574,11 @@ internal sealed class TestWebhookHandler : IOperationHandler<TestWebhook, Delive
     }
 }
 
-internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, DeliveryList>
+internal sealed class ListDeliveriesHandler(Events.EventCatalog? eventCatalog = null) : IOperationHandler<ListDeliveries, DeliveryList>
 {
     public async ValueTask<DeliveryList> Handle(ListDeliveries op, OperationContext ctx, CancellationToken ct)
     {
+        var catalog = eventCatalog ?? Events.EventCatalog.Core;
         await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
         var rows = await ctx.Platform.ListDeliveriesAsync(op.Webhook, Math.Clamp(op.Limit ?? 50, 1, 200), ct).ConfigureAwait(false);
         // A stored document was read with its webhook's reader's rights: the list shows it only as the caller may read it.
@@ -584,13 +587,13 @@ internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, 
         {
             foreach (var row in rows)
             {
-                WebhookDocuments.EntriesOf(row.Payload, row.Type, ids);
+                WebhookDocuments.EntriesOf(row.Payload, row.Type, ids, catalog);
             }
         }
         var heads = ids.Count > 0 ? await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false) : new Dictionary<Guid, EntryHead>();
         return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads) with
         {
-            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor, d.Type, heads) : null,
+            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor, d.Type, heads, catalog) : null,
         })]);
     }
 }

@@ -155,7 +155,8 @@ public sealed class EventLogTests
         var log = host.Services.GetRequiredService<IStorage>().EventLog;
         var events = await ReadAllAsync(host, log);
 
-        Assert.All(events, e => Assert.Equal(EventTypes.All.Single(t => t.Name == e.Event.Type).Retention, e.Event.Retention));
+        var catalog = host.Services.GetRequiredService<EventCatalog>();
+        Assert.All(events, e => Assert.Equal(catalog.All.Single(t => t.Name == e.Event.Type).Retention, e.Event.Retention));
         var published = events.Last(e => e.Event.Type == "entry.published" && e.Event.EntryId == Guid.Parse(root)).Event;
         Assert.Equal(["en"], JsonAssert.Strings(published.Payload["locales"]));
         var parts = published.Payload["parts"]!.AsArray();

@@ -1,5 +1,9 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Aronia.Json;
+using Aronia.Operations;
+using Aronia.Storage;
 
 namespace Aronia.Events;
 
@@ -24,11 +28,32 @@ public sealed record EventTypeDescription(string Name, EventRetention Retention,
 public sealed record EventTypeLabel(string En, string Nb);
 
 /// <summary>
+/// An event type a module registers with <c>cms.AddEventTypes(…)</c> (docs/spec/10-platform.md#modules): its name and
+/// retention class, its labels in English and Norwegian, and whether it carries a document. The first version takes
+/// types without a document only.
+/// </summary>
+public sealed record ModuleEventType(EventType Type, EventTypeLabel Label)
+{
+    public ModuleEventType(string name, EventRetention retention, string labelEn, string labelNb)
+        : this(new EventType(name, retention), new EventTypeLabel(labelEn, labelNb))
+    {
+    }
+
+    /// <summary>Whether it carries a document; the first version takes <see cref="DocumentSource.None"/> only.</summary>
+    public DocumentSource Document { get; init; } = DocumentSource.None;
+
+    /// <summary>Whether it is about one entry (its events name it).</summary>
+    public bool Entry { get; init; }
+}
+
+/// <summary>
 /// What each event type is about (docs/spec/10-platform.md#documents-in-deliveries-m18-b): the one place that says which
 /// document a delivery of it carries, whether it is an entry event (where a webhook's <c>where</c> and <c>select</c> are
-/// allowed) and how the admin and the CLI name it. A new event type gets a row here (a test fails otherwise).
+/// allowed) and how the admin and the CLI name it. The core's event types need a row here; a module registers its own
+/// types with <c>cms.AddEventTypes(…)</c>. The host's catalog is a service made from the core's types and the registered
+/// ones.
 /// </summary>
-public static class EventCatalog
+public sealed class EventCatalog
 {
     private static readonly Dictionary<string, (DocumentSource Source, bool Entry, string En, string Nb)> Rows = new(StringComparer.Ordinal)
     {
@@ -88,22 +113,112 @@ public static class EventCatalog
         ["content.reset"] = (DocumentSource.None, false, "Content reset", "Innhold nullstilt"),
     };
 
-    /// <summary>Every event type Aronia writes, described, in <see cref="EventTypes.All"/>'s order.</summary>
-    public static IReadOnlyList<EventTypeDescription> All { get; } =
-    [
-        .. EventTypes.All.Select(t => Rows.TryGetValue(t.Name, out var row)
-            ? new EventTypeDescription(t.Name, t.Retention, row.Source, row.Entry, new EventTypeLabel(row.En, row.Nb))
-            : throw new InvalidOperationException($"The event type {t.Name} has no row in EventCatalog.")),
-    ];
+    /// <summary>The catalog of a host without module event types.</summary>
+    public static EventCatalog Core { get; } = new();
 
-    /// <summary>The document a delivery of an event type carries (none for a type Aronia doesn't write).</summary>
-    public static DocumentSource SourceOf(string type) => Rows.TryGetValue(type, out var row) ? row.Source : DocumentSource.None;
+    private readonly Dictionary<string, EventTypeDescription> _byName;
+
+    public EventCatalog(IEnumerable<ModuleEventType>? moduleTypes = null)
+    {
+        var all = new List<EventTypeDescription>();
+        var byName = new Dictionary<string, EventTypeDescription>(StringComparer.Ordinal);
+        foreach (var type in EventTypes.All)
+        {
+            var description = Rows.TryGetValue(type.Name, out var row)
+                ? new EventTypeDescription(type.Name, type.Retention, row.Source, row.Entry, new EventTypeLabel(row.En, row.Nb))
+                : throw new InvalidOperationException($"The event type {type.Name} has no row in EventCatalog.");
+            all.Add(description);
+            byName.Add(description.Name, description);
+        }
+        foreach (var registered in moduleTypes ?? [])
+        {
+            ArgumentNullException.ThrowIfNull(registered);
+            if (registered.Type is null || string.IsNullOrWhiteSpace(registered.Type.Name))
+            {
+                throw new InvalidOperationException("Aronia: a module event type needs a name.");
+            }
+            var name = registered.Type.Name;
+            if (Rows.ContainsKey(name))
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' is one of the core's and can't be registered by a module.");
+            }
+            if (byName.ContainsKey(name))
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' was registered twice.");
+            }
+            if (registered.Label is null || string.IsNullOrWhiteSpace(registered.Label.En) || string.IsNullOrWhiteSpace(registered.Label.Nb))
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' needs a label in English and Norwegian.");
+            }
+            if (registered.Document != DocumentSource.None)
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' carries a document, which a module can't register yet.");
+            }
+            var description = new EventTypeDescription(name, registered.Type.Retention, registered.Document, registered.Entry, registered.Label);
+            all.Add(description);
+            byName.Add(name, description);
+        }
+        All = all;
+        _byName = byName;
+    }
+
+    /// <summary>Every known event type, described: the core's in <see cref="EventTypes.All"/>'s order, then the modules' in registration order.</summary>
+    public IReadOnlyList<EventTypeDescription> All { get; }
+
+    /// <summary>The document a delivery of an event type carries (none for a type this host doesn't know).</summary>
+    public DocumentSource SourceOf(string type) => _byName.TryGetValue(type, out var description) ? description.Document : DocumentSource.None;
 
     /// <summary>Whether an event type is about one entry (its events name it).</summary>
-    public static bool IsEntryEvent(string type) => Rows.TryGetValue(type, out var row) && row.Entry;
+    public bool IsEntryEvent(string type) => _byName.TryGetValue(type, out var description) && description.Entry;
+
+    /// <summary>Whether this host knows the event type.</summary>
+    public bool Knows(string type) => _byName.ContainsKey(type);
+
+    /// <summary>The description of an event type this host knows, or null.</summary>
+    public EventTypeDescription? Find(string type) => _byName.TryGetValue(type, out var description) ? description : null;
 
     /// <summary>The known event types a webhook's pattern matches (exactly, by <c>prefix.*</c> or <c>*</c>).</summary>
-    public static IReadOnlyList<string> Matching(string pattern) =>
-        [.. EventTypes.All.Select(t => t.Name).Where(name => pattern == "*" || pattern == name
+    public IReadOnlyList<string> Matching(string pattern) =>
+        [.. All.Select(t => t.Name).Where(name => pattern == "*" || pattern == name
             || (pattern.EndsWith(".*", StringComparison.Ordinal) && name.StartsWith(pattern[..^1], StringComparison.Ordinal)))];
+
+    /// <summary>
+    /// The description of an event type a module emits: throws when the type wasn't registered with
+    /// <c>cms.AddEventTypes(…)</c>, or was emitted with another retention class than it was registered with.
+    /// </summary>
+    public EventTypeDescription Require(EventType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (string.IsNullOrWhiteSpace(type.Name) || !_byName.TryGetValue(type.Name, out var description))
+        {
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' isn't registered. Register a module's event types with cms.AddEventTypes(…).");
+        }
+        if (description.Retention != type.Retention)
+        {
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' is registered with retention class '{description.Retention.ToString().ToLowerInvariant()}', not '{type.Retention.ToString().ToLowerInvariant()}'.");
+        }
+        return description;
+    }
+
+    /// <summary>
+    /// The record of a registered event type that a module emits in the transaction it writes in, with the module's own
+    /// source-generated JSON type info for the payload (native AOT).
+    /// </summary>
+    public EventRecord Record<TPayload>(EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload, JsonTypeInfo<TPayload> payloadInfo,
+        DateTimeOffset at, IReadOnlyList<string>? cacheTags = null)
+    {
+        var description = Require(type);
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentNullException.ThrowIfNull(payloadInfo);
+        return new EventRecord(Guid.CreateVersion7(at), description.Name, description.Retention, entryId, changesetId, actor.ToRef(),
+            JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], at);
+    }
+
+    /// <summary>Appends a registered event type's record in <paramref name="session"/>'s transaction (for a module's endpoint).</summary>
+    public async ValueTask AppendAsync<TPayload>(IStorageSession session, EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload,
+        JsonTypeInfo<TPayload> payloadInfo, DateTimeOffset at, IReadOnlyList<string>? cacheTags = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        await session.Events.AppendAsync([Record(type, entryId, changesetId, actor, payload, payloadInfo, at, cacheTags)], cancellationToken).ConfigureAwait(false);
+    }
 }

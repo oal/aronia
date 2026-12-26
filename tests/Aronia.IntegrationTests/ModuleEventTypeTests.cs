@@ -1,0 +1,314 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Events;
+using Aronia.Hosting;
+using Aronia.Jobs;
+using Aronia.Operations;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestModel;
+using Aronia.Webhooks;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>What the test module's event handler saw.</summary>
+public sealed class ModuleEventProbe
+{
+    public ConcurrentQueue<LoggedEvent> Events { get; } = new();
+}
+
+/// <summary>Handles every event of the test module's area.</summary>
+public sealed class ModuleEventHandler(ModuleEventProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.moduleEvents", ["testmodule.*"]) { MaxAttempts = 1 };
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        probe.Events.Enqueue(e);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>A module's endpoint that emits a registered event type in the transaction it writes in.</summary>
+public sealed class TestModuleEmitEndpoint : IAroniaEndpoints
+{
+    public void Map(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapPost("/test-module/emit-endpoint", async (HttpContext http) =>
+        {
+            var message = http.Request.Query["message"].ToString();
+            var services = http.RequestServices;
+            var storage = services.GetRequiredService<IStorage>();
+            var catalog = services.GetRequiredService<EventCatalog>();
+            var clock = services.GetRequiredService<TimeProvider>();
+            await using var session = await storage.BeginAsync(http.RequestAborted);
+            await catalog.AppendAsync(session, TestModuleEvents.Submitted, null, null, Actor.System, new TestModuleEventPayload(message),
+                TestModuleJsonContext.Default.TestModuleEventPayload, clock.GetUtcNow(), cancellationToken: http.RequestAborted);
+            await session.CommitAsync(http.RequestAborted);
+            await http.Response.WriteAsync(message, http.RequestAborted);
+        });
+}
+
+/// <summary>
+/// Event types from a module (issue 835): a module registers its event types with <c>cms.AddEventTypes</c>; the catalog is
+/// the host's service; webhooks and event handlers match them; the admin's form lists them; a stored webhook survives its
+/// module's absence; a module event is pruned by its retention class.
+/// </summary>
+public sealed class ModuleEventTypeTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>When true, the host's configure leaves the module's event types out, as a rolling deploy would.</summary>
+    private static readonly AsyncLocal<bool> WithoutModule = new();
+
+    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>()
+                .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default);
+            if (!WithoutModule.Value)
+            {
+                cms.AddEventTypes(TestModuleEvents.Registered);
+            }
+            cms.Services.AddSingleton<ModuleEventProbe>();
+            cms.Services.AddSingleton<IAroniaEndpoints, TestModuleEmitEndpoint>();
+            cms.AddEventHandler<ModuleEventHandler>();
+            configure?.Invoke(cms);
+        }, configuration: configuration);
+
+    private static async Task<AroniaTestHost> RestartWithoutModuleAsync(AroniaTestHost host)
+    {
+        WithoutModule.Value = true;
+        try
+        {
+            return await host.RestartAsync();
+        }
+        finally
+        {
+            WithoutModule.Value = false;
+        }
+    }
+
+    private static async Task<string> CreateWebhookAsync(AroniaTestHost host, string name, params string[] events)
+    {
+        var body = new JsonObject
+        {
+            ["name"] = name,
+            ["url"] = "http://127.0.0.1:9/hook",
+            ["events"] = new JsonArray([.. events.Select(e => (JsonNode)e)]),
+        };
+        return (string)(await host.Authoring.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+    }
+
+    private static async Task<List<JsonObject>> DeliveriesAsync(AroniaTestHost host, string webhook)
+    {
+        var items = (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true&limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        return [.. items.Select(i => (JsonObject)i!)];
+    }
+
+    [Fact]
+    public async Task A_module_registers_and_emits_a_type_that_webhooks_by_name_and_pattern_and_a_handler_each_get_once()
+    {
+        await using var host = await StartAsync();
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var byName = await CreateWebhookAsync(host, "module-by-name", "testmodule.submitted");
+        var byPattern = await CreateWebhookAsync(host, "module-by-pattern", "testmodule.*");
+        var all = await CreateWebhookAsync(host, "module-all", "*");
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        // The test module's operation registers its type and emits it in its own transaction.
+        (await host.Authoring.PostJson("test-module/echo", new JsonObject { ["message"] = "hello", ["emit"] = "submitted" })).Expect(HttpStatusCode.OK);
+        await host.WaitForEventsAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        Assert.True(await dispatcher.RunAsync(Ct) > 0);
+        foreach (var id in new[] { byName, byPattern, all })
+        {
+            var items = await DeliveriesAsync(host, id);
+            var delivery = Assert.Single(items, d => (string?)d["type"] == "testmodule.submitted");
+            Assert.Equal("hello", (string?)delivery["payload"]!["data"]!["payload"]!["message"]);
+        }
+        Assert.Equal(0, await dispatcher.RunAsync(Ct));
+
+        // The event handler gets it once too.
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        var handled = Assert.Single(host.Services.GetRequiredService<ModuleEventProbe>().Events);
+        Assert.Equal("testmodule.submitted", handled.Event.Type);
+        Assert.Equal(EventRetention.Audit, handled.Event.Retention);
+        Assert.Equal("hello", handled.Event.Payload["message"]?.GetValue<string>());
+        Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+    }
+
+    [Fact]
+    public async Task Events_types_lists_a_module_type_with_both_labels_and_documents_are_refused_for_it()
+    {
+        await using var host = await StartAsync();
+        var types = (await host.Authoring.GetJson("events/types")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var submitted = types.Single(t => (string?)t!["name"] == "testmodule.submitted")!;
+        Assert.Equal("audit", (string?)submitted["retention"]);
+        Assert.Equal("none", (string?)submitted["document"]);
+        Assert.False((bool)submitted["entry"]!);
+        Assert.Equal("Test module submitted", (string?)submitted["label"]!["en"]);
+        Assert.Equal("Testmodul sendt", (string?)submitted["label"]!["nb"]);
+        var draft = types.Single(t => (string?)t!["name"] == "testmodule.draftNote")!;
+        Assert.Equal("draft", (string?)draft["retention"]);
+        Assert.Equal("none", (string?)draft["document"]);
+
+        foreach (var pattern in new[] { "testmodule.submitted", "testmodule.*" })
+        {
+            var refused = (await host.Authoring.PostJson("webhooks", new JsonObject
+            {
+                ["name"] = "module-documents-" + pattern,
+                ["url"] = "http://127.0.0.1:9/hook",
+                ["events"] = new JsonArray(pattern),
+                ["include"] = "document",
+            })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal("usage", (string?)refused["code"]);
+            Assert.Equal("badInput", (string?)refused["reason"]);
+            Assert.Contains("aren't about one entry", (string?)refused["detail"] ?? "", StringComparison.Ordinal);
+            Assert.Contains(pattern, (string?)refused["detail"] ?? "", StringComparison.Ordinal);
+            Assert.Contains("only entry events carry documents", (string?)refused["detail"] ?? "", StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task The_host_refuses_a_duplicate_core_unlabelled_or_document_carrying_event_type()
+    {
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+            new ModuleEventType("testmodule.dupe", EventRetention.Audit, "First label", "Første etikett"),
+            new ModuleEventType("testmodule.dupe", EventRetention.Audit, "Second label", "Andre etikett"))));
+        Assert.Contains("registered twice", duplicate.Message, StringComparison.Ordinal);
+
+        var core = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+            new ModuleEventType("entry.created", EventRetention.Audit, "Entry created", "Oppføring opprettet"))));
+        Assert.Contains("one of the core's", core.Message, StringComparison.Ordinal);
+
+        foreach (var (en, nb) in new[] { ("", "Etikett"), (" ", "Etikett"), ("Label", ""), ("Label", "  ") })
+        {
+            var unlabelled = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+                new ModuleEventType("testmodule.unlabelled", EventRetention.Audit, en, nb))));
+            Assert.Contains("needs a label in English and Norwegian", unlabelled.Message, StringComparison.Ordinal);
+        }
+
+        var document = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+            new ModuleEventType("testmodule.withDocument", EventRetention.Audit, "With document", "Med dokument") { Document = DocumentSource.Published })));
+        Assert.Contains("carries a document", document.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stored_webhook_whose_module_is_gone_stays_and_delivers_nothing_for_that_type()
+    {
+        var host = await StartAsync();
+        await using (host)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            var id = await CreateWebhookAsync(host, "form-hook", "testmodule.submitted");
+            var restarted = await RestartWithoutModuleAsync(host);
+            await using (restarted)
+            {
+                Assert.False(restarted.Services.GetRequiredService<EventCatalog>().Knows("testmodule.submitted"));
+                var view = (await restarted.Authoring.GetJson($"webhooks/{id}")).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal(["testmodule.submitted"], view["events"]!.AsArray().Select(e => (string?)e).ToList());
+                var types = (await restarted.Authoring.GetJson("events/types")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+                Assert.DoesNotContain(types, t => (string?)t!["name"] == "testmodule.submitted");
+
+                restarted.Clock.Advance(TimeSpan.FromSeconds(1));
+                await restarted.WaitForEventsAsync(Ct);
+                await restarted.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+                Assert.Empty(await DeliveriesAsync(restarted, id));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Events_of_a_module_type_reach_consumers_on_a_host_without_the_module()
+    {
+        var host = await StartAsync();
+        await using (host)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            var id = await CreateWebhookAsync(host, "form-hook", "testmodule.*");
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            (await host.Authoring.PostJson("test-module/echo", new JsonObject { ["message"] = "from-the-module-host", ["emit"] = "submitted" })).Expect(HttpStatusCode.OK);
+            await host.WaitForEventsAsync(Ct);
+
+            var restarted = await RestartWithoutModuleAsync(host);
+            await using (restarted)
+            {
+                Assert.False(restarted.Services.GetRequiredService<EventCatalog>().Knows("testmodule.submitted"));
+                Assert.True(await restarted.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct) > 0);
+                var delivery = Assert.Single(await DeliveriesAsync(restarted, id), d => (string?)d["type"] == "testmodule.submitted");
+                Assert.Equal("from-the-module-host", (string?)delivery["payload"]!["data"]!["payload"]!["message"]);
+                Assert.Equal(1, await restarted.RunEventHandlersAsync(cancellationToken: Ct));
+                var handled = Assert.Single(restarted.Services.GetRequiredService<ModuleEventProbe>().Events);
+                Assert.Equal("from-the-module-host", handled.Event.Payload["message"]?.GetValue<string>());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_module_operation_and_endpoint_emit_in_their_transaction_and_an_unregistered_type_fails_clearly()
+    {
+        await using var host = await StartAsync();
+        (await host.Authoring.PostJson("test-module/echo", new JsonObject { ["message"] = "from-operation", ["emit"] = "submitted" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("test-module/echo", new JsonObject { ["message"] = "rolled-back", ["emit"] = "submitted", ["failAfterEmit"] = true }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        await host.WaitForEventsAsync(Ct);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "testmodule.submitted"));
+
+        using var root = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri(host.Query.BaseAddress!, "/") };
+        using (var answer = await root.PostAsync("/test-module/emit-endpoint?message=from-endpoint", null, Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+        await host.WaitForEventsAsync(Ct);
+        var logged = await host.Services.GetRequiredService<IStorage>().EventLog.ReadAsync(EventCursor.Start, 10_000, Ct);
+        var moduleEvents = logged.Where(e => e.Event.Type == "testmodule.submitted").Select(e => e.Event).ToList();
+        Assert.Equal(2, moduleEvents.Count);
+        Assert.Contains(moduleEvents, e => e.Payload["message"]?.GetValue<string>() == "from-operation");
+        Assert.Contains(moduleEvents, e => e.Payload["message"]?.GetValue<string>() == "from-endpoint");
+        Assert.All(moduleEvents, e => Assert.Equal(EventRetention.Audit, e.Retention));
+
+        WithoutModule.Value = true;
+        AroniaTestHost? withoutModule;
+        try
+        {
+            withoutModule = await StartAsync();
+        }
+        finally
+        {
+            WithoutModule.Value = false;
+        }
+        await using (withoutModule)
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                withoutModule.ExecuteAsync(new Echo { Message = "unregistered", Emit = "submitted" }));
+            Assert.Contains("isn't registered", refused.Message, StringComparison.Ordinal);
+            Assert.Equal(0, await Database.CountEventsAsync(withoutModule, "testmodule.submitted"));
+        }
+    }
+
+    [Fact]
+    public async Task A_module_event_type_is_pruned_by_its_retention_class_on_both_storages()
+    {
+        await using var host = await StartAsync();
+        await host.ExecuteAsync(new Echo { Message = "old draft", Emit = "draft" });
+        await host.ExecuteAsync(new Echo { Message = "old audit", Emit = "submitted" });
+        await host.WaitForEventsAsync(Ct);
+        var log = host.Services.GetRequiredService<IStorage>().EventLog;
+        var recorded = await log.ReadAsync(EventCursor.Start, 10_000, Ct);
+        Assert.Equal(EventRetention.Draft, recorded.Single(e => e.Event.Type == "testmodule.draftNote").Event.Retention);
+        Assert.Equal(EventRetention.Audit, recorded.Single(e => e.Event.Type == "testmodule.submitted").Event.Retention);
+
+        await Database.ExecuteAsync(host, "UPDATE aronia.events SET at = at - interval '100 days' WHERE type = 'testmodule.draftNote'");
+        await host.ExecuteAsync(new Echo { Message = "fresh draft", Emit = "draft" });
+        await host.ExecuteAsync(new RunJob { Job = "retention.prune" });
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "testmodule.draftNote"));
+        Assert.Equal(1, await Database.CountEventsAsync(host, "testmodule.submitted"));
+    }
+}

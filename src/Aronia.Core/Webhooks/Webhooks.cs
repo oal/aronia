@@ -136,9 +136,10 @@ public static class WebhookPayloads
     /// names any of which admits a reader; empty for public), from <paramref name="visibilities"/>: a receiver building a
     /// public index drops what isn't public. An entry whose row is gone has none.
     /// </summary>
-    public static JsonObject ForEvent(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities = null)
+    public static JsonObject ForEvent(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities = null, Events.EventCatalog? eventCatalog = null)
     {
         ArgumentNullException.ThrowIfNull(logged);
+        var catalog = eventCatalog ?? Events.EventCatalog.Core;
         var data = new JsonObject
         {
             ["id"] = logged.Event.Id.ToString(),
@@ -150,7 +151,7 @@ public static class WebhookPayloads
             ["payload"] = logged.Event.Payload.DeepClone(),
             ["cacheTags"] = EventPayloads.Strings(logged.Event.CacheTags),
         };
-        if (EventCatalog.IsEntryEvent(logged.Event.Type) && WebhookDocuments.EntryOf(logged.Event) is { } entry)
+        if (catalog.IsEntryEvent(logged.Event.Type) && WebhookDocuments.EntryOf(logged.Event) is { } entry)
         {
             data["visibility"] = visibilities is not null && visibilities.TryGetValue(entry, out var stored)
                 ? new JsonArray([.. Content.VisibilityRule.Parse(stored).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
@@ -183,9 +184,11 @@ public static class WebhookPayloads
         message["data"] is JsonObject data && data["payload"] is JsonObject payload && payload.ContainsKey("detail");
 
     /// <summary>The effective visibility of the entries a batch's entry events name (M20-B), read once per batch.</summary>
-    internal static async ValueTask<IReadOnlyDictionary<Guid, string>> VisibilitiesAsync(IStorageSession session, IReadOnlyList<LoggedEvent> events, CancellationToken ct)
+    internal static async ValueTask<IReadOnlyDictionary<Guid, string>> VisibilitiesAsync(IStorageSession session, IReadOnlyList<LoggedEvent> events, CancellationToken ct,
+        EventCatalog? catalog = null)
     {
-        var ids = events.Where(e => EventCatalog.IsEntryEvent(e.Event.Type)).Select(e => WebhookDocuments.EntryOf(e.Event)).OfType<Guid>().Distinct().ToList();
+        catalog ??= EventCatalog.Core;
+        var ids = events.Where(e => catalog.IsEntryEvent(e.Event.Type)).Select(e => WebhookDocuments.EntryOf(e.Event)).OfType<Guid>().Distinct().ToList();
         return ids.Count == 0 ? new Dictionary<Guid, string>() : await session.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
     }
 
@@ -230,9 +233,12 @@ public static class WebhookPayloads
 /// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
 /// </summary>
 public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
-    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null)
+    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null,
+    Events.EventCatalog? eventCatalog = null)
 {
-    private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock);
+    private readonly Events.EventCatalog _eventCatalog = eventCatalog ?? Events.EventCatalog.Core;
+    private readonly WebhookDocumentReader? _documents = engine is null ? null
+        : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock, eventCatalog ?? Events.EventCatalog.Core);
 
     public const string Consumer = "webhooks";
 
@@ -271,7 +277,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                 webhooks = [.. (await read.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Enabled)];
                 if (webhooks.Any(w => w.Kind == WebhookKinds.Events))
                 {
-                    visibilities = await WebhookPayloads.VisibilitiesAsync(read, batch.Events, cancellationToken).ConfigureAwait(false);
+                    visibilities = await WebhookPayloads.VisibilitiesAsync(read, batch.Events, cancellationToken, _eventCatalog).ConfigureAwait(false);
                 }
                 await read.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -295,7 +301,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                     }
                     else if (WebhookPayloads.Matches(webhook, logged.Event))
                     {
-                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged, visibilities), now));
+                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged, visibilities, _eventCatalog), now));
                     }
                 }
             }
@@ -375,9 +381,9 @@ public sealed partial class WebhookSender : IDisposable
 
     public WebhookSender(IStorage storage, WebhookOptions options, TimeProvider clock, ILogger<WebhookSender> logger, Operations.HostInfo? host = null,
         HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null,
-        Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null)
+        Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Events.EventCatalog? eventCatalog = null)
     {
-        _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock);
+        _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock, eventCatalog ?? Events.EventCatalog.Core);
         _registry = registry;
         _environment = environment;
         _storage = storage;
@@ -613,11 +619,13 @@ public sealed partial class WebhookSender : IDisposable
 }
 
 /// <summary>Keeps the webhooks from configuration (<c>Aronia:Webhooks:Endpoints</c>) in step with the table at startup.</summary>
-public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions options, TimeProvider clock, Operations.HostInfo? host = null, Query.QueryEngine? engine = null)
+public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions options, TimeProvider clock, Operations.HostInfo? host = null, Query.QueryEngine? engine = null,
+    Events.EventCatalog? eventCatalog = null)
     : IAroniaStartupTask
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        var catalog = eventCatalog ?? Events.EventCatalog.Core;
         var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         var existing = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Source == "config").ToDictionary(w => w.Name, StringComparer.Ordinal);
@@ -643,7 +651,7 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
             var select = configured.Select is { Length: > 0 } s ? s : null;
             try
             {
-                WebhookDocuments.Check(engine, kind, events, configured.Types, configured.Include, where, select, visibility: configured.Visibility);
+                WebhookDocuments.Check(engine, kind, events, configured.Types, configured.Include, where, select, visibility: configured.Visibility, catalog: catalog);
             }
             catch (Problems.ProblemException problem)
             {

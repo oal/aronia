@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Events;
 using Aronia.Operations;
 using Aronia.Problems;
 
@@ -23,16 +24,57 @@ public sealed record Echo : IOperation<EchoResult>
     /// <summary>Queues a run of <c>test.notify</c> for this entry through the operation's job queue (a host with that job).</summary>
     public Guid? Notify { get; init; }
 
+    /// <summary>Emits one of the test module's event types: <c>submitted</c>, <c>draft</c> or <c>unregistered</c> (which fails).</summary>
+    public string? Emit { get; init; }
+
+    /// <summary>Fails after emitting (the operation rolls back, so the event isn't written).</summary>
+    public bool? FailAfterEmit { get; init; }
+
     /// <summary>Fails after queueing (the operation rolls back).</summary>
     public bool? FailAfter { get; init; }
 }
 
 public sealed record EchoResult(string Message, string Actor, bool DryRun, Guid? Run = null);
 
+/// <summary>The test module's event types: registered with <c>cms.AddEventTypes</c> (an audit type and a draft one).</summary>
+public static class TestModuleEvents
+{
+    public static readonly EventType Submitted = new("testmodule.submitted", EventRetention.Audit);
+
+    public static readonly EventType DraftNote = new("testmodule.draftNote", EventRetention.Draft);
+
+    /// <summary>A type the module emits without registering it: emitting it fails.</summary>
+    public static readonly EventType Unregistered = new("testmodule.unregistered", EventRetention.Audit);
+
+    public static readonly ModuleEventType[] Registered =
+    [
+        new(Submitted, new EventTypeLabel("Test module submitted", "Testmodul sendt")),
+        new(DraftNote, new EventTypeLabel("Test module draft note", "Testmodul utkast")),
+    ];
+}
+
+/// <summary>The payload of the test module's event types, serialised with its own source-generated context.</summary>
+public sealed record TestModuleEventPayload(string Message);
+
 internal sealed class EchoHandler : IOperationHandler<Echo, EchoResult>
 {
     public async ValueTask<EchoResult> Handle(Echo op, OperationContext ctx, CancellationToken ct)
     {
+        if (op.Emit is { } emit)
+        {
+            var type = emit switch
+            {
+                "submitted" => TestModuleEvents.Submitted,
+                "draft" => TestModuleEvents.DraftNote,
+                "unregistered" => TestModuleEvents.Unregistered,
+                _ => throw Fail.Usage(UsageReason.BadInput, $"'{emit}' isn't one of submitted, draft or unregistered."),
+            };
+            ctx.Emit(type, null, new TestModuleEventPayload(op.Message), TestModuleJsonContext.Default.TestModuleEventPayload);
+            if (op.FailAfterEmit == true)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "Failing after emitting, as asked.");
+            }
+        }
         Guid? run = null;
         if (op.Notify is { } entry)
         {
@@ -206,4 +248,5 @@ public static partial class TestModuleOperations;
 [JsonSerializable(typeof(Announce))]
 [JsonSerializable(typeof(OnlyPeople))]
 [JsonSerializable(typeof(ReadSubmissions))]
+[JsonSerializable(typeof(TestModuleEventPayload))]
 public sealed partial class TestModuleJsonContext : JsonSerializerContext;

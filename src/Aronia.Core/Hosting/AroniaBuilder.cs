@@ -127,6 +127,19 @@ public sealed class AroniaBuilder
 
     private readonly HashSet<string> _jobNames = new(StringComparer.Ordinal);
 
+    private readonly List<Events.ModuleEventType> _eventTypes = [];
+
+    /// <summary>
+    /// Registers a module's event types (docs/spec/10-platform.md#modules): its name, retention class, labels in English
+    /// and Norwegian, and whether it carries a document. The first version takes types without a document only.
+    /// </summary>
+    public AroniaBuilder AddEventTypes(params Events.ModuleEventType[] eventTypes)
+    {
+        ArgumentNullException.ThrowIfNull(eventTypes);
+        _eventTypes.AddRange(eventTypes);
+        return this;
+    }
+
     /// <summary>Keeps blobs in a folder on the local disk (docs/spec/10-platform.md#media): the built-in blob store.</summary>
     public AroniaBuilder UseFileSystemBlobs(string root)
     {
@@ -178,6 +191,7 @@ public sealed class AroniaBuilder
 
         var registry = new SchemaRegistry(_model, [.. _sites]);
         Services.AddSingleton(registry);
+        Services.AddSingleton(new Events.EventCatalog(_eventTypes));
         Services.AddSingleton(new OperationCatalog(_operations, _json));
         CoreOperations.AddHandlers(Services);
         Services.TryAddSingleton(TimeProvider.System);
