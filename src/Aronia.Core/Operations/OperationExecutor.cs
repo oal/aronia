@@ -194,6 +194,85 @@ public sealed partial class OperationExecutor(
         return BindInput(operation, input);
     }
 
+    /// <summary>
+    /// Binds JSON input as <see cref="BindInputAsync"/> does and runs it: what a surface that takes idempotency keys calls.
+    /// Where the input names an entry by path, the key is looked up before the path is, and compared with the input as sent,
+    /// since the first call may have taken the path away, or another page may have taken it since.
+    /// </summary>
+    public async Task<OperationOutcome> BindAndRunAsync(OperationDescriptor operation, JsonObject input, ExecutionOptions options, CancellationToken cancellationToken = default)
+    {
+        if (AsSent(operation, input, options) is { } sent)
+        {
+            options = options with { AsSent = sent };
+            // A call without a confirm token: the key answers, or says it is another request's.
+            var byKey = options with { ConfirmToken = null };
+            if (await IsStoredAsync(options, cancellationToken).ConfigureAwait(false) &&
+                await RunAsync(operation, sent, byKey, lookupOnly: true, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return replay;
+            }
+        }
+        object bound;
+        try
+        {
+            bound = await BindInputAsync(operation, input, options.Actor, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (options.AsSent is not null)
+        {
+            // Another call with the key may have committed since the lookup, and taken the path away.
+            var caller = new Caller(options.Actor);
+            var started = Stopwatch.GetTimestamp();
+            if (await ReplayAfterFailureAsync(operation, options.AsSent, options with { ConfirmToken = null }, caller, ex, cancellationToken).ConfigureAwait(false) is not { } first)
+            {
+                throw;
+            }
+            using var activity = StartActivity(operation, options);
+            activity?.SetTag("aronia.outcome", "ok");
+            RecordExecution(operation, options, "ok", started);
+            return Withhold(caller, first);
+        }
+        return await RunAsync(operation, bound, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The input of a real write with an idempotency key that names entries by path, bound as it was sent: each path as an id
+    /// made from its text, so that the same text gives the same input and another path, or the entry's id, another. Null for
+    /// every other call, and for input that doesn't bind (which fails as it would without this).
+    /// </summary>
+    private object? AsSent(OperationDescriptor operation, JsonObject input, ExecutionOptions options)
+    {
+        if (options.DryRun || options.IdempotencyKey is null || operation.Metadata.Effect == Effect.Read)
+        {
+            return null;
+        }
+        var copy = (JsonObject)input.DeepClone();
+        var paths = InputBinding.EntryRefs(catalog.InputSchema(operation), copy).Where(r => Content.EntryAliases.IsAlias(r.Text)).ToList();
+        if (paths.Count == 0)
+        {
+            return null;
+        }
+        foreach (var (text, replace) in paths)
+        {
+            replace(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16)).ToString());
+        }
+        try
+        {
+            return BindInput(operation, copy);
+        }
+        catch (ProblemException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether anything is under the call's idempotency key.</summary>
+    private async Task<bool> IsStoredAsync(ExecutionOptions options, CancellationToken cancellationToken)
+    {
+        ValidateKey(options.IdempotencyKey!);
+        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        return await session.Operations.GetIdempotencyAsync(options.Actor.Id, options.IdempotencyKey!, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false) is not null;
+    }
+
     /// <summary>How large each operation's input may be here.</summary>
     public OperationLimits Limits { get; } = services.GetService(typeof(OperationLimits)) as OperationLimits ?? new();
 
@@ -483,7 +562,9 @@ public sealed partial class OperationExecutor(
         }
 
         EnsureSchema(operation, registry.View);
-        return new Call(operation, input, options, caller, operation.Metadata.Effect == Effect.Read ? null : InputHash(operation, input));
+        var inputHash = operation.Metadata.Effect == Effect.Read ? null : InputHash(operation, input);
+        var keyHash = inputHash is not null && options.AsSent is { } sent ? InputHash(operation, sent) : inputHash;
+        return new Call(operation, input, options, caller, inputHash, keyHash);
     }
 
     /// <summary>
@@ -719,7 +800,7 @@ public sealed partial class OperationExecutor(
 
     private bool RunsAgain(Exception ex) => ex is ProblemException problem ? problem.RunAgain : storage.IsTransient(ex);
 
-    private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, string? inputHash)
+    private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, string? inputHash, string? keyHash)
     {
         public OperationDescriptor Operation { get; } = operation;
 
@@ -734,7 +815,11 @@ public sealed partial class OperationExecutor(
             set => caller.Actor = value;
         }
 
+        /// <summary>What a confirm token is bound to: the input as it runs.</summary>
         public string? InputHash { get; } = inputHash;
+
+        /// <summary>What an idempotency key is bound to: the input as it was sent (<see cref="ExecutionOptions.AsSent"/>).</summary>
+        public string? KeyHash { get; } = keyHash;
 
         public ConfirmTokenRow? Confirm { get; set; }
 
@@ -882,7 +967,7 @@ public sealed partial class OperationExecutor(
                 }
                 else
                 {
-                    var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.InputHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
+                    var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.KeyHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
                     if (!await session.Operations.InsertIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
                     {
                         // A request with the same key committed first: this one changes nothing and answers with its result.
@@ -920,7 +1005,7 @@ public sealed partial class OperationExecutor(
         {
             return null;
         }
-        if (row.Operation != call.Operation.Name || row.RequestHash != call.InputHash)
+        if (row.Operation != call.Operation.Name || row.RequestHash != call.KeyHash)
         {
             throw Fail.Conflict(ConflictReason.IdempotencyKeyReused,
                 $"The idempotency key '{key}' was used for a different request ({row.Operation}) in the last 24 hours.",
@@ -1019,7 +1104,7 @@ public sealed partial class OperationExecutor(
         {
             if (key is not null)
             {
-                var row = new IdempotencyRow(call.Options.Actor.Id, key, call.Operation.Name, call.InputHash!, null, now, now + IdempotencyLifetime);
+                var row = new IdempotencyRow(call.Options.Actor.Id, key, call.Operation.Name, call.KeyHash!, null, now, now + IdempotencyLifetime);
                 if (!await session.Operations.ClaimIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
                 {
                     await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);

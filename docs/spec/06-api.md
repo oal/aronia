@@ -682,7 +682,11 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   second call can look the key up before the first commits and then fail on what the first did (`changesetNotOpen` for a
   changeset it abandoned, say): a real call that fails looks the key up once more, and answers with the stored result if
   there is one, with the checks a replay makes. Nothing is recorded for the failure then, a refusal included. With nothing
-  stored the failure stands, and a key stored for a different body answers `conflict`/`idempotencyKeyReused`. An operation with effect `External` claims its
+  stored the failure stands, and a key stored for a different body answers `conflict`/`idempotencyKeyReused`.
+  Where the input names an entry by path or URL, the key is compared with the input as it was sent, and looked up before
+  the path is: a retry replays after the first call has taken the path away, or another page has taken it since. So one
+  entry named by id in one call and by path in another is two requests under one key, and the second answers
+  `idempotencyKeyReused`. An operation with effect `External` claims its
   key durably in a short transaction of its own before its preparation or handler runs; with a confirm token it claims
   both in that transaction, or neither. A call that finds the key claimed by another that hasn't stored a result, or
   that failed or died after claiming it, answers `conflict`/`concurrentChange` without acting and says the operation
