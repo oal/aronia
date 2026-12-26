@@ -657,18 +657,29 @@ publish: true
   (`usage`/`badInput`). HTML values work the same way: `{ "$html": "…" }` is inline HTML, `{ "$html": "@texts/page.html" }`
   (or `.htm`) is read relative to the plan's folder under those rules; links in it stay external links (no key links,
   no entry resolution) and `target="_blank"` never sets `newTab`. `aronia export [<ref>…] [--type] [--site]
-  [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
+  [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (the entry's own
+  `visibility` where it isn't public, its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
   earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
-  parents before children and siblings in the tree's order (published siblings as the Query API's tree has them, then
-  the rest). Applying the export recreates that order, and a reference to a later step is fine (a cycle, such as a
+  parents before children and siblings in the shared tree's order, published or not (`sites.tree`). Applying the export
+  recreates that order, and a reference to a later step is fine (a cycle, such as a
   page linking to a page under it, needs no extra step). It sets `publish: false` so the import is reviewed as a changeset; rich text stays JSON. `--with-refs` follows references and parents, not route mounts, so an import of
   mounted pages needs their mount page and settings too (export the site, or name them).
+
+  A step's `visibility` is the entry's own (`sys.visibility`), not what it inherits from the pages above, and as the
+  shared draft has it: a change drafted there is exported as a drafted field is, and one that only a changeset holds is
+  not. Applying a plan that has a `visibility` needs the permission `content.visibility`, and a change that lets more
+  readers in needs a confirm token, as any `plans.apply` does. An entry whose step has none keeps the visibility it has.
+  A plan applies into a changeset that doesn't see the shared drafts, so applying an export where it came from proposes
+  what is drafted there and changes nothing else.
 - **As built (since v1): `aronia export --into <plan>`** writes the entries into an existing plan written with keys (a
   seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it; the same selection options apply, and
   without them everything is exported. Each exported entry's steps are written again from what it is now, in the
-  plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again), references to the plan's entries are `{ $key }`, an asset the
+  plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again;
+  its `after` and `before` while the page is still right after or before that one), and gets the entry's own
+  `visibility` (`[public]` where the plan gave one and the entry has none). An asset the plan makes with `$asset` has no
+  create step, so its visibility goes on a `set` step of its own. References to the plan's entries are `{ $key }`, an asset the
   plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,
@@ -687,7 +698,9 @@ publish: true
   so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
-  its leading comments. A step written again keeps the properties the CLI doesn't know (a newer host's), and a plan left
+  its leading comments. A step written again keeps the properties the CLI doesn't know (a newer host's), in `parent` and
+  beside a reference's `$key` too. Where the step or the value that had one isn't written again (a `set` step folded into
+  the create step, say), a warning names its place as a JSON Pointer into the plan as it was. A plan left
   with no steps gets `steps: []`. A target's id is read as a GUID however it is written. Export reads the file itself, so
   it first checks the values it reads: `namespace`, `steps` (a list; a bare `steps:` is refused), each step, its `create`,
   `key`, `id`, `locale`, targets and `fields`, and the `$asset`, `$markdown` and `$html` values in the fields. A wrong
@@ -734,7 +747,7 @@ publish: true
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
-  warning that the target needs the blob). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  warning that the target needs the blob). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
   export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#

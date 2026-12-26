@@ -370,7 +370,7 @@ internal static class PlanCommands
         {
             Description = "Give each published entry's create step the time it was first published (publishedAt), so applying the plan elsewhere keeps it (that needs the permission content.backdate there). With --into, steps that give one keep it either way.",
         };
-        var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its fields per locale, ready for aronia apply in any environment. With --into, write them into an existing plan instead.")
+        var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there). With --into, write them into an existing plan instead.")
         {
             refs, types, site, withRefs, publishedAt, outDir, into,
         };
@@ -397,6 +397,12 @@ internal static class PlanCommands
                     connection.Output.Warnings.Add(merged.Text is null
                         ? $"Comments inside {context.Display(path)} weren't kept (only the ones at its top)."
                         : $"Comments inside the steps that changed in {context.Display(path)} weren't kept (the ones before them were).");
+                }
+                if (merged.Lost.Count > 0)
+                {
+                    const int shown = 10;
+                    connection.Output.Warnings.Add($"Properties this CLI doesn't know weren't kept in {context.Display(path)}: {string.Join(", ", merged.Lost.Take(shown))}" +
+                        (merged.Lost.Count > shown ? $" and {merged.Lost.Count - shown} more." : "."));
                 }
                 var count = merged.Plan["steps"]!.AsArray().Count;
                 return Exec.Print(output(), new JsonObject
