@@ -48,13 +48,19 @@ internal static class PlanExport
             }
         }
         var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
+        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
         var order = new List<string>();
         while (queue.Count > 0)
         {
             var id = queue.Dequeue();
-            if (exported.ContainsKey(id) || skip?.Contains(id) == true)
+            if (exported.ContainsKey(id))
             {
+                continue;
+            }
+            if (skip?.Contains(id) == true)
+            {
+                skipped.Add(id);
                 continue;
             }
             var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
@@ -187,7 +193,7 @@ internal static class PlanExport
                 places.Push(child);
             }
         }
-        return new Export(sorted, exported, referenceNodes, schema);
+        return new Export(sorted, exported, skipped, referenceNodes, schema);
     }
 
     /// <summary>The entry's own visibility as <c>entries.get</c> gives it (<c>sys.visibility</c>), or null, with a warning, when it gives none.</summary>
@@ -250,8 +256,8 @@ internal static class PlanExport
     /// </summary>
     internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility);
 
-    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, the reference nodes in their values, and the schema.</summary>
-    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, and the schema.</summary>
+    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
 
     /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
     internal static string LocalName(string name) =>

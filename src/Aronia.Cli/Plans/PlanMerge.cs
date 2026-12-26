@@ -103,13 +103,21 @@ internal static class PlanMerge
 
         // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): kept as written.
         var assets = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        var madeBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var value in Walk(original["steps"]).OfType<JsonObject>())
         {
             if (value["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String && file.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
             {
+                if (madeBy.ContainsKey(reference))
+                {
+                    continue;
+                }
+                var ids = madeBy[reference] = [];
                 foreach (var sha in await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false))
                 {
-                    assets.TryAdd(DeterministicIds.Create(ns, "asset:" + sha).ToString(), value);
+                    var asset = DeterministicIds.Create(ns, "asset:" + sha).ToString();
+                    ids.Add(asset);
+                    assets.TryAdd(asset, value);
                 }
             }
         }
@@ -137,6 +145,27 @@ internal static class PlanMerge
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // What the plan's own assets ($asset) have as their visibility now: those an exported entry refers to and those the
+        // selection names or finds. Read before any text file is written.
+        var assetVisibility = new Dictionary<string, JsonArray>(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).Concat(export.Skipped)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asset }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                if (PlanExport.OwnVisibility(connection, read) is { } own)
+                {
+                    assetVisibility[asset] = own;
+                }
+            }
+            catch (CliProblemException e) when (e.Problem.Code == "not_found")
+            {
+                // An entry can refer to an asset that was deleted. What the plan says about it stays: a file there makes it.
+                connection.Output.Warnings.Add($"The host has no asset {asset} to read (it may be deleted), so what the plan says of its visibility stays as it was.");
+            }
+        }
 
         // New entries get a key from their slug or title.
         var added = new List<string>();
@@ -296,14 +325,8 @@ internal static class PlanMerge
         // The assets the plan makes from its files ($asset) have no create step to say their visibility: a set step does.
         var replaced = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var assetSteps = new List<JsonObject>();
-        var referenced = export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var asset in referenced.Order(StringComparer.Ordinal))
+        foreach (var (asset, own) in assetVisibility)
         {
-            var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asset }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
-            if (PlanExport.OwnVisibility(connection, read) is not { } own)
-            {
-                continue;
-            }
             var said = steps.Where(s => s["set"] is not null && s["visibility"] is not null && string.Equals(Target(s["set"]), asset, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var step in said)
             {
@@ -351,18 +374,21 @@ internal static class PlanMerge
             }
         }
         sequence.AddRange(export.Order.Where(placed.Add));
+        var made = Walk(new JsonArray([.. sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).Select(s => (JsonNode)s.DeepClone())])).OfType<JsonObject>()
+            .Select(v => v["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String ? madeBy.GetValueOrDefault(file.GetValue<string>()) : null)
+            .SelectMany(found => found ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // A step that only says an asset's visibility comes after every step that makes it, and goes when nothing does.
         var visibilityOnly = sequence.OfType<JsonObject>()
             .Where(s => s["set"] is not null && s.All(p => p.Key is "set" or "visibility") && Target(s["set"]) is { } target && assets.ContainsKey(target)).ToList();
         foreach (var step in visibilityOnly)
         {
             sequence.Remove(step);
-            if (!everything || referenced.Contains(Target(step["set"])!))
+            if (made.Contains(Target(step["set"])!))
             {
                 sequence.Add(step);
             }
         }
-        sequence.AddRange(assetSteps);
+        sequence.AddRange(assetSteps.Where(s => made.Contains((string)s["set"]!)));
 
         // Siblings in the tree's order: their create steps swap places (a plan places the pages it creates in step order).
         foreach (var group in export.Order.Where(id => export.Entries[id].Tree).GroupBy(id => export.Entries[id].Parent ?? "root:" + export.Entries[id].Site, StringComparer.OrdinalIgnoreCase))

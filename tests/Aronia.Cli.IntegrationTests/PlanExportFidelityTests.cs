@@ -233,6 +233,61 @@ public sealed class PlanExportFidelityTests
         Assert.Equal("[\"members\"]", Visibility(await GetAsync(to, asset)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_asset_the_plan_names_with_its_file_gets_its_visibility_when_it_is_the_one_exported(bool said)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var steps = "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, hero: { $asset: \"@files/dot.png\", alt: A dot } }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(Page("front") + Journal + steps));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = (string)(await GetAsync(cli, Id("art")))["fields"]!["hero"]!["id"]!;
+        var written = Plan(Page("front") + Journal + steps + (said ? $"  - set: {asset}\n    visibility: [public]\n" : ""));
+        await PostAsync(host, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+
+        foreach (var selection in new string[][] { [asset], ["--type", "image"] })
+        {
+            await File.WriteAllTextAsync(plan, written, Ct);
+            (await cli.RunAsync(["export", .. selection, "--into", plan])).Ok();
+            var yaml = await File.ReadAllTextAsync(plan, Ct);
+            Assert.Contains("visibility: [members]", yaml, StringComparison.Ordinal);
+            Assert.DoesNotContain("[public]", yaml, StringComparison.Ordinal);
+            await NothingChangesAsync(cli, plan);
+        }
+
+        // An article that no longer has the image takes the step about it along.
+        await PostAsync(host, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        (await cli.RunAsync("op", "entries.update", "--input", $"{{\"entry\":\"{Id("art")}\",\"unset\":[\"hero\"]}}")).Ok();
+        (await cli.RunAsync("export", Id("art"), asset, "--into", plan)).Ok();
+        Assert.DoesNotContain(asset, await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_deleted_asset_an_entry_still_refers_to_keeps_what_the_plan_says_of_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, hero: { $asset: \"@files/dot.png\", alt: A dot } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = (string)(await GetAsync(cli, Id("art")))["fields"]!["hero"]!["id"]!;
+        await PostAsync(host, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        await ConfirmedAsync(cli, "delete", asset);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Contains($"no asset {asset}", export.Out + export.Error, StringComparison.Ordinal);
+        var yaml = await File.ReadAllTextAsync(plan, Ct);
+        Assert.Contains("$asset", yaml, StringComparison.Ordinal);
+        Assert.Contains("visibility: [members]", yaml, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Only_a_restricted_assets_file_comes_from_the_Authoring_API()
     {
