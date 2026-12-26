@@ -392,7 +392,9 @@ by the text, `spark` among them.
   a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
   always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
   empty picture place, the globe is alone. The full sentence is the globe's title. No "Optional".
-- **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo.
+- **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
+  a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
+  `opacity: 0`, the slug's `.field-local-error-held`), or something pressed below moves before it is released.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached

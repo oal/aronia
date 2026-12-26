@@ -398,7 +398,7 @@ already in its places, read from the entry like any other value; the admin holds
 - **Every field without a `Group` is a place in the flow**, in the form's order (`[Display(Order)]`, then declaration
   order; hidden fields left out). The first place, when it is a text field, is the **title** (large); a text field
   right after it is the **subtitle** (lede style). Rich text is written in place; a list of components is built in place as blocks; a single
-  component is a block, or a line that adds one; an asset is the picture, or a line that adds one; any other kind is the
+  component is a block, or a line that adds one; an asset is the picture or a line that adds one; any other kind is the
   field's own editor with its label. Places after the first long one (rich text or a component list) carry a quiet label.
 - **Every field with a `Group` is a chip** under the title and subtitle, by group in group order (Details, then SEO, …),
   with the slug, computed and retired fields that belong to no group before them. A computed field's `[Display]` group and
@@ -530,7 +530,8 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
   (paragraph, headings, lists, quote, code, divider, table) and its component types, filtered by what is typed after the
   `/`; the arrows choose, Enter or Tab inserts, Escape closes and leaves the text. Items with a Markdown shortcut say it
   (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
-  text's description for screen readers too). In write mode the menu also
+  text's description for screen readers too). The hint's room is there all along and only its text shows and hides, so
+  focusing the field or leaving it moves nothing below (#757). In write mode the menu also
   offers other places ([Write mode](#write-mode)).
 - **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (across formatted
   runs too; never inside an email address) opens a menu of the entries the field may link to: the link dialog's types
@@ -658,7 +659,10 @@ M12-B (as built below). Decisions the sections here leave open:
   the two can't drift: a change to one is a change to both and to the fixtures. The valid-slug rule is shared the same
   way in `tests/fixtures/slugs/valid.json` (`isValidSlug` in `model/slug.ts` and the core's `FieldValues`/`Slug`); the
   slug editor and the create dialog check it as the author types and keep an invalid slug unsaved; `hello-` on the way to `hello-world` is only marked once the field is left. (A read operation
-  for one string per keystroke would have been a second surface for nothing the fixtures don't already guard.)
+  for one string per keystroke would have been a second surface for nothing the fixtures don't already guard.) *Since
+  #757*, the form's slug field takes the message's room as soon as the slug can't be saved, hidden while it may still
+  become valid, and keeps it until the field is drawn again, so leaving the field moves nothing that is being pressed.
+  Hidden, the message isn't read out. `firstClickFlow` presses a control below the rich text and below the slug.
 - **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time,
   of no more than one call takes (1 000 `ops`, 2 000 paths; [06](06-api.md#input-limits)): the changes after those wait for the next, in
   order. Each change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in

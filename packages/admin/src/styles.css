@@ -4681,7 +4681,8 @@ img.ProseMirror-separator {
   font-size: var(--text-xs);
   color: var(--text-3);
 }
-/* The Markdown a rich text field takes, said under it while it has focus (and always to a screen reader). */
+/* The Markdown a rich text field takes, said under it while it has focus (and always to a screen reader). Its room is
+   there all along: a hint that took room on focus would move whatever is pressed below it. */
 .rt-hint {
   margin: 0;
   padding: 0 var(--space-3) var(--space-2);
@@ -4689,14 +4690,7 @@ img.ProseMirror-separator {
   color: var(--text-3);
 }
 .rt:not(:focus-within) .rt-hint {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+  opacity: 0;
 }
 .rt-dropcursor {
   background: var(--accent);
@@ -5229,6 +5223,10 @@ a.editor-layer:hover {
 }
 .slug-box-invalid {
   border-color: var(--danger);
+}
+/* The room the slug's error takes while there is nothing to say yet: `visibility` also keeps it from screen readers. */
+.field-local-error-held {
+  visibility: hidden;
 }
 .slug-box-readonly {
   background: var(--surface-2);

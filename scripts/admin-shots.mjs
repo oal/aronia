@@ -1138,8 +1138,8 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     ).entry.id;
   const entry = await makeArticle("plain");
   const entryWithImage = await makeArticle("image", { hero: image });
-  const open = async ({ device = "desktop", arrangement = "canvas", id = entry, locale = "nb", changeset = null } = {}) => {
-    const context = await browser.newContext({ ...VIEWPORTS[device], locale: "en-US", storageState });
+  const open = async ({ device = "desktop", viewport = null, arrangement = "canvas", id = entry, locale = "nb", changeset = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], ...(viewport ? { viewport } : {}), locale: "en-US", storageState });
     await watch(context);
     const page = await context.newPage();
     const errors = [];
@@ -1352,6 +1352,84 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await cspCheck(page, at, errors);
     await context.close();
     ok(`${at}: the badge and the globe lie over nothing in the box`);
+  }
+
+  // Issue #757: the rich text's Markdown hint and the slug's error take their room before focus changes, so a control
+  // below either stays where it is while it is pressed.
+  const after = (page, path) =>
+    page.evaluateHandle((path) => {
+      const field = document.querySelector(`[data-path="${path}"]`);
+      return [...document.querySelectorAll(".editor-form button, .editor-form input, .editor-form textarea")].find(
+        (el) => !field.contains(el) && field.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && el.offsetParent !== null,
+      );
+    }, path);
+  for (const [name, viewport, arrangement] of [
+    ["desktop", null, "canvas"],
+    ["320 px", { width: 320, height: 800 }, "canvas"],
+    ["write mode", null, "write"],
+  ]) {
+    const { context, page, errors } = await open({ viewport, arrangement, locale: "nb" });
+    const body = page.locator('[data-path="body"] .ProseMirror');
+    await body.waitFor({ timeout: 15_000 });
+    const hint = page.locator('[data-path="body"] .rt-hint');
+    const hintShown = () => hint.evaluate((el) => getComputedStyle(el).opacity !== "0" && el.getBoundingClientRect().height > 1);
+    if (arrangement === "canvas") {
+      await body.click();
+      if (!(await hintShown())) fail(`${name}: the rich text's hint doesn't show while it has focus`);
+      await shoot(page, `first-click-hint-focused-${name.replace(" ", "")}`);
+      const tags = page.locator('[data-path="tags"]').getByRole("button", { name: "Add…" });
+      await tags.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      const before = await tags.boundingBox();
+      await shoot(page, `first-click-hint-up-${name.replace(" ", "")}`);
+      const during = await press(page, before, async () => {
+        await shoot(page, `first-click-hint-pressed-${name.replace(" ", "")}`);
+        return tags.boundingBox();
+      });
+      if (during === null || moved(before, during)) fail(`${name}: "Add…" below the rich text moved between press and release (${JSON.stringify(before)} -> ${JSON.stringify(during)})`);
+      await page.locator('[data-testid="entry-picker"]').waitFor({ timeout: 2_000 }).catch(() => fail(`${name}: one click on "Add…" below the focused rich text didn't open the picker`));
+      await page.getByRole("button", { name: "Cancel" }).click();
+    } else {
+      // Write mode: the document is as tall with the caret in the text as without it.
+      const height = () => page.getByTestId("write-document").evaluate((el) => el.getBoundingClientRect().height);
+      await page.locator('[data-testid="write-document"] textarea').first().click();
+      const blurred = await height();
+      await body.click();
+      const focused = await height();
+      if (Math.abs(blurred - focused) > 1) fail(`${name}: the document changed height when the text took focus (${blurred} -> ${focused})`);
+      if (!(await hintShown())) fail(`${name}: the rich text's hint doesn't show while it has focus`);
+    }
+
+    // The slug: `my-page-` is no mistake while it is being typed, and is one once the field is left.
+    if (arrangement === "canvas") {
+      const slug = page.locator('[data-path="slug"] .slug-input');
+      const error = page.locator('[data-path="slug"]').getByRole("alert");
+      await slug.scrollIntoViewIfNeeded();
+      await slug.fill("first-click-page-");
+      await page.waitForTimeout(200);
+      if ((await error.count()) !== 0) fail(`${name}: the slug is marked while it is still being typed`);
+      const control = await after(page, "slug");
+      const place = () => control.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const slug = document.querySelector('[data-path="slug"]').getBoundingClientRect();
+        return { x: r.x, y: r.y - slug.y, width: r.width, height: r.height };
+      });
+      const before = await place();
+      await shoot(page, `first-click-slug-typing-${name.replace(" ", "")}`);
+      const during = await press(page, await control.asElement().boundingBox(), async () => {
+        await shoot(page, `first-click-slug-pressed-${name.replace(" ", "")}`);
+        return place();
+      });
+      if (moved(before, during)) fail(`${name}: the control below the slug moved between press and release (${JSON.stringify(before)} -> ${JSON.stringify(during)})`);
+      await error.waitFor({ timeout: 2_000 }).catch(() => fail(`${name}: leaving an invalid slug didn't say what is wrong`));
+      if (!(await error.isVisible())) fail(`${name}: the slug's error isn't visible`);
+      await page.keyboard.press("Escape");
+      await error.scrollIntoViewIfNeeded();
+      await shoot(page, `first-click-slug-${name.replace(" ", "")}`);
+    }
+    await cspCheck(page, `the rich-text hint and slug error (${name})`, errors);
+    await context.close();
+    ok(`${name}: focus changes no height below the rich text or the slug`);
   }
 
   return written;
