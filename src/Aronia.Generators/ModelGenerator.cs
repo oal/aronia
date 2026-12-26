@@ -102,9 +102,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
         }
 
         // Whatever else is wrong with the model: a partial property without its getter would be one error more for each.
-        foreach (var type in types.Where(t => t.Computed.Any(c => c.GuardedType is not null)))
+        var guarded = types.Where(t => t.Computed.Any(c => c.GuardedType is not null)).ToList();
+        var guardedFiles = CSharpNames.FileNames(guarded.Select(t => (t.FullName, CSharpNames.FileName(t.FullName))));
+        foreach (var type in guarded)
         {
-            context.AddSource($"{CSharpNames.FileName(type.FullName)}.Computed.g.cs", EmitGuarded(type));
+            context.AddSource($"{guardedFiles[type.FullName]}.Computed.g.cs", EmitGuarded(type));
         }
 
         foreach (var group in types.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
@@ -125,9 +127,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
             hasErrors = true;
         }
 
-        foreach (var site in sites.Where(s => !s.HasErrors))
+        var written = sites.Where(s => !s.HasErrors).ToList();
+        var siteFiles = CSharpNames.FileNames(written.Select(s => (s.Namespace + "." + s.ClassName, s.ClassName)));
+        foreach (var site in written)
         {
-            context.AddSource($"{site.ClassName}.Site.g.cs", EmitSite(site));
+            context.AddSource($"{siteFiles[site.Namespace + "." + site.ClassName]}.Site.g.cs", EmitSite(site));
         }
 
         if (markers.Count > 1)
@@ -700,6 +704,12 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 return objects.FirstOrDefault(o => o.Name == error.Owner)?.Location;
             case "enum":
                 return enums.FirstOrDefault(e => e.Name == error.Owner)?.Location;
+            case "member":
+            {
+                var dot = error.Owner.LastIndexOf('.');
+                var owner = enums.FirstOrDefault(e => e.Name == error.Owner.Substring(0, dot));
+                return owner?.Members.FirstOrDefault(m => m.Key == error.Owner.Substring(dot + 1))?.Location ?? owner?.Location;
+            }
             case "interface":
                 return types.SelectMany(t => t.Fields).FirstOrDefault(f => f.Interface is { } i && (i == error.Owner || i.EndsWith("." + error.Owner, StringComparison.Ordinal)))?.Location;
             default:

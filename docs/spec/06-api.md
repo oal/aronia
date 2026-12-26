@@ -2052,7 +2052,7 @@ and M9-B's plan), and since M9-B1 served:
   (`ARN0027`), as does a field key its type uses itself. The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
   `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
   model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
-  `true`, `false` or `null`, which no GraphQL enum can have.
+  `true`, `false` or `null`, and an enum member stored under one of the three (`True`, `False`, `Null`), which no GraphQL enum can have.
 - **Roots:** `resolve(site, path)` → `EntryRoute | Redirect | Gone`; `entry(id, site, locale)` → `Entry`; `entries(site,
   locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
   only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`

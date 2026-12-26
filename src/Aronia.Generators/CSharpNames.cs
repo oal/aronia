@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -102,4 +103,34 @@ internal static class CSharpNames
 
     /// <summary>A type's full name without <c>global::</c> or <c>@</c>, for generated file names.</summary>
     public static string FileName(string fullName) => fullName.Replace("global::", "").Replace("@", "");
+
+    /// <summary>
+    /// The file name of each of some declarations, by its exact name. The compiler compares generated file names without case, and
+    /// two alike stop the whole generator, so a name no other has stays as it is, and those that are alike each get a hash of their
+    /// exact name, which doesn't depend on which others there are.
+    /// </summary>
+    public static Dictionary<string, string> FileNames(IEnumerable<(string Exact, string Name)> declarations)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var alike in declarations.GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var all = alike.ToList();
+            foreach (var (exact, name) in all)
+            {
+                result[exact] = all.Count == 1 ? name : name + "_" + Hash(exact);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>FNV-1a: the same in every build, which <c>string.GetHashCode</c> isn't.</summary>
+    private static string Hash(string text)
+    {
+        var hash = 2166136261u;
+        foreach (var c in text)
+        {
+            hash = unchecked((hash ^ c) * 16777619u);
+        }
+        return hash.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
+    }
 }
