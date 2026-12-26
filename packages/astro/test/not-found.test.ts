@@ -2,10 +2,10 @@
 // the site's 404 page (and a 410 page) carries every tag read to make it, and a failing 404 layout answers.
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startBuiltServer } from "./built-server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "not-found-fixture");
@@ -28,22 +28,9 @@ async function build(env: Record<string, string> = {}): Promise<void> {
   if (code !== 0) throw new Error(`astro build failed:\n${output()}`);
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const port = (server.address() as { port: number }).port;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 async function start(built = "plain", env: Record<string, string> = {}) {
-  const port = await freePort();
-  const { output } = run([join(root, "dist", built, "server", "entry.mjs")], { HOST: "127.0.0.1", PORT: String(port), ...env });
-  const site = `http://127.0.0.1:${port}`;
-  await vi.waitFor(async () => void (await fetch(`${site}/`, { signal: AbortSignal.timeout(5_000) })), { timeout: 15_000, interval: 100 });
+  const { child, site, output } = await startBuiltServer(join(root, "dist", built, "server", "entry.mjs"), env);
+  running.push(child);
   return { site, output };
 }
 
