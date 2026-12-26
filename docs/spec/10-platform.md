@@ -1189,24 +1189,20 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
   properties, one in a JSON column (`ToJson()`) too, and a computed string or date from an unconverted column (`Trim`,
-  `Substring`, concatenation, `AddDays`) is the provider's ordinary form and compares. Two values whose app mappings or
-  converters write the same form compare: a parameter or constant that took the column's mapping, another column with the
-  same converter, or two columns of the same unconverted type. A converted column is refused when it meets content, a
-  computed value, or a differently written column; a `bool` column with a converter that writes `1`/`0` is allowed, and
-  a `bool` or `DateOnly` converter that writes the same form compares. A `DateTime` column meets an instant only through a
-  cast. A collection parameter or an inline list (`new[] { … }`) has one form for all its values: comparing a list with
-  content and with an app column is refused only when the two write the type differently (for example `DateTimeOffset`,
-  `decimal` or a converted `bool`); a `string` or `bool` list in the same form compares on both. Compare each side with
-  `ats.Contains(…)` on its own, or read the value first. Refusal only happens when it matters: a statement that reads no
-  content is left alone, and a computed string or date from an unconverted column is not refused. A converted `bool`
-  column is refused against computed booleans too, in comparisons, CASE results and setters. A decimal setter follows the
-  same rule: setting a converted column from a constant, a variable or a column with the same converter works, while
-  setting it from a computed value in another form is refused.
+  `Substring`, concatenation, `AddDays`), which is the provider's ordinary form. A converter of your own on a
+  `DateTimeOffset`, `decimal`, `TimeOnly` or `Guid` column that writes Aronia's form compares with content, and so does
+  one on a `bool` or `DateOnly` column that writes the provider's own form. Any converter on a `string` column is refused
+  against content. A `DateTime` column doesn't compare, whatever its converter writes, since it meets an instant only
+  through a cast.
+  - A collection parameter or an inline list (`new[] { … }`) has one form for all its values. A list compared with both
+    content and an app column is refused only when the two write the type differently (`DateTimeOffset`, `decimal`, a
+    `bool` converted to other than `1`/`0`). Compare each side with `ats.Contains(…)` on its own, or read the value first.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
-    are, converters included: two of them written by the same mapping or converter compare, and a converted column is
-    refused only against content, a computed value or a differently written value. A statement that reads no content
-    isn't checked at all. In a query that does read it,
+    are, converters included: two that one mapping or converter writes compare (a column with a parameter or constant that
+    took its mapping, or with another column of the same converter), also as `ExecuteUpdate`'s setters. A converted column,
+    or a value computed from one, is refused only against content, a computed value or a differently written value. A
+    statement that reads no content isn't checked at all. In a query that does read it,
     another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
     content, nothing stops it.
   - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
