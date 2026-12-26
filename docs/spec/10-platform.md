@@ -963,14 +963,28 @@ decompression-bomb checks):
 ## Email
 
 Invitations and recovery links go by email ([09](09-security.md#identity)). As built (M8-A): the domain core sends
-through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). Two senders:
+through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). An email can
+carry a `ReplyTo` address, a `Language` (`Content-Language`) and `Private`, a mark for a message whose text mustn't be
+logged (a form's answers, for example). `ReplyTo` is null for none, else one plain address: one `@`, a dotted domain, no display name, list or surrounding
+space, an ASCII local part, and a domain of letters, digits and hyphens, with letters outside ASCII allowed there
+(written as punycode) unless the domain's compatibility normal form has whitespace. The rule `EmailMessage.IsValidReplyTo`
+asks first, and accepts only what MimeKit writes and reads back as one mailbox for the SMTP sender. The local part is
+ASCII because it is sent as written without SMTPUTF8. `To` keeps any account address and refuses only header
+breaks. `EmailMessage` refuses a carriage return, a line feed, another control
+character or a Unicode line or paragraph separator (U+2028 or U+2029) in `To`, `ToName`, `Subject`, `Language` and
+`ReplyTo`, naming the property and never repeating the value. Two senders:
 
 - `DevelopmentEmailSender` (core): logs each message (links included, so development only), keeps the last 100 in
-  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set.
+  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set. For a `Private` message
+  the log gives the recipient and subject and says the text was left out, and `ToString` leaves the text out too;
+  `Sent` and the `.eml` file keep the text.
 - `SmtpEmailSender` (`Aronia.Identity`, on MailKit): `Aronia:Email:Smtp` (`Host`, `Port` (587), `Security`: `auto`
   (implicit TLS on 465, else STARTTLS, required except to a relay on loopback), `starttls`, `tls` or `none`;
   `UserName`, `Password`, `Timeout`), from `Aronia:Email:From`. MailKit rather than `System.Net.Mail.SmtpClient`, which
   Microsoft recommends against for new code and which has no implicit TLS.
+
+Both senders write `ReplyTo` as `Reply-To`. Account emails take the recipient's display name with control characters
+and Unicode line or paragraph separators replaced by spaces, so a saved name with a line break still sends.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
 development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it

@@ -21,6 +21,10 @@ public sealed class SmtpEmailSender(EmailOptions options) : IEmailSender
         var mime = new MimeMessage();
         mime.From.Add(MailboxAddress.Parse(options.From ?? throw new InvalidOperationException("Aronia:Email:From isn't set.")));
         mime.To.Add(new MailboxAddress(message.ToName ?? "", message.To));
+        if (message.ReplyTo is { } replyTo)
+        {
+            mime.ReplyTo.Add(new MailboxAddress("", replyTo));
+        }
         mime.Subject = message.Subject;
         mime.Body = new TextPart("plain") { Text = message.Text };
         if (message.Language is { } language)
