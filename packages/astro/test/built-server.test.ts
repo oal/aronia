@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ARONIA_URL_MISSING } from "@aronia-cms/client";
+import { startBuiltServer } from "./built-server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "fixture-server");
@@ -21,7 +22,7 @@ const running: ChildProcess[] = [];
 const portOf = (server: Server) => (server.address() as AddressInfo).port;
 const listen = (server: Server) => new Promise<Server>((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 
-/** Runs a script to its end, or until it is ready. */
+/** Runs a build script to its end. */
 function run(script: string[], env: Record<string, string>): { child: ChildProcess; output: () => string } {
   const { ARONIA_URL: _, NODE_ENV: __, VITEST: ___, ...own } = process.env;
   const child = spawn(process.execPath, script, { env: { ...own, ASTRO_TELEMETRY_DISABLED: "1", NODE_ENV: "production", ...env } });
@@ -39,12 +40,8 @@ async function build(env: Record<string, string> = {}): Promise<void> {
 }
 
 async function start(env: Record<string, string>, built = "plain") {
-  const free = await listen(createServer());
-  const port = portOf(free);
-  await new Promise((resolve) => free.close(resolve));
-  const { output } = run([join(root, "dist", built, "server", "entry.mjs")], { HOST: "127.0.0.1", PORT: String(port), ...env });
-  const site = `http://127.0.0.1:${port}`;
-  await vi.waitFor(async () => void (await fetch(`${site}/`)), { timeout: 15_000, interval: 100 });
+  const { child, site, output } = await startBuiltServer(join(root, "dist", built, "server", "entry.mjs"), env);
+  running.push(child);
   return { site, output };
 }
 
