@@ -399,6 +399,46 @@ describe("the page tree", () => {
     expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved");
   });
 
+  it.each([
+    { language: "en-US", treeLabel: "The site's pages", actions: "Actions for News", moveTo: "Move to…", top: "The site's top level", confirm: "Move", cancel: "Cancel" },
+    { language: "nb-NO", treeLabel: "Sidene på nettstedet", actions: "Handlinger for News", moveTo: "Flytt til …", top: "Øverste nivå på nettstedet", confirm: "Flytt", cancel: "Avbryt" },
+  ])("shows a move refusal's reason and hint in the tree and Move to… ($language)", async ({ language, treeLabel, actions, moveTo, top, confirm, cancel }) => {
+    const detail = "The new parent '0195f3b0-0000-7000-8000-00000000c501' was created in this changeset and isn't published yet, so pages can't be moved under it.";
+    const hint = "Publish it first, or create the page under it in this changeset.";
+    const title = "The parent can't hold this page";
+    const refusal: Answer = {
+      status: 422,
+      body: { type: "about:blank", title, status: 422, code: "validation", reason: "notAllowedChild", detail, hint, errors: [{ pointer: "/parent", code: "notAllowedChild", message: "The parent was created in this changeset and isn't published yet" }] },
+    };
+    const h = host((call) => (pathOf(call).endsWith("/move") ? refusal : undefined));
+    renderAt("/admin/content", h, { browserLanguages: [language] });
+    await screen.findByRole("treegrid", { name: treeLabel });
+    await screen.findByRole("row", { name: /^News/ });
+
+    // Move to…: the dialog shows the core's title, reason and way forward.
+    fireEvent.click(screen.getByRole("button", { name: actions }));
+    const menu = await screen.findByRole("menu", { name: actions });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: moveTo }));
+    const dialog = await screen.findByTestId("move-dialog");
+    fireEvent.click(await within(dialog).findByRole("radio", { name: top }));
+    await waitFor(() => expect((within(dialog).getByRole("button", { name: confirm }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
+    expect(await within(dialog).findByText(title)).toBeTruthy();
+    expect(within(dialog).getByText(detail)).toBeTruthy();
+    expect(within(dialog).getByText(hint)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+
+    // The tree's own move shows the same refusal in its notice.
+    fireEvent.click(within(dialog).getByRole("button", { name: cancel }));
+    await waitFor(() => expect(screen.queryByTestId("move-dialog")).toBeNull());
+    const news = screen.getByRole("row", { name: /^News/ });
+    act(() => news.focus());
+    fireEvent.keyDown(news, { key: "ArrowUp", altKey: true });
+    expect(await screen.findByText(detail)).toBeTruthy();
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("asks before moving a published page in the shared draft, with the addresses that change, and moves with the dry run's token (M14-A2)", async () => {
     const moved = { routes: [{ entry: ids.about, site: "main", locale: "en", from: "/about", to: "/about-us" }], total: 3 };
     const h = host((call) => {
