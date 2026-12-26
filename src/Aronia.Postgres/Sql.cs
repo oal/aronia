@@ -370,16 +370,23 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
         Func<NpgsqlDataReader, T> map, CancellationToken ct)
     {
         var results = parameters.Select(_ => new List<T>()).ToArray();
-        for (var from = 0; from < parameters.Count; from += PendingWrites.MaxBatch)
+        try
         {
-            var first = from;
-            await ReadBatchAsync(ct, [.. parameters.Skip(first).Take(PendingWrites.MaxBatch).Select(p => (sql, p))], async (r, statement) =>
+            for (var from = 0; from < parameters.Count; from += PendingWrites.MaxBatch)
             {
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
+                var first = from;
+                await ReadBatchAsync(ct, [.. parameters.Skip(first).Take(PendingWrites.MaxBatch).Select(p => (sql, p))], async (r, statement) =>
                 {
-                    results[first + statement].Add(map(r));
-                }
-            }).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        results[first + statement].Add(map(r));
+                    }
+                }).ConfigureAwait(false);
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
+        {
+            throw UniqueViolations.ToProblem(ex);
         }
         return results;
     }
