@@ -41,7 +41,7 @@ internal static class ContentCommands
         var path = new Option<string?>("--path") { Description = "Return one field's value only (a field, or a path such as seo.title).", HelpName = "field" };
         var full = Common.Full();
         var select = new Option<string?>("--select", "-s") { Description = "Only these fields (comma-separated), returned whole, to keep the response small.", HelpName = "fields" };
-        var command = new Command("get", "Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).")
+        var command = new Command("get", "Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset). A path or URL finds published pages only.")
         {
             reference, locale, version, changeset, shared, path, select, full,
         };

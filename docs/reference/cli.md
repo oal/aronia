@@ -391,7 +391,7 @@ Find entries (entries.find): by type, site, title text, status, locale, editor a
 
 ## `aronia get <ref>`
 
-Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).
+Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset). A path or URL finds published pages only.
 
 | Option | Description |
 |---|---|
