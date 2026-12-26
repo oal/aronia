@@ -222,13 +222,19 @@ its own and running it again is the retry), and `env status|adopt` (the database
 - Every operation in the catalog, including those added by modules, is reachable through
   `aronia op <name> --input '{…}'`, and `aronia ops` lists them with their schemas. The curated verbs above are thin
   layers over operations.
+- **An argument starting with `@` is Aronia's own.** The CLI turns System.CommandLine's response files off, so
+  `@file` is never replaced with a file's words: `op --input @file.json`, `op -i @file.json`, `jobs run --input
+  @file.json` and `field=@file` reach the CLI's value reader, and a missing file answers `usage`/`fileNotFound`.
 - **Write target.** Writes go to the current target (`cs use`), or to `--changeset <id>` or `--shared`. With none
-  set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when it
-  reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.
+  set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when the
+  host reports the token's actor as `agent: true` ([09 Security](09-security.md#effective-rights)). The environment's
+  agent marker picks which token the CLI signs in with and turns prompts off; it does not decide whether the actor is
+  an agent. Every write result says which target it used.
   A command that reads an entry before writing it (`set`) reads it in the same layer it writes to, so entries created in
   a changeset can be edited there.
-  The `cs` commands that take a changeset act on the current target when none is named, and for an agent without one
-  on its own open changeset (`cs show`, `cs publish`, `cs preview`, …); `cs list` is `cs ls`.
+  The `cs` commands that take a changeset act on the current target when none is named, and for an agent (by the
+  host's actor for the token) without one on its own open changeset (`cs show`, `cs publish`, `cs preview`, …);
+  `cs list` is `cs ls`.
 - `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
   every state but `published` and `abandoned`); `--all` lists every one, `--state` one state. `cs diff` as text
   shows each entry with what publishing would change: one line per changed field, `heading: "Hello" → "Hello, world"`,

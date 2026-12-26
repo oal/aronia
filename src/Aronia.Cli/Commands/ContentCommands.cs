@@ -514,9 +514,9 @@ internal static class ContentCommands
     internal static async Task<string?> ChangesetForReadAsync(Connection connection, string? changeset, bool shared, CancellationToken ct)
     {
         var target = changeset ?? (shared ? "shared" : connection.Target);
-        if (target is null && (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent)
+        if (target is null)
         {
-            target = await ChangesetCommands.AgentChangesetAsync(connection, ct).ConfigureAwait(false);
+            target = await ChangesetCommands.OwnAgentChangesetAsync(connection, ct).ConfigureAwait(false);
         }
         return target is null or "shared" ? null : target;
     }

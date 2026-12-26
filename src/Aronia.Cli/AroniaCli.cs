@@ -9,6 +9,12 @@ namespace Aronia.Cli;
 /// <summary>The <c>aronia</c> command tree and its entry point.</summary>
 internal static class AroniaCli
 {
+    /// <summary>
+    /// Parsing rules for every entry point: response files are off, so an argument that starts with <c>@</c> reaches
+    /// Aronia's own <c>@file</c> reading instead of being replaced with a file's words.
+    /// </summary>
+    internal static readonly ParserConfiguration Parser = new() { ResponseFileTokenReplacer = null };
+
     private const string Description = """
         aronia: the Aronia CLI, for people and coding agents.
 
@@ -39,7 +45,7 @@ internal static class AroniaCli
 
         var root = Build(context, Output, json, jsonl, text);
 
-        var parse = root.Parse(args.Length == 0 ? ["--help"] : args);
+        var parse = root.Parse(args.Length == 0 ? ["--help"] : args, Parser);
         output = new CliOutput(context, CliOutput.Choose(parse.GetValue(json), parse.GetValue(jsonl), parse.GetValue(text), context.IsTerminal))
         {
             CommandLine = string.Join(' ', args.Select(Quote)),
