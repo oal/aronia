@@ -282,12 +282,16 @@ internal static partial class EntryLoader
     internal static Problem Withhold(Actor actor, ContentSchema schema, Problem problem)
     {
         problem = WithholdSite(actor, problem);
-        // A usage problem is about the input, which is the actor's own.
-        if (actor.ReadsContent ? !actor.WithholdsPersonalData : !actor.WithholdsPersonalData && problem.Code == ProblemCode.Usage)
+        if (actor.ReadsContent && !actor.WithholdsPersonalData)
         {
             return problem;
         }
         var type = problem.EntryType is { } named ? schema.FindType(named) : null;
+        // A usage problem is about the input, which is the actor's own, unless it quotes what the model's code threw.
+        if (!actor.WithholdsPersonalData && problem.Code == ProblemCode.Usage && !HoldsForeignText(actor, schema, type, problem))
+        {
+            return problem;
+        }
         var extensions = problem.Extensions;
         if (extensions?["fields"] is JsonArray listed && listed.OfType<JsonObject>().Any(Personal))
         {

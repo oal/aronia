@@ -186,19 +186,32 @@ internal static class SchemaAnalysis
         return Refuse(plan with { Steps = steps }, uncomputed, code, reroutes: false);
     }
 
-    /// <summary>The plan with each type whose computed values couldn't be computed refused at the first step that projects it.</summary>
+    /// <summary>
+    /// The plan with every type whose computed values couldn't be computed refused at the first step that projects it, those of one
+    /// step together. A type no step is known to project (a page moved by another type's reroute) is refused all the same.
+    /// </summary>
     public static SchemaPlan Refuse(SchemaPlan plan, UncomputedEntries uncomputed, ContentSchema code, bool reroutes)
     {
-        var steps = plan.Steps.ToList();
-        foreach (var type in uncomputed.Types.Order(StringComparer.Ordinal))
+        if (uncomputed.IsEmpty)
         {
-            var at = steps.FindIndex(s => s.Supported && UncomputedEntries.Projects(s, code.FindType(type)!, reroutes));
-            if (at >= 0)
-            {
-                steps[at] = uncomputed.Refuse(steps[at], type);
-            }
+            return plan;
+        }
+        var steps = plan.Steps.ToList();
+        foreach (var at in uncomputed.Types.Order(StringComparer.Ordinal).GroupBy(StepOf).ToList())
+        {
+            steps[at.Key] = uncomputed.Refuse(steps[at.Key], [.. at]);
         }
         return plan with { Steps = steps };
+
+        int StepOf(string type)
+        {
+            var at = steps.FindIndex(s => UncomputedEntries.Projects(s, code.FindType(type)!, reroutes));
+            if (at < 0)
+            {
+                at = steps.FindIndex(s => s.Actions.Any(a => a.Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite));
+            }
+            return Math.Max(at, 0);
+        }
     }
 
     /// <summary>

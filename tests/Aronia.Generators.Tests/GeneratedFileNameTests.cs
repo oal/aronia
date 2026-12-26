@@ -124,4 +124,37 @@ public sealed class GeneratedFileNameTests
         Assert.Empty(run.GeneratorDiagnostics);
         Assert.Empty(run.CompileErrors);
     }
+
+    [Theory]
+    [InlineData("[Page(\"true\")] public sealed partial record Sample : IPage<Sample> { [Title] public required string Heading { get; init; } }", "true")]
+    [InlineData("[Entry(\"false\")] public sealed partial record Sample : IEntry;", "false")]
+    [InlineData("[Asset(\"null\")] public sealed partial record Sample : IFile { [Invariant] public AssetBlob? Blob { get; init; } }", "null")]
+    public void A_type_keyed_as_no_enum_value_can_be_is_refused_on_the_type(string type, string key)
+    {
+        var source = Header + "namespace Sample.Model { " + type + " }";
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0027", diagnostic.Id);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains($"the content type '{key}' is keyed '{key}'", message, StringComparison.Ordinal);
+        Assert.Contains($"[RenamedFrom(\"{key}\")]", message, StringComparison.Ordinal);
+        Assert.Equal("Sample", source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+    }
+
+    [Fact]
+    public void A_renamed_type_and_a_standalone_component_so_keyed_build()
+    {
+        // A component's key is no value of EntryType, standalone or not.
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), Header + """
+            namespace Sample.Model
+            {
+                [Entry("truth"), RenamedFrom("true")] public sealed partial record Truth : IEntry;
+                [Component("false", Standalone = true)] public sealed partial record Flag : IComponent { [Title] public required string Name { get; init; } }
+                [Entry("sample")] public sealed partial record Sample : IEntry { public Component<Flag>? Other { get; init; } }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+    }
 }

@@ -31,7 +31,7 @@ internal sealed class EditedModel : IContentModel
         var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
         manifest["hash"] = hash;
         var keys = types.Select(t => (string)t["key"]!).ToHashSet(StringComparer.Ordinal);
-        Current.Value = new ContentModel(manifest.ToJsonString(), hash, 
+        Current.Value = new ContentModel(manifest.ToJsonString(), hash,
             [.. TestModel.TestModel.Model.Types.Where(t => keys.Contains(t.Key)).Select(t => replaced.FirstOrDefault(r => r.Key == t.Key) ?? t)], TestModel.TestModel.Model.Sites);
     }
 

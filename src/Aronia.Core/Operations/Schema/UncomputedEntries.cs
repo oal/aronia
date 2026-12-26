@@ -10,8 +10,14 @@ namespace Aronia.Operations.Schema;
 /// </summary>
 internal sealed class UncomputedEntries
 {
-    /// <summary>How many of the entries a step's description names.</summary>
+    /// <summary>How many of a type's entries a step's description names.</summary>
     private const int Named = 5;
+
+    /// <summary>How many types have their entries named, and what their getter threw quoted.</summary>
+    private const int NamedTypes = 5;
+
+    /// <summary>How much of an exception's message is quoted.</summary>
+    private const int Said = 200;
 
     private readonly Dictionary<string, (SortedSet<string> Fields, HashSet<Guid> Entries, Exception First)> _types = new(StringComparer.Ordinal);
 
@@ -25,32 +31,55 @@ internal sealed class UncomputedEntries
         var values = ComputedValues.TryProject(ctx.Registry, type, fields, out var failure);
         if (failure is not null)
         {
-            if (!_types.TryGetValue(type.Key, out var found))
-            {
-                _types[type.Key] = found = (new SortedSet<string>(StringComparer.Ordinal), [], failure.Exception);
-            }
-            found.Fields.UnionWith(failure.Fields);
-            found.Entries.Add(entry);
+            Note(type.Key, failure.Fields, entry, failure.Exception);
         }
         return values;
     }
 
-    /// <summary>The step, refused for a type's entries: the host that says so may be one that doesn't start, so the step says it all.</summary>
-    public SchemaStep Refuse(SchemaStep step, string type)
+    /// <summary>Counts an entry of a type whose getters for these fields threw.</summary>
+    public void Note(string type, IEnumerable<string> fields, Guid entry, Exception thrown)
     {
-        var (fields, entries, first) = _types[type];
-        var sorted = entries.Order().ToList();
-        var more = sorted.Count > Named ? $" and {sorted.Count - Named} more" : "";
+        if (!_types.TryGetValue(type, out var found))
+        {
+            _types[type] = found = (new SortedSet<string>(StringComparer.Ordinal), [], thrown);
+        }
+        found.Fields.UnionWith(fields);
+        found.Entries.Add(entry);
+    }
+
+    /// <summary>
+    /// The step, refused for every one of these types' entries: the host that says so may be one that doesn't start, so the step says
+    /// it all. It stays short however many fail: ids for the first few types, and what the first few threw, cut.
+    /// </summary>
+    public SchemaStep Refuse(SchemaStep step, IReadOnlyList<string> types)
+    {
+        var found = types.Select(t => (Type: t, _types[t].Fields, Entries: _types[t].Entries.Order().ToList(), _types[t].First)).ToList();
+        var clauses = found.Select((f, i) =>
+        {
+            var text = $"'{f.Type}' can't compute {string.Join(", ", f.Fields.Select(k => $"'{k}'"))} of {f.Entries.Count} published {(f.Entries.Count == 1 ? "entry" : "entries")}";
+            if (i >= NamedTypes)
+            {
+                return text;
+            }
+            var more = f.Entries.Count > Named ? $" and {f.Entries.Count - Named} more" : "";
+            return $"{text}: {string.Join(", ", f.Entries.Take(Named))}{more} (the first threw {f.First.GetType().Name})";
+        });
+        // An entry is of one type. Each type has some of its own among those listed.
+        var affected = found.SelectMany(f => f.Entries.Take(SchemaAnalysis.Sample).Select((id, rank) => (id, rank))).OrderBy(e => e.rank).Select(e => e.id);
+        var thrown = string.Join(" ", found.Take(NamedTypes).Select(f => $"'{f.Type}' first threw {f.First.GetType().Name}: {Cut(f.First.Message)}."));
+        // A step another check refused already keeps what it said.
+        var refused = !step.Supported;
         return step with
         {
             Supported = false,
-            Affected = [.. sorted.Take(SchemaAnalysis.Sample)],
-            AffectedCount = sorted.Count,
-            Description = $"{step.Description}: refused, '{type}' can't compute {string.Join(", ", fields.Select(f => $"'{f}'"))} of {sorted.Count} published " +
-                $"{(sorted.Count == 1 ? "entry" : "entries")}: {string.Join(", ", sorted.Take(Named))}{more} (the first threw {first.GetType().Name}); " +
+            Affected = [.. (refused ? affected.Union(step.Affected) : affected).Take(SchemaAnalysis.Sample)],
+            AffectedCount = found.Sum(f => f.Entries.Count) + (refused ? step.AffectedCount ?? 0 : 0),
+            Description = $"{step.Description}{(refused ? "; also " : ": refused, ")}{string.Join("; ", clauses)}; " +
                 "correct and publish them on a host with the model that is applied now, or make the getter handle the value",
-            Thrown = $"'{type}' first threw {first.GetType().Name}: {first.Message.TrimEnd('.')}.",
+            Thrown = thrown,
         };
+
+        static string Cut(string message) => (message.Length > Said ? message[..Said] + "…" : message).TrimEnd('.');
     }
 
     /// <summary>Whether a step is why a type's published documents are built again, or its pages routed again.</summary>

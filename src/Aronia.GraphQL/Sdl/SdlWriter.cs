@@ -155,6 +155,13 @@ internal static class SdlWriter
                 name = Free(name, name + (entry ? "Entry" : "Component"));
                 Claim(name, $"the content type '{key}'", "type", key);
                 _result.TypeNames[key] = name;
+                // These are the values of the EntryType enum.
+                if (entry && key is "true" or "false" or "null")
+                {
+                    _result.Errors.Add(new SdlError(key,
+                        $"the content type '{key}' is keyed '{key}', and no value of a GraphQL enum is called that: give it another key, with [RenamedFrom(\"{key}\")] on the class if content holds it",
+                        "type", key));
+                }
             }
             foreach (var e in _enums.OrderBy(e => e.Str("name"), StringComparer.Ordinal))
             {
