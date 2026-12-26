@@ -106,8 +106,8 @@ public static class FieldJson
 
     public static T? ToEnum<T>(JsonObject fields, string key, Func<string, T> fromKey) where T : struct, Enum
     {
-        // A member removed from the enum is no value in a read (the field's default, or the first member of a required
-        // one), so a page outlives it, and where values are computed; everywhere else it is an error.
+        // A member removed from the enum is no value in a read (the field's default, or the value 0 of a required one), so a
+        // page outlives it, and where values are computed; everywhere else it is an error.
         if (Get(fields, key) is not { } node || (node.GetValue<string>() is var member && t_level?.HasMember(key, member) == false))
         {
             return null;

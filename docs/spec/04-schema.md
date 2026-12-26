@@ -227,8 +227,8 @@ ones the model declares. When the query engine reads an entry, they carry what i
   code dropped, and the Query API goes on serving it. A typed read can't make an instance of it, so:
   - a component of a type its field no longer allows is left out of a list, and a single one is as if it weren't set
     (`null`, or the component without a value below when the field is required);
-  - a removed enum member is no value: `null` for a nullable field, the field's default, the enum's first member for a
-    required one; such an item of a list is left out;
+  - a removed enum member is no value: `null` for a nullable field, the field's default, the enum's member whose value is
+    0 for a required one; such an item of a list is left out;
   - a reference to an entry of a removed type keeps its `Title` and `Url`, and its `Entry` is `null`; a page of one is nothing
     (a 404), as over HTTP.
 
@@ -264,8 +264,12 @@ public sealed partial class SiteModel : IContentModel;
   `formEmailInput`). It writes no manifest and doesn't get `ARN0018`. Its own build refuses what a compiled assembly
   can't express: page types, starting content, computed values with a `[Visibility]`; types, properties, setters and
   constructors that aren't public; a type key without the prefix; and an initializer other than empty, zero, `false` or
-  an enum's first member. A non-canonical default is written as an attribute instead, for example `[Default(true)]`;
-  the generator reads `[Default]` for a site's own types too. A list takes its items as several values or an array.
+  the enum member whose value is 0. A nullable field's initializer must be `null`, since the site records `null` for
+  it. A non-canonical default is written as an attribute instead, for example `[Default(true)]`, and the initializer
+  must agree with it; a field with `[Default]` and no initializer must still agree with what a new C# instance has.
+  A field whose enum has no member of value 0 must be required, nullable or marked `[Default]`. Whatever the package's
+  build accepts, the value the site records is the value a new C# instance has. A list takes its items as several
+  values or an array. The generator reads `[Default]` for a site's own types too.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
@@ -1107,7 +1111,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0041` | A `[Computed]` property reads a field of its own type with `[Visibility]` or `[PersonalData]`, for more than whether it has a value, and doesn't have that attribute itself (a warning; [Computed values' rules](#computed-values-rules)) |
 | `ARN0042` | *Starting content*: the static `StartingContent` member isn't a property of type `StartingContent<T>` of the declaring type, or its chain uses something other than `.Set(field, value)` and `.Markdown(field, markdown)`, or `For<…>()` names another type; the selector isn't a member directly on the lambda's parameter; a collection has a spread element; a value doesn't convert implicitly to the field's own type; an expression isn't a constant (a method call, `DateTime.Now`, a variable); it is a reference, a `[Unique]` field, a page's `slug`, a singleton's `Key`, text over `MaxLength`/under `MinLength`, a number outside `[Range]`, an integer outside its range (int, or ±2^53 for long), a value of the wrong kind, too many items, a char, a component the field doesn't allow, Markdown over 200 000 characters, a computed or `[Retired]` field, a field the type doesn't have or is set twice, or more than 16 nesting levels; or it is on a component type that isn't standalone or on a plain object. Build time (the host's own compiled model is also checked once at startup, never a stored or applied manifest, [03](03-content-model.md#starting-content)) |
 | `ARN0043` | `[ContentModel(Include = typeof(…))]` names no public type, its assembly has no `[assembly: ContentPackage]` attribute, or that package declares an invalid prefix |
-| `ARN0044` | *Content packages*: a package's type, property, setter or constructor isn't public; a package type is a page, declares starting content, or has a computed value with a `[Visibility]`; its key doesn't start with the package's prefix; its initializer isn't empty, zero, `false` or the first enum member; or an error in a package's type when the site reads it from metadata, named with the type and assembly |
+| `ARN0044` | *Content packages*: a package's type, property, setter or constructor isn't public; a package type is a page, declares starting content, or has a computed value with a `[Visibility]`; its key doesn't start with the package's prefix; its initializer isn't empty, zero, `false` or the enum member whose value is 0, doesn't match `[Default]`, or is a non-null initializer on a nullable field; or an error in a package's type when the site reads it from metadata, named with the type and assembly |
 | `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, or a list of plain objects |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and

@@ -193,7 +193,10 @@ internal sealed record ModelMarker(string? Namespace, string ClassName, string F
 internal sealed record ContentInclude(string TypeName, string MetadataName, string AssemblyName, LocationInfo? Location);
 
 /// <summary>A package assembly: its prefix, name and whether its types are being read from metadata or built in its own project.</summary>
-internal sealed record PackageInfo(string Prefix, string AssemblyName, bool Metadata);
+internal sealed record PackageInfo(string Prefix, string AssemblyName, bool Metadata, LocationInfo? PrefixLocation = null);
+
+/// <summary>What the package step reads: the package types in the order of their declarations and errors in the Include attributes or package types.</summary>
+internal sealed record PackageReadResult(EquatableArray<TypeModel> Types, EquatableArray<DiagnosticInfo> Diagnostics);
 
 /// <summary>A visibility group (<c>[assembly: VisibilityGroup]</c>): its name, labels and earlier names.</summary>
 internal sealed record GroupModel(string Name, string? Label, string? Description, EquatableArray<string> RenamedFrom, LocationInfo? Location);
@@ -1013,7 +1016,8 @@ internal static class ModelParser
     {
         var attribute = assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute);
         var prefix = attribute?.ConstructorArguments.FirstOrDefault().Value as string ?? "";
-        return attribute is null ? null : new PackageInfo(prefix, assembly.Name, metadata);
+        var location = attribute?.ApplicationSyntaxReference?.GetSyntax().GetLocation();
+        return attribute is null ? null : new PackageInfo(prefix, assembly.Name, metadata, LocationInfo.From(location));
     }
 
     /// <summary>Whether a package prefix is a valid key itself.</summary>
@@ -1028,7 +1032,7 @@ internal static class ModelParser
 
     private static DiagnosticInfo WrapPackageDiagnostic(DiagnosticInfo diagnostic, string type, string assembly)
     {
-        if (diagnostic.Descriptor.Id == Diagnostics.ContentPackageError.Id)
+        if (diagnostic.Descriptor.Id == Diagnostics.ContentPackageError.Id || diagnostic.Descriptor.DefaultSeverity != DiagnosticSeverity.Error)
         {
             return diagnostic;
         }
@@ -1042,12 +1046,13 @@ internal static class ModelParser
     /// named assemblies' own metadata is walked; an Include whose assembly has no <c>[assembly: ContentPackage]</c>, or
     /// isn't a public type, is ARN0043.
     /// </summary>
-    public static EquatableArray<TypeModel> ReadIncludedPackages(Compilation compilation, IReadOnlyList<ContentInclude> includes,
+    public static EquatableArray<TypeModel> ReadIncludedPackages(IReadOnlyList<ContentInclude> includes, IReadOnlyList<MetadataReference> references,
         List<DiagnosticInfo> diagnostics)
     {
+        var compilation = CSharpCompilation.Create("Aronia.PackageReader", references: references);
         var types = new List<TypeModel>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var allowed = new HashSet<string>(StringComparer.Ordinal) { compilation.Assembly.Name };
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
         var packages = new List<(ContentInclude Include, IAssemblySymbol Assembly, PackageInfo Package)>();
         foreach (var include in includes)
         {
@@ -1149,12 +1154,12 @@ internal static class ModelParser
         {
             foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
             {
-                if (property.IsStatic || property.IsIndexer || property.Name == "EqualityContract" ||
-                    HasAttribute(property, "Aronia.ComputedAttribute") || property.GetMethod is null || property.SetMethod is null)
+                if (property.IsStatic || property.IsIndexer || property.Name == "EqualityContract" || HasAttribute(property, "Aronia.ComputedAttribute"))
                 {
                     continue;
                 }
-                if (property.DeclaredAccessibility != Accessibility.Public ||
+                if (property.GetMethod is null || property.SetMethod is null ||
+                    property.DeclaredAccessibility != Accessibility.Public ||
                     property.GetMethod.DeclaredAccessibility != Accessibility.Public ||
                     property.SetMethod.DeclaredAccessibility != Accessibility.Public)
                 {
@@ -1274,7 +1279,7 @@ internal static class ModelParser
                     Location: LocationInfo.From(location),
                     ItemType: CSharpNames.FullName(item),
                     Editor: listEditor.IsEmpty ? null : listEditor);
-                if (context.Package is { } listPackage)
+                if (context.Package is { Metadata: false } listPackage)
                 {
                     CheckPackageInitializer(property, listModel, context, listPackage, diagnostics);
                 }
@@ -1427,7 +1432,13 @@ internal static class ModelParser
                 {
                     var owner = context.DeclaringTypeName is { } declaringFailed ? $"{declaringFailed}.{property.Name}" : property.Name;
                     ReportPackage(diagnostics, location, owner, failedPackage,
-                        "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the first enum member, or [Default(…)]");
+                        "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
+                }
+                else if (context.Package is { } enumPackage && kind == "enum")
+                {
+                    var owner = context.DeclaringTypeName is { } declaringEnum ? $"{declaringEnum}.{property.Name}" : property.Name;
+                    ReportPackage(diagnostics, location, owner, enumPackage,
+                        "the enum has no member with value 0 and the field has no [Default]: make it required or nullable, or mark it [Default(…)]");
                 }
                 else
                 {
@@ -1669,7 +1680,7 @@ internal static class ModelParser
             Editor: editor.IsEmpty ? null : editor,
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray());
-        if (context.Package is { } package)
+        if (context.Package is { Metadata: false } package)
         {
             CheckPackageInitializer(property, fieldModel, context, package, diagnostics);
         }
@@ -2024,7 +2035,7 @@ internal static class ModelParser
         if (syntax is null && context.Package is { Metadata: true })
         {
             // A compiled assembly has no initializer to read: a package's build has already refused anything other than
-            // the canonical default (empty, zero, false or the first enum member), or [Default] was read above.
+            // the canonical default (empty, zero, false or the enum member whose value is zero), or [Default] was read above.
             return accessor switch
             {
                 "refs" or "components" or "list" => FieldDefault.EmptyList,
@@ -2032,7 +2043,7 @@ internal static class ModelParser
                 "bool" => new FieldDefault("bool", "false"),
                 "int32" or "int64" or "double" => new FieldDefault("number", "0"),
                 "decimal" => new FieldDefault("decimal", "0"),
-                "enum" => enumModel?.Members.FirstOrDefault() is { } first ? new FieldDefault("enum", first.Key) : null,
+                "enum" => EnumDefault(property.Type, enumModel, 0m),
                 "richText" => FieldDefault.EmptyRichText,
                 "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
                 _ => null,
@@ -2172,24 +2183,39 @@ internal static class ModelParser
             problem = "null isn't a default the manifest can record";
             return null;
         }
+        if (accessor == "enum")
+        {
+            var enumType = EnumTypeOf(fieldType, fromList);
+            if (enumType is not null && (constant.Kind != TypedConstantKind.Enum || constant.Type is null || !SymbolEqualityComparer.Default.Equals(constant.Type, enumType)))
+            {
+                problem = $"an enum field wants a member of {enumType.Name}";
+                return null;
+            }
+        }
+        return DefaultFromValue(accessor, constant.Value, fieldType, enumModel, fromList, out problem);
+    }
+
+    private static FieldDefault? DefaultFromValue(string accessor, object? value, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
+    {
+        problem = null;
         switch (accessor)
         {
             case "string" or "slug":
-                if (constant.Value is string text)
+                if (value is string text)
                 {
                     return new FieldDefault("string", text);
                 }
                 problem = "a text field wants text";
                 return null;
             case "bool":
-                if (constant.Value is bool flag)
+                if (value is bool flag)
                 {
                     return new FieldDefault("bool", flag ? "true" : "false");
                 }
                 problem = "a boolean field wants true or false";
                 return null;
             case "int32":
-                if (!TryInteger(constant.Value, out var intValue))
+                if (!TryInteger(value, out var intValue))
                 {
                     problem = "a number field wants a whole number";
                     return null;
@@ -2201,14 +2227,14 @@ internal static class ModelParser
                 }
                 return new FieldDefault("number", intValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
             case "int64":
-                if (!TryInteger(constant.Value, out var longValue))
+                if (!TryInteger(value, out var longValue))
                 {
                     problem = "a number field wants a whole number";
                     return null;
                 }
                 return new FieldDefault("number", longValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
             case "double":
-                if (!TryDouble(constant.Value, out var doubleValue) || double.IsNaN(doubleValue) || double.IsInfinity(doubleValue))
+                if (!TryDouble(value, out var doubleValue) || double.IsNaN(doubleValue) || double.IsInfinity(doubleValue))
                 {
                     problem = "a number field wants a finite number";
                     return null;
@@ -2216,7 +2242,7 @@ internal static class ModelParser
                 return new FieldDefault("number", doubleValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             case "decimal":
                 decimal decimalValue;
-                if (constant.Value is string decimalText)
+                if (value is string decimalText)
                 {
                     if (!decimal.TryParse(decimalText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimalValue))
                     {
@@ -2224,7 +2250,7 @@ internal static class ModelParser
                         return null;
                     }
                 }
-                else if (!TryDecimal(constant.Value, out decimalValue))
+                else if (!TryDecimal(value, out decimalValue))
                 {
                     problem = "a decimal field wants a number";
                     return null;
@@ -2238,19 +2264,11 @@ internal static class ModelParser
                     return null;
                 }
                 var members = enumType.GetMembers().OfType<IFieldSymbol>().Where(m => m.IsConst && m.HasConstantValue).ToList();
-                IFieldSymbol? member;
-                if (constant.Value is string memberName)
-                {
-                    member = members.FirstOrDefault(m => EnumMemberKey(m) == memberName || m.Name == memberName);
-                }
-                else
-                {
-                    var numeric = EnumValue(constant.Value);
-                    member = members.FirstOrDefault(m => EnumValue(m.ConstantValue) == numeric);
-                }
+                var numeric = EnumValue(value);
+                var member = members.FirstOrDefault(m => EnumValue(m.ConstantValue) == numeric);
                 if (member is null)
                 {
-                    problem = "no member of the enum has that value";
+                    problem = $"no member of {enumType.Name} has that value";
                     return null;
                 }
                 return new FieldDefault("enum", EnumMemberKey(member));
@@ -2329,38 +2347,245 @@ internal static class ModelParser
         return false;
     }
 
-    /// <summary>A package's build refuses an initializer it can't read from metadata, unless [Default] says the value.</summary>
+    /// <summary>
+    /// A package's fields must start with the value the site records: the build refuses an initializer the site can't read
+    /// from metadata, a nullable field whose initializer isn't null, an enum initializer that isn't the member with value
+    /// 0, a [Default] that disagrees with the initializer (or with the default of no initializer), and an enum with no
+    /// member of value 0 unless the field is required, nullable or has [Default].
+    /// </summary>
     private static void CheckPackageInitializer(IPropertySymbol property, FieldModel field, FieldContext context, PackageInfo package, List<DiagnosticInfo> diagnostics)
     {
-        if (HasAttribute(property, DefaultAttribute))
-        {
-            return;
-        }
         var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
-        if (syntax?.Initializer?.Value is not { } initializer)
-        {
-            return;
-        }
-        if (IsCanonicalPackageInitializer(property, field, initializer, context))
-        {
-            return;
-        }
+        var initializer = syntax?.Initializer?.Value;
+        var hasDefault = HasAttribute(property, DefaultAttribute);
         var owner = context.DeclaringTypeName is { } declaring ? $"{declaring}.{property.Name}" : property.Name;
-        ReportPackage(diagnostics, property.Locations.FirstOrDefault(), owner, package,
-            "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the first enum member, or [Default(…)]");
+        void Fail(string reason) => ReportPackage(diagnostics, property.Locations.FirstOrDefault(), owner, package, reason);
+
+        if (initializer is null)
+        {
+            if (field.ClrNullable || field.Required)
+            {
+                return;
+            }
+            if (!hasDefault)
+            {
+                // ResolveDefault gives a default only for kinds whose C# default is recordable: false, zero, or the enum member with value 0.
+                return;
+            }
+            var defaultActual = CSharpDefaultValue(property, field, context, out var defaultProblem);
+            if (defaultActual is null)
+            {
+                Fail(defaultProblem ?? "the field's [Default] needs an initializer: a new C# instance starts with a different value");
+            }
+            else if (!defaultActual.Equals(field.Default))
+            {
+                Fail("its [Default] doesn't match what a new C# instance has without an initializer; add the initializer or change [Default]");
+            }
+            return;
+        }
+
+        if (field.ClrNullable)
+        {
+            var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
+            var constant = semantic.GetConstantValue(initializer);
+            if (constant.HasValue && constant.Value is null)
+            {
+                return;
+            }
+            Fail("a nullable field's initializer must be null: the site records null, so a new C# instance must be null too");
+            return;
+        }
+
+        var actual = EvaluatePackageInitializer(property, field, context, initializer, out var problem);
+        if (actual is null)
+        {
+            Fail(problem ?? "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
+            return;
+        }
+        if (hasDefault)
+        {
+            if (!actual.Equals(field.Default))
+            {
+                Fail("its initializer doesn't match [Default(…)]: the site records the attribute's value, so a new C# instance must have the same value");
+            }
+            return;
+        }
+        if (!IsCanonicalPackageInitializer(property, field, initializer, context))
+        {
+            Fail("its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
+            return;
+        }
+        if (!field.Required && !actual.Equals(field.Default))
+        {
+            Fail("its initializer doesn't match the default the site records");
+        }
+    }
+
+    private static FieldDefault? CSharpDefaultValue(IPropertySymbol property, FieldModel field, FieldContext context, out string? problem)
+    {
+        problem = null;
+        if (field.ClrNullable)
+        {
+            return FieldDefault.None;
+        }
+        switch (field.Accessor)
+        {
+            case "string" or "slug" or "richText" or "object" or "list" or "refs" or "components" or "objects" or "ref" or "asset" or "component" or "link" or "blob" or "json":
+                problem = "a new C# instance has null for this field";
+                return null;
+            case "bool":
+                return new FieldDefault("bool", "false");
+            case "int32" or "int64" or "double":
+                return new FieldDefault("number", "0");
+            case "decimal":
+                return new FieldDefault("decimal", "0");
+            case "enum":
+                var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
+                var enumDefault = EnumDefault(property.Type, enumModel, 0m);
+                if (enumDefault is null)
+                {
+                    problem = "the enum has no member with value 0, so a new C# instance's value can't be recorded";
+                }
+                return enumDefault;
+            default:
+                problem = "a new C# instance's value can't be recorded as the field's default";
+                return null;
+        }
+    }
+
+    private static FieldDefault? EvaluatePackageInitializer(IPropertySymbol property, FieldModel field, FieldContext context, ExpressionSyntax initializer, out string? problem)
+    {
+        problem = null;
+        var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
+        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
+        if (field.Kind is "objects" or "list" or "refs" or "components")
+        {
+            if (!TryListElements(initializer, out var elements))
+            {
+                problem = "a list's initializer must be a list of constants";
+                return null;
+            }
+            if (elements.Count == 0)
+            {
+                return FieldDefault.EmptyList;
+            }
+            if (field.Kind != "list")
+            {
+                problem = "a list of references, components or plain objects can only start empty";
+                return null;
+            }
+            var items = new List<FieldDefault>();
+            foreach (var element in elements)
+            {
+                if (DefaultFromExpression(element, semantic, field.ItemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
+                {
+                    problem = itemProblem ?? "an item of the list has no default the manifest can record";
+                    return null;
+                }
+                items.Add(item);
+            }
+            return FieldDefault.List(items.ToEquatableArray());
+        }
+        if (field.Kind == "richText")
+        {
+            var symbolName = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
+            if (symbolName == "Aronia.RichText.Empty" ||
+                (symbolName is { } generic && generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal)))
+            {
+                return FieldDefault.EmptyRichText;
+            }
+            problem = "rich text starts as RichText.Empty";
+            return null;
+        }
+        if (field.Kind == "object")
+        {
+            var isNew = initializer switch
+            {
+                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
+                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
+                _ => false,
+            };
+            if (isNew && field.ObjectName is not null)
+            {
+                return FieldDefault.Object(field.ObjectName);
+            }
+            problem = "a plain object starts from new()";
+            return null;
+        }
+        var constant = semantic.GetConstantValue(initializer);
+        if (constant.HasValue && constant.Value is not null)
+        {
+            return DefaultFromValue(field.Accessor, constant.Value, property.Type, enumModel, fromList: false, out problem);
+        }
+        var symbol = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
+        if (field.Accessor is "string" or "slug" && symbol == "string.Empty")
+        {
+            return new FieldDefault("string", "");
+        }
+        problem = constant.HasValue
+            ? "null isn't a default the manifest can record for this field"
+            : "its initializer isn't a constant the manifest can record";
+        return null;
+    }
+
+    private static FieldDefault? DefaultFromExpression(ExpressionSyntax expression, SemanticModel semantic, string accessor, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
+    {
+        problem = null;
+        var constant = semantic.GetConstantValue(expression);
+        if (constant.HasValue && constant.Value is not null)
+        {
+            return DefaultFromValue(accessor, constant.Value, fieldType, enumModel, fromList, out problem);
+        }
+        var symbol = semantic.GetSymbolInfo(expression).Symbol?.ToDisplayString();
+        if (accessor is "string" or "slug" && symbol == "string.Empty")
+        {
+            return new FieldDefault("string", "");
+        }
+        problem = constant.HasValue
+            ? "null isn't a value for an item of this list"
+            : "an item isn't a constant the manifest can record";
+        return null;
+    }
+
+    private static bool TryListElements(ExpressionSyntax initializer, out List<ExpressionSyntax> elements)
+    {
+        elements = [];
+        switch (initializer)
+        {
+            case CollectionExpressionSyntax collection:
+                foreach (var element in collection.Elements)
+                {
+                    if (element is not ExpressionElementSyntax expression)
+                    {
+                        return false;
+                    }
+                    elements.Add(expression.Expression);
+                }
+                return true;
+            case ArrayCreationExpressionSyntax { Initializer: { } array }:
+                elements.AddRange(array.Expressions);
+                return true;
+            case ImplicitArrayCreationExpressionSyntax implicitArray:
+                elements.AddRange(implicitArray.Initializer.Expressions);
+                return true;
+            case ObjectCreationExpressionSyntax { Initializer: { } created }:
+                elements.AddRange(created.Expressions);
+                return true;
+            case ImplicitObjectCreationExpressionSyntax { Initializer: { } implicitCreated }:
+                elements.AddRange(implicitCreated.Expressions);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static bool IsCanonicalPackageInitializer(IPropertySymbol property, FieldModel field, ExpressionSyntax initializer, FieldContext context)
     {
         var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
         var constant = semantic.GetConstantValue(initializer);
-        if (constant.HasValue && constant.Value is null)
-        {
-            return field.ClrNullable;
-        }
         if (field.Kind is "objects" or "list" or "refs" or "components")
         {
-            return IsEmptyList(initializer);
+            return TryListElements(initializer, out var elements) && elements.Count == 0;
         }
         if (field.Kind == "richText")
         {
@@ -2412,23 +2637,11 @@ internal static class ModelParser
                 return false;
             }
             var enumType = EnumTypeOf(property.Type, fromList: false);
-            var first = enumType?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(m => m.IsConst && m.HasConstantValue);
-            return first is not null && EnumValue(first.ConstantValue) == EnumValue(constant.Value);
+            var zero = enumType?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(m => m.IsConst && m.HasConstantValue && EnumValue(m.ConstantValue) == 0m);
+            return zero is not null && EnumValue(zero.ConstantValue) == EnumValue(constant.Value);
         }
         return false;
     }
-
-    private static bool IsEmptyList(ExpressionSyntax initializer) => initializer switch
-    {
-        CollectionExpressionSyntax { Elements.Count: 0 } => true,
-        ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
-        ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
-        ArrayCreationExpressionSyntax creation => creation.Initializer is null &&
-            creation.Type.RankSpecifiers.FirstOrDefault()?.Sizes.Count == 1 &&
-            creation.Type.RankSpecifiers.FirstOrDefault()!.Sizes[0] is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } literal &&
-            literal.Token.Value is 0,
-        _ => false,
-    };
 
     /// <summary>A decimal in the wire's canonical form: invariant culture, no exponent, no trailing zeros.</summary>
     internal static string FormatDecimal(decimal value) =>

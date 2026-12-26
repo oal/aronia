@@ -39,7 +39,7 @@ partial class PackageModel
         Rounds = global::Aronia.Serialization.FieldJson.ToInt32(fields, "rounds") ?? 3,
         Hint = global::Aronia.Serialization.FieldJson.ToString(fields, "hint") ?? "Say it plainly",
         Tone = global::Aronia.Serialization.FieldJson.ToEnum(fields, "tone", SurveyToneFromKey) ?? global::Sample.Package.SurveyTone.Friendly,
-        Tags = global::Aronia.Serialization.FieldJson.ToList<string>(fields, "tags", static n => global::Aronia.Serialization.FieldJson.ItemString(n)),
+        Tags = fields.ContainsKey("tags") ? global::Aronia.Serialization.FieldJson.ToList<string>(fields, "tags", static n => global::Aronia.Serialization.FieldJson.ItemString(n)) : new string[] { "one", "two" },
         Meta = global::Aronia.Serialization.FieldJson.ToObject<global::Sample.Package.SurveyMeta>(fields, "meta", SurveyMetaFromFields) ?? new global::Sample.Package.SurveyMeta(),
         Inputs = global::Aronia.Serialization.FieldJson.ToComponents<global::Sample.Package.ISurveyInput>(fields, "inputs", static (type, f) => type switch { "surveyNote" => SurveyNoteFromFields(f), "surveyText" => SurveyTextFromFields(f), _ => throw new global::System.Text.Json.JsonException("The component type '" + type + "' isn't allowed in 'inputs'.") }, static type => type switch { _ => throw new global::System.Text.Json.JsonException("The component type '" + type + "' can't be shared in 'inputs'.") }),
     };

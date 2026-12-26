@@ -659,8 +659,8 @@ public sealed class ContentPackageAttribute(string prefix) : Attribute
 
 /// <summary>
 /// A default value other than the one a compiled assembly can read from an initializer (empty, zero, <c>false</c> or
-/// an enum's first member), such as <c>[Default(true)]</c>. The generator reads it for a package's types and a site's
-/// own. A list takes its items as several values or an array.
+/// the enum member whose value is 0), such as <c>[Default(true)]</c>. The generator reads it for a package's types and
+/// a site's own. A package's initializer must agree with it. A list takes its items as several values or an array.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class DefaultAttribute : Attribute

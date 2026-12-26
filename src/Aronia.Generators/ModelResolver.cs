@@ -107,13 +107,15 @@ internal static class ModelResolver
     /// </summary>
     private static List<InterfaceModel> Interfaces(List<TypeModel> types, List<ObjectModel> objects, List<Diagnostic> diagnostics)
     {
-        var symbols = new Dictionary<string, (string Kind, FieldModel Field)>(StringComparer.Ordinal);
-        foreach (var field in types.SelectMany(t => t.Fields).Concat(objects.SelectMany(o => o.Fields)).Where(f => f.Interface is not null))
+        var symbols = new Dictionary<string, (string Kind, FieldModel Field, string Owner, string? Package)>(StringComparer.Ordinal);
+        var owners = types.SelectMany(t => t.Fields.Select(f => (Field: f, Owner: t.Name, Package: t.PackageAssembly)))
+            .Concat(objects.SelectMany(o => o.Fields.Select(f => (Field: f, Owner: o.Name, Package: o.PackageAssembly))));
+        foreach (var (field, owner, package) in owners.Where(o => o.Field.Interface is not null))
         {
             var symbol = InterfaceSymbol(field)!;
             if (!symbols.ContainsKey(symbol))
             {
-                symbols[symbol] = (field.Kind is "component" or "components" ? "component" : "entry", field);
+                symbols[symbol] = (field.Kind is "component" or "components" ? "component" : "entry", field, owner, package);
             }
         }
         var result = new List<InterfaceModel>();
@@ -123,7 +125,8 @@ internal static class ModelResolver
             {
                 foreach (var entry in group)
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.NameCollision, entry.Value.Field.Location?.ToLocation(), group.Key,
+                    var field = entry.Value.Field;
+                    diagnostics.Add(Error(entry.Value.Package, entry.Value.Owner, field.Location?.ToLocation(), Diagnostics.NameCollision, group.Key,
                         $"two interfaces are named '{group.Key}' ({string.Join(", ", group.Select(g => Short(g.Key)))}); generated GraphQL and front-end types are named after them"));
                 }
                 continue;

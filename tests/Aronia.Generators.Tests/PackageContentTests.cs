@@ -40,19 +40,19 @@ public sealed class PackageContentTests
             public bool Enabled { get; init; } = false;
 
             [Default(true)]
-            public bool Anonymous { get; init; }
+            public bool Anonymous { get; init; } = true;
 
             [Default(3)]
-            public int Rounds { get; init; }
+            public int Rounds { get; init; } = 3;
 
             [Default("Say it plainly")]
-            public string Hint { get; init; } = "";
+            public string Hint { get; init; } = "Say it plainly";
 
             [Default(SurveyTone.Friendly)]
-            public SurveyTone Tone { get; init; } = SurveyTone.Plain;
+            public SurveyTone Tone { get; init; } = SurveyTone.Friendly;
 
             [Default("one", "two")]
-            public IReadOnlyList<string> Tags { get; init; } = [];
+            public IReadOnlyList<string> Tags { get; init; } = ["one", "two"];
 
             public SurveyMeta Meta { get; init; } = new();
 
