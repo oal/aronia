@@ -534,7 +534,9 @@ makes its own gate script or lock.
   driver, and waits for a line in its log; a start that loses Ryuk this way is tried again (three times) by `Aronia.Testing`, and where that still times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
-  manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
+  manifest hash. A template that failed isn't kept: the caller whose configuration made it gets the failure, whoever waited for
+  that template tries again with its own configuration, and what the attempt left behind, a SQLite file and its sidecars or a
+  Postgres database of that name, is removed. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
   plain `docker.io/library/postgres:18`, as databases without pgvector are): `AroniaTestHost.StartAsync<TModel>(…, server: await
   AroniaPostgres.GetVectorAsync())`, `docker.io/pgvector/pgvector:pg18` by default (`ARONIA_TEST_PGVECTOR_IMAGE`
   overrides it, `ARONIA_TEST_PGVECTOR` names a server you run). `AroniaPostgres.StartAsync(settings)` starts a server of its own with other

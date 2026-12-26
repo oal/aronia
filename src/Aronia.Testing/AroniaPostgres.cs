@@ -40,7 +40,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
     private static AroniaPostgres? _vector;
 
     private readonly IContainer? _container;
-    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _templates = new();
+    private readonly ConcurrentDictionary<string, TestDatabase.TemplateEntry> _templates = new();
     private readonly SemaphoreSlim _cloneLock = new(1, 1);
 
     private AroniaPostgres(string adminConnectionString, IContainer? container)
@@ -202,7 +202,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// </summary>
     public async Task<TestDatabase> CreateDatabaseAsync(ContentModel model, Action<AroniaBuilder> configure, CancellationToken cancellationToken = default)
     {
-        var template = await _templates.GetOrAdd(model.ManifestHash, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(model, configure))).Value.ConfigureAwait(false);
+        var template = await TestDatabase.GetOrCreateTemplateAsync(_templates, model.ManifestHash, () => CreateTemplateAsync(model, configure)).ConfigureAwait(false);
         var name = "aronia_test_" + Guid.NewGuid().ToString("N")[..16];
         await _cloneLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -231,27 +231,34 @@ public sealed class AroniaPostgres : IAsyncDisposable
         var name = "aronia_template_" + model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16];
         await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
         await ExecuteAsync($"CREATE DATABASE \"{name}\"", CancellationToken.None).ConfigureAwait(false);
-
-        // The template is prepared by the same startup code a host runs: migrations, then the schema plan.
-        var connectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = name, Pooling = false }.ConnectionString;
-        var services = new ServiceCollection();
-        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
-        services.AddAroniaCore(cms =>
+        try
         {
-            cms.UsePostgres(connectionString);
-            configure(cms);
-        });
-        TestDatabase.PrepareTemplate(services);
-        await using (var provider = services.BuildServiceProvider())
-        {
-            await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            // The template is prepared by the same startup code a host runs: migrations, then the schema plan.
+            var connectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = name, Pooling = false }.ConnectionString;
+            var services = new ServiceCollection();
+            services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+            services.AddAroniaCore(cms =>
+            {
+                cms.UsePostgres(connectionString);
+                configure(cms);
+            });
+            TestDatabase.PrepareTemplate(services);
+            await using (var provider = services.BuildServiceProvider())
+            {
+                await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
+            await using (var connection = new NpgsqlConnection(connectionString))
+            {
+                await connection.OpenAsync().ConfigureAwait(false);
+                await using var command = new NpgsqlCommand("DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'", connection);
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
         }
-        // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
-        await using (var connection = new NpgsqlConnection(connectionString))
+        catch
         {
-            await connection.OpenAsync().ConfigureAwait(false);
-            await using var command = new NpgsqlCommand("DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'", connection);
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
+            throw;
         }
         return name;
     }
@@ -310,6 +317,35 @@ public sealed class TestDatabase : IAsyncDisposable
 
     internal TestDatabase(string name, string connectionString, Action<AroniaBuilder> use, Func<Task> drop) =>
         (Name, ConnectionString, Use, _drop) = (name, connectionString, use, drop);
+
+    /// <summary>Makes and keeps a database template, keyed by model. A failed attempt is removed, and its caller gets the
+    /// failure; whoever waited for another caller's attempt tries again with its own configuration.</summary>
+    internal static async Task<string> GetOrCreateTemplateAsync(
+        ConcurrentDictionary<string, TemplateEntry> templates, string key, Func<Task<string>> create)
+    {
+        while (true)
+        {
+            var mine = new TemplateEntry(create);
+            var entry = templates.GetOrAdd(key, mine);
+            try
+            {
+                return await entry.Template.Value.ConfigureAwait(false);
+            }
+            catch
+            {
+                templates.TryRemove(new KeyValuePair<string, TemplateEntry>(key, entry));
+                if (ReferenceEquals(entry, mine))
+                {
+                    throw;
+                }
+            }
+        }
+    }
+
+    internal sealed class TemplateEntry(Func<Task<string>> create)
+    {
+        public Lazy<Task<string>> Template { get; } = new(create);
+    }
 
     /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (<see cref="AroniaSqlite"/>).</summary>
     internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }

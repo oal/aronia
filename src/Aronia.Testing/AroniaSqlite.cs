@@ -14,7 +14,7 @@ namespace Aronia.Testing;
 /// </summary>
 public static class AroniaSqlite
 {
-    private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Templates = new();
+    private static readonly ConcurrentDictionary<string, TestDatabase.TemplateEntry> Templates = new();
     private static readonly Lazy<string> Folder = new(() =>
     {
         var folder = Directory.CreateDirectory(Path.Combine(Parent(), $"aronia-test-{Environment.ProcessId}-{Guid.NewGuid():N}")).FullName;
@@ -47,7 +47,7 @@ public static class AroniaSqlite
 
     private static async Task<TestDatabase> CreateDatabaseAsync(ContentModel model, Action<AroniaBuilder> configure)
     {
-        var template = await Templates.GetOrAdd(model.ManifestHash, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(model, configure))).Value.ConfigureAwait(false);
+        var template = await TestDatabase.GetOrCreateTemplateAsync(Templates, model.ManifestHash, () => CreateTemplateAsync(model, configure)).ConfigureAwait(false);
         var name = "test-" + Guid.NewGuid().ToString("N")[..16];
         var file = Path.Combine(Folder.Value, name + ".db");
         File.Copy(template, file);
@@ -66,25 +66,42 @@ public static class AroniaSqlite
     private static async Task<string> CreateTemplateAsync(ContentModel model, Action<AroniaBuilder> configure)
     {
         var file = Path.Combine(Folder.Value, $"template-{model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16]}.db");
-        var services = new ServiceCollection();
-        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
-        services.AddAroniaCore(cms =>
+        DeleteTemplate(file);
+        try
         {
-            cms.UseSqlite(file);
-            configure(cms);
-        });
-        TestDatabase.PrepareTemplate(services);
-        await using (var provider = services.BuildServiceProvider())
-        {
-            await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            var services = new ServiceCollection();
+            services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+            services.AddAroniaCore(cms =>
+            {
+                cms.UseSqlite(file);
+                configure(cms);
+            });
+            TestDatabase.PrepareTemplate(services);
+            await using (var provider = services.BuildServiceProvider())
+            {
+                await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
+            // Closing the last connection also moves the write-ahead log into the file, which is all a copy takes.
+            await using var connection = new SqliteConnection(ConnectionString(file));
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM consumers WHERE name LIKE 'handler:%'";
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            return file;
         }
-        // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
-        // Closing the last connection also moves the write-ahead log into the file, which is all a copy takes.
-        await using var connection = new SqliteConnection(ConnectionString(file));
-        await connection.OpenAsync().ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM consumers WHERE name LIKE 'handler:%'";
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        return file;
+        catch
+        {
+            DeleteTemplate(file);
+            throw;
+        }
+    }
+
+    private static void DeleteTemplate(string file)
+    {
+        foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
+        {
+            File.Delete(file + suffix);
+        }
     }
 }
