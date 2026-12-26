@@ -1,7 +1,11 @@
 using System.Buffers;
 using System.Text;
 
+#if ARONIA_CLI
+namespace Aronia.Cli.Content;
+#else
 namespace Aronia.Content;
+#endif
 
 /// <summary>
 /// Stega marks (docs/spec/07-frontend.md#stega): a field's address (<c>entryId:locale:path</c>, what <c>editable()</c>

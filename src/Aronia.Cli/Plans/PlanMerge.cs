@@ -38,12 +38,22 @@ internal static class PlanMerge
     };
 
     /// <summary>
-    /// The merged plan, the keys it added and removed, the text files it wrote, where the names it doesn't know and couldn't
-    /// keep were, and whether comments inside it were dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
-    /// header and the plan).
+    /// The merged plan, the keys it added and removed, the text files it has to write after the plan file (<see cref="WriteTextFiles"/>),
+    /// where the names it doesn't know and couldn't keep were, and whether comments inside it were dropped; <see cref="Text"/> is
+    /// the YAML plan's new text when its steps' text could be kept (else null: write the header and the plan).
     /// </summary>
-    internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts, bool DroppedComments, string? Text,
-        List<string> Lost);
+    internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts,
+        List<(string Path, string Text)> TextWrites, bool DroppedComments, string? Text, List<string> Lost)
+    {
+        /// <summary>Writes the collected text files. Call it after the plan file was written.</summary>
+        public void WriteTextFiles()
+        {
+            foreach (var (path, text) in TextWrites)
+            {
+                File.WriteAllText(path, text, new UTF8Encoding(false));
+            }
+        }
+    }
 
     public static async Task<Result> MergeAsync(Connection connection, CliContext context, string planPath, IReadOnlyList<string> refs, IReadOnlyList<string> types,
         string? site, bool withRefs, bool publishedAt, CancellationToken ct)
@@ -354,7 +364,7 @@ internal static class PlanMerge
         var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
         var mapper = new PlanValueMapper(
             export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection, sharedTextFiles);
-        JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? stepBefore, string name, string locale, JsonObject? createFields)
+        JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? stepBefore, string name, string locale)
         {
             var beforeFields = BeforeFields(id, locale);
             var result = new JsonObject();
@@ -365,7 +375,9 @@ internal static class PlanMerge
                 var value = fields[key];
                 var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
                 var beforeHas = beforeFields.TryGetValue(key, out var beforeValue);
-                if (!beforeHas && IsDefault(field, value) && (createFields is null || IsDefault(field, createFields[key])))
+                // A default is left out unless that locale's own steps set the field. A set step's fields are its locale's
+                // localized fields only (PlanExport), so no non-localized field from the create step needs comparing.
+                if (!beforeHas && IsDefault(field, value))
                 {
                     continue;
                 }
@@ -449,7 +461,7 @@ internal static class PlanMerge
             }
             var createFields = (JsonObject)create["fields"]!;
             var createLocale = (string?)before?["locale"] ?? (string?)create["locale"] ?? "";
-            step["fields"] = FieldsOf(id, entry, createFields, before?["fields"] as JsonObject, "create", createLocale, null);
+            step["fields"] = FieldsOf(id, entry, createFields, before?["fields"] as JsonObject, "create", createLocale);
             var unit = new List<JsonObject> { step };
             foreach (var set in entry.Steps.Skip(1))
             {
@@ -460,7 +472,7 @@ internal static class PlanMerge
                     // The plan's own way of naming the entry, when it had a set step for this locale.
                     ["set"] = beforeSet?["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
                     ["locale"] = setLocale,
-                    ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, setLocale, createFields),
+                    ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, setLocale),
                 });
             }
             units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
@@ -561,9 +573,9 @@ internal static class PlanMerge
         var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (everything)
         {
-            // A step goes only when its entry is known to be gone. An actor with a site limit doesn't see another site's
-            // entries in entries.find, and entries.find leaves soft-deleted entries out: ask access.mine for the sites and
-            // types this actor reads, then one bulk entries.find deleted read for the candidates it can't settle.
+            // A step goes only when its entry is in entries.find's deleted list; anything else stays, with one warning naming
+            // its places and why. entries.find doesn't show entries that exist only in an open changeset, so access.mine says
+            // what this actor reads to explain what the export can't settle.
             var candidates = originals.Where(o => !exported.Contains(o.Key) && !held.Contains(o.Key)).ToList();
             int PlaceOf(JsonObject step)
             {
@@ -648,30 +660,14 @@ internal static class PlanMerge
             }
             if (candidates.Count > 0)
             {
-                var meta = await connection.MetaAsync(ct).ConfigureAwait(false);
-                // The local developer and a grant of everything hold no limit; nothing extra to ask. Reads that returned
-                // no sys.rights also show an actor without a limited grant.
-                var noLimits = meta.Permissions.Contains("*") || meta.Actor.Id == "local-developer" || export.ActorLimited == false;
-                JsonObject? access = null;
-                HashSet<string> deleted = [];
-                if (!noLimits)
-                {
-                    access = (await Exec.RunAsync(connection, "access.mine", new JsonObject(), new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject;
-                    if (AccessHasNoLimits(access, export.Schema.Sites))
-                    {
-                        noLimits = true;
-                    }
-                    else
-                    {
-                        deleted = await DeletedIdsAsync(ct).ConfigureAwait(false);
-                    }
-                }
+                var access = (await Exec.RunAsync(connection, "access.mine", new JsonObject(), new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject;
+                var deleted = await DeletedIdsAsync(ct).ConfigureAwait(false);
                 var kept = new List<(string Key, JsonObject Step, string? Site, string? Type, string Reason)>();
                 foreach (var (id, step) in candidates)
                 {
                     var stepSite = SiteOf(step, []);
                     var stepType = (string?)step["create"];
-                    if (noLimits || deleted.Contains(id))
+                    if (deleted.Contains(id))
                     {
                         gone.Add(id);
                         removed.Add((string?)step["key"] ?? id);
@@ -810,9 +806,8 @@ internal static class PlanMerge
             merged = planText.Write(final, out dropped);
         }
         var lost = Lost(steps, final.Select(s => s.Item1), EntryOf);
-        // Text files are written only now, after everything that could fail has been read or refused.
-        mapper.FlushTextFiles();
-        return new Result(plan, header, added, removed, mapper.Texts, dropped, merged, lost);
+        // The caller writes the plan first and these text files after it.
+        return new Result(plan, header, added, removed, mapper.Texts, mapper.TextWrites, dropped, merged, lost);
     }
 
     /// <summary>
@@ -975,36 +970,6 @@ internal static class PlanMerge
                     break;
             }
         }
-    }
-
-    /// <summary>Whether <c>access.mine</c> shows no limit: every served site and type gives content.read everywhere, and no narrower grant is listed.</summary>
-    private static bool AccessHasNoLimits(JsonObject? access, IEnumerable<ManifestSite> sites)
-    {
-        if (access?["sites"] is not JsonArray siteList)
-        {
-            return false;
-        }
-        static bool Full(JsonObject type) =>
-            type["permissions"] is JsonArray permissions && permissions.Any(p => (string?)p == "content.read")
-            && (type["limited"] is not JsonArray limited || limited.Count == 0);
-        var listed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var site in siteList.OfType<JsonObject>())
-        {
-            if ((string?)site["site"] is not { } id || site["types"] is not JsonArray types)
-            {
-                return false;
-            }
-            listed.Add(id);
-            if (types.OfType<JsonObject>().Any(type => !Full(type)))
-            {
-                return false;
-            }
-        }
-        if (sites.Any(site => !listed.Contains(site.Id)))
-        {
-            return false;
-        }
-        return access["unsited"] is not JsonArray unsited || !unsited.OfType<JsonObject>().Any(type => !Full(type));
     }
 
     /// <summary>A route path as the domain core normalises it: a leading slash, no trailing slash except the root, no query or fragment, no empty, dot or dotdot segment.</summary>

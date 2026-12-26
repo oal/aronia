@@ -392,6 +392,8 @@ internal static class PlanCommands
                     ? merged.Plan.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = CliJsonContext.Default }) + "\n"
                     : merged.Text ?? merged.Header + YamlWriter.Write(merged.Plan);
                 await File.WriteAllTextAsync(path, body, new System.Text.UTF8Encoding(false), ct).ConfigureAwait(false);
+                // Text files come after the plan: if writing the plan fails, none has changed.
+                merged.WriteTextFiles();
                 if (merged.DroppedComments)
                 {
                     connection.Output.Warnings.Add(merged.Text is null

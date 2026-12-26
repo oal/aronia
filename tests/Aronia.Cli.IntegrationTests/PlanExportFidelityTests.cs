@@ -1611,8 +1611,16 @@ public sealed class PlanExportFidelityTests
         cli.Requests.Clear();
         var exported = (await cli.RunAsync("export", "--into", plan)).Ok();
         Assert.Contains($"/steps/{moveIndex}", exported.Out, StringComparison.Ordinal);
-        // An actor whose grants have no limit asks for no extra access or deleted-entry reads.
-        Assert.DoesNotContain(cli.Requests, r => r.Contains("/access", StringComparison.Ordinal) || r.Contains("deleted=true", StringComparison.Ordinal));
+        // Every actor uses one path when there is a candidate: access.mine and the deleted-entry read say what is gone.
+        if (kind == "deleted")
+        {
+            Assert.Contains(cli.Requests, r => r.Contains("/access", StringComparison.Ordinal));
+            Assert.Contains(cli.Requests, r => r.Contains("deleted=true", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.DoesNotContain(cli.Requests, r => r.Contains("/access", StringComparison.Ordinal) || r.Contains("deleted=true", StringComparison.Ordinal));
+        }
         var merged = await ReadPlanAsync(plan);
         Assert.DoesNotContain(merged["steps"]!.AsArray().OfType<JsonObject>(), s => s["move"] is not null);
         if (kind == "deleted")
@@ -2703,6 +2711,268 @@ public sealed class PlanExportFidelityTests
         }
         var plan = Path.Combine(folder, "plan.yaml");
         (await cli.RunAsync("export", "--into", plan)).Ok();
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_link_that_changes_kind_leaves_out_the_old_kinds_keys_and_applies_again()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02 }\n"
+            + "  - create: menu\n    key: menu\n    site: main\n    fields:\n      key: main\n      items:\n"
+            + "        - type: menuItem\n          key: m1\n          fields: { label: In, link: { kind: internal, ref: { $key: art } } }\n"
+            + "        - type: menuItem\n          key: m2\n          fields: { label: Out, link: { kind: external, href: \"https://example.com\" } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var read = await GetAsync(cli, Id("menu"));
+        var items = (JsonArray)read["fields"]!["items"]!.DeepClone();
+        var m1 = items.OfType<JsonObject>().Single(i => (string?)i["key"] == "m1");
+        m1["fields"]!["link"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org" };
+        var m2 = items.OfType<JsonObject>().Single(i => (string?)i["key"] == "m2");
+        m2["fields"]!["link"] = new JsonObject { ["kind"] = "internal", ["ref"] = Id("art") };
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("menu"), ["set"] = new JsonObject { ["items"] = items } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("menu"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "menu")["fields"]!;
+        var links = fields["items"]!.AsArray().OfType<JsonObject>().ToDictionary(i => (string)i["key"]!, i => i["fields"]!["link"]!.AsObject());
+        Assert.Equal("external", (string?)links["m1"]["kind"]);
+        Assert.Equal("https://example.org", (string?)links["m1"]["href"]);
+        Assert.False(links["m1"].ContainsKey("ref"));
+        Assert.Equal("internal", (string?)links["m2"]["kind"]);
+        Assert.Equal("art", (string?)links["m2"]["ref"]!["$key"]);
+        Assert.False(links["m2"].ContainsKey("href"));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_component_that_changes_type_leaves_out_the_old_types_fields_and_applies_again()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      sections:\n        - type: hero\n          key: s1\n          fields: { headline: H1, text: T1 }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        sections[0] = new JsonObject { ["key"] = "s1", ["type"] = "quote", ["fields"] = new JsonObject { ["text"] = "Changed type" } };
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["sections"] = sections } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var section = fields["sections"]![0]!.AsObject();
+        Assert.Equal("quote", (string?)section["type"]);
+        Assert.Equal("Changed type", (string?)section["fields"]!["text"]);
+        Assert.False(section["fields"]!.AsObject().ContainsKey("headline"));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task Nested_explicit_nulls_stay_when_a_sibling_changes()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      summary: null\n"
+            + "      seo: { title: null, description: Hello, noIndex: false }\n"
+            + "      sections:\n        - type: quote\n          key: q1\n          fields: { text: Q1, attribution: null }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        sections.OfType<JsonObject>().Single(s => (string?)s["key"] == "q1")["fields"]!["text"] = "Edited";
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject
+        {
+            ["entry"] = Id("art"),
+            ["set"] = new JsonObject
+            {
+                ["seo"] = new JsonObject { ["title"] = null, ["description"] = "Changed", ["noIndex"] = false },
+                ["sections"] = sections,
+            },
+        }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!.AsObject();
+        Assert.True(fields.ContainsKey("summary"));
+        Assert.Null(fields["summary"]);
+        var seo = fields["seo"]!.AsObject();
+        Assert.True(seo.ContainsKey("title"));
+        Assert.Null(seo["title"]);
+        Assert.Equal("Changed", (string?)seo["description"]);
+        var quote = fields["sections"]![0]!["fields"]!.AsObject();
+        Assert.True(quote.ContainsKey("attribution"));
+        Assert.Null(quote["attribution"]);
+        Assert.Equal("Edited", (string?)quote["text"]);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_shared_component_made_inline_leaves_out_sys_and_applies_again()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: hero\n    key: shared-hero\n    fields: { headline: Shared }\n"
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      sections:\n        - type: hero\n          key: sh\n          sys: { ref: { $key: shared-hero } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        (await cli.RunAsync("op", "components.inline", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["key"] = "sh" }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var section = fields["sections"]![0]!.AsObject();
+        Assert.Equal("hero", (string?)section["type"]);
+        Assert.False(section.ContainsKey("sys"));
+        Assert.Equal("Shared", (string?)section["fields"]!["headline"]);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_second_locales_set_step_gets_no_defaults_the_plan_did_not_set()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front")
+            + "  - set: { $key: front }\n    locale: nb\n    fields: { slug: front-nb, heading: Forside }\n"
+            + "  - create: newsPage\n    key: news\n    site: main\n    parent: { $key: front }\n    fields: { slug: news, heading: News }\n"
+            + "  - set: { $key: news }\n    locale: nb\n    fields: { slug: news-nb, heading: News NB }\n"
+            + "  - create: siteSettings\n    key: settings\n    site: main\n    fields: { newsPage: { $key: news } }\n"
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n"
+            + "      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      summary: Summary\n"
+            + "      sections:\n        - type: quote\n          key: q1\n          fields: { text: Q1, attribution: By }\n"
+            + "  - set: { $key: art }\n    locale: nb\n    fields: { slug: art-nb, heading: Art NB }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task Link_anchor_and_query_prefixes_and_empty_ones_keep_the_plan_unchanged()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front")
+            + "  - create: menu\n    key: menu\n    site: main\n    fields:\n      key: main\n      items:\n"
+            + "        - type: menuItem\n          key: m1\n          fields: { label: In, link: { kind: internal, ref: { $key: front }, anchor: \"#intro\", query: \"?tab=2\" } }\n"
+            + "        - type: menuItem\n          key: m2\n          fields: { label: Empty, link: { kind: internal, ref: { $key: front }, anchor: \"\", query: \"\" } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_plan_write_that_fails_leaves_text_files_as_they_were()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        var textPath = Path.Combine(folder, "texts", "body.md");
+        await File.WriteAllTextAsync(textPath, "Original.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: { $markdown: \"@texts/body.md\" } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Changed." } } }.ToJsonString())).Ok();
+        var beforePlan = await File.ReadAllTextAsync(plan, Ct);
+        File.SetAttributes(plan, FileAttributes.ReadOnly);
+        CliRun run;
+        try
+        {
+            run = await cli.RunAsync("export", "--into", plan);
+        }
+        finally
+        {
+            File.SetAttributes(plan, FileAttributes.Normal);
+        }
+
+        Assert.NotEqual(0, run.Exit);
+        Assert.Equal(beforePlan, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal("Original.\n", await File.ReadAllTextAsync(textPath, Ct));
+    }
+
+    [Fact]
+    public async Task Steps_of_entries_in_an_open_changeset_stay_with_a_warning()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: landingPage\n    key: else\n    site: main\n    parent: { $key: front }\n    fields: { slug: else, heading: Else }\n", publish: false));
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var after = await ReadPlanAsync(plan);
+        var keys = after["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null).Select(s => (string?)s["key"]).ToList();
+        Assert.Contains("front", keys);
+        Assert.Contains("else", keys);
+        var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        Assert.Contains(warnings, w => w.Contains("can't tell whether their entries are gone", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Noncanonical_scalar_values_keep_an_unchanged_plan_unchanged()
+    {
+        await using var host = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: main\n    fields:\n"
+            + "      slug: home\n      heading: Home\n      publishedOn: 2026-01-02\n"
+            + "      opensAt: \"09:30\"\n"
+            + "      eventStart: \"2026-01-02T03:04:05+01:00\"\n"
+            + "      price: \"1.50\"\n"
+            + "      readingMinutes: 5.0\n"
+            + "      rating: 1.50\n"
+            + "      status: live\n"
+            + "      scores: [1.0, 2.0]\n"
+            + "      history: [live]\n"
+            + "      extra: { a: null, b: 1.0 }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
         await NothingChangesAsync(cli, plan);
     }
 }

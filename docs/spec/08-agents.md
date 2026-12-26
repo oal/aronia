@@ -693,12 +693,20 @@ publish: true
   order. References to the plan's entries are `{ $key }`, and an asset the
   plan names with `$asset` keeps its value. Values are merged by one rule at every level.
   `Same(planNode, storedNode)` says whether applying the plan's node gives the stored node: it resolves every directive
-  (`$asset`, `$key`, `$markdown`, `$html`, `$blob`, `@files` and text files), and treats a missing value and `null`
-  alike. When `Same`, the plan's node stays untouched; otherwise the stored value is mapped one level down against the
-  matching parts of the plan's value, and what has no plan value is written as before (a reference to an asset the plan
-  makes with `$asset` gets the first `$asset` value written for it, else `{ $key }`, else its id). The value a field is
-  compared with is what the last step of that entry and locale that wrote the field says. An unchanged value therefore
-  keeps its form, and a step whose fields are all `Same` stays as it was written, comments included. A changed rich text
+  (`$asset`, `$key`, `$markdown`, `$html`, `$blob`, `@files` and text files), treats a missing value and `null` alike,
+  and compares values in the form a write stores: numbers by value, a link's `anchor` and `query` without a leading `#`
+  or `?` and empty ones absent, an instant in UTC with `Z`, a time as `HH:mm:ss` with a fraction when present, a
+  decimal without trailing zeros, an earlier enum member as its current key, a reference id as a canonical GUID, a
+  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. When `Same`, the
+  plan's node stays untouched; otherwise the stored value is mapped one level down against the matching parts of the
+  plan's value, and what has no plan value is written as before (a reference to an asset the plan makes with `$asset`
+  gets the first `$asset` value written for it, else `{ $key }`, else its id). Below a field's own value, a key the plan
+  has and the stored value hasn't stays only if the plan's own value was `null` and the object is the same shape (the
+  same component type, the same link kind); otherwise it is left out, since a nested object is written whole and
+  leaving a key out says it is empty. Only a top-level field may keep an explicit `null` to clear what a step wrote.
+  The value a field is compared with is what the last step of that entry and locale that wrote the field says. An
+  unchanged value therefore keeps its form, and a step whose fields are all `Same` stays as it was written, comments
+  included. A changed rich text
   field at the top level keeps its form as before: `$markdown` (inline or a text file) stays Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links, `aronia:$key`
@@ -714,23 +722,25 @@ publish: true
   item is used twice; an item matched only by its place lends its `$asset` values only to references to that same asset
   and lends no text file. Other directives compare as written, and `$localFile` is refused as `badPlan`.
   `@files`, `$blob` and text files are resolved once per value (a parsed text, a file's hash),
-  so large lists stay fast. Text files to write are collected and written only after everything that could fail has been
-  read, right before the plan. When two values the export maps name the same file, the first keeps it and one that says
-  something different is written inline with a warning, across top-level fields and locales too. A file named by a nested
+  so large lists stay fast. Text files to write are collected after everything that could fail has been read and written
+  after the plan file, so a plan write that fails leaves every text file as it was. When two values the export maps name
+  the same file, the first keeps it and one that says something different is written inline with a warning, across
+  top-level fields and locales too. A file named by a nested
   `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
   value that still says what the file says keeps the reference, and one that says something different is written inline
   with a warning. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
-  (a `$key`) without the fields read with it. Fields at their default are left out unless the plan set them, and so are
-  empty values inside them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
+  (a `$key`) without the fields read with it. A field at its default is left out of a step unless that entry and locale's
+  own steps set it; a set step's fields are its locale's localized fields only. Empty values inside a field are left out
+  unless the plan set them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
   plan's order. A step that
   says what the plan's step said is the plan's step. An entry the plan creates by `id` without a key stays so. A new entry gets a key from its type and slug or title (`landingPage-pricing`) with its own `id` (a key and an
   id together: `$key` names that id), and a plan entry the environment no longer has is removed with its steps (only
-  when everything is exported). A step goes only when its entry is known gone: export asks `access.mine` which sites and
-  types the actor reads, and for what it can't settle (an entry of a type or place outside a limited grant, a shared
-  entry) makes one bulk `entries.find` deleted read. Steps whose entries it can't confirm gone stay, with one warning
-  naming their places and why. An actor whose grants have no limit asks for neither. Steps keep their place, new ones go at the end, and siblings' create steps swap places
-  so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
+  when everything is exported). A step goes only when its entry is in `entries.find`'s deleted list, read in one bulk
+  request; any other step stays, with one warning naming its places and why, including an entry outside the actor's
+  grant, one that exists only in an open changeset `entries.find` doesn't show, and one whose deletion left no trace.
+  Export also reads `access.mine` to give the reason. Steps keep their place, new ones go at the end, and siblings'
+  create steps swap places so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
   its leading comments. A step written again keeps the properties the CLI doesn't know (a newer host's), in `parent` and

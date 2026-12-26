@@ -274,6 +274,15 @@ public sealed class PlanIntoShapeTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
         await cli.LoginAsync();
+        var gone = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "gone").ToString();
+        var seed = Path.Combine(cli.Home, "seed.yaml");
+        await File.WriteAllTextAsync(seed, $"version: 1\nnamespace: {Namespace}\npublish: true\nsteps:\n  - create: author\n    key: gone\n    fields: {{ name: Gone }}\n", TestContext.Current.CancellationToken);
+        (await cli.RunAsync("apply", seed)).Ok();
+        var delete = await cli.RunAsync("delete", gone);
+        if (delete.Exit != 0)
+        {
+            (await cli.RunAsync("delete", gone, "--confirm", (string)delete.Problem["details"]!["confirmToken"]!)).Ok();
+        }
         var file = Path.Combine(cli.Home, "plan.yaml");
         await File.WriteAllTextAsync(file, $"version: 1\nnamespace: {Namespace}\n" + steps, TestContext.Current.CancellationToken);
 

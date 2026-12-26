@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -35,6 +36,8 @@ internal sealed class PlanValueMapper
     private readonly List<(string Path, string Text)> _pendingWrites = [];
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
 
+    private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "HH:mm:ss.FFFFFFF"];
+
     /// <summary>Creates the mapper for one plan folder and its keys, assets and file hashes.</summary>
     public PlanValueMapper(SchemaManifest schema, string folder, string display, PlanLinks links, Dictionary<string, List<JsonObject>> assetValues,
         Dictionary<JsonObject, List<string>> assetIds, HashSet<JsonNode> referenceNodes, Dictionary<string, List<string>> fileShas,
@@ -58,14 +61,8 @@ internal sealed class PlanValueMapper
     /// <summary>The text files written by this run, relative to the plan folder.</summary>
     public List<string> Texts => _texts;
 
-    /// <summary>Writes the collected text files. Call it only after everything that can fail has been read.</summary>
-    public void FlushTextFiles()
-    {
-        foreach (var (path, text) in _pendingWrites)
-        {
-            File.WriteAllText(path, text, new UTF8Encoding(false));
-        }
-    }
+    /// <summary>The text files to write, with their full paths, after the plan file is written.</summary>
+    public List<(string Path, string Text)> TextWrites => _pendingWrites;
 
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, ManifestField? field, bool lendFiles, string where)
@@ -100,6 +97,19 @@ internal sealed class PlanValueMapper
         if (node is null)
         {
             return null;
+        }
+        if (field is not null && node is JsonValue)
+        {
+            return Scalar(node, field.Kind, field.Enum, fromPlan, record);
+        }
+        if (field?.Kind is "list" or "refs" && node is JsonArray items)
+        {
+            var result = new JsonArray([.. items.Select(value => value is JsonValue scalar && field.Item is not null
+                ? Scalar(scalar, field.Item.Kind, field.Item.Enum, fromPlan, record)
+                : value is JsonValue text && field.Kind == "refs"
+                    ? Scalar(text, "ref", null, fromPlan, record)
+                    : Expand(value, null, fromPlan, record))]);
+            return fromPlan ? Record(result, node, true, record) : result;
         }
         if (node is JsonObject obj)
         {
@@ -139,6 +149,8 @@ internal sealed class PlanValueMapper
                     return NormalizeFields(obj, ObjectFields(field.Object), fromPlan, record);
                 case "link" when IsLinkLike(obj):
                     return NormalizeLink(obj, fromPlan, record);
+                case "blob":
+                    return NormalizeBlob(obj, fromPlan, record);
             }
         }
         if (field?.Kind is "components" or "objects" && node is JsonArray array)
@@ -150,6 +162,143 @@ internal sealed class PlanValueMapper
             return fromPlan ? Record(result, array, true, record) : result;
         }
         return NormalizeGeneric(node, fromPlan, record);
+    }
+
+    private JsonNode Scalar(JsonNode node, string kind, string? enumName, bool fromPlan, bool record)
+    {
+        var value = (JsonValue)node;
+        JsonNode? normalized = null;
+        switch (kind)
+        {
+            case "text" or "slug":
+                if (value.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is var text)
+                {
+                    var unmarked = Stega.Unmark(text);
+                    if (unmarked != text)
+                    {
+                        normalized = JsonValue.Create(unmarked);
+                    }
+                }
+                break;
+            case "time":
+                if (value.GetValueKind() == JsonValueKind.String)
+                {
+                    normalized = NormalizeTime(value.GetValue<string>());
+                }
+                break;
+            case "instant":
+                if (value.GetValueKind() == JsonValueKind.String)
+                {
+                    normalized = NormalizeInstant(value.GetValue<string>());
+                }
+                break;
+            case "decimal":
+                if (value.GetValueKind() is JsonValueKind.String or JsonValueKind.Number)
+                {
+                    normalized = NormalizeDecimal(value);
+                }
+                break;
+            case "enum":
+                if (value.GetValueKind() == JsonValueKind.String)
+                {
+                    normalized = NormalizeEnum(enumName, value.GetValue<string>());
+                }
+                break;
+            case "ref" or "asset":
+                if (value.GetValueKind() == JsonValueKind.String)
+                {
+                    normalized = NormalizeGuid(value.GetValue<string>());
+                }
+                break;
+        }
+        if (normalized is not null && !JsonNode.DeepEquals(normalized, node))
+        {
+            if (fromPlan)
+            {
+                Record(normalized, node, true, record);
+            }
+            return normalized;
+        }
+        return NormalizeGeneric(node, fromPlan, record);
+    }
+
+    private static JsonNode? NormalizeTime(string text) =>
+        TimeOnly.TryParseExact(text, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            ? JsonValue.Create(time.Ticks % TimeSpan.TicksPerSecond == 0
+                ? time.ToString("HH':'mm':'ss", CultureInfo.InvariantCulture)
+                : time.ToString("HH':'mm':'ss'.'FFFFFFF", CultureInfo.InvariantCulture))
+            : null;
+
+    private static JsonNode? NormalizeInstant(string text)
+    {
+        if (!(text.EndsWith('Z') || text.EndsWith('z') || HasOffset(text)) || !text.Contains('T', StringComparison.OrdinalIgnoreCase)
+            || !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var instant))
+        {
+            return null;
+        }
+        var utc = instant.UtcDateTime;
+        return JsonValue.Create(utc.ToString(utc.Ticks % TimeSpan.TicksPerSecond == 0
+            ? "yyyy'-'MM'-'dd'T'HH':'mm':'ss'Z'"
+            : "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFF'Z'", CultureInfo.InvariantCulture));
+    }
+
+    private static bool HasOffset(string text) =>
+        text.Length >= 6 && text[^6] is '+' or '-' && text[^3] == ':'
+        && char.IsAsciiDigit(text[^5]) && char.IsAsciiDigit(text[^4]) && char.IsAsciiDigit(text[^2]) && char.IsAsciiDigit(text[^1]);
+
+    private static JsonNode? NormalizeDecimal(JsonValue value)
+    {
+        var text = value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString();
+        return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            ? JsonValue.Create(number.ToString("0.############################", CultureInfo.InvariantCulture))
+            : null;
+    }
+
+    private JsonNode? NormalizeEnum(string? name, string value)
+    {
+        if (name is null || _schema.Enums?.FirstOrDefault(e => e.Name == name) is not { } definition
+            || definition.Values.Contains(value) || definition.RenamedFrom is null)
+        {
+            return null;
+        }
+        foreach (var (canonical, earlier) in definition.RenamedFrom)
+        {
+            if (earlier.Contains(value))
+            {
+                return JsonValue.Create(canonical);
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode? NormalizeGuid(string value) =>
+        Guid.TryParse(value, out var id) && id.ToString() != value ? JsonValue.Create(id.ToString()) : null;
+
+    private JsonNode NormalizeBlob(JsonObject obj, bool fromPlan, bool record)
+    {
+        var result = new JsonObject();
+        foreach (var (name, value) in obj)
+        {
+            if (value is null)
+            {
+                continue;
+            }
+            if (name == "sha256" && value is JsonValue sha && sha.GetValueKind() == JsonValueKind.String
+                && sha.GetValue<string>() is var original && original.ToLowerInvariant() is var lower && lower != original)
+            {
+                var normalized = JsonValue.Create(lower)!;
+                if (fromPlan)
+                {
+                    Record(normalized, value, true, record);
+                }
+                result[name] = normalized;
+            }
+            else
+            {
+                result[name] = Expand(value, null, fromPlan, record);
+            }
+        }
+        return Record(result, obj, fromPlan, record);
     }
 
     private JsonNode NormalizeGeneric(JsonNode node, bool fromPlan, bool record)
@@ -192,11 +341,43 @@ internal sealed class PlanValueMapper
                 continue;
             }
             var expanded = Expand(value, null, fromPlan, record);
+            if (name == "href" && expanded is JsonValue hrefValue && hrefValue.GetValueKind() == JsonValueKind.String)
+            {
+                var original = hrefValue.GetValue<string>();
+                var text = Stega.Unmark(original);
+                if (text != original)
+                {
+                    var normalized = JsonValue.Create(text)!;
+                    if (fromPlan)
+                    {
+                        Record(normalized, value, true, record);
+                    }
+                    expanded = normalized;
+                }
+            }
+            if (name is "anchor" or "query" && expanded is JsonValue part && part.GetValueKind() == JsonValueKind.String)
+            {
+                var original = part.GetValue<string>();
+                var text = Stega.Unmark(original).TrimStart(name == "anchor" ? '#' : '?');
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+                if (text != original)
+                {
+                    var normalized = JsonValue.Create(text)!;
+                    if (fromPlan)
+                    {
+                        Record(normalized, value, true, record);
+                    }
+                    expanded = normalized;
+                }
+            }
             if (name == "ref" && expanded is not null)
             {
                 if (expanded is JsonObject reference && Text(reference["id"]) is { } id)
                 {
-                    var idNode = JsonValue.Create(id)!;
+                    var idNode = JsonValue.Create(Guid.TryParse(id, out var target) ? target.ToString() : id)!;
                     if (fromPlan)
                     {
                         Record(idNode, value, true, record);
@@ -206,6 +387,15 @@ internal sealed class PlanValueMapper
                         _storedRefs.Add(idNode);
                     }
                     expanded = idNode;
+                }
+                else if (expanded is JsonValue refText && refText.GetValueKind() == JsonValueKind.String
+                    && NormalizeGuid(refText.GetValue<string>()) is { } canonical)
+                {
+                    if (fromPlan)
+                    {
+                        Record(canonical, value, true, record);
+                    }
+                    expanded = canonical;
                 }
                 if (!fromPlan)
                 {
@@ -238,6 +428,15 @@ internal sealed class PlanValueMapper
         {
             if (Expand(shared, null, fromPlan, record) is { } expandedShared)
             {
+                if (expandedShared is JsonValue sharedText && sharedText.GetValueKind() == JsonValueKind.String
+                    && NormalizeGuid(sharedText.GetValue<string>()) is { } canonical)
+                {
+                    if (fromPlan)
+                    {
+                        Record(canonical, shared, true, record);
+                    }
+                    expandedShared = canonical;
+                }
                 result["sys"] = new JsonObject { ["ref"] = expandedShared };
             }
             return (JsonObject)Record(result, item, fromPlan, record);
@@ -274,7 +473,15 @@ internal sealed class PlanValueMapper
                 {
                     known.Add(name);
                 }
-                if (value is not null && Expand(value, field, fromPlan, record) is { } expanded)
+                if (value is null)
+                {
+                    if (fromPlan)
+                    {
+                        result[name] = null;
+                    }
+                    continue;
+                }
+                if (Expand(value, field, fromPlan, record) is { } expanded)
                 {
                     result[name] = expanded;
                 }
@@ -369,7 +576,7 @@ internal sealed class PlanValueMapper
     }
 
     // Step 2: stored and expanded are plain JSON trees in the applied form.
-    private JsonNode? MapValue(JsonNode? stored, JsonNode? expanded)
+    private JsonNode? MapValue(JsonNode? stored, JsonNode? expanded, bool sameShape = true)
     {
         if (Equal(stored, expanded))
         {
@@ -384,15 +591,24 @@ internal sealed class PlanValueMapper
         {
             var result = new JsonObject();
             var done = new HashSet<string>(StringComparer.Ordinal);
+            var objectShape = sameShape && SameShape(planObj, storedObj);
             foreach (var (name, planValue) in planObj)
             {
                 done.Add(name);
                 storedObj.TryGetPropertyValue(name, out var storedValue);
+                if (storedValue is null)
+                {
+                    if (planValue is null && objectShape)
+                    {
+                        result[name] = null;
+                    }
+                    continue;
+                }
                 if (Equal(storedValue, planValue) && (planValue is null || !_origin.ContainsKey(planValue)))
                 {
                     continue;
                 }
-                result[name] = MapValue(storedValue, planValue);
+                result[name] = MapValue(storedValue, planValue, objectShape);
             }
             foreach (var (name, storedValue) in storedObj)
             {
@@ -405,15 +621,15 @@ internal sealed class PlanValueMapper
         }
         if (expanded is JsonArray planArray && stored is JsonArray storedArray)
         {
-            return MapArray(storedArray, planArray);
+            return MapArray(storedArray, planArray, sameShape);
         }
         return WriteMain(stored);
     }
 
-    private JsonArray MapArray(JsonArray stored, JsonArray plan)
+    private JsonArray MapArray(JsonArray stored, JsonArray plan, bool sameShape)
     {
         var match = Pair(stored, plan);
-        return new JsonArray([.. stored.Select((item, i) => match[i] >= 0 ? MapValue(item, plan[match[i]]) : WriteMain(item))]);
+        return new JsonArray([.. stored.Select((item, i) => match[i] >= 0 ? MapValue(item, plan[match[i]], sameShape) : WriteMain(item))]);
     }
 
     private int[] Pair(JsonArray stored, JsonArray plan)
@@ -698,12 +914,37 @@ internal sealed class PlanValueMapper
         {
             return storedArray.Count == planArray.Count && Enumerable.Range(0, storedArray.Count).All(i => Equal(storedArray[i], planArray[i]));
         }
-        return JsonNode.DeepEquals(stored, plan);
+        return JsonNode.DeepEquals(stored, plan) || EqualNumber(stored, plan);
     }
+
+    private static bool EqualNumber(JsonNode? stored, JsonNode? plan) =>
+        stored is JsonValue left && plan is JsonValue right
+        && left.GetValueKind() == JsonValueKind.Number && right.GetValueKind() == JsonValueKind.Number
+        && decimal.TryParse(left.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var first)
+        && decimal.TryParse(right.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var second)
+        && first == second;
 
     private static bool LooksLikeItem(JsonObject obj) =>
         obj["fields"] is JsonObject
         && (obj.ContainsKey("type") || obj.ContainsKey("componentType") || obj.All(p => p.Key is "key" or "fields" or "sys"));
+
+    private static bool SameShape(JsonObject plan, JsonObject stored)
+    {
+        if (IsLinkLike(plan) || IsLinkLike(stored))
+        {
+            return IsLinkLike(plan) && IsLinkLike(stored) && Text(plan["kind"]) == Text(stored["kind"]);
+        }
+        if (Text(plan["type"]) == "component" && plan["attrs"] is JsonObject planAttrs
+            && Text(stored["type"]) == "component" && stored["attrs"] is JsonObject storedAttrs)
+        {
+            return Text(planAttrs["componentType"]) == Text(storedAttrs["componentType"]);
+        }
+        if (plan["fields"] is JsonObject && stored["fields"] is JsonObject && (Text(plan["type"]) is not null || Text(stored["type"]) is not null))
+        {
+            return Text(plan["type"]) == Text(stored["type"]);
+        }
+        return true;
+    }
 
     private static JsonNode MergeHostKeys(JsonNode origin, JsonNode? stored)
     {
