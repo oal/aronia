@@ -56,6 +56,10 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<bool> AnyLeaseAsync(DateTimeOffset now, CancellationToken ct) =>
         (await ListAsync("SELECT EXISTS (SELECT 1 FROM draft_leases WHERE expires_at > $1)", r => r.GetBoolean(0), ct, Sql.Time(now)).ConfigureAwait(false))[0];
 
+    public async ValueTask<bool> AnyLeaseInChangesetAsync(Guid changesetId, DateTimeOffset now, CancellationToken ct) =>
+        (await ListAsync("SELECT EXISTS (SELECT 1 FROM draft_leases WHERE changeset_id = $1 AND expires_at > $2)", r => r.GetBoolean(0), ct,
+            Sql.Uuid(changesetId), Sql.Time(now)).ConfigureAwait(false))[0];
+
     public ValueTask<LeaseRow?> LockLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct) =>
         SingleAsync($"SELECT {LeaseColumns} FROM draft_leases WHERE entry_id = $1 AND locale = $2 AND changeset_id IS NOT DISTINCT FROM $3 FOR UPDATE",
             MapLease, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId));

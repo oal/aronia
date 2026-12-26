@@ -243,6 +243,10 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
         (await ListAsync("SELECT count(*)::int FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];
 
+    public async ValueTask<bool> HasOtherUnfinishedRunWithChangesetAsync(Guid runId, Guid changesetId, CancellationToken ct) =>
+        (await ListAsync("SELECT EXISTS (SELECT 1 FROM runs WHERE state IN ('queued', 'running') AND id <> $1 AND input ->> 'changeset' = $2)", r => r.GetBoolean(0),
+            ct, Sql.Uuid(runId), Sql.Text(changesetId.ToString())).ConfigureAwait(false))[0];
+
     public async ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken ct) =>
         await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
             MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
