@@ -104,12 +104,31 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
         QueryTranslationPostprocessorDependencies dependencies,
         RelationalQueryTranslationPostprocessorDependencies relationalDependencies) : IQueryTranslationPostprocessorFactory
     {
-        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
+        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext)
+        {
             // The decimal guard first, so that what it names is said before what the text of the forms would say.
-            ContentTextGuard.Wrap(
+            var guarded = ContentTextGuard.Wrap(
                 DecimalGuard.Wrap(
                     new SqliteQueryTranslationPostprocessor(dependencies, relationalDependencies, (RelationalQueryCompilationContext)queryCompilationContext),
                     dependencies, queryCompilationContext, o => o.TypeMapping?.Converter is StoredDecimalConverter),
-                dependencies, queryCompilationContext);
+                dependencies, queryCompilationContext,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(string))!,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(decimal))!,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(bool))!,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(DateOnly))!);
+            // SQLite's stored booleans are already 1/0, so only a bare stored field in filter position is written as
+            // an equality, which makes the field's index match it.
+            var booleanMapping = relationalDependencies.TypeMappingSource.FindMapping(typeof(bool))!;
+            // EF's nullability pass simplifies "field = true" to "field" when the true constant has no
+            // converter, which would drop the field's equality from the index condition. The identity converter
+            // keeps the plain equality and writes the same 1 and 0.
+            var storedBooleanMapping = (RelationalTypeMapping)booleanMapping.WithComposedConverter(new ValueConverter<bool, bool>(v => v, v => v));
+            return BooleanGuard.Wrap(
+                guarded,
+                dependencies, queryCompilationContext, relationalDependencies.SqlExpressionFactory,
+                expression => expression is SqlFunctionExpression { Name: AroniaSqlGenerator.Field },
+                storedBooleanMapping, booleanMapping,
+                storedBooleansAreNative: true);
+        }
     }
 }

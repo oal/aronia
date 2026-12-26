@@ -616,11 +616,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` or `DocumentSql.SortKey` is a change to the plugin too.
   On SQLite `AroniaSqlGenerator` writes `Aronia.Sqlite.DocumentSql`'s own text (and `NULLS LAST`/`FIRST` on orderings by
   content), and `AttachedContent` attaches Aronia's file to the app's connections, read-only and no other way (anew after a host
-  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap). `ContentTextGuard` refuses, on every
-  statement of the translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a
-  content instant, decimal, time or id meeting another text form (EF Core's own), or being
-  cast or computed with. What is content is where a value comes from (unknown counts as content), never what a mapping writes, and
-  a statement that reads none is left alone, as are the app's converters. A new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
+  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap).
+  `BooleanGuard` makes a stored boolean a SQL boolean where SQL needs one (a plain equality in filters, so the index holds),
+  and changes a node only when a stored boolean goes into it. `ContentTextGuard` refuses, on every statement of the
+  translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a content
+  instant, decimal, time or id meeting another text form (EF Core's own), or being cast or computed with, and it compares
+  bool, date and string values, lists and the app's converters by what writes them. What is content is where a value comes
+  from (unknown counts as content), never what a mapping writes, a statement that reads none is left alone, and two app
+  values compare when the same converter, or none, writes both: never decide that from what a converter does to sample
+  values. A new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
   SQLite holds as text of its own a `Kind`. Its tests are
   `EntityFrameworkBridgeTests` on both storages and `Aronia.Sqlite.Tests`' `EntityFrameworkTests`.
   A direct `OrderBy`/`ThenBy` (and descending forms) on `d.Field(x => x.SomeText)` of a `[Sortable]` text field is

@@ -1090,13 +1090,41 @@ what differs.
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
   indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
   filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
-  stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
+  stored JSON null and a missing key both read as null (`== null`, `!= value`). A boolean field used where SQL needs a
+  boolean (a condition, `!`, `&&`/`||`, a `?:` test or result, `Count(f)`/`Any(f)`/`All(f)`/`g.Count(f)`, the operands of a
+  comparison with a computed condition, `p.Value`, `p ?? true`, `p ?? false`) is made a proper SQL boolean in a pass over
+  the translated SQL. In a filter position (the root of WHERE, JOIN ON, HAVING, an aggregate FILTER or a searched CASE
+  test, and what AND/OR reach from there) a bare stored `f` becomes `NULLIF(…) = 'true'::jsonb` (SQLite
+  `aronia_field(…) = 1`) and a bare `!f` becomes `= 'false'` (SQLite `= 0`), a plain equality that keeps the field's
+  `aronia_f_{type}_{field}` index. Everywhere else SQL needs a boolean on Postgres (under NOT, beside a computed boolean, in
+  a mixed CASE, COALESCE, IN or set operation, or a setter into an app column) the field goes through the built-in
+  `jsonb_eq(value, 'true'::jsonb)`, which EF Core sees as nullable and which does not propagate nullability from its
+  arguments, so EF Core applies its own null handling; a rewritten COALESCE or CASE also takes the boolean type mapping.
+  Only what a stored boolean goes into changes: the app's own columns keep their converters. On Postgres a stored boolean
+  that would meet an app boolean with a converter (a comparison, `??`, `?:`, `IN`, a set operation, the setter of
+  `ExecuteUpdate`) is refused with an `InvalidOperationException`, since SQL would read the converted value as something
+  else. SQLite needs no other rewrite, since its stored form is already its boolean; a converted app `bool` there goes by the
+  [rules for text forms](#on-sqlite-storage), which refuse some uses of it. A null or missing value matches
+  neither `== true` nor `== false`; `!f` as a filter matches `f == false` (null left out), `All(f)` is true over null or
+  missing rows (they match neither `f` nor `!f`), and `p ?? true`/`p ?? false` mean what C# says. A projection of a plain
+  stored boolean stays the stored value; a negated projection is null for a null or missing value (so materializing a
+  non-nullable `bool` throws, as selecting any missing scalar does), and `p.GetValueOrDefault()` isn't translated by
+  EF Core (use `p ?? false`). Full boolean expressions (`&&`, `||`, `!`, `?:` results including a projection) are SQL
+  booleans; a plain `Select(f)`, a sort or a grouping reads the stored value. Two forms EF Core can't type are refused
+  with an `InvalidOperationException` that names the workaround: a join key comparing a stored boolean field with an
+  app boolean column in SQL (`join … on new { r.Art, r.C } equals new { d.Id, d.Field(a => a.MemberPick) }`), and on
+  Postgres a list or inline list compared with both a stored boolean field and an app boolean column
+  (`list.Any(v => v == p && v == r.C)`). Compare the field with `== true`, or read the value first.
+  It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
   cast or function in SQL (SQLite would compute with a float: 19.9 * 3 = 59.699999999999996); selecting it, null checks,
   `Count`, `Distinct` and `GroupBy` stay. The check runs on every statement of the translated SQL (a split query's
   collections and an `ExecuteUpdate`'s setters included), so a `let`, `??`, `CompareTo` or `Order()` that reaches one is
-  refused too. A decimal column of the app's own is never refused. Read the value and compute in memory) and reference fields, which read
+  refused too. A decimal column of the app's own is never refused: arithmetic over it with a field of another kind (for
+  example `l.Price * d.Field(p => p.ReadingMinutes)`) is EF Core's own decimal function, in EF Core's form, so it can be
+  selected, compared, used in `?:`/`??` and set by `ExecuteUpdate`; arithmetic on a stored decimal is still refused. Read
+  the stored value and compute in memory) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) and `.Length` are refused, while `Contains` on a
   collection works.
@@ -1164,15 +1192,40 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
-  properties, one in a JSON column (`ToJson()`) too, as long as the column has no converter of your own (the check doesn't
-  look at those types' converters). A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
-  or `Guid` column that writes Aronia's form compares; a `DateTime` column doesn't, whatever its converter writes, since
-  it meets an instant only through a cast.
+  properties, one in a JSON column (`ToJson()`) too, and a computed string or date from an unconverted column (`Trim`,
+  `Substring`, concatenation, `AddDays`), which is the provider's ordinary form. A converter of your own on a
+  `DateTimeOffset`, `decimal`, `TimeOnly` or `Guid` column that writes Aronia's form compares with content, and so does
+  one on a `bool` or `DateOnly` column that writes the provider's own form. Any converter on a `string` column is refused
+  against content. A `DateTime` column doesn't compare, whatever its converter writes, since it meets an instant only
+  through a cast.
+  - A collection parameter or an inline list (`new[] { … }`) has one form for all its values. A list compared with both
+    content and an app column is refused when the two write the type differently (`DateTimeOffset`, `decimal`, a `bool`
+    converted to other than `1`/`0`, a `string` with a converter). Beside content a list takes only a column or a value of
+    a known form: a value computed from a column (`r.At.AddDays(1)`), or from a converted one, is refused. Compare each side
+    with `ats.Contains(…)` on its own, or read the value first.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
-    are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,
-    another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
-    content, nothing stops it.
+    are, converters included. Two of them compare when the same converter, or none, writes both (a column with a parameter
+    or constant that took its mapping, or with another column whose converter is the same code), also as `ExecuteUpdate`'s
+    setters. What a converter does to a few values proves nothing about the rest, so two that differ are refused even if
+    they would write the same; a `bool` has only two values, so there the written values decide. Instants, times and ids go by what is
+    written for sample values too, so the usual converters that only set a `DateTime`'s kind compare with each other and with a plain column.
+    A list of content beside the app's own values (`new[] { r.At, d.PublishedAt }.Contains(v)`) is refused where the two are written
+    differently: `v` takes one form only. Compare `v` with each side. A converter that takes
+    arguments and is made twice counts as two, even with equal arguments: make it once and share the instance. A `??` or `?:` has a form
+    only when every result is written the same way, and keeps it. A `bool` that a converter writes as other than `1` or `0`
+    can't be negated, or be the condition as a `??` or `?:`, since SQLite would read its text as false: compare it with
+    `true` or `false` (EF Core does that itself for such a column alone). A statement that reads no content isn't checked at
+    all. In a query that does read it, another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's
+    either; in a query that reads no content, nothing stops it.
+  - A value computed from a converted `string`, `bool`, `DateOnly` or `decimal` column has no known form, so in a statement
+    that reads content it is refused where it meets another value: `r.Email.ToLower() == mail`, `Substring`,
+    `string.IsNullOrWhiteSpace(r.Note)`, `r.Note ?? r.Slug` (even when only selected) or a `Sum` compared with a number.
+    Compare the column itself, run that part as a query of its own that reads no content and pass the result in, or read
+    the values and compute in memory. The exception is a `decimal` with `HasConversion<double>()` on a `REAL` column:
+    `+`, `-`, `*`, `/`, `Sum` and `Average` over such columns, and whole numbers cast to them, work, computed as doubles.
+    Such a decimal cast to another type of number is a plain number.
+    `%`, rounding functions and converters to `float`, `int` or `long` don't.
   - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
     SQL isn't checked, nor is what you save with `SaveChanges` (it writes the value you read in your column's own form).
 - **What differs:**
