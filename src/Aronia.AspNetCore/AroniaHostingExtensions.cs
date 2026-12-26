@@ -223,14 +223,22 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<StartupReadWarmup>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, StartupReadWarmup>(sp => sp.GetRequiredService<StartupReadWarmup>()));
         services.TryAddSingleton<PreviewStreamLimits>();
-        services.AddHostedService<AroniaStartupService>();
-        services.AddHostedService<SchemaFollowService>();
-        services.AddHostedService<ScheduledPublishingService>();
-        services.AddHostedService<RunService>();
-        services.AddHostedService<SearchIndexService>();
-        services.AddHostedService<JobService>();
-        services.AddHostedService<EventHandlerService>();
-        services.AddHostedService<WebhookService>();
+        if (SchemaCheckCommand.Requested is { } check)
+        {
+            // In place of the host's startup and its loops: it ends the process before the server listens.
+            check.Register(services);
+        }
+        else
+        {
+            services.AddHostedService<AroniaStartupService>();
+            services.AddHostedService<SchemaFollowService>();
+            services.AddHostedService<ScheduledPublishingService>();
+            services.AddHostedService<RunService>();
+            services.AddHostedService<SearchIndexService>();
+            services.AddHostedService<JobService>();
+            services.AddHostedService<EventHandlerService>();
+            services.AddHostedService<WebhookService>();
+        }
         services.AddHealthChecks().AddCheck<AroniaReadinessCheck>("aronia", tags: ["ready"]);
         return builder;
     }

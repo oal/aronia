@@ -24,7 +24,7 @@ public sealed class UncomputedPlanTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Which names the getter of <c>card</c> throws for. The model keeps the instance, so a running host follows it.</summary>
-    private sealed class Getter
+    internal sealed class Getter
     {
         public bool Throws { get; set; } = true;
 
@@ -55,7 +55,7 @@ public sealed class UncomputedPlanTests
     }
 
     /// <summary>The hosts started from now on have a computed <c>card</c> (and with <paramref name="initials"/>, another value) on authors, or none.</summary>
-    private static void UseCard(Getter? getter, bool initials = false, Action<JsonObject>? edit = null, params IContentTypeInfo[] others)
+    internal static void UseCard(Getter? getter, bool initials = false, Action<JsonObject>? edit = null, params IContentTypeInfo[] others)
     {
         var own = TestModel.TestModel.Model.Find<Author>()!;
         var info = new ContentTypeInfo<Author>(own.Key, own.ToFields, own.FromFields, getter is null ? null : a => getter.Compute(a, initials));
@@ -80,7 +80,7 @@ public sealed class UncomputedPlanTests
         static JsonObject Computed(string key) => new() { ["key"] = key, ["kind"] = "text", ["format"] = null, ["nullable"] = false };
     }
 
-    private static async Task<List<string>> PublishAsync(AroniaTestHost host, params string[] names)
+    internal static async Task<List<string>> PublishAsync(AroniaTestHost host, params string[] names)
     {
         var ids = new List<string>();
         foreach (var name in names)
