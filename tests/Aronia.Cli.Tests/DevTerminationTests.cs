@@ -1,3 +1,4 @@
+using Aronia.Cli.Commands;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -85,6 +86,157 @@ public sealed class DevTerminationTests
             await fake.CloseAsync(dev);
         }
     }
+
+    [Fact]
+    public async Task A_quick_second_Ctrl_c_in_a_terminal_does_not_cut_the_container_stop_short()
+    {
+        using var fake = TerminalFake(out var setsid);
+        using var dev = fake.Start(setsid);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await dev.WaitForAsync("Running. Press Ctrl+C to stop.", ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.WaitForFileAsync(fake.StopStarted, ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+
+            await dev.WaitForAsync("still stopping", ct);
+            Assert.False(dev.Process.HasExited, $"aronia dev exited before its cleanup ended:\n{dev.Log}");
+            Assert.NotEqual(dev.Process.Id, GroupOf(fake.StopProcessId));
+
+            await File.WriteAllTextAsync(fake.Gate, "go", ct);
+            await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(15), ct);
+            Assert.Equal(0, dev.Process.ExitCode);
+            Assert.True(File.Exists(fake.StopFinished), $"The container stop did not finish:\n{dev.Log}");
+        }
+        finally
+        {
+            await fake.CloseAsync(dev);
+        }
+    }
+
+    [Fact]
+    public async Task A_later_second_Ctrl_c_in_a_terminal_ends_the_stop_with_dev_and_claims_nothing()
+    {
+        using var fake = TerminalFake(out var setsid);
+        using var dev = fake.Start(setsid);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await dev.WaitForAsync("Running. Press Ctrl+C to stop.", ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.WaitForFileAsync(fake.StopStarted, ct);
+            await dev.WaitForAsync("still stopping", ct);
+            var stop = fake.StopProcessId;
+            Assert.NotEqual(dev.Process.Id, GroupOf(stop));
+
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(130, dev.Process.ExitCode);
+            Assert.DoesNotContain("Stopped (", dev.Log, StringComparison.Ordinal);
+            await EndsAsync(stop, ct);
+        }
+        finally
+        {
+            await fake.CloseAsync(dev);
+        }
+    }
+
+    [Fact]
+    public async Task A_stop_that_fails_is_not_reported_as_stopped()
+    {
+        using var fake = TerminalFake(out var setsid);
+        File.WriteAllText(fake.StopFails, "");
+        using var dev = fake.Start(setsid);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await dev.WaitForAsync("Running. Press Ctrl+C to stop.", ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.Equal(1, dev.Process.ExitCode);
+            Assert.Contains("may still be running: the runtime is broken", dev.Log, StringComparison.Ordinal);
+            Assert.Contains("stop aronia-dev-project", dev.Log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Stopped (", dev.Log, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await fake.CloseAsync(dev);
+        }
+    }
+
+    [Fact]
+    public async Task A_stop_a_signal_ended_as_it_started_is_run_again()
+    {
+        using var fake = TerminalFake(out var setsid);
+        File.WriteAllText(fake.StopFails, "once");
+        File.WriteAllText(fake.Gate, "go");
+        using var dev = fake.Start(setsid);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await dev.WaitForAsync("Running. Press Ctrl+C to stop.", ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.Equal(0, dev.Process.ExitCode);
+            Assert.True(File.Exists(fake.StopFinished), $"The container stop did not finish:\n{dev.Log}");
+        }
+        finally
+        {
+            await fake.CloseAsync(dev);
+        }
+    }
+
+    [Fact]
+    public async Task A_start_the_runtime_ends_just_before_the_cancellation_is_not_a_failed_start()
+    {
+        using var fake = TerminalFake(out _);
+        File.WriteAllText(fake.StartFails, "");
+        var ct = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            var start = DevCommand.StartPostgresAsync(fake.Runtime, "aronia-dev-project", fake.PgPort, hostNetwork: true, create: false, cancel.Token);
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            while (!File.Exists(fake.StartRan) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10, ct);
+            }
+            await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        }
+        finally
+        {
+            await fake.CloseAsync();
+        }
+    }
+
+    private static FakeDev TerminalFake(out string setsid)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Process groups and the fake shell scripts are Unix's.");
+        var node = FindOnPath("node");
+        Assert.SkipWhen(node is null, "The fake host runs on node.");
+        var found = FindOnPath("setsid");
+        Assert.SkipWhen(found is null, "Signalling a group of the test's own needs setsid.");
+        setsid = found;
+        return new FakeDev(node);
+    }
+
+    private static void SendSignalToGroup(int leader, int signal) => Assert.Equal(0, KillOnUnix(-leader, signal));
+
+    private static async Task EndsAsync(int pid, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        // Signal 0 asks whether the process is there.
+        while (KillOnUnix(pid, 0) == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The container stop outlived aronia dev.");
+            await Task.Delay(25, ct);
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "getpgid", SetLastError = true)]
+    private static extern int GroupOf(int pid);
 
     [Fact]
     public async Task Cancelling_at_the_reset_prompt_ends_the_command_though_the_read_never_returns()
@@ -216,6 +368,9 @@ public sealed class DevTerminationTests
             Gate = Path.Combine(_root, "gate");
             StopStarted = Path.Combine(_root, "stop-started");
             StopFinished = Path.Combine(_root, "stop-finished");
+            StopFails = Path.Combine(_root, "stop-fails");
+            StartFails = Path.Combine(_root, "start-fails");
+            StartRan = Path.Combine(_root, "start-ran");
             _hostPid = Path.Combine(_root, "host.pid");
             _stopPid = Path.Combine(_root, "stop.pid");
 
@@ -255,11 +410,20 @@ public sealed class DevTerminationTests
                 #!/bin/sh
                 case " $* " in
                   *" stop "*)
+                    if [ -f {{Quote(StopFails)}} ]; then
+                      if grep -q once {{Quote(StopFails)}}; then rm {{Quote(StopFails)}}; exit 130; fi
+                      echo 'the runtime is broken' >&2; exit 125
+                    fi
                     echo $$ > {{Quote(_stopPid)}}
                     : > {{Quote(StopStarted)}}
                     while [ ! -f {{Quote(Gate)}} ]; do sleep 0.05; done
                     : > {{Quote(StopFinished)}}
                     exit 0
+                    ;;
+                esac
+                case " $* " in
+                  *" start "*)
+                    if [ -f {{Quote(StartFails)}} ]; then : > {{Quote(StartRan)}}; echo 'interrupted' >&2; exit 1; fi
                     ;;
                 esac
                 case " $* " in
@@ -294,18 +458,29 @@ public sealed class DevTerminationTests
         public string Gate { get; }
         public string StopStarted { get; }
         public string StopFinished { get; }
+        public string StopFails { get; }
+        public string StartFails { get; }
+        public string StartRan { get; }
 
-        public DevProcess Start()
+        public int StopProcessId => int.Parse(File.ReadAllText(_stopPid).Trim(), CultureInfo.InvariantCulture);
+
+        /// <param name="ownGroup">In a process group of its own (<c>setsid</c>), so a test can signal the group as a terminal does.</param>
+        public DevProcess Start(string? ownGroup = null)
         {
             // The CLI's own apphost, not `dotnet aronia.dll`: a process started by the dotnet host finds `dotnet` in its own
             // folder before PATH, and would run the real one instead of the fake.
-            var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "aronia"))
+            var cli = Path.Combine(AppContext.BaseDirectory, "aronia");
+            var info = new ProcessStartInfo(ownGroup ?? cli)
             {
                 WorkingDirectory = Project,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
             };
+            if (ownGroup is not null)
+            {
+                info.ArgumentList.Add(cli);
+            }
             info.ArgumentList.Add("dev");
             info.ArgumentList.Add("--no-web");
             info.ArgumentList.Add("--no-seed");

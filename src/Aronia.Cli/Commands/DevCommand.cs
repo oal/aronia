@@ -136,6 +136,7 @@ internal static class DevCommand
         FileSystemWatcher? manifestWatcher = null;
         Task? watcherTask = null;
         (string Id, string? Locale)? only = null;
+        CliProblem? stillRunning = null;
         try
         {
             if (runtime is null)
@@ -564,15 +565,61 @@ internal static class DevCommand
             {
                 child.Dispose();
             }
-            if (runtime is not null && ownsContainer)
+            if (runtime is not null && ownsContainer && await StopContainerAsync(runtime, name).ConfigureAwait(false) is { } failure)
             {
-                await RunToEndAsync(runtime, ["stop", name], CancellationToken.None).ConfigureAwait(false);
+                stillRunning = new CliProblem("internal", "processFailed", $"Couldn't stop the container {name}, which may still be running: {failure}",
+                    Hint: $"Stop it with {Path.GetFileName(runtime)} stop {name}. The data stays in the volume {name}-pgdata.");
+                log.Note($"{stillRunning.Message} {stillRunning.Hint}");
             }
-            log.Note(runtime is null ? "Stopped (the data stays in the host's SQLite file)." : $"Stopped (the data stays in the volume {name}-pgdata).");
+            else
+            {
+                log.Note(runtime is null ? "Stopped (the data stays in the host's SQLite file)." : $"Stopped (the data stays in the volume {name}-pgdata).");
+            }
+        }
+        if (stillRunning is not null)
+        {
+            throw new CliProblemException(stillRunning);
         }
         output.Result(runtime is null ? new JsonObject { ["stopped"] = true } : new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
         return 0;
     }
+
+    /// <summary>
+    /// Stops the project's container, and returns what the runtime said when the container is still running afterwards. The
+    /// stop runs outside the terminal's process group: a second Ctrl+C reaches that whole group, and would end a stop in it
+    /// even when <c>aronia dev</c> takes it for the first signal again.
+    /// </summary>
+    private static async Task<string?> StopContainerAsync(string runtime, string name)
+    {
+        var said = "";
+        // Twice: the wrapper that leaves the group is still in it while it starts, so a signal then ends it.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            (var exit, said) = await RunToEndAsync(runtime, ["stop", name], CancellationToken.None, ownGroup: true).ConfigureAwait(false);
+            if (exit == 0)
+            {
+                return null;
+            }
+            var (inspected, running) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.State.Running}}", name], CancellationToken.None, ownGroup: true)
+                .ConfigureAwait(false);
+            // A cancelled start may have made no container, and one that isn't running needs no stop.
+            if (inspected == 0 ? running.StartsWith("false", StringComparison.Ordinal) : SaysNoSuchContainer(running))
+            {
+                return null;
+            }
+        }
+        return said.Trim();
+    }
+
+    private static bool SaysNoSuchContainer(string output) =>
+        output.Contains("no such container", StringComparison.OrdinalIgnoreCase) || output.Contains("no such object", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Called when a command of the container runtime failed: Ctrl+C reaches the runtime at the same moment as
+    /// <c>aronia dev</c>, so it can have exited before the cancellation is seen. A cancelled command is not a failed one.
+    /// </summary>
+    private static Task LetCancellationArriveAsync(CancellationToken cancellationToken) =>
+        cancellationToken.CanBeCanceled ? Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken) : Task.CompletedTask;
 
     /// <summary>Podman or Docker, for Postgres.</summary>
     internal static string ContainerRuntime(CliContext context)
@@ -974,6 +1021,10 @@ internal static class DevCommand
             return false;
         }
         var (exit, rootless) = await RunToEndAsync(runtime, ["info", "--format", "{{.Host.Security.Rootless}}"], cancellationToken).ConfigureAwait(false);
+        if (exit != 0)
+        {
+            await LetCancellationArriveAsync(cancellationToken).ConfigureAwait(false);
+        }
         return exit == 0 && rootless.Trim() == "true";
     }
 
@@ -987,6 +1038,10 @@ internal static class DevCommand
         var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var (exists, setup) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.HostConfig.NetworkMode}} {{json .HostConfig.PortBindings}} {{json .Config.Cmd}}", name],
             cancellationToken).ConfigureAwait(false);
+        if (exists != 0 && !SaysNoSuchContainer(setup))
+        {
+            await LetCancellationArriveAsync(cancellationToken).ConfigureAwait(false);
+        }
         var current = hostNetwork
             ? setup.StartsWith("host ", StringComparison.Ordinal) && setup.Contains($"\"port={portText}\"", StringComparison.Ordinal)
             : !setup.StartsWith("host ", StringComparison.Ordinal) && setup.Contains($"\"HostPort\":\"{portText}\"", StringComparison.Ordinal);
@@ -997,6 +1052,7 @@ internal static class DevCommand
             var (removed, removeText) = await RunToEndAsync(runtime, ["rm", "-f", name], cancellationToken).ConfigureAwait(false);
             if (removed != 0)
             {
+                await LetCancellationArriveAsync(cancellationToken).ConfigureAwait(false);
                 throw new CliProblemException(new CliProblem("internal", "processFailed", $"Couldn't recreate {name} on port {port}: {removeText.Trim()}",
                     Hint: $"Remove it yourself ({Path.GetFileName(runtime)} rm -f {name}) or use its port with --pg-port."));
             }
@@ -1185,6 +1241,7 @@ internal static class DevCommand
             : await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false);
         if (started != 0)
         {
+            await LetCancellationArriveAsync(cancellationToken).ConfigureAwait(false);
             throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres didn't start: {text.Trim()}",
                 Hint: $"Check {Path.GetFileName(runtime)}. {PortHint(port)}"));
         }
@@ -1200,6 +1257,7 @@ internal static class DevCommand
             }
             if (!await IsRunningAsync(runtime, name, cancellationToken).ConfigureAwait(false))
             {
+                await LetCancellationArriveAsync(cancellationToken).ConfigureAwait(false);
                 var (_, lines) = await RunToEndAsync(runtime, ["logs", "--tail", "10", name], cancellationToken).ConfigureAwait(false);
                 throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres in {name} exited before it was ready. Its last log lines:\n{lines.Trim()}",
                     Hint: $"If the log says the address is already in use, something else took the port. {PortHint(port)}"));
@@ -1488,10 +1546,26 @@ internal static class DevCommand
         return (executable, command);
     }
 
-    internal static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    /// <param name="ownGroup">
+    /// Out of the terminal's process group, so Ctrl+C doesn't reach it. On Unix it still ends with this process, since the
+    /// group wrapper ends it when its stdin closes.
+    /// </param>
+    internal static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken,
+        bool ownGroup = false)
     {
-        var info = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (var argument in arguments)
+        var (executable, command) = ownGroup && !OperatingSystem.IsWindows() ? InOwnGroup(file, arguments) : (file, arguments);
+        var info = new ProcessStartInfo(executable)
+        {
+            RedirectStandardInput = ownGroup && !OperatingSystem.IsWindows(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (ownGroup && OperatingSystem.IsWindows())
+        {
+            info.CreateNewProcessGroup = true;
+        }
+        foreach (var argument in command)
         {
             info.ArgumentList.Add(argument);
         }

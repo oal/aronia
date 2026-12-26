@@ -321,7 +321,10 @@ As built (M6-B):
   that is done, however long it takes, and holds the project's lock until then, so a new `aronia dev` meanwhile is refused.
   After two seconds it says it is still stopping. A second Ctrl+C (or SIGTERM) ends it at once, and the container may then
   keep running; one within half a second of the first is taken for the same signal, which `npm run` and the `dotnet` host
-  pass on twice. Only a dev that passed the
+  pass on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
+  ends with `aronia dev`. A stop that leaves the container running is run once more; if it still runs, `aronia dev` says
+  how to stop it and ends with `internal`/`processFailed`. A container command that fails as Ctrl+C arrives is a stop,
+  not a failed start. Only a dev that passed the
   project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
   starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
   Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
