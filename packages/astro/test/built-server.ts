@@ -43,7 +43,7 @@ export async function startBuiltServer(entry: string, env: Record<string, string
     };
     timer = setTimeout(() => finish(new Error(`the built server didn't give its port:\n${output}`)), 15_000);
     const read = (): void => {
-      const match = /^__ARONIA_BUILT_SERVER_PORT__=(\d+)$/m.exec(output);
+      const match = /^__ARONIA_BUILT_SERVER_PORT__=(\d+)\r?\n/m.exec(output);
       if (match) finish(undefined, Number(match[1]));
     };
     child.once("error", (error) => finish(new Error(`the built server couldn't start: ${error.message}\n${output}`)));
