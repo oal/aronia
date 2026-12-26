@@ -460,7 +460,7 @@ public sealed class DevTerminationTests
                   *" container inspect "*)
                     if [ -f {{Quote(SetupHangs)}} ]; then exec sleep 20; fi
                     case "$*" in
-                      *"State.Running"*) echo true; exit 0;;
+                      *"State.Running"*) if grep -qs stopping {{Quote(Status)}}; then echo false; else echo true; fi; exit 0;;
                       *"State.Status"*) if [ -f {{Quote(Status)}} ]; then cat {{Quote(Status)}}; else echo running; fi; exit 0;;
                       *) echo 'host null ["-c","port={{PgPort.ToString(CultureInfo.InvariantCulture)}}","-c","listen_addresses=127.0.0.1"]'; exit 0;;
                     esac
