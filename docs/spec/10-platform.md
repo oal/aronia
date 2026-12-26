@@ -964,8 +964,9 @@ Invitations and recovery links go by email ([09](09-security.md#identity)). As b
 through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). An email can
 carry a `ReplyTo` address, a `Language` (`Content-Language`) and `Private`, a mark for a message whose text mustn't be
 logged (a form's answers, for example). `ReplyTo` is null for none, else one plain address: one `@`, a dotted domain, no display name, list or surrounding
-space, and only the local and domain characters of a plain address (the rule in `UserEmails.IsAddress`, which accepts
-only what MimeKit parses for the SMTP sender). `EmailMessage.IsValidReplyTo` asks first. `EmailMessage` refuses a carriage return, a line feed, another control
+space, and only the local and domain characters of a plain address (the rule `EmailMessage.IsValidReplyTo` asks,
+which accepts only what MimeKit parses for the SMTP sender). `To` keeps any account address and refuses only header
+breaks. `EmailMessage` refuses a carriage return, a line feed, another control
 character or a Unicode line or paragraph separator (U+2028 or U+2029) in `To`, `ToName`, `Subject`, `Language` and
 `ReplyTo`, naming the property and never repeating the value. Two senders:
 

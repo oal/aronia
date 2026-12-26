@@ -128,6 +128,7 @@ public sealed class SmtpEmailSenderTests
         [
             "a@b.c",
             "üser@example.com",
+            "\U00010428ser@example.com",
             "a@exämple.com",
             new string('a', 200) + "@example.com",
         ];
@@ -166,6 +167,12 @@ public sealed class SmtpEmailSenderTests
             {
                 continue;
             }
+            _ = new MailboxAddress("", address);
+            _ = MailboxAddress.Parse(address);
+        }
+        foreach (var address in new[] { "\U00010428ser@example.com", "a@\U00010428xample.com" })
+        {
+            Assert.True(EmailMessage.IsValidReplyTo(address));
             _ = new MailboxAddress("", address);
             _ = MailboxAddress.Parse(address);
         }

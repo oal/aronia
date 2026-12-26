@@ -118,13 +118,36 @@ public sealed class EmailSenderTests
         Assert.DoesNotContain(address, error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void The_user_email_rule_still_trims_and_refuses_odd_addresses()
+    [Theory]
+    [InlineData(" Ola@Example.com ", "ola@example.com")]
+    [InlineData("a@b_c.com", "a@b_c.com")]
+    [InlineData("a@b.com.", "a@b.com.")]
+    [InlineData("\"a\"@b.c", "\"a\"@b.c")]
+    [InlineData("user@[192.0.2.1]", "user@[192.0.2.1]")]
+    public void User_email_normalization_keeps_its_old_answers(string input, string normalized) =>
+        Assert.Equal(normalized, UserEmails.Normalize(input));
+
+    [Theory]
+    [InlineData("a@b_c.com")]
+    [InlineData("a@b.com.")]
+    [InlineData("\"a\"@b.c")]
+    [InlineData("user@[192.0.2.1]")]
+    public void To_keeps_any_account_address_without_the_reply_to_rule(string address)
     {
-        Assert.Equal("ola@example.com", UserEmails.Normalize(" Ola@Example.com "));
-        Assert.Null(UserEmails.Normalize("a@b@c"));
-        Assert.Null(UserEmails.Normalize("a@b.c,d@e.f"));
-        Assert.Null(UserEmails.Normalize("a..b@c.d"));
+        Assert.False(EmailMessage.IsValidReplyTo(address));
+        var message = new EmailMessage(address, "Subject", "Text");
+        Assert.Equal(address, message.To);
+        Assert.Equal(address, (message with { To = address }).To);
+    }
+
+    [Theory]
+    [InlineData("\U00010428ser@example.com")]
+    [InlineData("a@\U00010428xample.com")]
+    public void Reply_to_accepts_letters_outside_the_basic_plane(string address)
+    {
+        Assert.True(EmailMessage.IsValidReplyTo(address));
+        var message = new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address };
+        Assert.Equal(address, message.ReplyTo);
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Aronia.Operations.Users;
 
 namespace Aronia.Email;
 
@@ -37,7 +37,7 @@ public sealed record EmailMessage
     public bool Private { get; init; }
 
     /// <summary>Whether an address can be set as <see cref="ReplyTo"/>: null, or exactly one plain address with no display name or list.</summary>
-    public static bool IsValidReplyTo(string? address) => address is null || UserEmails.IsAddress(address);
+    public static bool IsValidReplyTo(string? address) => address is null || IsPlainAddress(address);
 
     private static bool IsHeaderBreak(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
 
@@ -56,10 +56,84 @@ public sealed record EmailMessage
             return null;
         }
         _ = Check(value, nameof(ReplyTo));
-        return UserEmails.IsAddress(value)
+        return IsPlainAddress(value)
             ? value
             : throw new ArgumentException("The email's ReplyTo must be one plain email address, with no display name or list.", nameof(ReplyTo));
     }
+
+    /// <summary>
+    /// Exactly one plain address (<c>name@example.com</c>): one <c>@</c>, no surrounding space, display name or list,
+    /// a dotted domain, and only characters a mail parser reads as an <c>addr-spec</c>. Letters outside ASCII are allowed.
+    /// </summary>
+    private static bool IsPlainAddress(string? email)
+    {
+        if (email is not { Length: > 2 and <= 254 }
+            || email.EnumerateRunes().Any(r => Rune.IsWhiteSpace(r) || Rune.IsControl(r) || r.Value is 0x2028 or 0x2029))
+        {
+            return false;
+        }
+        var at = email.IndexOf('@', StringComparison.Ordinal);
+        if (at <= 0 || at != email.LastIndexOf('@') || at == email.Length - 1)
+        {
+            return false;
+        }
+        var local = email[..at];
+        var domain = email[(at + 1)..];
+        if (local[0] == '.' || local[^1] == '.' || local.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        foreach (var rune in local.EnumerateRunes())
+        {
+            if (rune.Value == '.')
+            {
+                continue;
+            }
+            if (rune.Value <= 0x7F)
+            {
+                var c = (char)rune.Value;
+                if (!(char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-/=?^_`{|}~".Contains(c)))
+                {
+                    return false;
+                }
+            }
+            else if (!IsLetterOrDigitOrMark(rune))
+            {
+                return false;
+            }
+        }
+        var labels = domain.Split('.');
+        if (labels.Length < 2)
+        {
+            return false;
+        }
+        foreach (var label in labels)
+        {
+            if (label.Length == 0 || label[0] == '-' || label[^1] == '-')
+            {
+                return false;
+            }
+            foreach (var rune in label.EnumerateRunes())
+            {
+                if (rune.Value <= 0x7F)
+                {
+                    var c = (char)rune.Value;
+                    if (!(char.IsAsciiLetterOrDigit(c) || c == '-'))
+                    {
+                        return false;
+                    }
+                }
+                else if (!IsLetterOrDigitOrMark(rune))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool IsLetterOrDigitOrMark(Rune rune) =>
+        Rune.IsLetterOrDigit(rune) || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 }
 
 /// <summary>

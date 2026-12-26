@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Serialization;
 using Aronia.Events;
 using Aronia.Json;
@@ -471,81 +470,13 @@ public static class UserEmails
     public static string? Normalize(string? email)
     {
         var value = email?.Trim();
-        return value is not null && IsAddress(value) ? value.ToLowerInvariant() : null;
+        if (value is not { Length: > 2 and <= 254 } || value.Count(c => c == '@') != 1 || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or ',' or ';'))
+        {
+            return null;
+        }
+        var at = value.IndexOf('@', StringComparison.Ordinal);
+        return at <= 0 || at == value.Length - 1 || !value[(at + 1)..].Contains('.', StringComparison.Ordinal) ? null : value.ToLowerInvariant();
     }
-
-    /// <summary>
-    /// Whether a text is exactly one plain address (<c>name@example.com</c>): one <c>@</c>, no surrounding space,
-    /// display name or list, a dotted domain, and only characters a mail parser reads as an <c>addr-spec</c>. Letters
-    /// outside ASCII are allowed.
-    /// </summary>
-    public static bool IsAddress(string? email)
-    {
-        if (email is not { Length: > 2 and <= 254 }
-            || email.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '\u2028' or '\u2029'))
-        {
-            return false;
-        }
-        var at = email.IndexOf('@', StringComparison.Ordinal);
-        if (at <= 0 || at != email.LastIndexOf('@') || at == email.Length - 1)
-        {
-            return false;
-        }
-        var local = email[..at];
-        var domain = email[(at + 1)..];
-        if (local[0] == '.' || local[^1] == '.' || local.Contains("..", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        foreach (var c in local)
-        {
-            if (c == '.')
-            {
-                continue;
-            }
-            if (c <= '\u007f')
-            {
-                if (!(char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-/=?^_`{|}~".Contains(c)))
-                {
-                    return false;
-                }
-            }
-            else if (!IsLetterOrDigitOrMark(c))
-            {
-                return false;
-            }
-        }
-        var labels = domain.Split('.');
-        if (labels.Length < 2)
-        {
-            return false;
-        }
-        foreach (var label in labels)
-        {
-            if (label.Length == 0 || label[0] == '-' || label[^1] == '-')
-            {
-                return false;
-            }
-            foreach (var c in label)
-            {
-                if (c <= '\u007f')
-                {
-                    if (!(char.IsAsciiLetterOrDigit(c) || c == '-'))
-                    {
-                        return false;
-                    }
-                }
-                else if (!IsLetterOrDigitOrMark(c))
-                {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private static bool IsLetterOrDigitOrMark(char c) =>
-        char.IsLetterOrDigit(c) || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 }
 
 internal static class UserViews
