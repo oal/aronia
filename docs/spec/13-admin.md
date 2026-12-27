@@ -1,7 +1,7 @@
 # 13 Admin
 
 The goal: an editor who never opens a terminal writes, illustrates, translates, reviews and publishes a site's content
-in the browser, and sees and approves the work agents did. The admin is v2, the admin cut ([12](12-roadmap.md#v2-milestones)).
+in the browser, and sees and approves the work agents did.
 
 The admin is a surface, not a second system. It calls the Authoring API only, holds no rules, and can do nothing the
 CLI and MCP can't ([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it seems to apply (a required
@@ -142,7 +142,7 @@ another page meanwhile. A part of a page in use never reloads it: the rich-text 
 
 ### The admin follows the chosen site
 
-With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the **site switcher** offers **All sites**
+With more than one site the **site switcher** offers **All sites**
 and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
 else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
 chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
@@ -1936,7 +1936,7 @@ and `schemaHost`.
 
 The route for an open changeset is built (M24-A2), and a published changeset's (M24-B: the version overlay and `changesets.compare` in
 M24-B1, the admin's side in M24-B2); the pictures, the inline diffs and Home's panel came
-with M24-C, which finished M24 ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
+with M24-C, which finished M24. A changeset's
 page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
 change, as they were and as they will be. The author checking their own work before publishing uses the same page.
 
@@ -2873,7 +2873,7 @@ other new operations run through `aronia op` (MCP tools of their own come with t
 
 *As built (M11-A2)*: the list view's pages (one type, by last edit or title, with or without a status and a locale)
 cost the page plus an index range over `entries.find`'s sort keys, and in a changeset's view plus the
-changeset's own entries ([06](06-api.md#finding-entries), [docs/perf/v2.md](../perf/v2.md)); untitled entries sort
+changeset's own entries ([06](06-api.md#finding-entries)); untitled entries sort
 last in both directions; `locale` means a variant there with every status, `scheduled` included. *#497*: the title
 order is the language sort key's byte order on both storages (docs/plans/sorting.md), and old title cursors are
 `badInput`.
@@ -2903,7 +2903,7 @@ tree](06-api.md#searching-entries-and-the-authoring-tree)). Choices the table le
   as a `Blob` (routes whose success isn't JSON are marked `file` in the generated module).
 - The CLI gained `search`, `tree [site] [--drafts]` (unpublished pages hidden unless `--drafts`), `duplicate` and
   `discard`; the MCP tools `search` and `diff_versions` come from the catalog.
-- The verifier's M11-B findings: `editedBy` is an index range over the keys' `editor` ([docs/perf/v2.md](../perf/v2.md));
+- The verifier's M11-B findings: `editedBy` is an index range over the keys' `editor`;
   agents' changesets have empty titles with the owner's name and client on the wire; actors carry display names;
   `changesets.list` sorts by publish time; bulk seeds write the find keys (`refresh_entry_find_keys`); a site's or
   type's refresh of the keys and a writer's refresh at commit exclude each other through an advisory lock; and the

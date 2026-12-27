@@ -849,13 +849,13 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Room" } })).Expect(HttpStatusCode.OK);
     }
 
-    // Measurements (ARONIA_PERF=1; docs/perf/v2.md)
+    // Measurements (ARONIA_PERF=1)
 
     /// <summary>#179 as it was found, on a server with Postgres' own limits (ARONIA_PERF_LOCKS for another max_locks_per_transaction), and what a save and a publish take without it.</summary>
     [Fact]
     public async Task A_plan_moves_40000_pages()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a plan over many pages (docs/perf/v2.md).");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a plan over many pages.");
         SkipOnSqlite();
         var pages = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), CultureInfo.InvariantCulture, out var n) ? n : 40_000;
         await using var standard = await AroniaPostgres.StartAsync(new Dictionary<string, string>
@@ -896,7 +896,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     [Fact]
     public async Task A_changeset_of_2000_pages_publishes_beside_editors()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a large publish beside editors (docs/perf/v2.md).");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a large publish beside editors.");
         SkipOnSqlite();
         await using var standard = await AroniaPostgres.StartAsync(new Dictionary<string, string> { ["max_connections"] = "100", ["max_locks_per_transaction"] = "64" });
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), server: standard);
