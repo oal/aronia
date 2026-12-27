@@ -129,40 +129,11 @@ internal static class PlanExport
                 create["publishedAt"] = null;
             }
             create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
-            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } storedSha)
+            // A plain export saves the file; export --into leaves the stored blob for the merge, which downloads a file
+            // only when it writes a new blob.
+            if (originals is null && type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
             {
-                var reuse = false;
-                if (originals?.TryGetValue(id, out var originalCreate) == true
-                    && originalCreate["fields"] is JsonObject originalFields && originalFields["blob"] is JsonObject originalBlob
-                    && PlanWriters.Text(originalBlob["$blob"]) is { Length: > 1 } reference && reference[0] == '@')
-                {
-                    try
-                    {
-                        var path = PlanFile.ResolveReference(reference, folder, display ?? folder);
-                        var shas = await PlanMerge.ShasAsync(connection, path, ct).ConfigureAwait(false);
-                        reuse = shas.Any(sha => string.Equals(sha, storedSha, StringComparison.OrdinalIgnoreCase));
-                    }
-                    catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
-                    {
-                    }
-                }
-                if (reuse)
-                {
-                    var writeBlob = new JsonObject { ["sha256"] = storedSha };
-                    if (Text(blob["name"]) is { } name)
-                    {
-                        writeBlob["name"] = name;
-                    }
-                    if (blob["focalPoint"] is JsonNode focalPoint && focalPoint.GetValueKind() != System.Text.Json.JsonValueKind.Null)
-                    {
-                        writeBlob["focalPoint"] = focalPoint.DeepClone();
-                    }
-                    create["fields"]!["blob"] = writeBlob;
-                }
-                else
-                {
-                    create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct, files).ConfigureAwait(false);
-                }
+                create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct, files).ConfigureAwait(false);
             }
             var steps = new List<JsonObject> { create };
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
@@ -174,9 +145,11 @@ internal static class PlanExport
                 }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
                 var localeFields = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes);
-                if (type.Kind == "asset" && type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).All(f => !localeFields.ContainsKey(f.Key) || PlanValues.IsEmpty(localeFields[f.Key])))
+                var translatable = type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).ToList();
+                if (translatable.Count > 0 && translatable.All(f => !localeFields.ContainsKey(f.Key) || PlanValues.IsEmpty(localeFields[f.Key])))
                 {
-                    connection.Output.Warnings.Add($"The asset {id} has a '{other}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
+                    var what = type.Kind == "asset" ? "asset" : "entry";
+                    connection.Output.Warnings.Add($"The {what} {id} has a '{other}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
                 }
                 steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = localeFields });
             }
@@ -188,7 +161,7 @@ internal static class PlanExport
             {
                 create.Remove("publishedAt");
             }
-            exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type, visibility is not null);
+            exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type, visibility is not null, first.AsObject());
             order.Add(id);
             if (withRefs)
             {
@@ -324,7 +297,7 @@ internal static class PlanExport
     /// An exported entry: its steps, the entries it refers to, its parent and site, whether it is a tree page, its type, and
     /// whether the host said its visibility.
     /// </summary>
-    internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility);
+    internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility, JsonObject? Read = null);
 
     /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, and the schema.</summary>
     internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
