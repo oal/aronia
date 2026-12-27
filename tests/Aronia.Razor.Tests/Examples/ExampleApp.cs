@@ -17,22 +17,18 @@ public sealed class Inbox
 }
 
 /// <summary>
-/// The app code docs/spec/07-frontend.md shows for visitors who sign in, forms and page endpoints: its blocks are the regions here
-/// (<see cref="DocsExampleTests"/> keeps them the same), in an app that runs.
+/// The code an app writes for visitors who sign in, forms and page endpoints (<see cref="ExampleAppTests"/> runs it).
 /// </summary>
 public static class ExampleApp
 {
     public static void Services(IServiceCollection services)
     {
-        #region visitor-services
         // How visitors sign in is the app's own, under a name of its own: the CMS's editors are signed in another way.
         services.AddAuthentication().AddCookie("Visitors", cookie => cookie.LoginPath = "/sign-in");
-        #endregion
         services.AddSingleton<Inbox>();
     }
 
     public static void Cms(AroniaBuilder cms) => cms
-        #region visitor-groups
         .AddRazorSite<App>(site =>
         {
             site.VisitorGroups = async context =>
@@ -43,16 +39,13 @@ public static class ExampleApp
             };
             // A members-only page they aren't admitted to: the scheme's Challenge (its sign-in page) or Forbid.
             site.VisitorScheme = "Visitors";
-        })
-        #endregion
-        ;
+        });
 
     public static void Endpoints(WebApplication app)
     {
         // A stand-in for the app's sign-in page.
         app.MapPost("/sign-in", (string group) => Results.SignIn(new ClaimsPrincipal(new ClaimsIdentity([new Claim("group", group)], "Visitors")), authenticationScheme: "Visitors"));
 
-        #region form
         app.UseAntiforgery();
         app.MapMethods("/contact", ["GET", "HEAD"], (bool sent = false) => new SitePageResult<ContactPage>(new { Sent = sent }));
         app.MapPost("/contact", IResult ([FromForm] string email, [FromForm] string message, Inbox inbox) =>
@@ -64,9 +57,7 @@ public static class ExampleApp
             inbox.Messages.Add((email, message));
             return Results.LocalRedirect("/contact?sent=true");
         });
-        #endregion
 
-        #region page-endpoints
         // The front page's feed, at /en/feed.xml: its links absolute, as feed readers need them.
         app.MapPageEndpoint<Home>("feed.xml", async (SitePage<Home> home) =>
         {
@@ -81,6 +72,5 @@ public static class ExampleApp
         });
         // More of the front page's stories, at /en/more?after=…: a fragment its script loads.
         app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<MoreStories>(new { After = after }));
-        #endregion
     }
 }

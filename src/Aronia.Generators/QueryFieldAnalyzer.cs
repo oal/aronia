@@ -45,12 +45,13 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             }
             var projected = start.Compilation.GetTypeByMetadataName("Aronia.Reading.SiteQuery`2");
             var types = new Lazy<IReadOnlyList<INamedTypeSymbol>>(() => EntryTypes(start.Compilation));
-            start.RegisterOperationAction(operation => Check(operation, query, projected, types), OperationKind.Invocation);
+            var allowedPackageTypes = new Lazy<HashSet<INamedTypeSymbol>>(() => ModelAllowedTypes(start.Compilation), isThreadSafe: true);
+            start.RegisterOperationAction(operation => Check(operation, query, projected, types, allowedPackageTypes), OperationKind.Invocation);
         });
     }
 
     private static void Check(OperationAnalysisContext context, INamedTypeSymbol query, INamedTypeSymbol? projected,
-        Lazy<IReadOnlyList<INamedTypeSymbol>> model)
+        Lazy<IReadOnlyList<INamedTypeSymbol>> model, Lazy<HashSet<INamedTypeSymbol>> modelAllowedTypes)
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
@@ -126,7 +127,8 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             return;
         }
         var problems = types.Select(t => (Type: t, Problem: Problem(t, field, sorting, op))).ToList();
-        var refused = problems.FirstOrDefault(p => p.Problem is not null && !HasAllowedIn(p.Type));
+        var allowedPackageTypes = modelAllowedTypes.Value;
+        var refused = problems.FirstOrDefault(p => p.Problem is not null && !HasAllowedIn(p.Type, allowedPackageTypes));
         if (refused.Problem is null && problems.All(p => p.Problem is not null))
         {
             refused = problems[0];
@@ -269,8 +271,26 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
 
     private static bool Has(ISymbol symbol, string attribute) => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
 
-    private static bool HasAllowedIn(INamedTypeSymbol type) =>
-        type.GetAttributes().Any(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal));
+    private static bool HasAllowedIn(INamedTypeSymbol type, ISet<INamedTypeSymbol> modelAllowedTypes) =>
+        modelAllowedTypes.Contains(type.OriginalDefinition)
+        || type.GetAttributes().Any(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal));
+
+    /// <summary>The package types the model class limits to sites with <c>[AllowedIn(typeof(T), …)]</c>, in this assembly or a referenced model's.</summary>
+    private static HashSet<INamedTypeSymbol> ModelAllowedTypes(Compilation compilation)
+    {
+        var result = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in ModelAssemblies(compilation).SelectMany(a => Types(a.GlobalNamespace)))
+        {
+            foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass is { IsGenericType: false } c && c.ToDisplayString() == "Aronia.AllowedInAttribute"))
+            {
+                if (attribute.ConstructorArguments.FirstOrDefault() is { Kind: TypedConstantKind.Type, Value: INamedTypeSymbol allowed })
+                {
+                    result.Add(allowed.OriginalDefinition);
+                }
+            }
+        }
+        return result;
+    }
 
     private static bool Is(INamedTypeSymbol type, INamedTypeSymbol queried)
     {
@@ -284,12 +304,43 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         return type.AllInterfaces.Contains(queried, SymbolEqualityComparer.Default);
     }
 
-    /// <summary>The types a query can read: pages, entries, assets and standalone components, here and in referenced models.</summary>
-    private static IReadOnlyList<INamedTypeSymbol> EntryTypes(Compilation compilation) =>
+    /// <summary>The types a query can read: pages, entries, assets and standalone components, here and in referenced models, except package component types the model leaves out.</summary>
+    private static IReadOnlyList<INamedTypeSymbol> EntryTypes(Compilation compilation)
+    {
+        var assemblies = ModelAssemblies(compilation).ToList();
+        var excluded = ExcludedTypes(assemblies);
+        return assemblies.SelectMany(a => Types(a.GlobalNamespace))
+            .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(IsEntryKind) && !excluded.Contains(t.OriginalDefinition)).ToList();
+    }
+
+    private static IEnumerable<IAssemblySymbol> ModelAssemblies(Compilation compilation) =>
         compilation.SourceModule.ReferencedAssemblySymbols
             .Where(a => a.Name == "Aronia.Abstractions" || a.Modules.Any(m => m.ReferencedAssemblies.Any(r => r.Name == "Aronia.Abstractions")))
-            .Append(compilation.Assembly).SelectMany(a => Types(a.GlobalNamespace))
-            .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(IsEntryKind)).ToList();
+            .Append(compilation.Assembly);
+
+    /// <summary>The package component types left out by <c>[ContentModel(Except = […])]</c> on a model class, in this or a referenced model assembly.</summary>
+    private static HashSet<INamedTypeSymbol> ExcludedTypes(IEnumerable<IAssemblySymbol> assemblies)
+    {
+        var result = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in assemblies.SelectMany(a => Types(a.GlobalNamespace)))
+        {
+            foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.ContentModelAttribute"))
+            {
+                if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "Except") is { Key: "Except" } except &&
+                    except.Value.Kind == TypedConstantKind.Array)
+                {
+                    foreach (var value in except.Value.Values)
+                    {
+                        if (value.Kind == TypedConstantKind.Type && value.Value is INamedTypeSymbol excluded)
+                        {
+                            result.Add(excluded.OriginalDefinition);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
 
     private static bool IsEntryKind(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() switch
     {
