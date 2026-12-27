@@ -18,7 +18,7 @@ public static class AroniaJson
     public static AroniaJsonContext Context { get; } = new(Options);
 
     /// <summary>Writer options matching <see cref="Options"/>, for hand-written JSON responses.</summary>
-    public static JsonWriterOptions WriterOptions { get; } = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    public static JsonWriterOptions WriterOptions { get; } = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = StoredJson.MaxDepth };
 
     private static JsonSerializerOptions CreateOptions() => new(JsonSerializerDefaults.Web)
     {
@@ -27,6 +27,7 @@ public static class AroniaJson
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        MaxDepth = StoredJson.MaxDepth,
         Converters = { new UtcInstantConverter() },
     };
 }

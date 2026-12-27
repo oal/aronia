@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Aronia.Json;
@@ -113,8 +114,10 @@ public sealed class EventCatalog
     /// <summary>The parts before the dot of the core's own event types.</summary>
     private static readonly HashSet<string> CoreAreas = [.. EventTypes.All.Select(t => t.Name.Split('.')[0])];
 
+    /// <summary>The deepest a payload may nest, counted as JSON containers from its root object (docs/spec/10-platform.md#event-log).</summary>
+    public const int MaxPayloadDepth = 32;
+
     private readonly Dictionary<string, EventTypeDescription> _byName;
-    private readonly HashSet<string> _coreNames = new(StringComparer.Ordinal);
 
     public EventCatalog(IEnumerable<ModuleEventType>? moduleTypes = null)
     {
@@ -127,7 +130,6 @@ public sealed class EventCatalog
                 : throw new InvalidOperationException($"The event type {type.Name} has no row in EventCatalog.");
             all.Add(description);
             byName.Add(description.Name, description);
-            _coreNames.Add(description.Name);
         }
         foreach (var registered in moduleTypes ?? [])
         {
@@ -178,9 +180,6 @@ public sealed class EventCatalog
     /// <summary>Whether this host knows the event type.</summary>
     public bool Knows(string type) => _byName.ContainsKey(type);
 
-    /// <summary>Whether the event type is one of Aronia's core types, not a module's.</summary>
-    public bool IsCoreEvent(string type) => _coreNames.Contains(type);
-
     /// <summary>The description of an event type this host knows, or null.</summary>
     public EventTypeDescription? Find(string type) => _byName.TryGetValue(type, out var description) ? description : null;
 
@@ -208,6 +207,91 @@ public sealed class EventCatalog
     }
 
     /// <summary>
+    /// The payload as the stored object, checked the same way for every way to emit: serialised with
+    /// <paramref name="payloadInfo"/> (native AOT), then refused when a property is given twice or it nests deeper than
+    /// <see cref="MaxPayloadDepth"/> levels, so a payload can't make stored JSON unreadable by the providers or a
+    /// consumer.
+    /// </summary>
+    internal static JsonObject PreparePayload<TPayload>(EventType type, TPayload payload, JsonTypeInfo<TPayload> payloadInfo)
+    {
+        ArgumentNullException.ThrowIfNull(payloadInfo);
+        byte[] utf8;
+        try
+        {
+            utf8 = JsonSerializer.SerializeToUtf8Bytes(payload, payloadInfo);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' has a payload nested deeper than {MaxPayloadDepth} levels.", ex);
+        }
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(utf8, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = StoredJson.MaxDepth });
+        }
+        catch (JsonException ex)
+        {
+            var validWithoutDuplicateCheck = false;
+            try
+            {
+                JsonNode.Parse(utf8, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = true, MaxDepth = StoredJson.MaxDepth });
+                validWithoutDuplicateCheck = true;
+            }
+            catch (JsonException)
+            {
+                // Too deep even to read, or malformed beyond what the serializer writes.
+            }
+            if (validWithoutDuplicateCheck)
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{type.Name}' has a payload with a property given twice.", ex);
+            }
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' has a payload nested deeper than {MaxPayloadDepth} levels.", ex);
+        }
+        if (node is not JsonObject obj)
+        {
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' needs a payload that is a JSON object.");
+        }
+        if (Depth(obj) > MaxPayloadDepth)
+        {
+            throw new InvalidOperationException($"Aronia: the event type '{type.Name}' has a payload nested deeper than {MaxPayloadDepth} levels.");
+        }
+        return obj;
+    }
+
+    private static int Depth(JsonNode? root)
+    {
+        var deepest = 0;
+        var stack = new Stack<(JsonNode? Node, int Depth)>();
+        stack.Push((root, 0));
+        while (stack.Count > 0)
+        {
+            var (node, depth) = stack.Pop();
+            switch (node)
+            {
+                case JsonObject obj:
+                    depth++;
+                    foreach (var (_, child) in obj)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+                case JsonArray array:
+                    depth++;
+                    foreach (var child in array)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+            }
+            if (depth > deepest)
+            {
+                deepest = depth;
+            }
+        }
+        return deepest;
+    }
+
+    /// <summary>
     /// The record of a registered event type that a module's endpoint, job or handler emits in the transaction it writes in,
     /// with the module's own source-generated JSON type info for the payload (native AOT).
     /// </summary>
@@ -221,9 +305,8 @@ public sealed class EventCatalog
     {
         var description = Require(type);
         ArgumentNullException.ThrowIfNull(actor);
-        ArgumentNullException.ThrowIfNull(payloadInfo);
-        return new EventRecord(Guid.CreateVersion7(at), description.Name, description.Retention, entryId, changesetId, actor.ToRef(),
-            JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], at);
+        var node = PreparePayload(type, payload, payloadInfo);
+        return new EventRecord(Guid.CreateVersion7(at), description.Name, description.Retention, entryId, changesetId, actor.ToRef(), node, cacheTags ?? [], at);
     }
 
     /// <summary>

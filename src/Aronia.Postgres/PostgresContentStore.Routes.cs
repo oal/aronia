@@ -1,4 +1,5 @@
 using Aronia.Content;
+using Aronia.Json;
 using Npgsql;
 using NpgsqlTypes;
 using Aronia.Storage;
@@ -1891,7 +1892,7 @@ internal sealed partial class PostgresContentStore
             "SELECT (doc -> 'fields' -> $5)::text FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND (site_id = $3 OR site_id IS NULL) AND locale = $4 AND NOT tombstone " +
             "ORDER BY site_id NULLS LAST LIMIT 1",
             Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field));
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string json ? System.Text.Json.Nodes.JsonNode.Parse(json) : null;
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string json ? StoredJson.Parse(json) : null;
     }
 
     public async ValueTask<bool> HasLayerDocumentAsync(Guid layerId, Guid entryId, CancellationToken ct)

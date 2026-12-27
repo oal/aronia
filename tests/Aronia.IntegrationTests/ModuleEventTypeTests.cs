@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -10,6 +12,7 @@ using Aronia.AspNetCore;
 using Aronia.Events;
 using Aronia.Hosting;
 using Aronia.Jobs;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Search;
 using Aronia.Search.Vector;
@@ -144,15 +147,83 @@ public sealed class ModuleEventTypeTests
         }
     }
 
-    private static async Task<string> CreateWebhookAsync(AroniaTestHost host, string name, params string[] events)
+    private static async Task<string> CreateWebhookAsync(AroniaTestHost host, string name, params string[] events) =>
+        await CreateWebhookAtAsync(host, name, "http://127.0.0.1:9/hook", events);
+
+    private static async Task<string> CreateWebhookAtAsync(AroniaTestHost host, string name, string url, params string[] events)
     {
         var body = new JsonObject
         {
             ["name"] = name,
-            ["url"] = "http://127.0.0.1:9/hook",
+            ["url"] = url,
             ["events"] = new JsonArray([.. events.Select(e => (JsonNode)e)]),
         };
         return (string)(await host.Authoring.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+    }
+
+    private static async Task<string> CreateDocumentWebhookAtAsync(AroniaTestHost host, string name, string url, params string[] events)
+    {
+        var body = new JsonObject
+        {
+            ["name"] = name,
+            ["url"] = url,
+            ["events"] = new JsonArray([.. events.Select(e => (JsonNode)e)]),
+            ["include"] = "document",
+        };
+        return (string)(await host.Authoring.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+    }
+
+    /// <summary>A payload of <paramref name="depth"/> nested JSON objects (the root object is level 1).</summary>
+    private static JsonObject DeepPayload(int depth)
+    {
+        JsonNode node = JsonValue.Create("leaf");
+        for (var i = 0; i < depth; i++)
+        {
+            node = new JsonObject { ["a"] = node };
+        }
+        return (JsonObject)node;
+    }
+
+    /// <summary>The deepest JSON container in <paramref name="node"/>, counting a root object as 1.</summary>
+    private static int JsonDepth(JsonNode? root)
+    {
+        var deepest = 0;
+        var stack = new Stack<(JsonNode? Node, int Depth)>();
+        stack.Push((root, 0));
+        while (stack.Count > 0)
+        {
+            var (node, depth) = stack.Pop();
+            switch (node)
+            {
+                case JsonObject obj:
+                    depth++;
+                    foreach (var (_, child) in obj)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+                case JsonArray array:
+                    depth++;
+                    foreach (var child in array)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+            }
+            deepest = Math.Max(deepest, depth);
+        }
+        return deepest;
+    }
+
+    private static async Task AppendStoredEventAsync(AroniaTestHost host, string type, Guid? entryId, JsonObject? payload = null)
+    {
+        var now = host.Clock.GetUtcNow();
+        now = now.AddTicks(-(now.Ticks % 10));
+        var record = new EventRecord(Guid.CreateVersion7(now), type, EventRetention.Audit, entryId, null, Actor.System.ToRef(), payload ?? new JsonObject(), [], now);
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+        await session.Events.AppendAsync([record], Ct);
+        await session.CommitAsync(Ct);
+        await host.WaitForEventsAsync(Ct);
     }
 
     private static async Task<List<JsonObject>> DeliveriesAsync(AroniaTestHost host, string webhook)
@@ -496,7 +567,7 @@ public sealed class ModuleEventTypeTests
         Assert.Contains(probe.Events, e => EventPayloads.Text(e.Event.Payload["message"]) == "ordinary-after-malformed");
         Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
 
-        // The search indexer, which only goes by the core's types.
+        // The search indexer reads every event's ids, malformed or module-only alike.
         var search = host.Services.GetRequiredService<SearchIndexer>();
         Assert.True(await search.RunAsync(Ct) > 0);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(entry)));
@@ -537,6 +608,180 @@ public sealed class ModuleEventTypeTests
         Assert.True(await indexer.RunAsync(Ct) > 0);
         Assert.Equal(0, await indexer.RunAsync(Ct));
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1", Guid.Parse(entry)) > 0);
+    }
+
+    [Fact]
+    public async Task A_payload_at_the_limit_is_delivered_and_a_deeper_or_duplicate_one_is_refused()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var webhook = await CreateWebhookAtAsync(host, "depth", receiver.Url(), "testmodule.submitted");
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        await host.ExecuteAsync(new Echo { Message = "at-limit", Emit = "submitted", Payload = DeepPayload(EventCatalog.MaxPayloadDepth) });
+        var tooDeep = await Assert.ThrowsAsync<InvalidOperationException>(() => host.ExecuteAsync(new Echo
+        {
+            Message = "too-deep", Emit = "submitted", Payload = DeepPayload(EventCatalog.MaxPayloadDepth + 1),
+        }));
+        Assert.Contains("testmodule.submitted", tooDeep.Message, StringComparison.Ordinal);
+        Assert.Contains(EventCatalog.MaxPayloadDepth.ToString(CultureInfo.InvariantCulture), tooDeep.Message, StringComparison.Ordinal);
+
+        using var duplicate = JsonDocument.Parse("""{"site":"a","site":"b"}""");
+        var twice = await Assert.ThrowsAsync<InvalidOperationException>(() => host.ExecuteAsync(new Echo
+        {
+            Message = "twice", Emit = "submitted", Element = duplicate.RootElement,
+        }));
+        Assert.Contains("testmodule.submitted", twice.Message, StringComparison.Ordinal);
+        Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
+
+        // The other ways to emit refuse by the same check.
+        var catalog = host.Services.GetRequiredService<EventCatalog>();
+        var actor = Actor.ForCode("testmodule.test", host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>());
+        Assert.Throws<InvalidOperationException>(() => catalog.Record(TestModuleEvents.Submitted, null, null, actor,
+            DeepPayload(EventCatalog.MaxPayloadDepth + 1), AroniaJson.Context.JsonObject, host.Clock.GetUtcNow()));
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            var appended = await Assert.ThrowsAsync<InvalidOperationException>(() => catalog.AppendAsync(session, TestModuleEvents.Submitted, null, null, actor,
+                DeepPayload(EventCatalog.MaxPayloadDepth + 1), AroniaJson.Context.JsonObject, host.Clock.GetUtcNow(), cancellationToken: Ct).AsTask());
+            Assert.Contains("testmodule.submitted", appended.Message, StringComparison.Ordinal);
+            await session.RollbackAsync(Ct);
+        }
+
+        await host.WaitForEventsAsync(Ct);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "testmodule.submitted"));
+        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        Assert.True(await dispatcher.RunAsync(Ct) > 0);
+        Assert.Equal(1, await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct));
+        var sent = Assert.Single(receiver.Requests);
+        Assert.Equal("testmodule.submitted", (string?)JsonNode.Parse(sent.Body)!["type"]);
+        var delivery = Assert.Single(await DeliveriesAsync(host, webhook));
+        Assert.Equal("succeeded", (string?)delivery["state"]);
+    }
+
+    [Fact]
+    public async Task A_stored_64_level_event_is_dispatched_and_delivered_beside_an_unrelated_webhook()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var deepHook = await CreateWebhookAtAsync(host, "deep", receiver.Url(), "testmodule.submitted");
+        var otherHook = await CreateWebhookAtAsync(host, "other", receiver.Url(), "entry.published");
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        // An older Aronia accepted a 64-level payload and stored its delivery two levels deeper: rows already written
+        // must still be read, and one must not stop an unrelated webhook's delivery.
+        await AppendStoredEventAsync(host, "testmodule.submitted", null, DeepPayload(64));
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await host.WaitForEventsAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        Assert.True(await dispatcher.RunAsync(Ct) > 0);
+        Assert.Equal(0, await dispatcher.RunAsync(Ct));
+
+        var sender = host.Services.GetRequiredService<WebhookSender>();
+        Assert.Equal(2, await sender.RunAsync(Ct));
+        Assert.Equal(0, await sender.RunAsync(Ct));
+        var bodies = receiver.Requests.Select(r => JsonNode.Parse(r.Body, documentOptions: StoredJson.Options)!.AsObject()).ToList();
+        var deepBody = Assert.Single(bodies, b => (string?)b["type"] == "testmodule.submitted");
+        Assert.Equal(66, JsonDepth(deepBody));
+        Assert.Single(bodies, b => (string?)b["type"] == "entry.published");
+
+        using (var answer = await host.Authoring.GetAsync($"webhooks/{deepHook}/deliveries?payloads=true", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            var listing = JsonNode.Parse(await answer.Content.ReadAsStringAsync(Ct), documentOptions: StoredJson.Options)!.AsObject();
+            var item = (JsonObject)Assert.Single(listing["items"]!.AsArray())!;
+            Assert.Equal("succeeded", (string?)item["state"]);
+            Assert.Equal(66, JsonDepth((JsonObject)item["payload"]!));
+        }
+        using (var answer = await host.Authoring.GetAsync($"webhooks/{otherHook}/deliveries", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_document_with_a_60_level_raw_field_is_delivered_and_listed()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var webhook = await CreateDocumentWebhookAtAsync(host, "deep-document", receiver.Url(), "entry.published");
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("deep-doc", "Deep document", site: "main",
+            extra: new JsonObject { ["extra"] = DeepPayload(60) }));
+        await host.WaitForEventsAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        Assert.True(await dispatcher.RunAsync(Ct) > 0);
+        Assert.Equal(0, await dispatcher.RunAsync(Ct));
+        var sender = host.Services.GetRequiredService<WebhookSender>();
+        Assert.Equal(1, await sender.RunAsync(Ct));
+        Assert.Equal(0, await sender.RunAsync(Ct));
+
+        var sent = Assert.Single(receiver.Requests);
+        var body = JsonNode.Parse(sent.Body, documentOptions: StoredJson.Options)!.AsObject();
+        Assert.Equal("published", (string?)body["data"]!["document"]!["source"]);
+        Assert.Equal("Deep document", (string?)body["data"]!["document"]!["body"]!["fields"]!["heading"]);
+        Assert.True(JsonDepth(body) > 64);
+
+        using var answer = await host.Authoring.GetAsync($"webhooks/{webhook}/deliveries?payloads=true", Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        var listing = JsonNode.Parse(await answer.Content.ReadAsStringAsync(Ct), documentOptions: StoredJson.Options)!.AsObject();
+        var item = (JsonObject)Assert.Single(listing["items"]!.AsArray())!;
+        Assert.Equal("succeeded", (string?)item["state"]);
+        Assert.Equal("published", (string?)item["payload"]!["data"]!["document"]!["source"]);
+    }
+
+    [Fact]
+    public async Task The_search_indexer_indexes_an_unknown_entry_event_type()
+    {
+        await using var host = await StartAsync();
+        var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("unknown-search", "Unknown search", site: "main"));
+        await host.WaitForEventsAsync(Ct);
+        var search = host.Services.GetRequiredService<SearchIndexer>();
+        Assert.True(await search.RunAsync(Ct) > 0);
+        Assert.Equal(0, await search.RunAsync(Ct));
+        var id = Guid.Parse(entry);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1", id));
+
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.search_documents WHERE entry_id = $1", id);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1", id));
+        await AppendStoredEventAsync(host, "entry.fromNewerAronia", id);
+        Assert.True(await search.RunAsync(Ct) > 0);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1", id));
+    }
+
+    [Fact]
+    public async Task The_vector_indexer_indexes_an_unknown_entry_event_type()
+    {
+        var provider = new ConceptEmbeddings(32);
+        await using var host = await StartAsync(server: await AroniaPostgres.GetVectorAsync(), configure: cms =>
+        {
+            cms.AddVectorSearch(o =>
+            {
+                o.Model = "unknown-entry-event";
+                o.Dimensions = 32;
+                o.ChunkCharacters = 1500;
+                o.ChunkOverlap = 20;
+                o.MaxRequestsPerMinute = 0;
+                o.Candidates = 200;
+            });
+            cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+        });
+        var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("unknown-vector", "Unknown vector", site: "main"));
+        await host.WaitForEventsAsync(Ct);
+        var indexer = host.Services.GetRequiredService<VectorIndexer>();
+        Assert.True(await indexer.RunAsync(Ct) > 0);
+        Assert.Equal(0, await indexer.RunAsync(Ct));
+        var id = Guid.Parse(entry);
+        Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1", id) > 0);
+
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.vector_chunks WHERE entry_id = $1", id);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1", id));
+        await AppendStoredEventAsync(host, "entry.fromNewerAronia", id);
+        Assert.True(await indexer.RunAsync(Ct) > 0);
+        Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1", id) > 0);
     }
 
     [Fact]

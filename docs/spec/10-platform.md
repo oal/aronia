@@ -124,12 +124,21 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 - **Payload names the core reads.** The core's readers take a payload member only when it has the expected JSON kind;
   any other kind is absent. The names with a meaning to the core are `site` (string), `type` (string, a content type
   key), `locale` (string), `locales` (array of strings), `entries` (array of objects with `type` and `entry`, both
-  strings with `entry` a UUID) and `moved` (array of UUID strings); webhook and event-handler filters use `site`,
-  `type`, `locale`, `locales` and `entries`, while the feeds and moves use `entries` and `moved`. A module that wants
-  filters by site, content type or language sets `site`, `type` and `locale` or `locales` as strings (never another
-  kind); `entries` and `moved` are the core's own shapes. The search and vector indexers go by the core's event types
-  alone and ignore a module's events; the page cache follows cache tags only. The admin, audit and history reads pass
-  a payload through as JSON.
+  strings with `entry` a UUID), `moved` (array of UUID strings), `user` (string, a person's id), and `owner` and `from`
+  (actor references: objects with `kind` and `id`, and optionally `client`). Webhook and event-handler filters use
+  `site`, `type`, `locale`, `locales` and `entries`, while the feeds and moves use `entries` and `moved`. A module that
+  wants filters by site, content type or language sets `site`, `type` and `locale` or `locales` as strings (never
+  another kind); `entries` and `moved` are the core's own shapes. Deleting a user matches top-level `user` equal to
+  their id and `owner` or `from` actor references of kind `user` with their id: `user` gets the pseudonym and the
+  top-level `email`, `name` and `userName` beside it are removed (so `{"user":"ada","name":"Contact form"}` loses its
+  `name`), and `owner` and `from` get the pseudonym in their `id` and `client` and lose their nested `name` and
+  `email`; a person's id under any other name stays. A payload holds ids and no personal data: webhooks,
+  `entries.events` and the assistant get payloads as they are. `user` is indexed (`events_user`), so keep it short. The
+  search and vector indexers read the entry and `entries` ids of every event, module events and event types from a
+  newer Aronia included, so a module event costs only an extra re-index; the page cache follows cache tags only. Every
+  way to emit (`OperationContext.Emit`, `EventCatalog.Record` and `EventCatalog.AppendAsync`) refuses a payload that
+  gives a property twice or nests deeper than 32 levels, naming the event type (and the 32-level limit for depth), so
+  stored payloads stay readable by every consumer. The admin, audit and history reads pass a payload through as JSON.
 - **Actors for module events.** `EventCatalog.AppendAsync` and `Record` take the actor the event names. A handler uses
   `Actor.ForCode(handlerName, access)` (in `context.Session`'s transaction), so the handler's loop skips the event it
   caused; a job uses `Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor))` (in the session it

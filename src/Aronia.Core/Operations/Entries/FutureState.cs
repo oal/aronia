@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -1026,7 +1027,7 @@ internal sealed class FutureState
         if (!_stored.Values.TryGetValue((entryId, site.Id, locale, field), out var stored))
         {
             var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
-            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[field]?.DeepClone() : null;
+            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? StoredJson.Parse(json)?["fields"]?[field]?.DeepClone() : null;
             _stored.Values[(entryId, site.Id, locale, field)] = stored;
         }
         return stored?.DeepClone();

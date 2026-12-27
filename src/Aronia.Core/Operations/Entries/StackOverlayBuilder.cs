@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Query;
@@ -167,7 +168,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             new(types.ToDictionary(t => t.Key, t => (IReadOnlyList<string>?)[.. fields.SelectMany(f => t.FindField(f)?.ReadKeys ?? [f]).Distinct(StringComparer.Ordinal)], StringComparer.Ordinal));
 
         private static JsonObject Fields(ContentTypeSchema type, string documentJson) =>
-            JsonNode.Parse(documentJson)!["fields"] is JsonObject fields ? type.Upgrade(fields) : [];
+            StoredJson.Parse(documentJson)!["fields"] is JsonObject fields ? type.Upgrade(fields) : [];
 
         /// <summary>An entry's drafts merged across the stack's layers, bottom first, with the structural changes that hold; null when no layer has it.</summary>
         private Prepared? Merge(Guid id, EntryInputs inputs)

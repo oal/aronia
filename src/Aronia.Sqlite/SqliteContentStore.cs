@@ -1894,7 +1894,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 END
             FROM probes k ORDER BY k.n
             """,
-            r => r.IsDBNull(0) ? [] : JsonNode.Parse(r.GetString(0))!.AsArray().Select(k => (string)k!).Order(StringComparer.Ordinal).ToList(), ct,
+            r => r.IsDBNull(0) ? [] : StoredJson.Parse(r.GetString(0))!.AsArray().Select(k => (string)k!).Order(StringComparer.Ordinal).ToList(), ct,
             new SqliteParameter { Value = placed }, Sql.TextRows(ranges)).ConfigureAwait(false);
         List<string> after = [];
         for (var i = 0; i < probes.Count; i++)
@@ -1955,7 +1955,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     private static LeaseHolder ReadHolder(string json)
     {
         var actor = JsonSerializer.Deserialize(json, AroniaJson.Context.ActorRef)!;
-        var agent = JsonNode.Parse(json)?["agent"] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+        var agent = StoredJson.Parse(json)?["agent"] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
         return new LeaseHolder(actor, agent);
     }
 

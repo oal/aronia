@@ -151,7 +151,7 @@ internal sealed class SqliteDb : IDisposable
         connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
-        connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(JsonNode.Parse(json)), isDeterministic: true);
+        connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(Aronia.Json.StoredJson.Parse(json)), isDeterministic: true);
         connection.CreateFunction("text_matches", (string? text, string? config, string query) =>
         {
             throwIfOver?.Invoke();
@@ -188,7 +188,7 @@ internal sealed class SqliteDb : IDisposable
         {
             return null;
         }
-        return Admits(visibility, JsonNode.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal));
+        return Admits(visibility, Aronia.Json.StoredJson.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal));
     }
 
     public static bool Admits(string visibility, HashSet<string> names) =>

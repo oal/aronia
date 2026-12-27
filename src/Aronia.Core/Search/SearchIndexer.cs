@@ -15,11 +15,8 @@ namespace Aronia.Search;
 /// by the indexer's interval. It keeps the draft documents' search documents too (every layer's, for entries.search), from
 /// the same events (a draft write names its entry), so authoring search trails draft writes the same way.
 /// </summary>
-public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock, Hosting.SchemaFollower? follower = null,
-    EventCatalog? eventCatalog = null)
+public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock, Hosting.SchemaFollower? follower = null)
 {
-    private readonly EventCatalog _eventCatalog = eventCatalog ?? EventCatalog.Core;
-
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search";
 
@@ -64,11 +61,6 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
                 var layers = new HashSet<Guid>();
                 foreach (var logged in batch.Events)
                 {
-                    // The index holds content, not a module's events: only the core's types name entries to index.
-                    if (!_eventCatalog.IsCoreEvent(logged.Event.Type))
-                    {
-                        continue;
-                    }
                     if (logged.Event.EntryId is { } id)
                     {
                         ids.Add(id);

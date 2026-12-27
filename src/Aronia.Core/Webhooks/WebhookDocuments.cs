@@ -665,7 +665,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 if (matching.TryGetValue(id, out var found))
                 {
                     WebhookDocuments.Strip(found.Body, reader.Gated);
-                    var size = found.Body.ToJsonString().Length;
+                    var size = found.Body.ToJsonString(Json.AroniaJson.Options).Length;
                     if (size > WebhookDocuments.MaxSize)
                     {
                         leftOut = WebhookDocuments.TooLarge;

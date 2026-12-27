@@ -493,7 +493,7 @@ public sealed partial class WebhookSender : IDisposable
             payload = (JsonObject)payload.DeepClone();
             WebhookPayloads.DropProblemText(payload);
         }
-        var body = payload.ToJsonString();
+        var body = payload.ToJsonString(Json.AroniaJson.Options);
         var attempt = await AttemptAsync(webhook, delivery.MessageId, body, cancellationToken).ConfigureAwait(false);
         WorkerTelemetry.WebhookDeliveries.Add(1, new KeyValuePair<string, object?>("outcome", attempt.Success ? "succeeded" : "failed"));
         if (!attempt.Success)
