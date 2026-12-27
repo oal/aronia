@@ -959,8 +959,10 @@ and doesn't run again (`alreadyApplied`, naming its changeset only for an actor 
     same `key` and type, also when it moved to another list. Sending back what was read works, since unknown fields that equal what is stored
     are taken as they are; one that is new or has another value is `unknownField`. Restoring a version, resolving a conflict,
     adding a locale and duplicating an entry carry them alike, from the version or the entry they copy. A matched list's carried
-    change keeps such fields in each existing language's items. Object types are matched between the
-    models through the fields that hold them, whatever their classes are called. An item of a whole field sent without a key takes the key of
+    change keeps such fields in each existing language's items; a new item copies an unknown field from the writer only
+    when the applied model marks that field invariant in the matched item, and takes defaults for every other field.
+    A new language copies unknown invariant item fields with the item shape and no unknown language field. Object types
+    are matched between the models through the fields that hold them, whatever their classes are called. An item of a whole field sent without a key takes the key of
     the item of the same type at its place (03), and with it that item's unknown fields.
   - **A replica that runs when another applies a newer model follows it too**, within ten seconds and without a restart. When every step
     since its own is expand-compatible it goes on as above. Otherwise it keeps reading, writes nothing, leaves background work to the replicas on the newer model

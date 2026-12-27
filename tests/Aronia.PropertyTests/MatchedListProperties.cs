@@ -4,11 +4,11 @@ using Aronia.Testing;
 namespace Aronia.PropertyTests;
 
 /// <summary>
-/// Matched lists across writes in the shared drafts and a changeset, in two languages, with a second writer: random
-/// writes of texts, invariant values, inserts, moves, removes and whole-list sets agree with <see cref="MatchedModel"/>
-/// after every step, and each layer's languages keep the same item keys in the same order. The paths of part 3
-/// (restore, resolve, discard, components.*, changeset publish/add/remove, plans and sync) are kept out of these
-/// programs; the integration tests cover their layers and rule 4's skipped languages.
+/// Matched lists across writes in the shared drafts and a changeset, three languages (one only in the shared drafts and
+/// one taken down in the changeset), a second writer with stale bases, a language-limited actor, leases, component type
+/// changes, single components, plain objects, invariant values holding a list, and removal history checks. The model
+/// predicts every refusal reason, conflict, warning and lost text. The paths of part 3 (restore, resolve, discard,
+/// components.*, changeset publish/add/remove, plans and sync) are kept out of these programs.
 /// </summary>
 public sealed class MatchedListProperties(ITestOutputHelper output)
 {
@@ -17,16 +17,42 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
     [Fact]
     public async Task Matched_lists_carry_the_same_items_to_every_language_and_layer()
     {
-        await using var host = await MatchedListRunner.StartHostAsync();
-        var runner = new MatchedListRunner(host);
-        await MatchedListPrograms.Program.SampleAsync(
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
+        var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        await MatchedListPrograms.ProgramFor(allowLimited: true).SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
             iter: Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+        Print(runner);
+        runner.AssertCoverage((int)Math.Min(int.MaxValue, Iterations));
+    }
+
+    [Fact]
+    public async Task Matched_lists_refuse_writes_when_leases_block()
+    {
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: true);
+        var runner = new MatchedListRunner(host, blockingLeases: true, limitedActor: true);
+        await MatchedListPrograms.ProgramFor(allowLimited: true).SampleAsync(
+            async program => await runner.RunAsync(program),
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+        Print(runner);
+        runner.AssertCoverage((int)Math.Min(int.MaxValue, Iterations));
+    }
+
+    private void Print(MatchedListRunner runner)
+    {
+        var kinds = string.Join(", ", runner.Kinds.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}: {p.Value}"));
+        var reasons = string.Join(", ", runner.Reasons.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}: {p.Value}"));
         var counts = string.Join(", ", runner.Counts.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}: {p.Value}"));
-        output.WriteLine($"Matched list property steps: {counts}");
-        Console.WriteLine($"Matched list property steps: {counts}");
+        output.WriteLine($"Matched list command kinds: {kinds}");
+        output.WriteLine($"Matched list outcomes: {reasons}");
+        output.WriteLine($"Matched list kind/layer/outcome counts: {counts}");
+        Console.WriteLine($"Matched list command kinds: {kinds}");
+        Console.WriteLine($"Matched list outcomes: {reasons}");
     }
 }

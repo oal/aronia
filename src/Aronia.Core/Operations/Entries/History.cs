@@ -58,10 +58,9 @@ internal static class Checkpoints
     /// publish since), else the draft's base.
     /// </summary>
     public static async ValueTask<VersionRow> WriteAsync(OperationContext ctx, PartState part, string reason, string? note, Guid? parentId, ActorRef actor,
-        DateTimeOffset at, CancellationToken ct)
+        DateTimeOffset at, CancellationToken ct, JsonObject? snapshot = null)
     {
-        var raw = part.RawCurrent;
-        var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
+        var data = snapshot ?? Snapshot(part);
         var previous = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
         var layerPublished = previous is null ? 0 : await ctx.Content.GetLastLayerPublishNumberAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
         IReadOnlyList<Guid> parents = previous is not null && previous.Number > layerPublished
@@ -100,30 +99,36 @@ internal static class Checkpoints
             return;
         }
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt)
+        if (latest is not null && StoredJson.Same(latest.Data, Snapshot(part)))
         {
             return;
         }
         await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
     }
 
+    private static JsonObject Snapshot(PartState part) => Snapshot(part.Schema, part.RawCurrent);
+
+    private static JsonObject Snapshot(global::Aronia.Schema.PartSchema schema, JsonObject raw) =>
+        schema.Carry(schema.Upgrade(raw), raw);
+
     /// <summary>
     /// Saves a checkpoint before a matched list removes or replaces content in one language, whatever the autosave
     /// interval: the draft as it stood becomes a checkpoint with reason <see cref="CheckpointReasons.Autosave"/>, unless
     /// a checkpoint already holds it. A part with nothing yet (no published version or draft) has nothing to keep.
     /// </summary>
-    public static async ValueTask RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct)
+    public static async ValueTask RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null)
     {
         if (part.Draft is null && part.Published is null)
         {
             return;
         }
+        var data = before is null ? Snapshot(part) : Snapshot(part.Schema, before);
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (part.Draft is { } draft && latest is not null && latest.CreatedAt >= draft.UpdatedAt)
+        if (latest is not null && StoredJson.Same(latest.Data, data))
         {
             return;
         }
-        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : part.Draft?.ParentId ?? parentId, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : part.Draft?.ParentId ?? parentId, ctx.Actor.ToRef(), ctx.Now, ct, data).ConfigureAwait(false);
     }
 
     /// <summary>

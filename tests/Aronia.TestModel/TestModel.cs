@@ -314,16 +314,20 @@ public sealed partial record Form : IEntry
     public string? Summary { get; init; }
 
     [Matched]
-    public Components<FormInput> Inputs { get; init; } = [];
+    public Components<IFormItem> Inputs { get; init; } = [];
 
     /// <summary>The same component type in an ordinary list: its items are matched nowhere, and its invariant item field does nothing there.</summary>
     public Components<FormInput> Ordinary { get; init; } = [];
 }
 
+/// <summary>The component types a form's matched inputs allow (a key can change its type).</summary>
+public interface IFormItem : IComponent;
+
 /// <summary>One input of a form's matched list: a label per language, an invariant name, nested matched lists, a single component and invariant values.</summary>
 [Component("formInput")]
-public sealed partial record FormInput : IComponent
+public sealed partial record FormInput : IFormItem
 {
+    [Searchable(SearchWeight.B)]
     public required string Label { get; init; }
 
     [Invariant]
@@ -333,7 +337,18 @@ public sealed partial record FormInput : IComponent
 
     public IReadOnlyList<FormChoice> Choices { get; init; } = [];
 
+    /// <summary>A single plain object inside the item: set or cleared in every language, with invariant values and defaults.</summary>
+    public FormChoice? Detail { get; init; }
+
     public Component<FormExtra>? Extra { get; init; }
+
+    /// <summary>A field that asks for a permission; carried items keep its values per language.</summary>
+    [RequiresPermission<SeoPermission>]
+    public string? Secret { get; init; }
+
+    /// <summary>Retired inside the item: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Legacy { get; init; }
 
     public Ref<Tag>? Tag { get; init; }
 
@@ -371,6 +386,17 @@ public sealed record FormChoice
 public sealed partial record FormExtra : IComponent
 {
     public string? Note { get; init; }
+
+    [Invariant]
+    public string? Code { get; init; }
+}
+
+/// <summary>A note component a matched input under the same key can become: per-language text and an invariant code.</summary>
+[Component("formNote")]
+public sealed partial record FormNote : IFormItem
+{
+    [Searchable(SearchWeight.B)]
+    public string? Text { get; init; }
 
     [Invariant]
     public string? Code { get; init; }

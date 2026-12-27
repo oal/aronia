@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3a792bde0d6f2b43fd75daff9ab81d332322443891861444eccdc9ccc808c23b",
+  "hash": "sha256:0f0fec0c10824189127209e14253eb7ebd356b43401dd09384f02a78f01c1384",
   "sites": [
     {
       "id": "canonical",
@@ -710,7 +710,8 @@
           "default": [],
           "constraints": {},
           "builtIn": false,
-          "components": ["formInput"]
+          "components": ["formInput", "formNote"],
+          "interface": "IFormItem"
         },
         {
           "key": "ordinary",
@@ -778,7 +779,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "name",
@@ -817,6 +819,18 @@
           "object": "FormChoice"
         },
         {
+          "key": "detail",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "object": "FormChoice"
+        },
+        {
           "key": "extra",
           "kind": "component",
           "format": null,
@@ -827,6 +841,30 @@
           "constraints": {},
           "builtIn": false,
           "components": ["formExtra"]
+        },
+        {
+          "key": "secret",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
+        },
+        {
+          "key": "legacy",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "retired": true
         },
         {
           "key": "tag",
@@ -877,6 +915,41 @@
           "constraints": {},
           "builtIn": false,
           "components": ["hero"]
+        }
+      ]
+    },
+    {
+      "key": "formNote",
+      "name": "FormNote",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "searchable": "B"
+        },
+        {
+          "key": "code",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
         }
       ]
     },
@@ -2181,6 +2254,12 @@
     }
   ],
   "interfaces": [
+    {
+      "name": "IFormItem",
+      "kind": "component",
+      "types": ["formInput", "formNote"],
+      "fields": []
+    },
     {
       "name": "IImage",
       "kind": "entry",

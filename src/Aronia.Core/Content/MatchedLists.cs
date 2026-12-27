@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Schema;
 
 namespace Aronia.Content;
@@ -376,14 +377,14 @@ public static class MatchedLists
                     }
                     break;
                 }
-                case FieldKind.Object when itemField.Object is { } obj && prior is JsonObject beforeObj && current is JsonObject afterObj && other[itemField.Key] is JsonObject otherObj:
+                case FieldKind.Object when itemField.Object is { }:
                 {
-                    var nested = CarryFields(state, obj, itemField.ChildContext(context), beforeObj, afterObj, otherObj);
-                    writerLost |= nested.WriterLostTexts;
-                    otherLost |= nested.OtherLostTexts;
-                    if (!SameNode(otherObj, nested.Fields))
+                    var single = CarrySingleObject(state, itemField, context, prior, current, other[itemField.Key], out var singleWriterLost, out var singleOtherLost);
+                    writerLost |= singleWriterLost;
+                    otherLost |= singleOtherLost;
+                    if (single.Changed)
                     {
-                        other[itemField.Key] = nested.Fields;
+                        other[itemField.Key] = single.Value;
                     }
                     break;
                 }
@@ -469,6 +470,52 @@ public static class MatchedLists
         return new ComponentOutcome(carried, !SameNode(carried, other), writerLost, otherLost);
     }
 
+    private static ComponentOutcome CarrySingleObject(CarryState state, FieldSchema field, MatchedContext context, JsonNode? beforeNode, JsonNode? afterNode,
+        JsonNode? otherNode, out bool writerLost, out bool otherLost)
+    {
+        writerLost = otherLost = false;
+        var obj = field.Object!;
+        var childContext = field.ChildContext(context);
+        var before = beforeNode as JsonObject;
+        var after = afterNode as JsonObject;
+        var other = otherNode as JsonObject;
+        if (before is null && after is null)
+        {
+            return new ComponentOutcome(otherNode, false, false, false);
+        }
+        if (before is null && after is not null)
+        {
+            if (other is not null)
+            {
+                otherLost = HasLanguageTexts(state, obj, childContext, other);
+            }
+            return new ComponentOutcome(NewObject(state, field, context, after), true, false, otherLost);
+        }
+        if (before is not null && after is null)
+        {
+            writerLost = HasLanguageTexts(state, obj, childContext, before);
+            otherLost = other is not null && HasLanguageTexts(state, obj, childContext, other);
+            return new ComponentOutcome(field.CreateDefault(), true, writerLost, otherLost);
+        }
+        if (before is null || after is null)
+        {
+            return new ComponentOutcome(otherNode, false, false, false);
+        }
+        if (other is null)
+        {
+            // As a single component: an object neither set nor cleared doesn't fill a missing counterpart.
+            return new ComponentOutcome(otherNode, false, false, false);
+        }
+        var carried = (JsonObject)other.DeepClone();
+        var outcome = CarryFields(state, obj, childContext, before, after, carried);
+        writerLost = outcome.WriterLostTexts;
+        otherLost = outcome.OtherLostTexts;
+        return new ComponentOutcome(outcome.Fields, !SameNode(other, outcome.Fields), writerLost, otherLost);
+    }
+
+    private static JsonObject NewObject(CarryState state, FieldSchema field, MatchedContext context, JsonObject after) =>
+        NewFields(state, field.Object!, field.ChildContext(context), after);
+
     private static JsonNode? NewComponent(CarryState state, FieldSchema field, MatchedContext context, JsonObject after)
     {
         if (Shared(after))
@@ -549,6 +596,10 @@ public static class MatchedLists
             {
                 result[field.Key] = value is JsonObject component ? NewComponent(state, field, context, component) : field.CreateDefault();
             }
+            else if (field.Kind == FieldKind.Object && field.Object is { } obj)
+            {
+                result[field.Key] = value is JsonObject objectValue ? NewObject(state, field, context, objectValue) : field.CreateDefault();
+            }
             else if (field.IsMatchedList(context))
             {
                 result[field.Key] = EmptyCopy(schema, field, context, value as JsonArray);
@@ -562,7 +613,9 @@ public static class MatchedLists
         {
             foreach (var (key, value) in after)
             {
-                if (UnknownFields.IsUnknown(set, key))
+                // Only a field the applied model knows to be invariant in this matched item carries; another host's
+                // unknown field may be a text or need a permission and would be copied wrongly.
+                if (UnknownFields.IsUnknown(set, key) && UnknownFields.AppliedFields(set, key).Any(f => !f.Retired && f.IsItemInvariant(context)))
                 {
                     result[key] = value?.DeepClone();
                 }
@@ -654,46 +707,7 @@ public static class MatchedLists
     }
 
     /// <summary>Deep equality of JSON where an object's properties compare by name whatever their order.</summary>
-    private static bool SameNode(JsonNode? a, JsonNode? b)
-    {
-        switch (a, b)
-        {
-            case (null, null):
-                return true;
-            case (JsonObject x, JsonObject y):
-                if (x.Count != y.Count)
-                {
-                    return false;
-                }
-                foreach (var (key, value) in x)
-                {
-                    if (!y.TryGetPropertyValue(key, out var other) || !SameNode(value, other))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            case (JsonArray x, JsonArray y):
-                if (x.Count != y.Count)
-                {
-                    return false;
-                }
-                for (var i = 0; i < x.Count; i++)
-                {
-                    if (!SameNode(x[i], y[i]))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            case (JsonObject, _) or (_, JsonObject):
-                return false;
-            case (JsonArray, _) or (_, JsonArray):
-                return false;
-            default:
-                return JsonNode.DeepEquals(a, b);
-        }
-    }
+    private static bool SameNode(JsonNode? a, JsonNode? b) => StoredJson.Same(a, b);
 
     private static bool EmptyValue(FieldSchema field, JsonNode? value)
     {

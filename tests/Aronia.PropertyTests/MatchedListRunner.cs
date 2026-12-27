@@ -2,6 +2,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
+using Aronia.Hosting;
+using Aronia.Schema;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,73 +12,78 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Aronia.PropertyTests;
 
 /// <summary>
-/// Runs a generated program of matched-list writes against a real host and checks it against <see cref="MatchedModel"/>
-/// after every step: what each operation is refused with, which other language the result says changed, and every
-/// layer's view of both languages (the same item keys in the same order, with the texts and invariant values the model
-/// states). A second writer (Kari) writes too.
+/// Runs generated programs of matched-list writes against a real host and checks the independent <see cref="MatchedModel"/>
+/// after every step: refusals and their reasons, unchanged results, otherLocales, leases (warning or refusal), lost texts
+/// in the history, and every language and layer's lists. A second writer and a language-limited actor write too.
 /// </summary>
-internal sealed class MatchedListRunner(AroniaTestHost host)
+internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases, bool limitedActor)
 {
     private const string OtherWriter = "kari@example.com";
+    private const string LimitedWriter = "limited@example.com";
+
     private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _layers = new(StringComparer.Ordinal);
+    private readonly List<Dictionary<string, long>> _revisions = [];
     private HttpClient? _other;
+    private HttpClient? _limited;
     private string? _changeset;
 
     public IReadOnlyDictionary<string, int> Counts => _counts;
 
-    public static Task<AroniaTestHost> StartHostAsync() =>
-        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(),
+    public IReadOnlyDictionary<string, int> Kinds => _kinds;
+
+    public IReadOnlyDictionary<string, int> Reasons => _reasons;
+
+    public static Task<AroniaTestHost> StartHostAsync(bool blocking)
+    {
+        ThreeLocaleModel.Use();
+        return AroniaTestHost.StartAsync<ThreeLocaleModel>(cms => cms.AddSite<ThreeLocaleModel.Main>().AddSite<ThreeLocaleModel.Docs>(),
             configuration: new Dictionary<string, string?>
             {
                 [$"Aronia:Access:Grants:{OtherWriter}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{LimitedWriter}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{LimitedWriter}:Locales:0"] = "en",
+                ["Aronia:Leases:Blocking"] = blocking ? "true" : "false",
             });
+    }
 
     public async Task RunAsync(IReadOnlyList<MatchedCommand> program)
     {
         var model = new MatchedModel();
         var id = await SetupAsync(model);
+        _revisions.Clear();
+        _revisions.Add(await CheckViewsAsync(id, model, commandCount: 0));
         for (var step = 0; step < program.Count; step++)
         {
             var command = program[step];
             try
             {
-                model.Execute(command, out var reason, out var unchanged, out var otherLocales);
-                var body = Request(command);
-                var path = $"entries/{id}";
-                var (status, json, text) = await SendAsync(command.Actor == 0 ? host.Authoring : await OtherAsync(), HttpMethod.Patch, path, body);
-                if (reason is not null)
-                {
-                    if (status != StatusOf(reason) || (string?)json?["reason"] != reason)
-                    {
-                        throw new PropertyFailure($"Step {step} ({command}): answered {(int)status} {(string?)json?["reason"]}; the model says {reason}: {text}");
-                    }
-                }
-                else
-                {
-                    if ((int)status is < 200 or >= 300)
-                    {
-                        throw new PropertyFailure($"Step {step} ({command}): answered {(int)status}; the model says it succeeds: {text}");
-                    }
-                    if ((bool?)json?["unchanged"] != unchanged)
-                    {
-                        throw new PropertyFailure($"Step {step} ({command}): answered unchanged {(bool?)json?["unchanged"]}; the model says {unchanged}.");
-                    }
-                    var actual = json?["otherLocales"]?.AsArray().Select(i => (string)i!["locale"]!).ToList() ?? [];
-                    if (!actual.SequenceEqual(otherLocales, StringComparer.Ordinal))
-                    {
-                        throw new PropertyFailure($"Step {step} ({command}): otherLocales [{string.Join(", ", actual)}]; the model says [{string.Join(", ", otherLocales)}]: {text}");
-                    }
-                    foreach (var changed in json?["otherLocales"]?.AsArray() ?? [])
-                    {
-                        if ((long?)changed!["revision"] is not > 0)
-                        {
-                            throw new PropertyFailure($"Step {step} ({command}): an other language has no new revision: {text}");
-                        }
-
-                    }
-                }
-                await CheckViewsAsync(id, model);
+                var outcome = command is LeaseCommand lease
+                    ? await SendLeaseAsync(step, id, lease, model)
+                    : await SendWriteAsync(step, id, command, model);
+                await CheckCommandAsync(step, id, command, outcome, model);
                 _counts[command.Kind] = _counts.GetValueOrDefault(command.Kind) + 1;
+                _kinds[command.Kind] = _kinds.GetValueOrDefault(command.Kind) + 1;
+                var reason = outcome.Reason ?? "ok";
+                _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
+                var layer = (command.Changeset ? "changeset" : "shared") + "|" + reason;
+                _layers[layer] = _layers.GetValueOrDefault(layer) + 1;
+                _counts[$"{command.Kind}|{(command.Changeset ? "changeset" : "shared")}|{reason}"] = _counts.GetValueOrDefault($"{command.Kind}|{(command.Changeset ? "changeset" : "shared")}|{reason}") + 1;
+                if (outcome.LeasedBy > 0)
+                {
+                    _counts["warning:leasedBy"] = _counts.GetValueOrDefault("warning:leasedBy") + 1;
+                }
+                if (outcome.OtherLocales.Count > 0)
+                {
+                    _counts["otherLocales"] = _counts.GetValueOrDefault("otherLocales") + 1;
+                }
+                if (outcome.Lost.Count > 0)
+                {
+                    _counts["lost"] = _counts.GetValueOrDefault("lost") + outcome.Lost.Sum(l => l.Texts.Count);
+                }
+                _revisions.Add(await CheckViewsAsync(id, model, step + 1));
             }
             catch (Exception ex) when (ex is not PropertyFailure)
             {
@@ -83,6 +91,151 @@ internal sealed class MatchedListRunner(AroniaTestHost host)
             }
         }
     }
+
+    private async Task<MatchedOutcome> SendWriteAsync(int step, string id, MatchedCommand command, MatchedModel model)
+    {
+        var outcome = model.Execute(command, blockingLeases, limitedActor);
+        var body = Request(command);
+        var baseRevision = BaseRevision(step, command);
+        if (baseRevision is { } revision)
+        {
+            body["baseRevision"] = revision;
+        }
+        var path = $"entries/{id}";
+        var client = command.Actor switch
+        {
+            0 => host.Authoring,
+            1 => await OtherAsync(),
+            _ => await LimitedAsync(),
+        };
+        var (status, json, text) = await SendAsync(client, HttpMethod.Patch, path, body);
+        if (outcome.Reason is not null)
+        {
+            if (status != StatusOf(outcome.Reason) || (string?)json?["reason"] != outcome.Reason)
+            {
+                throw new PropertyFailure($"Step {step} ({command}): answered {(int)status} {(string?)json?["reason"]}; the model says {outcome.Reason}: {text}");
+            }
+            if (outcome.Reason == "missingPermission" && outcome.RefusedLocales.Count > 0)
+            {
+                var detail = (string?)json?["detail"] ?? "";
+                foreach (var locale in outcome.RefusedLocales)
+                {
+                    if (!detail.Contains($"'{locale}'", StringComparison.Ordinal))
+                    {
+                        throw new PropertyFailure($"Step {step} ({command}): the refusal doesn't name '{locale}': {text}");
+                    }
+                }
+            }
+            return outcome;
+        }
+        if ((int)status is < 200 or >= 300)
+        {
+            throw new PropertyFailure($"Step {step} ({command}): answered {(int)status}; the model says it succeeds: {text}");
+        }
+        if ((bool?)json?["unchanged"] != outcome.Unchanged)
+        {
+            throw new PropertyFailure($"Step {step} ({command}): answered unchanged {(bool?)json?["unchanged"]}; the model says {outcome.Unchanged}: {text}");
+        }
+        var actual = json?["otherLocales"]?.AsArray().Select(i => (string)i!["locale"]!).ToList() ?? [];
+        if (!actual.SequenceEqual(outcome.OtherLocales, StringComparer.Ordinal))
+        {
+            throw new PropertyFailure($"Step {step} ({command}): otherLocales [{string.Join(", ", actual)}]; the model says [{string.Join(", ", outcome.OtherLocales)}]: {text}");
+        }
+        foreach (var changed in json?["otherLocales"]?.AsArray() ?? [])
+        {
+            if ((long?)changed!["revision"] is not > 0)
+            {
+                throw new PropertyFailure($"Step {step} ({command}): an other language has no new revision: {text}");
+            }
+        }
+        var leased = (json?["warnings"]?.AsArray() ?? []).Count(w => (string?)w!["code"] == "leasedBy");
+        if (leased != outcome.LeasedBy)
+        {
+            throw new PropertyFailure($"Step {step} ({command}): has {leased} leasedBy warnings; the model says {outcome.LeasedBy}: {text}");
+        }
+        return outcome;
+    }
+
+    private async Task<MatchedOutcome> SendLeaseAsync(int step, string id, LeaseCommand command, MatchedModel model)
+    {
+        var outcome = model.Execute(command, blockingLeases, limitedActor);
+        var body = new JsonObject
+        {
+            ["locale"] = MatchedModel.LocaleCode(command.Locale),
+        };
+        if (command.Take)
+        {
+            body["takeOver"] = true;
+        }
+        if (command.Changeset)
+        {
+            body["changeset"] = _changeset!;
+        }
+        else
+        {
+            body["target"] = "shared";
+        }
+        var client = command.Actor switch
+        {
+            0 => host.Authoring,
+            1 => await OtherAsync(),
+            _ => await LimitedAsync(),
+        };
+        var (status, _, text) = await SendAsync(client, HttpMethod.Post, $"entries/{id}/leases" + (command.Take ? "" : "/release"), body);
+        if ((int)status != 200)
+        {
+            throw new PropertyFailure($"Step {step} ({command}): lease answered {(int)status}: {text}");
+        }
+        return outcome;
+    }
+
+    private long? BaseRevision(int step, MatchedCommand command)
+    {
+        if (command.BaseAgo <= 0)
+        {
+            return null;
+        }
+        var baseStep = Math.Max(0, step - command.BaseAgo);
+        var key = (command.Changeset ? "changeset:" : "shared:") + MatchedModel.LocaleCode(command.Locale);
+        return _revisions[baseStep].TryGetValue(key, out var revision) ? revision : 0;
+    }
+
+    private async Task CheckCommandAsync(int step, string id, MatchedCommand command, MatchedOutcome outcome, MatchedModel model)
+    {
+        if (outcome.Reason is not null || outcome.Lost.Count == 0)
+        {
+            return;
+        }
+        await CheckHistoryAsync(step, id, outcome.Lost);
+    }
+
+    private async Task CheckHistoryAsync(int step, string id, IEnumerable<LostTexts> lost)
+    {
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using var session = await storage.BeginAsync(CancellationToken.None);
+        foreach (var entry in lost)
+        {
+            Guid layer = entry.Changeset ? Guid.Parse(_changeset!) : Guid.Empty;
+            var locale = MatchedModel.LocaleCode(entry.Locale);
+            var versions = await session.Content.ListVersionsAsync(Guid.Parse(id), locale, "checkpoint", layer, null, 500, CancellationToken.None);
+            IReadOnlyList<VersionRow> full = versions.Count == 0 ? [] : await session.Content.GetVersionsAsync([.. versions.Select(v => v.Id)], CancellationToken.None);
+            foreach (var text in entry.Texts)
+            {
+                if (!full.Any(v => ContainsString(v.Data, text)))
+                {
+                    throw new PropertyFailure($"Step {step}: the lost '{locale}' {(entry.Changeset ? "changeset" : "shared")} text '{text}' isn't in any checkpoint ({full.Count} checkpoints).");
+                }
+            }
+        }
+    }
+
+    private static bool ContainsString(JsonNode? node, string text) => node switch
+    {
+        JsonObject obj => obj.Any(p => ContainsString(p.Value, text)),
+        JsonArray array => array.Any(i => ContainsString(i, text)),
+        JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.String => value.GetValue<string>() == text,
+        _ => false,
+    };
 
     private async Task<string> SetupAsync(MatchedModel model)
     {
@@ -95,7 +248,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host)
             }
             _changeset = (string)created.Json!["id"]!;
         }
-        var en = MatchedModel.FieldsJson(model.Published[0]);
+        var en = MatchedModel.FieldsJson(model.Published[MatchedModel.En]);
         en["title"] = "Form";
         var createdEntry = await SendAsync(host.Authoring, HttpMethod.Post, "entries", new JsonObject
         {
@@ -106,27 +259,45 @@ internal sealed class MatchedListRunner(AroniaTestHost host)
             throw new PropertyFailure($"Creating the entry answered {(int)createdEntry.Status}: {createdEntry.Text}");
         }
         var id = (string)createdEntry.Json!["entry"]!["id"]!;
-        var nb = MatchedModel.FieldsJson(model.Published[1]);
+        var nb = MatchedModel.FieldsJson(model.Published[MatchedModel.Nb]);
         nb["title"] = "Skjema";
-        var added = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/locales", new JsonObject
+        var addedNb = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/locales", new JsonObject
         {
             ["locale"] = "nb", ["from"] = "en", ["target"] = "shared", ["fields"] = nb,
         });
-        if ((int)added.Status != 201)
+        if ((int)addedNb.Status != 201)
         {
-            throw new PropertyFailure($"Adding nb answered {(int)added.Status}: {added.Text}");
+            throw new PropertyFailure($"Adding nb answered {(int)addedNb.Status}: {addedNb.Text}");
         }
-        var published = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/publish", null);
+        var de = MatchedModel.FieldsJson(model.SharedView(MatchedModel.De));
+        de["title"] = "Formular";
+        var addedDe = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de", ["target"] = "shared", ["fields"] = de,
+        });
+        if ((int)addedDe.Status != 201)
+        {
+            throw new PropertyFailure($"Adding de answered {(int)addedDe.Status}: {addedDe.Text}");
+        }
+        var published = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("en", "nb") });
         if ((int)published.Status != 200)
         {
-            throw new PropertyFailure($"Publishing the entry answered {(int)published.Status}: {published.Text}");
+            throw new PropertyFailure($"Publishing en and nb answered {(int)published.Status}: {published.Text}");
+        }
+        var unpublish = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/unpublish", new JsonObject
+        {
+            ["changeset"] = _changeset!, ["locales"] = new JsonArray("nb"),
+        });
+        if ((int)unpublish.Status != 200)
+        {
+            throw new PropertyFailure($"Recording the changeset's unpublish of nb answered {(int)unpublish.Status}: {unpublish.Text}");
         }
         return id;
     }
 
     private JsonObject Request(MatchedCommand command)
     {
-        var body = new JsonObject { ["locale"] = MatchedModel.Locales[command.Locale] };
+        var body = new JsonObject { ["locale"] = MatchedModel.LocaleCode(command.Locale) };
         if (command.Changeset)
         {
             body["changeset"] = _changeset!;
@@ -216,45 +387,109 @@ internal sealed class MatchedListRunner(AroniaTestHost host)
                     })]),
                 };
                 break;
+            case SetExtra extra:
+                body["set"] = new JsonObject
+                {
+                    ["inputs[k:" + extra.ItemKey + "].extra"] = extra.Clear
+                        ? null
+                        : new JsonObject
+                        {
+                            ["key"] = "x" + extra.ItemKey,
+                            ["type"] = "formExtra",
+                            ["fields"] = new JsonObject { ["note"] = extra.Note, ["code"] = extra.Code },
+                        },
+                };
+                break;
+            case SetDetail detail:
+                body["set"] = new JsonObject
+                {
+                    ["inputs[k:" + detail.ItemKey + "].detail"] = detail.Clear
+                        ? null
+                        : new JsonObject { ["value"] = detail.Value, ["text"] = detail.Text },
+                };
+                break;
+            case SetFixed fixedList:
+                body["set"] = new JsonObject
+                {
+                    ["inputs[k:" + fixedList.ItemKey + "].fixed"] = new JsonArray([.. fixedList.Items.Select(c => (JsonNode?)new JsonObject
+                    {
+                        ["key"] = c.Key,
+                        ["fields"] = new JsonObject { ["value"] = c.Value, ["text"] = c.Text },
+                    })]),
+                };
+                break;
+            case ChangeType change:
+                body["set"] = new JsonObject
+                {
+                    ["inputs[k:" + change.ItemKey + "]"] = new JsonObject
+                    {
+                        ["type"] = "formNote",
+                        ["fields"] = new JsonObject { ["text"] = change.Text, ["code"] = change.Code },
+                    },
+                };
+                break;
         }
         return body;
     }
 
-    private async Task CheckViewsAsync(string id, MatchedModel model)
+    private async Task<Dictionary<string, long>> CheckViewsAsync(string id, MatchedModel model, int commandCount)
     {
-        foreach (var changeset in new[] { false, true })
+        var revisions = new Dictionary<string, long>(StringComparer.Ordinal);
+        var sharedKeys = new List<string?>[3];
+        for (var locale = 0; locale < 3; locale++)
         {
-            var keys = new List<string?>[2];
-            for (var locale = 0; locale < 2; locale++)
+            var url = $"entries/{id}?locale={MatchedModel.LocaleCode(locale)}";
+            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
+            if ((int)status != 200)
             {
-                var url = $"entries/{id}?locale={MatchedModel.Locales[locale]}" + (changeset ? $"&changeset={_changeset}" : "");
-                var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
-                if ((int)status != 200)
-                {
-                    throw new PropertyFailure($"Reading {url} answered {(int)status}: {text}");
-                }
-                var actual = json!["fields"]!;
-                var expected = model.View(changeset, locale);
-                if ((string?)actual["summary"] != expected.Summary)
-                {
-                    throw new PropertyFailure($"{(changeset ? "changeset" : "shared")} {MatchedModel.Locales[locale]} summary is {(string?)actual["summary"] ?? "null"}; the model says {expected.Summary ?? "null"}.");
-                }
-                var expectedInputs = MatchedModel.FieldsJson(expected)["inputs"];
-                if (MatchedModel.Canon(actual["inputs"]) != MatchedModel.Canon(expectedInputs))
-                {
-                    throw new PropertyFailure($"{(changeset ? "changeset" : "shared")} {MatchedModel.Locales[locale]} inputs differ from the model.\nactual: {actual["inputs"]!.ToJsonString()}\nmodel:  {expectedInputs!.ToJsonString()}");
-                }
-                keys[locale] = [.. actual["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+                throw new PropertyFailure($"Reading {url} answered {(int)status}: {text}");
             }
-            if (!keys[0].SequenceEqual(keys[1]))
+            revisions["shared:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
+            var expected = model.SharedView(locale);
+            CheckFields(json!, expected, $"shared {MatchedModel.LocaleCode(locale)}");
+            sharedKeys[locale] = [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+        }
+        if (!sharedKeys[0].SequenceEqual(sharedKeys[1]) || !sharedKeys[0].SequenceEqual(sharedKeys[2]))
+        {
+            throw new PropertyFailure($"shared languages differ in item keys: en [{string.Join(", ", sharedKeys[0])}], nb [{string.Join(", ", sharedKeys[1])}], de [{string.Join(", ", sharedKeys[2])}].");
+        }
+        foreach (var locale in new[] { MatchedModel.En, MatchedModel.De })
+        {
+            var expected = model.View(true, locale);
+            if (expected is null)
             {
-                throw new PropertyFailure($"{(changeset ? "changeset" : "shared")} languages differ in item keys: en [{string.Join(", ", keys[0])}], nb [{string.Join(", ", keys[1])}].");
+                continue;
             }
+            var url = $"entries/{id}?locale={MatchedModel.LocaleCode(locale)}&changeset={_changeset}";
+            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
+            if ((int)status != 200)
+            {
+                throw new PropertyFailure($"Reading {url} answered {(int)status}: {text}");
+            }
+            revisions["changeset:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
+            CheckFields(json!, expected, $"changeset {MatchedModel.LocaleCode(locale)}");
+        }
+        return revisions;
+    }
+
+    private static void CheckFields(JsonNode entry, FieldsModel expected, string where)
+    {
+        if ((string?)entry["fields"]!["summary"] != expected.Summary)
+        {
+            throw new PropertyFailure($"{where} summary is {(string?)entry["fields"]!["summary"] ?? "null"}; the model says {expected.Summary ?? "null"}.");
+        }
+        var expectedFields = MatchedModel.FieldsJson(expected);
+        if (MatchedModel.Canon(entry["fields"]!["inputs"]) != MatchedModel.Canon(expectedFields["inputs"]))
+        {
+            throw new PropertyFailure($"{where} inputs differ from the model.\nactual: {entry["fields"]!["inputs"]!.ToJsonString()}\nmodel:  {expectedFields["inputs"]!.ToJsonString()}");
         }
     }
 
     private async Task<HttpClient> OtherAsync() =>
         _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherWriter, "Kari", ["content:read", "content:write"], CancellationToken.None));
+
+    private async Task<HttpClient> LimitedAsync() =>
+        _limited ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(LimitedWriter, "Limited", ["content:read", "content:write"], CancellationToken.None));
 
     private async Task<(HttpStatusCode Status, JsonNode? Json, string Text)> SendAsync(HttpClient client, HttpMethod method, string path, JsonObject? body)
     {
@@ -270,9 +505,80 @@ internal sealed class MatchedListRunner(AroniaTestHost host)
 
     private static HttpStatusCode StatusOf(string reason) => reason switch
     {
-        "badPath" or "badInput" => HttpStatusCode.BadRequest,
+        "badPath" or "badInput" or "unknownField" => HttpStatusCode.BadRequest,
         "component" => HttpStatusCode.NotFound,
         "fieldInvalid" => HttpStatusCode.UnprocessableEntity,
+        "fieldConflict" => HttpStatusCode.Conflict,
         _ => HttpStatusCode.Forbidden,
     };
+
+    public void AssertCoverage(int iterations)
+    {
+        if (iterations < 100)
+        {
+            return;
+        }
+        string[] kinds =
+        [
+            "set-Summary", "set-Summary-unset", "set-Label", "set-Label-unset", "set-Name", "set-Name-unset",
+            "set-OptionValue", "set-OptionValue-unset", "set-OptionText", "set-OptionText-unset",
+            "set-ChoiceValue", "set-ChoiceValue-unset", "set-ChoiceText", "set-ChoiceText-unset",
+            "insert-input", "remove-input", "move-input", "insert-option", "move-option", "remove-option",
+            "insert-choice", "move-choice", "remove-choice", "set-whole", "set-extra", "clear-extra",
+            "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease",
+        ];
+        var missing = kinds.Where(k => !_kinds.ContainsKey(k)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new PropertyFailure($"The long property run never reached command kinds: {string.Join(", ", missing)}.");
+        }
+        string[] required = blockingLeases
+            ? ["ok", "badPath", "badInput", "component", "fieldInvalid", "fieldConflict", "missingPermission", "draftLeased"]
+            : ["ok", "badPath", "badInput", "component", "fieldInvalid", "fieldConflict", "missingPermission"];
+        var missingReasons = required.Where(r => !_reasons.ContainsKey(r)).ToList();
+        if (missingReasons.Count > 0)
+        {
+            throw new PropertyFailure($"The long property run never reached outcomes: {string.Join(", ", missingReasons)}.");
+        }
+        if (!blockingLeases && (!_counts.ContainsKey("warning:leasedBy") || !_counts.ContainsKey("otherLocales") || !_counts.ContainsKey("lost")))
+        {
+            throw new PropertyFailure("The long property run never reached leasedBy warnings, otherLocales, or lost texts in history.");
+        }
+        if (blockingLeases && _counts.ContainsKey("warning:leasedBy"))
+        {
+            throw new PropertyFailure("A blocking lease run produced leasedBy warnings.");
+        }
+    }
+}
+
+/// <summary>The test model with de added to the docs site's locales, for three-language matched-list programs.</summary>
+internal sealed class ThreeLocaleModel : IContentModel
+{
+    private static readonly AsyncLocal<ContentModel?> Current = new();
+
+    public static ContentModel Model => Current.Value ?? TestModel.TestModel.Model;
+
+    public static void Use()
+    {
+        var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+        ((JsonObject)manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de");
+        var types = manifest["types"]!.AsArray().Select(t => t!.DeepClone()).OrderBy(t => (string)t["key"]!, StringComparer.Ordinal).ToArray();
+        manifest["types"] = new JsonArray(types);
+        var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+        manifest["hash"] = hash;
+        Current.Value = new ContentModel(manifest.ToJsonString(), hash, TestModel.TestModel.Model.Types, TestModel.TestModel.Model.Sites);
+    }
+
+    /// <summary>A site as the edited manifest declares it.</summary>
+    public static SiteDefinition Site(string id) => ContentSchema.Parse(Model.ManifestJson).FindSite(id)!;
+
+    internal sealed class Main : ISite
+    {
+        public static SiteDefinition Definition => Site("main");
+    }
+
+    internal sealed class Docs : ISite
+    {
+        public static SiteDefinition Definition => Site("docs");
+    }
 }

@@ -175,14 +175,16 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
         }
         PatchOutcome outcome;
+        JsonObject writerBefore;
         if (kept is null)
         {
             var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
             outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, rights, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
+            writerBefore = current;
         }
         else
         {
-            outcome = await PatchForkAsync(op, ctx, working, current, shared!, locale, kept, rights, stored, ct).ConfigureAwait(false);
+            (outcome, writerBefore) = await PatchForkAsync(op, ctx, working, current, shared!, locale, kept, rights, stored, ct).ConfigureAwait(false);
         }
         await CheckBaseRevisionAsync(ctx, op, loaded, locale, target, current, outcome, ct).ConfigureAwait(false);
         if (outcome.ChangedFields.Contains("parent"))
@@ -220,7 +222,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (type.HasMatchedList)
         {
             var touchedMatched = TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-            carryPlan = await MatchedWrites.PlanAsync(ctx, loaded, target, locale, current, outcome.Snapshot, entryChanges, touchedMatched, ct).ConfigureAwait(false);
+            carryPlan = await MatchedWrites.PlanAsync(ctx, loaded, target, locale, writerBefore, outcome.Snapshot, entryChanges, touchedMatched, ct).ConfigureAwait(false);
         }
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -265,7 +267,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 saved = part with { Part = bumped };
             }
             var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, fields.Concat(forkChanged),
-                autosave: true, checkpointBeforeRemoval: carryPlan.WriterLostTexts && !schema.IsInvariant).ConfigureAwait(false);
+                autosave: true, checkpointBeforeRemoval: carryPlan.WriterLostTexts && !schema.IsInvariant, checkpointBefore: writerBefore).ConfigureAwait(false);
             saved = saved with { Draft = draft };
             after = after.WithPart(saved);
             EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], fields);
@@ -318,8 +320,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// then, <paramref name="shared"/> the shared draft's view. The outcome is relative to <paramref name="shown"/>: the
     /// fields the patch names whose value differs from it, although the snapshot has the fork's other fields too.
     /// </summary>
-    private static async ValueTask<PatchOutcome> PatchForkAsync(UpdateEntry op, OperationContext ctx, LoadedEntry working, JsonObject shown, JsonObject shared, string? locale,
-        HashSet<string> whole, FieldRights rights, JsonObject? stored, CancellationToken ct)
+    private static async ValueTask<(PatchOutcome Outcome, JsonObject Before)> PatchForkAsync(UpdateEntry op, OperationContext ctx, LoadedEntry working, JsonObject shown, JsonObject shared,
+        string? locale, HashSet<string> whole, FieldRights rights, JsonObject? stored, CancellationToken ct)
     {
         var type = working.Type;
         var before = working.CurrentFields(locale);
@@ -360,7 +362,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 FieldChanges.Of(field, key, shown[key], snapshot[key], item: false, changes);
             }
         }
-        return patched with { Snapshot = snapshot, Changes = changes, ChangedFields = changed };
+        return (patched with { Snapshot = snapshot, Changes = changes, ChangedFields = changed }, (JsonObject)start.DeepClone());
     }
 
     /// <summary>

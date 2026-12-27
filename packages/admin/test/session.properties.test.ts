@@ -314,27 +314,65 @@ class Host {
    */
   private carryToOther(after: JsonObject): void {
     const next = this.other;
-    const mirror = (list: JsonValue | undefined, previous: JsonValue | undefined): JsonValue => {
+    const mirrorObject = (written: JsonValue | undefined, previous: JsonValue | undefined): JsonValue => {
+      if (written === null || written === undefined) return null;
+      if (!isObject(written)) return clone(previous ?? written);
+      return isObject(previous) ? clone(previous) : { name: null };
+    };
+    const mirror = (list: JsonValue | undefined, previous: JsonValue | undefined, objects: boolean): JsonValue => {
       if (!Array.isArray(list)) return clone(previous ?? []);
       const old = Array.isArray(previous) ? previous : [];
       return list.map((item, index) => {
         if (!isObject(item)) return item;
         const key = typeof item["key"] === "string" ? item["key"] : String(index);
         const found = old.find((other) => isObject(other) && other["key"] === key);
-        if (found && isObject(found)) return { ...clone(found), key, type: item["type"] ?? found["type"] ?? null };
-        return { key: item["key"] ?? null, type: item["type"] ?? null, fields: item["type"] === "factBox" ? clone(item["fields"] ?? {}) : {} };
+        if (objects) {
+          return { key, fields: found && isObject(found) && isObject(found["fields"]) ? clone(found["fields"]) : { text: null } };
+        }
+        if (typeof item["ref"] === "string") return { ...clone(item) };
+        const type = typeof item["type"] === "string" ? item["type"] : null;
+        if (found && isObject(found) && found["type"] === type) return { ...clone(found), key, type };
+        const written = isObject(item["fields"]) ? item["fields"] : {};
+        const fields: JsonObject = type === "factBox"
+          ? {
+              title: null,
+              facts: mirror(written["facts"], [], true),
+              source: mirrorObject(written["source"], null),
+            }
+          : type === "hero" ? { headline: null } : type === "quote" ? { text: null } : {};
+        return { key: item["key"] ?? null, type, fields };
       });
     };
-    if (Array.isArray(after["sections"])) next["sections"] = mirror(after["sections"], next["sections"]);
+    if (Array.isArray(after["sections"])) next["sections"] = mirror(after["sections"], next["sections"], false);
     if (isObject(after["box"])) {
-      const box = isObject(next["box"]) ? (clone(next["box"]) as JsonObject) : ({ key: after["box"]["key"] ?? null, type: after["box"]["type"] ?? null, fields: {} } as JsonObject);
-      const fields = isObject(box["fields"]) ? (box["fields"] as JsonObject) : {};
+      const type = typeof after["box"]["type"] === "string" ? after["box"]["type"] : null;
       const afterFields = isObject(after["box"]["fields"]) ? after["box"]["fields"] : {};
-      if (Array.isArray(afterFields["facts"])) fields["facts"] = mirror(afterFields["facts"], fields["facts"] ?? []);
-      box["key"] = after["box"]["key"] ?? box["key"] ?? null;
-      box["type"] = after["box"]["type"] ?? box["type"] ?? null;
-      box["fields"] = fields;
-      next["box"] = box;
+      if (isObject(next["box"]) && next["box"]["type"] === type) {
+        const box = clone(next["box"]) as JsonObject;
+        const fields: JsonObject = isObject(box["fields"])
+          ? (box["fields"] as JsonObject)
+          : type === "factBox"
+            ? { title: null, facts: [], source: null }
+            : type === "hero"
+              ? { headline: null }
+              : type === "quote"
+                ? { text: null }
+                : {};
+        if (Array.isArray(afterFields["facts"])) fields["facts"] = mirror(afterFields["facts"], fields["facts"] ?? [], true);
+        if ("source" in afterFields) fields["source"] = mirrorObject(afterFields["source"], fields["source"]);
+        box["key"] = after["box"]["key"] ?? box["key"] ?? null;
+        box["fields"] = fields;
+        next["box"] = box;
+      } else {
+        const fields: JsonObject = type === "factBox"
+          ? {
+              title: null,
+              facts: mirror(afterFields["facts"], [], true),
+              source: mirrorObject(afterFields["source"], null),
+            }
+          : type === "hero" ? { headline: null } : type === "quote" ? { text: null } : {};
+        next["box"] = { key: after["box"]["key"] ?? null, type, fields };
+      }
     } else if (after["box"] === null) {
       next["box"] = null;
     }
@@ -1459,6 +1497,30 @@ describe("saving under concurrent edits (property)", () => {
     },
     Math.max(120_000, iterations * 5),
   );
+
+  it("carries a new item to the other language with defaults, not the writer's texts", () => {
+    const host = new Host();
+    host.external({
+      ops: [
+        {
+          op: "insert",
+          path: "sections",
+          value: {
+            key: "n1",
+            type: "factBox",
+            fields: { title: "Writer title", facts: [{ key: "f9", fields: { text: "Writer fact" } }], source: { name: "Writer source" } },
+          },
+        },
+      ],
+    });
+    const sections = host.other["sections"] as JsonValue[];
+    const fields = (sections.find((item) => isObject(item) && item["key"] === "n1") as JsonObject)["fields"] as JsonObject;
+    expect(fields["title"] ?? null).toBeNull();
+    const facts = fields["facts"] as JsonValue[];
+    expect(facts.length).toBe(1);
+    expect(((facts[0] as JsonObject)["fields"] as JsonObject)["text"] ?? null).toBeNull();
+    expect(((fields["source"] as JsonObject)["name"] ?? null)).toBeNull();
+  });
 
   it("undo and autosave hold when a write is carried to another language", async () => {
     await fc.assert(

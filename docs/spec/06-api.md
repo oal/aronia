@@ -744,7 +744,9 @@ the first one's id and number at the top for single-part entries, the locales th
   which `entries.update`, `entries.replacePart` and `entries.addLocale` can do. `entries.create`, `entries.duplicate` and `entries.addLocale`
   with `from` report it empty. A dry run gives the same `otherLocales` as the real call. A matched-list carry warns
   `matchedListKeys` at the field's pointer when items in either language lack unique keys and had to be paired by
-  position and type, or could not be paired ([03](03-content-model.md#components)).
+  position and type, or could not be paired; the warning is reported even when the entry has no other language to
+  carry to ([03](03-content-model.md#components)). A write that changes no item or invariant value, such as one editing
+  texts only, carries nothing.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
@@ -1001,7 +1003,9 @@ write reports the list once, its items and order compared with what was there. A
 top-level field, so a component list counts as one field.
 
 A write that changes items or invariant values of a matched list also changes the entry's other languages in the layer
-written ([03](03-content-model.md#components)). The operation takes one revision for every part it changes, and its
+written ([03](03-content-model.md#components)); a write that changes no item and no invariant value carries nothing.
+The write compares the list its patch applied to, also when a changeset forks a language from the entry's shared draft
+instead of the defaults the changeset shows. The operation takes one revision for every part it changes, and its
 result's `otherLocales` names each changed language, that part's revision and the fields it changed. In the shared draft
 layer it saves the other languages' shared drafts; in a changeset it forks each live other language from its published
 version into the changeset and skips a language the changeset takes down and one that exists only in the shared drafts.
@@ -1009,8 +1013,9 @@ A change to another language's draft leaves an existing conflict marker on the f
 language whose `baseRevision` predates the carry is refused `conflict`/`fieldConflict` as for any other edit. The same
 edit lease, field permission and grant rules apply to each part: a lease warns `leasedBy` or refuses `draftLeased` with
 blocking leases, and a grant limited to some languages edits texts in a covered language but is refused whole with
-`missingPermission` when a change would alter another language outside the grant. A removed or replaced item writes a
-checkpoint of each language whose texts in it are lost first. `entries.addLocale` without `from` starts the new language
+`missingPermission`, naming every language it may not change, when a change would alter another language outside the
+grant. A removed or replaced item writes a checkpoint of each language whose texts in it are lost first, unless the
+latest checkpoint already holds those contents. `entries.addLocale` without `from` starts the new language
 from the default language's items with every text at its default, and `entries.update` creating a variant does the same.
 `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` copy their source and report no other language
 changed besides the part they write.

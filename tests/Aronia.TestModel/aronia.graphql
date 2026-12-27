@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:3a792bde0d6f2b43fd75daff9ab81d332322443891861444eccdc9ccc808c23b). The model build writes it; don't edit it by hand.
+# manifest (sha256:0f0fec0c10824189127209e14253eb7ebd356b43401dd09384f02a78f01c1384). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -234,6 +234,9 @@ type ImagePresets {
   card: String
   wide: String
 }
+
+"Components of the interface IFormItem."
+union FormItem = FormInput | FormNote
 
 "Entries of the interface IImage: Image."
 interface IImage implements Entry {
@@ -611,7 +614,7 @@ type Form implements Entry {
   sys: Sys!
   title: String
   summary: String
-  inputs: [FormInput!]!
+  inputs: [FormItem!]!
   ordinary: [FormInput!]!
 }
 
@@ -664,11 +667,21 @@ type FormInput {
   name: String
   options: [FormOption!]!
   choices: [FormChoice!]!
+  detail: FormChoice
   extra: FormExtra
+  secret: String
+  legacy: String @deprecated(reason: "Retired: it will be pruned.")
   tag: Tag
   fixedTag: Tag
   fixed: [FormChoice!]!
   shared: Hero
+}
+
+"FormNote: the component type 'formNote'."
+type FormNote {
+  key: String
+  text: String
+  code: String
 }
 
 "FormOption: the component type 'formOption'."

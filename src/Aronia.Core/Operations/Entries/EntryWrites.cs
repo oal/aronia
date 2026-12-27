@@ -454,7 +454,7 @@ internal static class EntryWrites
     /// </remarks>
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
-        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false)
+        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null)
     {
         if (autosave)
         {
@@ -464,7 +464,7 @@ internal static class EntryWrites
             await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
             if (checkpointBeforeRemoval)
             {
-                await Checkpoints.RemovalAsync(ctx, part, parentId, ct).ConfigureAwait(false);
+                await Checkpoints.RemovalAsync(ctx, part, parentId, ct, checkpointBefore).ConfigureAwait(false);
             }
             else
             {

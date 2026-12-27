@@ -69,6 +69,9 @@ public sealed class OlderHostNestedFieldTests
             Fields(manifest, type).Add((JsonNode)Extra(manifest, "strap"));
         }
         Fields(manifest, "formInput").Add((JsonNode)Extra(manifest, "hint"));
+        var token = Extra(manifest, "token");
+        token["matchedInvariant"] = true;
+        Fields(manifest, "formInput").Add((JsonNode)token);
         Fields(manifest, "hero").Add((JsonNode)Extra(manifest, "campaign", "SeoPermission"));
         ObjectFields(manifest, "Card").Add((JsonNode)Extra(manifest, "badge", "SeoPermission"));
     }
@@ -362,6 +365,55 @@ public sealed class OlderHostNestedFieldTests
         var en = (await newer.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Hint en", At(en["fields"], "inputs", 0, "fields", "hint"));
         Assert.Null(At(en["fields"], "inputs", 1, "fields", "hint"));
+    }
+
+    [Fact]
+    public async Task A_matched_list_carry_does_not_copy_unknown_language_fields_but_carries_unknown_invariant_ones()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var hosts = await StartAsync();
+        var (_, host, newer) = hosts;
+        static JsonObject Input(string? label, string? hint, string? token) => new()
+        {
+            ["key"] = "a",
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-a", ["hint"] = hint, ["token"] = token },
+        };
+        var created = (await newer.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("A en", "Hint en", "Tok en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+
+        // A new language copies the unknown invariant field with the item shape, not the unknown language field.
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared", ["fields"] = new JsonObject { ["title"] = "Skjema" },
+        })).Expect(HttpStatusCode.Created);
+        var nb = (await newer.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        var item = nb["fields"]!["inputs"]![0]!;
+        Assert.Equal("Tok en", (string?)item["fields"]!["token"]);
+        Assert.Null((string?)item["fields"]!["hint"]);
+        Assert.Null((string?)item["fields"]!["label"]);
+
+        // A new item in another language whose list lacks it: an invariant unknown field carries, a language one does not.
+        var storage = host.Services.GetRequiredService<Storage.IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var draft = (await session.Content.GetSharedDraftsAsync(Guid.Parse(id), Ct)).Single(d => d.Locale == "nb");
+            var data = (JsonObject)draft.Data.DeepClone();
+            data["inputs"] = new JsonArray();
+            await session.Content.SaveDraftAsync(draft with { Data = data }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs[k:a].name"] = "inv-a2" },
+        })).Expect(HttpStatusCode.OK);
+        nb = (await newer.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        item = nb["fields"]!["inputs"]![0]!;
+        Assert.Equal(("Tok en", null, null), ((string?)item["fields"]!["token"], (string?)item["fields"]!["hint"], (string?)item["fields"]!["label"]));
     }
 
     [Fact]

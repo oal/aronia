@@ -32,6 +32,7 @@ public sealed class MatchedListsTests
                 { "key": "name", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
                 { "key": "options", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "components": ["option"] },
                 { "key": "choices", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "detail", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
                 { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] }
@@ -102,7 +103,7 @@ public sealed class MatchedListsTests
     };
 
     private static JsonObject FieldSet(string key, string type, string? label, string? name, JsonArray? options = null, JsonArray? choices = null,
-        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null) => new()
+        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null) => new()
     {
         ["key"] = key,
         ["type"] = type,
@@ -112,6 +113,7 @@ public sealed class MatchedListsTests
             ["name"] = name,
             ["options"] = options ?? new JsonArray(),
             ["choices"] = choices ?? new JsonArray(),
+            ["detail"] = detail,
             ["extra"] = extra,
             ["fixed"] = @fixed ?? new JsonArray(),
             ["tree"] = tree,
@@ -273,6 +275,42 @@ public sealed class MatchedListsTests
         Assert.Equal("leaf-code", (string?)leaf["fields"]!["code"]);
         Assert.Null((string?)leaf["fields"]!["label"]);
         Assert.Equal("t3", (string?)leaf["key"]);
+    }
+
+    [Fact]
+    public void A_single_plain_object_in_an_item_is_set_cleared_and_given_to_new_items_with_invariant_values_and_defaults()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n"));
+        var after = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v1", ["text"] = "Text en" }));
+        var other = List(FieldSet("a", "input", "A nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.True(result.Changed);
+        var detail = Nested(Item(result.List, "a")!, "detail")!.AsObject();
+        Assert.Equal("v1", (string?)detail["value"]);
+        Assert.Null((string?)detail["text"]);
+
+        // A missing counterpart stays missing when the write neither sets nor clears the object, as for a single component.
+        var changed = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v2", ["text"] = "Text en 2" }));
+        var missing = Carry(after, changed, other);
+        Assert.Null(Nested(Item(missing.List, "a")!, "detail"));
+
+        // Clearing follows, and lost texts in either language are reported.
+        var otherWithDetail = List(FieldSet("a", "input", "A nb", "n", detail: new JsonObject { ["value"] = "old", ["text"] = "Text nb" }));
+        var cleared = Carry(after, before, otherWithDetail);
+        Assert.True(cleared.Changed);
+        Assert.Null(Nested(Item(cleared.List, "a")!, "detail"));
+        Assert.True(cleared.OtherLostTexts);
+        Assert.True(cleared.WriterLostTexts);
+
+        // An existing object in both languages keeps each language's text; a new item gets the object with defaults for them.
+        var textEdit = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v1", ["text"] = "Text en edited" }));
+        var kept = Carry(after, textEdit, otherWithDetail);
+        Assert.False(kept.Changed);
+        var addedAfter = List(FieldSet("b", "input", "B en", "n", detail: new JsonObject { ["value"] = "v3", ["text"] = "Text b" }));
+        var added = Carry(before, addedAfter, other);
+        var addedDetail = Nested(Item(added.List, "b")!, "detail")!.AsObject();
+        Assert.Equal("v3", (string?)addedDetail["value"]);
+        Assert.Null((string?)addedDetail["text"]);
     }
 
     [Fact]
