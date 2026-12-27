@@ -4558,10 +4558,12 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await until("the image is still marked as only in the shared draft", async () => (await shedCard.count()) === 0);
   await d.page.goto(`${host}/admin/content`);
   const row = stageTree(d.page).locator(`[role="row"][data-key="${tours}"]`);
-  await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"]`).waitFor({ timeout: 15_000 });
-  if (!(await row.count())) {
-    await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click();
-  }
+  const home = stageTree(d.page).locator(`[role="row"][data-key="${homeId}"]`);
+  await home.waitFor({ timeout: 15_000 });
+  // The tree opens its root itself, maybe a moment later: a press on the chevron then would close it.
+  await row.waitFor({ timeout: 5_000 }).catch(async () => {
+    if ((await home.getAttribute("aria-expanded")) !== "true") await home.locator(".tree-chevron").click();
+  });
   await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await stageTree(d.page).innerText().catch(() => "")).slice(0, 600)}`));
   await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
   await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
