@@ -291,6 +291,12 @@ phases are built. Each phase covers both storages, the three front ends and the 
 
 Later, when asked for: fully static sites, and checking bots by their operators' published addresses.
 
+### The admin on one stage
+
+Under way ([plan](../plans/admin-redesign.md), [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md)): the
+site's own page fills the admin, with one panel to pick in and one bar for the place and the action, in place of three editors and two
+reviews. Decided after fifteen rounds of prototypes. It adds no operation and no rule. [13](13-admin.md) describes each part as it is built.
+
 ## Forms
 
 Planned, not started: an optional package for forms that editors build ([plan](../plans/forms.md)). Two larger changes in the core come first, both useful without it: content
