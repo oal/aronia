@@ -259,32 +259,40 @@ package marks its assembly with its prefix, and the site names the package in it
 public sealed partial class SiteModel : IContentModel;
 ```
 
+- **Which types are checked.** One rule decides the package types that its own build and a site check: a content type
+  of any kind, a type that implements `IEntry` or `IComponent`, every base of those, and every plain object and enum
+  reachable from a content field of those. Generic definitions, types nested in generic types and types nested in
+  interfaces count too. Whatever can't be supported is refused with a diagnostic, never skipped. Every other public type
+  in the package is out of scope: an options class, an event record, a DTO with a dictionary or a `JsonObject`, an
+  attribute, a subclass of `List<string>` and an exception all build without a diagnostic. A package named `Aronia.*` is
+  a package like any other: what is Aronia's own is decided by the assemblies that declare the content contracts
+  (`IEntry` and the others), found by symbol, and never by the assembly name.
 - **The package's side.** `[assembly: ContentPackage("prefix")]` declares that the assembly is a package of content types
   and the prefix its type keys start with: the prefix itself, or the prefix followed by an uppercase letter (`form` or
   `formEmailInput`). It writes no manifest and doesn't get `ARN0018`. Its own build refuses what a compiled assembly
   can't express: page types, starting content, computed values with a `[Visibility]`; types, properties, setters and
-  constructors that aren't public, including a public type inside a non-public containing type; and a type key without
-  the prefix. A stored field is a public auto-property declared in the package. It can't be inherited from another
-  assembly (except Aronia's own), redeclared with `override` or `new`, abstract, implemented with an accessor body or as
-  a partial property; computed members, get-only helpers and explicit interface properties are not stored fields. A
-  new C# instance must have the value the site records for each field. The build accepts only these initializers, or
-  none where the site can record a default: a constant of the field's own type as the compiler folds it; `null` or
-  `default`; `= []`, or a collection expression of constants that `[Default]` names with the same values; or `new()`
-  or `new X()` where X is exactly the field's plain-object type, with no arguments and no object or collection
-  initializer, and X passes the same rules itself. Everything else is refused, including `new List<string>()`, a
-  subclass, a static field or a method call; a refused list says to write `= []`. `[Default(…)]` must agree with the
-  initializer or with the value a new instance has without one; a nullable field's initializer must be `null`; an enum
-  with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields, the
-  build follows the constructor a new instance runs up the base chain to `object` or a type of Aronia's own. At every
-  step it accepts a compiler-made parameterless constructor, or one declared without parameters with an empty body and
-  no initializer or with a plain `: base()` or `: this()`. Everything else is refused: a body with statements, an
-  expression body, arguments to `this` or `base`, and a base type whose only constructor callable without arguments
-  has optional or `params` parameters. Accessibility makes no difference, and only the constructor a new instance runs
-  matters, so a type's other constructors may do what they like. A record with positional parameters is refused and
-  should declare them as properties; an empty primary constructor `record X()` is fine. A public base record is checked
-  by the same rules whether or not a type in the package derives from it. Whatever the package's build accepts, the
-  value the site records is the value a new C# instance has. The generator reads `[Default]` for a site's own types
-  too.
+  constructors that aren't public, including a public type inside a non-public containing type; a type key without the
+  prefix; a generic content type or one nested in a generic type; and a class that implements `IContentModel`. A stored
+  field is a public auto-property declared in the package. It can't be inherited from another assembly (except Aronia's
+  own), redeclared with `override` or `new`, abstract, implemented with an accessor body or as a partial property;
+  computed members, get-only helpers and explicit interface properties are not stored fields. A new C# instance must
+  have the value the site records for each field. The build accepts only these initializers, or none where the site can
+  record a default: a constant of the field's own type as the compiler folds it; `null` or `default`; `default(X)` where
+  X is exactly the field's own type; `RichText.Empty` and `string.Empty`, which are exact; `= []`, or a collection
+  expression of constants that `[Default]` names with the same values; or `new()` or `new X()` where X is exactly the
+  field's plain-object type, with no arguments and no object or collection initializer, and X passes the same rules
+  itself. Everything else is refused, including `new List<string>()`, a subclass, a static field or a method call; a
+  refused list says to write `= []`. A nullable field's initializer is the literal `null` or `default`, or `default(X)`
+  where X is exactly the field's own type: `default(int)` on an `int?` field holds 0, not null, and is refused. A `Slug`
+  without an initializer is `""` on both sides. `[Default(…)]` must agree with the initializer or with the value a new
+  instance has without one, and on a site's own type it must agree with an initializer that can be evaluated. An enum
+  with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each
+  of its bases from the package, the build requires only the parameterless constructor the compiler makes, judged by
+  `IsImplicitlyDeclared` (a record's compiler-made copy constructor aside). Every declared instance constructor and
+  primary constructor is refused, whatever its accessibility, with a message that suggests an initializer or a static
+  factory method. A public base record is checked by the same rules whether or not a type in the package derives from
+  it. Whatever the package's build accepts, the value the site records is the value a new C# instance has. The generator
+  reads `[Default]` for a site's own types too.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
@@ -292,7 +300,10 @@ public sealed partial class SiteModel : IContentModel;
   compilation reference that still carries syntax. A package's `Components<IFormInput>` holds component types from the
   package and the site in the same list. `[ContentModel]` without `Include`, an `Include` that isn't a named type, an
   `Include` whose assembly has no `[assembly: ContentPackage]`, and a non-public included type are `ARN0043`; an error
-  in a package's type is reported in the site's build as `ARN0044` with the type's and the assembly's name.
+  in a package's type is reported in the site's build as `ARN0044` with the type's and the assembly's name. A warning
+  from a package keeps its warning severity and names the package where the diagnostic needs it, such as `ARN0023`; a
+  package's own build reports its warnings too. A site that uses a package's type outside the checked scope as a base
+  or a field's type is `ARN0044`, naming the type and the package.
 - **One model.** Package types go through the same path as types the site declares, into one manifest alongside the
   site's own. Schema plans, GraphQL, typed reads and the generated TypeScript treat them as any other type. Updating a
   package can change the model, which is an ordinary schema plan: what removes stored content is refused until it is
@@ -1109,7 +1120,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0020` | A reference's target isn't an entry type (a component type in `Ref<T>`), or no type in the model is or implements it |
 | `ARN0021` | `[Localized]` or `[Invariant]` doesn't apply: on a component type that isn't standalone or a field of one, on a plain object's field, or both on one field |
 | `ARN0022` | A plain object type can't be a field: it contains itself, can't be constructed, or shares its name with another plain object |
-| `ARN0023` | A field is a `JsonElement` (a warning: an escape hatch with no schema) |
+| `ARN0023` | A field is a `JsonElement` (a warning: an escape hatch with no schema). On a package's type the warning names the package's assembly |
 | `ARN0024` | An enum type can't be a field: `[Flags]`, two members with one value, no members, or its name is taken by another enum |
 | `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, its key is taken, it has a `[Visibility]` and isn't `partial` with a private `Compute…` method, or it has `[Searchable]`, `[Filterable]`, `[Sortable]`, `[Retired]`, `[RenamedFrom]`, `[Default]`, `[MaxLength]`, `[MinLength]`, `[MaxItems]`, `[Range]`, `[Pattern]`, `[Unique]`, `[Localized]`, `[Invariant]`, `[RichText]` or `[AllowComponents<…>]` ([Computed values' rules](#computed-values-rules)) |
 | `ARN0026` | `[Singleton]` is on a type that isn't an entry or page type, or its `Key` doesn't name a required, invariant text field |
@@ -1128,8 +1139,8 @@ The generator reports model errors at compile time. Examples:
 | `ARN0041` | A `[Computed]` property reads a field of its own type with `[Visibility]` or `[PersonalData]`, for more than whether it has a value, and doesn't have that attribute itself (a warning; [Computed values' rules](#computed-values-rules)) |
 | `ARN0042` | *Starting content*: the static `StartingContent` member isn't a property of type `StartingContent<T>` of the declaring type, or its chain uses something other than `.Set(field, value)` and `.Markdown(field, markdown)`, or `For<…>()` names another type; the selector isn't a member directly on the lambda's parameter; a collection has a spread element; a value doesn't convert implicitly to the field's own type; an expression isn't a constant (a method call, `DateTime.Now`, a variable); it is a reference, a `[Unique]` field, a page's `slug`, a singleton's `Key`, text over `MaxLength`/under `MinLength`, a number outside `[Range]`, an integer outside its range (int, or ±2^53 for long), a value of the wrong kind, too many items, a char, a component the field doesn't allow, Markdown over 200 000 characters, a computed or `[Retired]` field, a field the type doesn't have or is set twice, or more than 16 nesting levels; or it is on a component type that isn't standalone or on a plain object. Build time (the host's own compiled model is also checked once at startup, never a stored or applied manifest, [03](03-content-model.md#starting-content)) |
 | `ARN0043` | `[ContentModel]` has no `Include`, `Include` isn't a named type such as `typeof(T[])`, the included type or a containing type isn't public, its assembly has no `[assembly: ContentPackage]` attribute, or that package declares an invalid prefix |
-| `ARN0044` | *Content packages*: a package's type, property, setter or constructor isn't public or is inside a non-public containing type; a package type is a page, declares starting content, or has a computed value with a `[Visibility]`; its key doesn't start with the package's prefix; a stored field isn't a public auto-property in the package, is inherited from another assembly, is redeclared, is abstract, or has an accessor body or is partial; a package type or its base chain has a constructor that isn't a compiler-made parameterless one, an empty parameterless one, or a plain `: base()`/`: this()`, or that takes optional or `params` parameters; a record has positional parameters; a field's initializer isn't an accepted form (a constant of its own type, `null` or `default`, a collection expression of constants matching `[Default]`, or `new()`/`new X()` of its exact plain-object type), doesn't match what the site records or `[Default]`, or a list lacks `= []` or the values `[Default]` names; or an error in a package's type when the site reads it from metadata, named with the type and assembly |
-| `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, or a list of plain objects |
+| `ARN0044` | *Content packages*: a checked package type, property, setter or constructor isn't public or is inside a non-public containing type; a package type is a page, declares starting content, has a computed value with a `[Visibility]`, is generic or nested in a generic type, or implements `IContentModel`; its key doesn't start with the package's prefix; a stored field isn't a public auto-property in the package, is inherited from another assembly, is redeclared, is abstract, or has an accessor body or is partial; a checked package type or a base from the package has a declared instance constructor or primary constructor (only the compiler-made parameterless constructor is accepted, a record's compiler-made copy constructor aside), whatever its accessibility; a record has positional parameters that aren't properties; a field's initializer isn't an accepted form (a constant of its own type, `null` or `default`, `default(X)` for the field's exact type, `RichText.Empty`, `string.Empty`, a collection expression of constants matching `[Default]`, or `new()`/`new X()` of its exact plain-object type), doesn't match what the site records or `[Default]`, or a list lacks `= []` or the values `[Default]` names; a site uses a package type outside the checked scope as a base or field's type; an error in a package's type when the site reads it from metadata, named with the type and assembly; or a warning from a package type in the site keeps its warning severity |
+| `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, a list of plain objects, a null value or null array, or a site type's evaluable initializer that differs from `[Default]` |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`

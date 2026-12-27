@@ -58,7 +58,8 @@ public sealed class PackageErrorTests
             Assert.Contains(messages, m => m.Contains($"DroppedThing.{property}", StringComparison.Ordinal) && m.Contains("Dropped.Package", StringComparison.Ordinal));
         }
         Assert.Contains(messages, m => m.Contains("DroppedOther", StringComparison.Ordinal) && m.Contains("Dropped.Package", StringComparison.Ordinal) &&
-            m.Contains("public parameterless constructor", StringComparison.Ordinal));
+            m.Contains("parameterless constructor the compiler makes", StringComparison.Ordinal) &&
+            m.Contains("static factory method", StringComparison.Ordinal));
     }
 
     [Fact]

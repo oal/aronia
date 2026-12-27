@@ -49,6 +49,13 @@ public sealed class PackageContentTests
     }
 
     [Fact]
+    public void The_packages_defaults_match_new_instances()
+    {
+        var differences = ContentPackageDefaults.Compare(typeof(SurveyForm).Assembly, PackageSiteModel.Model, typeof(PackageSiteModel));
+        Assert.Empty(differences);
+    }
+
+    [Fact]
     public async Task REST_reads_the_package_entry_and_both_components()
     {
         var started = await StartAsync();

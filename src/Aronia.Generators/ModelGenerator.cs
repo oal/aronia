@@ -261,6 +261,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 context.ReportDiagnostic(diagnostic.ToDiagnostic());
             }
         }
+        foreach (var diagnostic in ModelResolver.RetiredDiagnostics(declared.Items))
+        {
+            context.ReportDiagnostic(diagnostic);
+        }
         foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {
             foreach (var type in group)

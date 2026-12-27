@@ -29,8 +29,13 @@ internal static class ModelResolver
         {
             return diagnostic;
         }
-        return Diagnostic.Create(Diagnostics.ContentPackageError, location, owner ?? "?", package,
-            $"{diagnostic.GetMessage(CultureInfo.InvariantCulture)} ({descriptor.Id})");
+        var message = $"{diagnostic.GetMessage(CultureInfo.InvariantCulture)} ({descriptor.Id})";
+        if (descriptor.DefaultSeverity == DiagnosticSeverity.Error)
+        {
+            return Diagnostic.Create(Diagnostics.ContentPackageError, location, owner ?? "?", package, message);
+        }
+        return Diagnostic.Create(Diagnostics.ContentPackageError, location, descriptor.DefaultSeverity, additionalLocations: null,
+            properties: null, owner ?? "?", package, message);
     }
 
     public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns)
@@ -230,6 +235,17 @@ internal static class ModelResolver
                 }
             }
         }
+    }
+
+    internal static IReadOnlyList<Diagnostic> RetiredDiagnostics(IReadOnlyList<TypeModel> types)
+    {
+        var diagnostics = new List<Diagnostic>();
+        var list = types.ToList();
+        foreach (var type in list.Where(t => !t.Retired))
+        {
+            CheckRetired(type, list, diagnostics);
+        }
+        return diagnostics;
     }
 
     /// <summary>

@@ -313,7 +313,7 @@ public sealed class PackageContentTests
     }
 
     [Fact]
-    public void A_package_build_refuses_a_non_public_constructor_when_a_public_one_is_missing()
+    public void A_package_build_refuses_a_declared_constructor_whatever_its_accessibility()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
             using Aronia;
@@ -332,7 +332,9 @@ public sealed class PackageContentTests
             }
             """);
         var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        Assert.Contains("public parameterless constructor", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("parameterless constructor the compiler makes", message, StringComparison.Ordinal);
+        Assert.Contains("static factory method", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -363,10 +365,10 @@ public sealed class PackageContentTests
             public sealed record Thing : IEntry
             {
                 [Title] public required string Name { get; init; }
-                [Default(true)] public bool Flag { get; init; } = false;
-                [Default(7)] public int Count { get; init; } = 0;
-                [Default("Hello")] public string Label { get; init; } = "";
-                [Default(new[] { "a", "b" })] public IReadOnlyList<string> Tags { get; init; } = [];
+                [Default(true)] public bool Flag { get; init; } = true;
+                [Default(7)] public int Count { get; init; } = 7;
+                [Default("Hello")] public string Label { get; init; } = "Hello";
+                [Default(new[] { "a", "b" })] public IReadOnlyList<string> Tags { get; init; } = ["a", "b"];
             }
             """);
         Assert.Empty(run.GeneratorDiagnostics);
@@ -376,6 +378,59 @@ public sealed class PackageContentTests
         Assert.Contains("\"default\": 7", manifest, StringComparison.Ordinal);
         Assert.Contains("\"default\": \"Hello\"", manifest, StringComparison.Ordinal);
         Assert.Contains("\"default\": [\"a\", \"b\"]", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_sites_own_default_attribute_must_match_its_initializer()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(true)] public bool Flag { get; init; } = false;
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+        Assert.Contains("initializer doesn't match [Default", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""
+        using System;
+        using System.Collections.Generic;
+        using Aronia;
+        namespace Sample.Model;
+        public sealed partial class SampleModel : IContentModel;
+        [Entry("thing")]
+        public sealed record Thing : IEntry
+        {
+            [Title] public required string Name { get; init; }
+            [Default((string[])null!)] public IReadOnlyList<string> Tags { get; init; } = [];
+        }
+        """)]
+    [InlineData("""
+        using System;
+        using System.Collections.Generic;
+        using Aronia;
+        [assembly: ContentPackage("thing")]
+        namespace Sample.Package;
+        [Entry("thingEntry")]
+        public sealed record ThingEntry : IEntry
+        {
+            [Title] public required string Name { get; init; }
+            [Default((string[])null!)] public IReadOnlyList<string> Tags { get; init; } = [];
+        }
+        """)]
+    public void A_null_default_array_is_an_error_not_a_crash(string source)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("null isn't a default", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

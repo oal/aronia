@@ -123,7 +123,7 @@ internal static class Diagnostics
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor JsonField = new(
-        "ARN0023", "JsonElement field", "The field '{0}' is a JsonElement: an escape hatch with no schema, validation or typed front-end shape. Prefer a plain record.",
+        "ARN0023", "JsonElement field", "The field '{0}'{1} is a JsonElement: an escape hatch with no schema, validation or typed front-end shape. Prefer a plain record.",
         Model, DiagnosticSeverity.Warning, true);
 
     public static readonly DiagnosticDescriptor InvalidEnum = new(
@@ -172,7 +172,7 @@ internal static class Diagnostics
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor DefaultAttributeMisuse = new(
-        "ARN0045", "Default attribute doesn't apply", "[Default] doesn't apply to '{0}': {1}",
+        "ARN0045", "Default attribute doesn't fit the field", "[Default] doesn't fit the field '{0}': {1}",
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor MissingHandler = new(

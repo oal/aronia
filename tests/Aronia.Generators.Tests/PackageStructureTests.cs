@@ -359,9 +359,9 @@ public sealed class PackageStructureTests
     }
 
     [Fact]
-    public void A_site_component_deriving_from_a_package_base_and_using_a_package_plain_object_gives_the_same_result_from_both_references()
+    public void A_site_cant_use_a_package_type_outside_the_packages_scope_as_a_base()
     {
-        var package = GeneratorHarness.CompileAssemblyImage("Site.Package", """
+        var packageSource = """
             using Aronia;
             [assembly: ContentPackage("form")]
             namespace Sample.Package;
@@ -373,7 +373,11 @@ public sealed class PackageStructureTests
             {
                 public string Label { get; init; } = "";
             }
-            """);
+            """;
+        var packageBuild = GeneratorHarness.RunGeneratorInAssembly("Site.Package", new ModelGenerator(), packageSource);
+        Assert.Empty(packageBuild.GeneratorDiagnostics);
+        Assert.Empty(packageBuild.CompileErrors);
+        var package = GeneratorHarness.CompileAssemblyImage("Site.Package", packageSource);
         const string site = """
             using Aronia;
             using Sample.Package;
@@ -388,18 +392,16 @@ public sealed class PackageStructureTests
                 public PackageMeta Meta { get; init; } = new();
             }
             """;
-        var emitted = GeneratorHarness.RunGenerator(new ModelGenerator(), [package.Reference], site);
-        var reference = GeneratorHarness.RunGenerator(new ModelGenerator(), [package.CompilationReference], site);
-        foreach (var run in new[] { emitted, reference })
+        var diagnostics = new List<(string Id, string Message)>();
+        foreach (var (kind, reference) in package.AllReferences())
         {
-            Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
-            Assert.Empty(run.CompileErrors);
+            var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], site);
+            var errors = run.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+            Assert.Contains(errors, d => d.Id == "ARN0044" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture) is var message &&
+                message.Contains("PackageBase", StringComparison.Ordinal) && message.Contains("Site.Package", StringComparison.Ordinal));
+            diagnostics.Add((kind, string.Join("|", errors.Select(d => d.Id + ":" + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))));
         }
-        Assert.Equal(emitted.Source("aronia.schema.g.cs"), reference.Source("aronia.schema.g.cs"));
-        var manifest = JsonNode.Parse(emitted.Source("aronia.schema.g.cs").Split("\"\"\"\"")[1])!.AsObject();
-        var type = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "siteInput")!;
-        Assert.Equal(["on", "name", "meta"], type["fields"]!.AsArray().Select(f => (string?)f!["key"]));
-        Assert.Contains(manifest["objects"]!.AsArray(), o => (string?)o!["name"] == "PackageMeta");
+        Assert.All(diagnostics, d => Assert.Equal(diagnostics[0].Message, d.Message));
     }
 
     [Fact]

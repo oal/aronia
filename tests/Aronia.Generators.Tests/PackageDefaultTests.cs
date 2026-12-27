@@ -140,23 +140,18 @@ public sealed class PackageDefaultTests
 
         // Initializer and constructor forms.
         yield return Row("constant folded", "", "[Default(3)] public int Value { get; init; } = 1 + 2;");
+        yield return Row("string empty property", "", "public string Value { get; init; } = string.Empty;");
+        yield return Row("rich text empty property", "", "public RichText Value { get; init; } = RichText.Empty;");
+        yield return Row("rich text component empty property", RowComponent,
+            "public RichText<RowComponent> Value { get; init; } = RichText<RowComponent>.Empty;");
+        yield return Row("slug without initializer", "", "public Slug Value { get; init; }");
         yield return Row("null initializer", "", "public string? Value { get; init; } = null;");
         yield return Row("default initializer", "", "public int Value { get; init; } = default;");
-        yield return Row("default nullable initializer", "", "public string? Value { get; init; } = default;");
-        yield return Row("empty constructor", "", "public bool Value { get; init; } = false; public RowThing() { }");
-        yield return Row("empty primary constructor", "", "public bool Value { get; init; } = false;", declaration: "()");
-        yield return Row("plain base constructor initializer", """
-            public abstract record RowBase : IEntry;
-            """,
-            "public bool Value { get; init; } = false; public RowThing() : base() { }", baseType: "RowBase");
-        yield return Row("plain this constructor initializer on another constructor", "",
-            "public bool Value { get; init; } = false; public RowThing() { } public RowThing(int value) : this() { Value = value > 0; }");
-        yield return Row("sets required members empty constructor", "",
-            "public bool Value { get; init; } = false; [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public RowThing() { }");
-        yield return Row("other constructors ignored", "",
-            "public bool Value { get; init; } = false; public RowThing(int value) { Value = value > 0; } public RowThing() { }");
-        yield return Row("record copy constructor ignored", "",
-            "public bool Value { get; init; } = false; protected RowThing(RowThing original) { Value = !original.Value; }");
+        yield return Row("default exact type initializer", "", "public int Value { get; init; } = default(int);");
+        yield return Row("nullable default initializer", "", "public string? Value { get; init; } = default;");
+        yield return Row("nullable value exact default initializer", "", "public int? Value { get; init; } = default(int?);");
+        yield return Row("nullable value null initializer", "", "public int? Value { get; init; } = null;");
+        yield return Row("static factory method", "", "public bool Value { get; init; } = false; public static RowThing Create(bool value) => new() { Value = value };");
         yield return Row("abstract get-only override", """
             public abstract record RowBase : IEntry
             {
@@ -222,8 +217,8 @@ public sealed class PackageDefaultTests
             "public bool Value { get; init; } = DefaultOn; private static bool DefaultOn = true;", "RowThing", "Value", "constant");
         yield return Row("method call initializer", "", "IEntry",
             "public bool Value { get; init; } = Make(); private static bool Make() => true;", "RowThing", "Value", "constant");
-        yield return Row("rich text empty property", "", "IEntry", "public RichText Value { get; init; } = RichText.Empty;",
-            "RowThing", "Value", "required or nullable");
+        yield return Row("nullable default of underlying type", "", "IEntry", "public int? Value { get; init; } = default(int);",
+            "RowThing", "Value", "= null");
         yield return Row("nullable non-null initializer", "", "IEntry", """public string? Value { get; init; } = "";""",
             "RowThing", "Value", "= null");
         yield return Row("default mismatch", "", "IEntry", "[Default(true)] public bool Value { get; init; } = false;",
@@ -267,10 +262,10 @@ public sealed class PackageDefaultTests
         yield return Row("hand-written accessor", "", "IEntry",
             "private bool _on = true; public bool On { get => _on; init => _on = value; } public bool Value { get; init; } = false;",
             "RowThing", "On", "auto-property");
-        yield return Row("constructor body statements", "", "IEntry",
-            "public bool Value { get; init; } = false; public RowThing() { Value = true; }",
-            "RowThing", "Value", "remove it");
-        yield return Row("component constructor body statements", """
+        yield return Row("declared public parameterless constructor", "", "IEntry",
+            "public bool Value { get; init; } = false; public RowThing() { }",
+            "RowThing", "Value", "static factory method");
+        yield return Row("component declared constructor", """
             [Component("rowComponent")]
             public sealed record RowComponent : IComponent
             {
@@ -278,21 +273,21 @@ public sealed class PackageDefaultTests
                 public RowComponent() { On = true; }
             }
             """, "IEntry", "public bool Value { get; init; } = false;",
-            "RowComponent", "On", "remove it");
-        yield return Row("plain object constructor body statements", """
+            "RowComponent", "On", "static factory method");
+        yield return Row("plain object declared constructor", """
             public sealed record RowMeta
             {
                 public bool On { get; init; } = false;
                 public RowMeta() { On = true; }
             }
             """, "IEntry", "public RowMeta Value { get; init; } = new();",
-            "RowMeta", "On", "remove it");
+            "RowMeta", "On", "static factory method");
         yield return Row("constructor expression body", "", "IEntry",
             "public bool Value { get; init; } = false; public RowThing() => Value = true;",
-            "RowThing", "Value", "expression body");
+            "RowThing", "Value", "static factory method");
         yield return Row("arguments to this", "", "IEntry",
             "public bool Value { get; init; } = false; public RowThing() : this(true) { } public RowThing(bool value) { Value = value; }",
-            "RowThing", "Value", "': this()'");
+            "RowThing", "Value", "initializer");
         yield return Row("arguments to base", """
             public abstract record RowBase : IEntry
             {
@@ -300,7 +295,7 @@ public sealed class PackageDefaultTests
                 protected RowBase(bool on) { On = on; }
             }
             """, "RowBase", "public bool Value { get; init; } = false; public RowThing() : base(true) { }",
-            "RowThing", "Value", "plain ': base()'");
+            "RowThing", "Value", "static factory method");
         yield return Row("base optional parameter", """
             public abstract record RowBase : IEntry
             {
@@ -308,7 +303,7 @@ public sealed class PackageDefaultTests
                 protected RowBase(bool on = true) { On = on; }
             }
             """, "RowBase", "public bool Value { get; init; } = false; public RowThing() { }",
-            "RowBase", "On", "optional or 'params' parameters");
+            "RowBase", "On", "static factory method");
         yield return Row("base params parameter", """
             public abstract record RowBase : IEntry
             {
@@ -316,7 +311,7 @@ public sealed class PackageDefaultTests
                 protected RowBase(params string[] x) { On = true; }
             }
             """, "RowBase", "public bool Value { get; init; } = false; public RowThing() { }",
-            "RowBase", "On", "optional or 'params' parameters");
+            "RowBase", "On", "static factory method");
         yield return Row("base initializer mismatch", """
             public abstract record RowBase : IEntry
             {
@@ -331,14 +326,14 @@ public sealed class PackageDefaultTests
                 protected RowBase() { On = true; }
             }
             """, "RowBase", "public bool Value { get; init; } = false;",
-            "RowBase", "On", "remove it");
+            "RowBase", "On", "static factory method");
         yield return Raw("public base record without a derived type", """
             public abstract record RowBase : IEntry
             {
                 public bool On { get; init; } = false;
                 protected RowBase(bool on = true) { On = on; }
             }
-            """, "RowBase", "On", "optional or 'params' parameters");
+            """, "RowBase", "On", "static factory method");
         yield return Raw("private base constructor with nested derived", """
             public abstract record RowBase : IEntry
             {
@@ -351,7 +346,38 @@ public sealed class PackageDefaultTests
                     public bool Value { get; init; } = false;
                 }
             }
-            """, "RowBase", "On", "remove it");
+            """, "RowBase", "On", "static factory method");
+        yield return Raw("private base parameterless and protected optional parameter", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                private RowBase() { }
+                protected RowBase(bool on = true) { On = on; }
+            }
+            [Entry("rowThing")]
+            public sealed record RowThing : RowBase
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowBase", "On", "static factory method");
+        yield return Raw("record empty primary constructor", """
+            [Entry("rowThing")]
+            public sealed record RowThing() : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowThing", "Value", "static factory method");
+        yield return Raw("user declared copy constructor", """
+            [Entry("rowThing")]
+            public sealed record RowThing : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+                protected RowThing(RowThing original) { Value = !original.Value; }
+            }
+            """, "RowThing", "Value", "static factory method");
         yield return Raw("positional record entry", """
             [Entry("rowThing")]
             public sealed record RowThing(bool On = true) : IEntry
@@ -359,7 +385,7 @@ public sealed class PackageDefaultTests
                 [Title] public string Name { get; init; } = "";
                 public bool Value { get; init; } = false;
             }
-            """, "RowThing", "On", "declare");
+            """, "RowThing", "On", "static factory method");
         yield return Raw("positional base record", """
             public abstract record RowBase(bool On = true) : IEntry;
             [Entry("rowThing")]
@@ -368,7 +394,7 @@ public sealed class PackageDefaultTests
                 [Title] public string Name { get; init; } = "";
                 public bool Value { get; init; } = false;
             }
-            """, "RowBase", "On", "declare");
+            """, "RowBase", "On", "static factory method");
         yield return Raw("positional base record through middle", """
             public abstract record RowBase(bool On = true) : IEntry;
             public abstract record RowMiddle : RowBase;
@@ -378,7 +404,7 @@ public sealed class PackageDefaultTests
                 [Title] public string Name { get; init; } = "";
                 public bool Value { get; init; } = false;
             }
-            """, "RowBase", "On", "declare");
+            """, "RowBase", "On", "static factory method");
         yield return Raw("positional base record with primary constructor", """
             public abstract record RowBase(bool On = true) : IEntry;
             [Entry("rowThing")]
@@ -387,7 +413,7 @@ public sealed class PackageDefaultTests
                 [Title] public string Name { get; init; } = "";
                 public bool Value { get; init; } = false;
             }
-            """, "RowBase", "On", "declare");
+            """, "RowBase", "On", "static factory method");
     }
 
     [Fact]
@@ -449,13 +475,9 @@ public sealed class PackageDefaultTests
             var siteAssembly = context.LoadSite(stream.ToArray());
             var modelType = siteAssembly.GetType("Sample.Model.PackageModel")!;
             var model = (Aronia.ContentModel)modelType.GetProperty("Model")!.GetValue(null)!;
-            var typeName = CheckKeyFor(compareKey);
-            var packageType = packageAssembly.GetType("Sample.Package." + typeName)!;
-            var instance = Activator.CreateInstance(packageType)!;
-            var info = model.Types.Single(t => t.Key == compareKey);
-            var fresh = info.ToFields(instance);
-            var recorded = info.ToFields(info.FromFields(new JsonObject()));
-            Assert.True(JsonNode.DeepEquals(fresh, recorded), $"{label}: a new instance has {fresh.ToJsonString()}, and the site records {recorded.ToJsonString()}");
+            _ = compareKey;
+            var differences = Aronia.Testing.ContentPackageDefaults.Compare(packageAssembly, model, modelType);
+            Assert.True(differences.Count == 0, $"{label}: {string.Join("; ", differences)}");
         }
         finally
         {
@@ -463,44 +485,68 @@ public sealed class PackageDefaultTests
         }
     }
 
+    private static readonly string[] PackageNames = ["Acme.Package", "Aronia.Package"];
+
     [Theory]
     [MemberData(nameof(AcceptedForms))]
     public void An_accepted_package_form_has_the_value_the_site_records(string label, string definitions, string baseType, string members, string fieldKey, string compareKey, string declaration)
     {
         _ = fieldKey;
-        var packageName = "Sample.Package." + Guid.NewGuid().ToString("N");
         var packageSource = PackageSource(definitions, baseType, members, declaration);
-        var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
-        Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
-            $"{label}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
-
-        var compiled = GeneratorHarness.CompileAssemblyImage(packageName, packageSource);
-        var site = SiteFor(CheckKeyFor(compareKey));
-        var emittedRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], site);
-        var referenceRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.CompilationReference], site);
-        foreach (var run in new[] { emittedRun, referenceRun })
+        foreach (var prefix in PackageNames)
         {
-            Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
-            Assert.Empty(run.CompileErrors);
-        }
-        Assert.Equal(emittedRun.Source("aronia.schema.g.cs"), referenceRun.Source("aronia.schema.g.cs"));
+            var packageName = prefix + "." + Guid.NewGuid().ToString("N");
+            var packageRun = GeneratorHarness.RunGeneratorInAssembly(packageName, new ModelGenerator(), packageSource);
+            Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
+                $"{label} ({prefix}): the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
 
-        CompareNewInstance(emittedRun, packageName, compiled.Image, compareKey, $"{label} (emitted)");
-        CompareNewInstance(referenceRun, packageName, compiled.Image, compareKey, $"{label} (compilation reference)");
+            var compiled = GeneratorHarness.CompileAssemblyImage(packageName, packageSource);
+            var site = SiteFor(CheckKeyFor(compareKey));
+            var runs = new List<GeneratorHarness.Run>();
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], site);
+                Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+                Assert.Empty(run.CompileErrors);
+                runs.Add(run);
+                CompareNewInstance(run, packageName, compiled.Image, compareKey, $"{label} ({prefix}, {kind})");
+            }
+            Assert.Equal(runs[0].Source("aronia.schema.g.cs"), runs[1].Source("aronia.schema.g.cs"));
+            Assert.Equal(runs[0].Source("aronia.schema.g.cs"), runs[2].Source("aronia.schema.g.cs"));
+        }
     }
 
     [Theory]
     [MemberData(nameof(RefusedForms))]
     public void A_refused_package_form_names_the_type_and_member_and_says_what_to_write(string label, string source, string typeName, string member, string suggestion)
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
-        var errors = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0044").ToList();
-        Assert.True(errors.Count > 0, $"{label}: expected ARN0044, got: {string.Join(" | ", run.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
-        var messages = errors.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
-        Assert.Contains(messages, message =>
-            message.Contains(typeName, StringComparison.Ordinal) &&
-            message.Contains(member, StringComparison.Ordinal) &&
-            message.Contains(suggestion, StringComparison.Ordinal));
+        foreach (var prefix in PackageNames)
+        {
+            var packageName = prefix + "." + Guid.NewGuid().ToString("N");
+            var run = GeneratorHarness.RunGeneratorInAssembly(packageName, new ModelGenerator(), source);
+            var errors = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0044" && d.Severity == DiagnosticSeverity.Error).ToList();
+            Assert.True(errors.Count > 0, $"{label} ({prefix}): expected ARN0044, got: {string.Join(" | ", run.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
+            var messages = errors.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+            Assert.Contains(messages, message =>
+                message.Contains(typeName, StringComparison.Ordinal) &&
+                message.Contains(member, StringComparison.Ordinal) &&
+                message.Contains(suggestion, StringComparison.Ordinal));
+
+            var compiled = GeneratorHarness.CompileAssemblyImage(packageName, source);
+            var included = source.Contains("record RowThing", StringComparison.Ordinal) || source.Contains("class RowThing", StringComparison.Ordinal) ? "RowThing" : "RowBase";
+            var site = SiteFor(included);
+            var seen = new List<string>();
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var siteRun = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), [reference], site);
+                seen.Add(string.Join("\n", siteRun.GeneratorDiagnostics
+                    .Select(d => $"{d.Id}|{d.Severity}|{d.GetMessage(CultureInfo.InvariantCulture)}")
+                    .Order(StringComparer.Ordinal)));
+                _ = kind;
+            }
+            Assert.Equal(seen[0], seen[1]);
+            Assert.Equal(seen[0], seen[2]);
+        }
     }
 
     [Fact]
