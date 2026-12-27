@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:6909e53b2136e8a59813aa4f402e02ecf199575967ab8041d1afcf7f5a315907). The model build writes it; don't edit it by hand.
+# manifest (sha256:98f929b99944bea3673f4ac92e088a07f95fb33aafcb8b3fb7003a2f785c94da). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -795,6 +795,53 @@ type LegalPageConnection {
   totalCount: Int
 }
 
+"LinkedNote: the entry type 'linkedNote'."
+type LinkedNote implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  heading: String
+  summary: String
+  tagline: String
+  sections: [Section!]!
+  target: LinkedNote
+}
+
+input LinkedNoteWhere {
+  and: [LinkedNoteWhere!]
+  or: [LinkedNoteWhere!]
+  not: LinkedNoteWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum LinkedNoteSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'linkedNote' entries."
+type LinkedNoteConnection {
+  nodes: [LinkedNote!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
 "Menu: the entry type 'menu' (a singleton)."
 type Menu implements Entry {
   id: ID!
@@ -1136,6 +1183,7 @@ enum EntryType {
   image
   landingPage
   legalPage
+  linkedNote
   menu
   note
   panel
@@ -1301,6 +1349,8 @@ type Query {
   landingPageCounts(site: String, locale: String, by: LandingPageCountBy!, where: LandingPageWhere, first: Int): ValueCounts
   "A listing of 'legalPage' entries, filtered, sorted and paged."
   legalPages(site: String, locale: String, where: LegalPageWhere, sort: [LegalPageSort!], first: Int, after: String): LegalPageConnection
+  "A listing of 'linkedNote' entries, filtered, sorted and paged."
+  linkedNotes(site: String, locale: String, where: LinkedNoteWhere, sort: [LinkedNoteSort!], first: Int, after: String): LinkedNoteConnection
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'note' entries, filtered, sorted and paged."

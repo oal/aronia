@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:6909e53b2136e8a59813aa4f402e02ecf199575967ab8041d1afcf7f5a315907",
+  "hash": "sha256:98f929b99944bea3673f4ac92e088a07f95fb33aafcb8b3fb7003a2f785c94da",
   "sites": [
     {
       "id": "canonical",
@@ -1181,6 +1181,74 @@
           "default": null,
           "constraints": {},
           "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "linkedNote",
+      "name": "LinkedNote",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "heading",
+      "route": null,
+      "fields": [
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "tagline",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": "Welcome",
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "sections",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["faq", "hero"],
+          "interface": "ISection"
+        },
+        {
+          "key": "target",
+          "kind": "ref",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["linkedNote"]
         }
       ]
     },
