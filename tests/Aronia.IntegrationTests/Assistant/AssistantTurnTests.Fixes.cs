@@ -601,14 +601,34 @@ public sealed partial class AssistantTurnTests
         await using var host = await StartAsync(model);
         Options(host).KeepAlive = TimeSpan.FromMilliseconds(100);
         var (kari, _) = await SignInAsync(host, Kari);
-        model.Enqueue(new ScriptedReply { Text = "At last.", Before = ct => Task.Delay(700, ct) });
+        var threeSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keepAlives = 0;
+        model.Enqueue(new ScriptedReply
+        {
+            Text = "At last.",
+            // Waits for the stream to send its comments instead of for a time that a busy machine can stretch.
+            Before = ct => threeSent.Task.WaitAsync(TimeSpan.FromSeconds(30), ct),
+        });
         using var content = new StringContent("""{"message":"Think"}""", Encoding.UTF8, "application/json");
-        using var response = await kari.PostAsync(new Uri("assistant/turns", UriKind.Relative), content, Ct);
-        var text = await response.Content.ReadAsStringAsync(Ct);
-        Assert.True(text.Split(": keep-alive\n\n").Length > 3, text);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "assistant/turns") { Content = content };
+        using var response = await kari.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        var text = new StringBuilder();
+        using (var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct)))
+        {
+            while (await reader.ReadLineAsync(Ct) is { } line)
+            {
+                text.Append(line).Append('\n');
+                if (line == ": keep-alive" && Interlocked.Increment(ref keepAlives) == 3)
+                {
+                    threeSent.TrySetResult();
+                }
+            }
+        }
+        var body = text.ToString();
+        Assert.True(body.Split(": keep-alive\n\n").Length > 3, body);
         // Comments stand between events, never inside one.
-        Assert.All(text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries), chunk => Assert.True(chunk == ": keep-alive" || chunk.StartsWith("event: ", StringComparison.Ordinal), chunk));
-        Assert.Contains("event: done", text, StringComparison.Ordinal);
+        Assert.All(body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries), chunk => Assert.True(chunk == ": keep-alive" || chunk.StartsWith("event: ", StringComparison.Ordinal), chunk));
+        Assert.Contains("event: done", body, StringComparison.Ordinal);
     }
 
     // F6
