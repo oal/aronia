@@ -176,6 +176,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
     if (!row) return;
     focusAfter.current = null;
     row.focus();
+    clearOfFoot(row);
   }, []);
   /**
    * After a change, focus goes to the page it was about (where it moved to), or to what `pick` answers once `read` is
@@ -716,9 +717,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   const says = saying !== null;
   useLayoutEffect(() => {
     const row = says ? document.activeElement?.closest<HTMLElement>('[role="row"]') : null;
-    if (!row || !footRef.current || !treeRef.current?.contains(row)) return;
-    const [at, foot] = [row.getBoundingClientRect(), footRef.current.getBoundingClientRect()];
-    if (at.bottom > foot.top && at.top < foot.bottom) row.scrollIntoView?.({ block: "nearest" });
+    if (row && treeRef.current?.contains(row)) clearOfFoot(row);
   }, [says]);
 
   return (
@@ -962,6 +961,13 @@ function keepAt(row: HTMLElement, top: number): void {
 /** Whether the keyboard is on the row itself (a focus the person can see). */
 function rowFocused(target: EventTarget): target is HTMLElement {
   return target instanceof HTMLElement && target.getAttribute("role") === "row" && target.matches(":focus-visible");
+}
+
+/** Moves a row out from under what is stuck to the tree's lower edge: the browser takes a covered row for one in view. */
+function clearOfFoot(row: HTMLElement): void {
+  const foot = row.closest(".content-tree")?.querySelector(".tree-foot")?.getBoundingClientRect();
+  const at = row.getBoundingClientRect();
+  if (foot && at.bottom > foot.top && at.top < foot.bottom) row.scrollIntoView?.({ block: "nearest" });
 }
 
 /** Whether all of a row shows in everything it scrolls in. */
