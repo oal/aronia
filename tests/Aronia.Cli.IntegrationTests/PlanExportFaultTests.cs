@@ -254,6 +254,37 @@ public sealed class PlanExportFaultTests
         await Task.CompletedTask;
     }
 
+    [Fact]
+    public async Task A_failed_move_of_a_text_file_restores_the_plan_and_leaves_no_backup()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Original line.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - set: { $key: art }\n    fields: { body: { $markdown: \"@texts/body.md\" } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("set", Id("art"), "body=New text", "--shared")).Ok();
+        (await cli.RunAsync("set", Id("art"), "heading=New heading", "--shared")).Ok();
+        var body = Path.Combine(folder, "texts", "body.md");
+        File.Delete(body);
+        Directory.CreateDirectory(body);
+        var marker = Path.Combine(body, "keep.txt");
+        await File.WriteAllTextAsync(marker, "keep", Ct);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        var export = await cli.RunAsync("export", "--into", plan);
+
+        Assert.NotEqual(0, export.Exit);
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal("keep", await File.ReadAllTextAsync(marker, Ct));
+        Assert.DoesNotContain(Directory.GetFiles(folder, "*", SearchOption.AllDirectories),
+            f => f.Contains(".partial", StringComparison.Ordinal) || f.Contains(".backup", StringComparison.Ordinal));
+    }
+
     // #850: an image file replaced in a draft is downloaded too, published or restricted, and no signed URL shows.
     [Theory]
     [InlineData(false)]

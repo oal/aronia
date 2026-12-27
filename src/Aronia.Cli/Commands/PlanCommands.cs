@@ -399,7 +399,7 @@ internal static class PlanCommands
                 await files.WriteTextAsync(path, body, ct).ConfigureAwait(false);
                 // Text files come after the plan: if writing the plan fails, none has changed.
                 await merged.WriteTextFilesAsync(files, ct).ConfigureAwait(false);
-                files.Commit();
+                files.Commit(ct);
                 if (merged.DroppedComments)
                 {
                     connection.Output.Warnings.Add(merged.Text is null
@@ -427,7 +427,7 @@ internal static class PlanCommands
                 parse.GetValue(publishedAt), ct, files).ConfigureAwait(false);
             var file = Path.Combine(folder, "plan.yaml");
             await files.WriteTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
-            files.Commit();
+            files.Commit(ct);
             var steps = plan["steps"]!.AsArray().Count;
             return Exec.Print(output(), new JsonObject { ["plan"] = context.Display(file), ["steps"] = steps }, text: $"Wrote {context.Display(file)} ({steps} steps).");
         });
