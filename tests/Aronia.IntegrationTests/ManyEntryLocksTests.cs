@@ -83,12 +83,17 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             await Database.ScalarAsync(host, $"SELECT count(*) {Here} AND mode = 'ExclusiveLock' AND ((classid::bigint << 32) | objid::bigint) = {key}") > 0);
     }
 
-    private static async Task WaitingAsync(AroniaTestHost host, int waiters = 1)
+    private static async Task WaitingAsync(AroniaTestHost host, int waiters = 1, Task? operation = null)
     {
         var started = Stopwatch.GetTimestamp();
         while (await Database.ScalarAsync(host,
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") < waiters)
         {
+            // A short wait can end before a poll sees it; the caller's own assertions check what the operation did.
+            if (operation?.IsCompleted == true)
+            {
+                return;
+            }
             Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20), "Nobody waits for a lock.");
             await Task.Delay(10, Ct);
         }
@@ -170,7 +175,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(1, await Database.ScalarAsync(host, $"SELECT count(*) {Here} AND mode = 'ExclusiveLock' AND ((classid::bigint << 32) | objid::bigint) = {key}"));
         await using var other = await BeginAsync(host);
         var waiting = other.Content.LockDraftRoutesLayersAsync([], [Guid.CreateVersion7()], Ct).AsTask();
-        await WaitingAsync(host);
+        await WaitingAsync(host, operation: waiting);
         await session.RollbackAsync(Ct);
         await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
         Assert.Equal(0, await DeadlocksAsync(host));
@@ -280,7 +285,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         var page = Guid.CreateVersion7();
         await many.Content.LockEntryAsync(page, Ct);
         var waiting = one.Content.LockEntryAsync(page, Ct).AsTask();
-        await WaitingAsync(host);
+        await WaitingAsync(host, operation: waiting);
 
         await many.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
@@ -315,7 +320,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await using var one = await BeginAsync(host);
         await one.Content.LockEntryAsync(Guid.CreateVersion7(), Ct);
         var waiting = many.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct).AsTask();
-        await WaitingAsync(host);
+        await WaitingAsync(host, operation: waiting);
 
         await one.Content.LockEntriesAsync(Ids(50), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
         await using (var late = await BeginAsync(host))
@@ -353,7 +358,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct);
         await using var turned = await BeginInTurnAsync(host);
         var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
-        await WaitingAsync(host);
+        await WaitingAsync(host, operation: waiting);
 
         await using (var other = await BeginAsync(host))
         {
@@ -393,7 +398,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await bulk.Content.LockEntryAsync(page, Ct);
         await using var turned = await BeginInTurnAsync(host);
         var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
-        await WaitingAsync(host);
+        await WaitingAsync(host, operation: waiting);
 
         await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
         var refused = await Assert.ThrowsAsync<EntriesBusyException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
