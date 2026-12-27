@@ -12,7 +12,7 @@ import { fieldNameOf } from "../../components/FieldDiff.js";
 import type { ToastMessage } from "../../components/Toast.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { listEntryChanges, type EntryChange } from "../../model/changes.js";
-import { topField, type Change } from "../../model/diff.js";
+import { isObject, topField, type Change, type JsonObject } from "../../model/diff.js";
 import type { FormModel, TypeDef } from "../../model/form.js";
 import type { EntryDiff } from "../../pages/changeset/decision.js";
 import { useSteps, type Steps } from "../../pages/review/steps.js";
@@ -146,7 +146,8 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     const tops = field === null ? [...new Set(differences.changes.map((c) => topField(c.path)))] : [field];
     const label = fields.find((f) => f.field === field)?.label ?? field;
     let before = session.buffer.server;
-    let base = differences.revision;
+    let after: JsonObject = {};
+    let restored = differences.revision;
     setBusy(true);
     setProblem(null);
     setMoved(false);
@@ -154,15 +155,16 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
       .serverWrite(async (baseRevision) => {
         if (baseRevision !== differences.revision) throw new DraftMoved();
         before = session.buffer.server;
-        base = baseRevision;
         const input = { entry: target.entry, version: version.id, ...layer, baseRevision, ...(field === null ? {} : { fields: [field] }) };
         let token: string | null = null;
         await api.call("entries.restoreVersion", input, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
-        await api.call("entries.restoreVersion", input, token === null ? {} : { confirmToken: token });
+        // What it left, as it was answered: a read after it may hold someone's later save, which isn't this one's to undo.
+        const { entry } = await api.call("entries.restoreVersion", input, token === null ? {} : { confirmToken: token });
+        after = isObject(entry.fields) ? entry.fields : {};
+        restored = entry.sys.revision;
       })
       .then(async () => {
-        if (session.buffer.revision === base) await session.reread();
-        const after = session.buffer.server;
+        if (session.buffer.revision < restored) await session.reread();
         const held = new Map(tops.map((top) => [top, { before: before[top], after: after[top] }]));
         if (field === null) close();
         say(field === null ? t("version.broughtBack", { when: i18n.dateTime(version.createdAt) }) : t("version.broughtField", { field: label ?? "" }), { label: t("version.undo"), run: () => undo(held) });

@@ -124,7 +124,7 @@ export function HistoryPanel({
               const shown = earlier.version?.id === v.id;
               return (
                 <li key={v.id} className="history-item" data-kind={v.kind} data-reason={v.reason ?? undefined} data-shown={shown ? "true" : undefined}>
-                  <button type="button" className="history-pick" aria-current={shown ? "true" : undefined} onClick={() => (shown ? earlier.close() : onChoose(v, items))} data-testid="history-pick">
+                  <button type="button" className="history-pick" aria-current={shown ? "true" : undefined} onClick={() => (shown ? earlier.close() : onChoose(v, items))} data-version={v.id} data-testid="history-pick">
                     <VersionMark version={v} />
                     <span className="history-item-main">
                       <span className="history-item-title">{i18n.dateTime(v.createdAt)}</span>

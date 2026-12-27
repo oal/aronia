@@ -20,7 +20,7 @@ import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
-import { getAt, pathOf, same } from "../model/patch.js";
+import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
@@ -380,6 +380,20 @@ function Editor({
   useEffect(() => {
     if (away !== null) closeEarlier();
   }, [away]);
+  // Back to the draft: the buttons over the version go with it, so the keyboard goes on where the version was chosen, or at
+  // the drawer's button where that is closed.
+  const shownVersion = earlier.version?.id ?? null;
+  const lastVersion = useRef(shownVersion);
+  useEffect(() => {
+    const was = lastVersion.current;
+    lastVersion.current = shownVersion;
+    if (was === null || shownVersion !== null) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      const row = document.querySelector<HTMLElement>(`#editor-drawer:not([hidden]) .history-pick[data-version="${CSS.escape(was)}"]`);
+      (row !== null && row.closest("[hidden], [inert]") === null ? row : document.querySelector<HTMLElement>('[aria-controls="editor-drawer"]'))?.focus();
+    });
+  }, [shownVersion]);
 
   const surface = useRef<SurfaceControl | null>(null);
   const fieldDrawer = useFieldDrawer();
@@ -575,6 +589,7 @@ function Editor({
   const decide = useLatest((path: string) => {
     if (!mayLeaveField()) return;
     led.current = path;
+    session.decided.delete(path);
     setDeciding(path);
     if (mode === "browse" && modes.includes("edit"))
       void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
@@ -615,10 +630,11 @@ function Editor({
     }, DECIDE_WAIT_MS);
     return () => clearTimeout(timer);
   }, [deciding, ownStage, mode, frame.pending, pageReady, openDecision]);
-  // Decided: the next one opens. After the last the field stays open, so the text can still be changed.
+  // Decided by a button: the next one opens. After the last the field stays open, so the text can still be changed. Typing
+  // decides nothing, and one that went by itself moves nobody on.
   const onDecided = useLatest(() => {
     const was = led.current;
-    if (was === null || decisions.includes(was)) return;
+    if (was === null || decisions.includes(was) || !session.decided.has(was)) return;
     led.current = null;
     if (readOnly) return;
     if (decisions[0] !== undefined) return decide(decisions[0]);
@@ -730,6 +746,45 @@ function Editor({
       if (at === null || at === document.body || at === document.documentElement) channel.element?.focus();
     });
   }, [channel]);
+
+  // Done in a field: a third text typed there since it opened is the choice between the two, and the next one follows
+  // where the person was led to this one. What can't be saved keeps the field open, with why.
+  const [doneProblem, setDoneProblem] = useState<unknown>(null);
+  useEffect(() => setDoneProblem(null), [field?.path]);
+  const finishing = useRef(false);
+  const onDone = async (path: string, edited: boolean) => {
+    if (finishing.current) return;
+    const conflicts = session.conflictList().filter((c) => isWithin(c.path, path));
+    const typed = conflicts.filter((c) => c.typed && !c.gone);
+    // Nothing typed over one of them: it is still to be decided.
+    const chose = edited && typed.length === conflicts.length;
+    const marked = chose && session.markers.some((m) => m.field === path);
+    const wasLed = led.current === path && chose;
+    led.current = null;
+    for (const c of typed) session.keepTyped(c.path);
+    if (marked) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        await session.flush();
+        if (session.unsavedAt(path)) {
+          if (wasLed) led.current = path;
+          return;
+        }
+        if (session.markers.some((m) => m.field === path)) await form.resolveMarker(path, "mine");
+      } catch (err) {
+        setDoneProblem(err);
+        if (wasLed) led.current = path;
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    } else void session.flush();
+    const next = decisionsOf(session, type)[0];
+    if (wasLed && next !== undefined && next !== path) return decide(next);
+    if (wasLed && next === undefined) announce(t("decide.done"));
+    closeField();
+  };
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
   // router asks the open form first, as any navigation does; the frame stays on the page.
@@ -973,6 +1028,8 @@ function Editor({
           onWiden={(path) => setOpenField((open) => (open === null ? null : { ...open, path }))}
           onFields={() => goToField(field.path)}
           onClose={closeField}
+          onDone={(path, changed) => void onDone(path, changed)}
+          problem={doneProblem}
         />
       ) : null}
       {createPortal(

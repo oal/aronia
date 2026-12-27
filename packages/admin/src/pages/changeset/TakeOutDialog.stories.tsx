@@ -15,7 +15,7 @@ const record = (state: string, out = false): { [key: string]: Json } => {
 };
 
 /** A host on which the three steps run, until one is refused. */
-function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?: boolean } = {}): Handler {
+function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?: boolean; lost?: boolean } = {}): Handler {
   const base = changesetHost(changesets.summer);
   let now = record("scheduled");
   if (options.due) now = { ...now, publishAt: inHours(0.01) };
@@ -25,10 +25,12 @@ function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?:
     const at = url.pathname.split(`/changesets/${changesets.summer}`)[1];
     const refused = (reason: string, detail: string) => ({ status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "refused", reason, detail, hint: null } });
     if (url.pathname.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
-    if (at === "" && call.method === "GET") return { status: 200, body: now };
+    const failed = { status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable", reason: "unavailable", detail: "The host is restarting.", hint: null } };
+    if (at === "" && call.method === "GET") return options.lost && now["state"] !== "scheduled" ? failed : { status: 200, body: now };
     if (at === "/unschedule") {
       if (options.hangs && !dry) return new Promise(() => undefined);
       if (!dry) now = record("open");
+      if (options.lost && !dry) return failed;
       return { status: 200, body: now };
     }
     if (at?.endsWith("/remove")) {
@@ -95,3 +97,6 @@ export const RemovalRefused: Story = { args: { start: true }, parameters: { fake
 
 /** The entry is out, and the rest needs an approval before it can be scheduled. */
 export const NeedsApproval: Story = { args: { start: true }, parameters: { fakeHost: steps({ refuse: "schedule" }) } };
+
+/** No answer came to a step, and the changeset can't be read: nothing is said of it. */
+export const NotKnown: Story = { args: { start: true }, parameters: { fakeHost: steps({ lost: true }) } };

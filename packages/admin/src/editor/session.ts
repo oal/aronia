@@ -166,6 +166,9 @@ export class EditorSession {
   /** Conflict markers publishes left on the draft (shown on their fields until resolved). */
   markers: readonly Marker[] = [];
 
+  /** Where the person chose between two texts, by a button or Done. Something else may settle one, which moves nobody on. */
+  readonly decided = new Set<string>();
+
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
@@ -230,15 +233,17 @@ export class EditorSession {
     }
   }
 
-  private cache: { server: JsonObject; inflight: unknown; pending: unknown; held: unknown; values: JsonObject } | null = null;
+  private cache: { server: JsonObject; inflight: unknown; pending: unknown; held: unknown; typed: readonly unknown[]; values: JsonObject } | null = null;
 
   /** What the form shows (computed again only when the buffer changed). */
   get values(): JsonObject {
     const b = this.buffer;
     const c = this.cache;
-    if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held) return c.values;
+    // (Conflicts come and go in place: what was typed over them is what the form shows of them.)
+    const typed = [...b.conflicts.values()].flatMap((over) => (over.typed && !over.gone ? [over.typed] : []));
+    if (c && c.server === b.server && c.inflight === b.inflight && c.pending === b.pending && c.held === b.held && c.typed.length === typed.length && c.typed.every((one, i) => one === typed[i])) return c.values;
     const values = b.local();
-    this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, values };
+    this.cache = { server: b.server, inflight: b.inflight, pending: b.pending, held: b.held, typed, values };
     return values;
   }
 
@@ -255,6 +260,12 @@ export class EditorSession {
   /** Whether anything typed isn't saved (waiting, refused, or in a conflict): leaving asks first. */
   get unsaved(): boolean {
     return this.buffer.unsaved;
+  }
+
+  /** Whether anything typed at or inside a path isn't saved. */
+  unsavedAt(path: string): boolean {
+    const { inflight, pending, held, conflicts } = this.buffer;
+    return [...(inflight?.changes ?? []), ...pending, ...held.map((h) => h.change)].map(pathOf).concat([...conflicts.keys()]).some((at) => isWithin(at, path));
   }
 
   /** A conflict at a path. */
@@ -317,6 +328,12 @@ export class EditorSession {
         // Theirs in what the person put in themselves goes back to the draft: what they typed there since isn't in it.
         f.was = merge(this.buffer.shape, top, f.last, f.was, values[top], "theirs", false, this.buffer.server[top]);
         f.others = merge(this.buffer.shape, top, draft[top], f.others, this.buffer.server[top], "theirs", true);
+        // Behind what was typed over a conflict the form doesn't show theirs change again.
+        for (const c of this.buffer.conflicts.values()) {
+          if (!c.typed || c.gone || topOf(c.path) !== top) continue;
+          const theirs = getAt(this.buffer.server, c.path, this.buffer.shape);
+          if (!same(getAt(draft, c.path, this.buffer.shape), theirs)) f.was = setAt({ [top]: f.was ?? null }, c.path, theirs ?? null, this.buffer.shape)[top];
+        }
       }
       f.last = values[top];
       if (without) {
@@ -426,6 +443,17 @@ export class EditorSession {
   keepMine(path: string): void {
     if (this.readOnly) return;
     this.own(() => this.buffer.keepMine(path));
+    this.decided.add(path);
+    this.changedBy.delete(path);
+    if (this.buffer.pending.length > 0) this.schedule();
+    this.changed(path);
+  }
+
+  /** Keeps what was typed in the field since the conflict came, in place of both. */
+  keepTyped(path: string): void {
+    if (this.readOnly) return;
+    this.own(() => this.buffer.keepTyped(path));
+    this.decided.add(path);
     this.changedBy.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
     this.changed(path);
@@ -434,6 +462,7 @@ export class EditorSession {
   /** Takes theirs after a conflict: your value goes, the form shows what is saved. */
   takeTheirs(path: string): void {
     this.buffer.takeTheirs(path);
+    this.decided.add(path);
     this.changedBy.delete(path);
     this.updateState();
     this.changed(path);

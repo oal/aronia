@@ -194,7 +194,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
       </BarSlot>
       <BarSlot place="action">
         <EntryActions drawer={drawer} main={null} onMain={nothing} menu={[]} onMenu={nothing} />
-        <Button icon="arrowLeft" onPress={earlier.close} data-testid="version-close">
+        <Button className="version-close" icon="arrowLeft" onPress={earlier.close} data-testid="version-close">
           <span className="bar-long">{t("version.close")}</span>
           <span className="bar-short" aria-hidden="true">
             {t("version.close.short")}

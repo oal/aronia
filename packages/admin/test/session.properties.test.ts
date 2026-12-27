@@ -955,7 +955,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
       }
       // Nor is anything asked about a value the person typed over since with what the draft holds (#296).
       const latest = typed.get(c.path);
-      if (!c.gone && !c.op && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
+      if (!c.gone && !c.op && !c.typed && latest && !sameStored(latest.value, c.mine) && sameStored(latest.value, c.theirs)) {
         host.violations.push({ kind: "typedOver", detail: `a conflict at ${c.path} over ${canonical(c.mine)}, typed over since with theirs, ${canonical(latest.value)}` });
       }
     }
@@ -1193,6 +1193,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         offPage();
         const f = field as NonNullable<OpenInTest>;
         const offered = session.canUndo;
+        const overConflict = new Set(session.conflictList().flatMap((c) => (c.typed ? [c.path] : [])));
         session.undo();
         const [was, now] = [textsOf(values), textsOf(session.values)];
         const sameBox = isObject(f.start) && isObject(values["box"]) && f.start["key"] === values["box"]["key"];
@@ -1201,6 +1202,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const otherBox = f.others && isObject(box) && !(isObject(f.start) && f.start["key"] === box["key"]);
         for (const path of new Set([...was.keys(), ...now.keys(), ...f.before.keys()])) {
           if (f.waiting.some((w) => isWithin(path, w) || isWithin(w, path))) continue;
+          // Typed over a conflict, the same as theirs or not: what they saved is what comes back.
+          if (overConflict.has(path) && same(now.get(path), hostGet(session.buffer.server, path).value)) continue;
           const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
           // What the person changed holds what Kari wrote there (the same value, maybe): that may stand.
           if (f.mine.has(path) && karis.get(path)?.has(canonical(now.get(path) ?? null))) continue;
@@ -1284,6 +1287,12 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const c = pickOf(session.conflictList(), cmd.pick);
         if (!c) break;
         if (reach([c.path]).length === 0) break;
+        // What was typed over it since is the third choice, and only this sends it.
+        if (c.typed && !c.gone && cmd.pick % 2 === 0) {
+          session.keepTyped(c.path);
+          typed.set(c.path, { value: c.typed.value, saved: sameStored(hostGet(host.fields, c.path).value, c.typed.value) });
+          break;
+        }
         session.keepMine(c.path);
         // Yours set again whole (or removed again): what was typed inside since goes with the choice.
         if (!c.gone) forget(c.path);
@@ -1357,7 +1366,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   for (const [path, t] of typed) {
     if (t.saved) continue;
     const isHeld = held.some((h) => isWithin(path, pathOf(h.change))) && sameStored(session.valueAt(path), t.value);
-    const inConflict = conflicts.some((c) => (c.path === path ? sameStored(c.mine, t.value) : isWithin(path, c.path)));
+    const inConflict = conflicts.some((c) => (c.path === path ? sameStored(c.typed ? c.typed.value : c.mine, t.value) : isWithin(path, c.path)));
     expect(isHeld || inConflict, `the value typed at ${path} (${canonical(t.value)}) was lost: host ${canonical(hostGet(host.fields, path).value ?? null)}, form ${canonical(session.valueAt(path) ?? null)}`).toBe(true);
   }
   session.dispose();

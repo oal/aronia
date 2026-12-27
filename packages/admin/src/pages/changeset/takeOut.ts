@@ -1,8 +1,9 @@
 // One entry out of a scheduled changeset (docs/spec/13-admin.md#changesets): the changeset comes off its schedule
 // (changesets.unschedule), the entry's changes go out of it (changesets.removeEntry) and it is scheduled again for the same time
-// (changesets.schedule). `check` says beforehand what can be known. Every write carries an idempotency key, the same one when the
-// same call is tried again. After a step that failed the changeset is read again, so what the person is told is what it is now;
-// nothing is removed or scheduled that differs from what was checked. It holds no rule: each step is the core's to refuse.
+// (changesets.schedule). `check` says beforehand what can be known. What comes next, and what the person is told, is read from the
+// changeset before the first step and after each one, answered, refused or lost: never from which call was sent last. A changeset
+// that isn't as the last step left it was changed by someone else, and nothing more is done to it. Every write carries an
+// idempotency key, the same one when the same call is tried again. It holds no rule: each step is the core's to refuse.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
@@ -33,15 +34,23 @@ export type Blocked =
 
 export type Checked = { kind: "ready"; view: View; at: string; entry: Held; usedBy: Named[] } | ({ kind: "blocked" } & Blocked);
 
+/** What there is to say about where it stopped, besides what the changeset is. */
+export type Why =
+  /** Nothing: it was read again after it couldn't be, and can go on. */
+  | { why: "paused" }
+  | { why: "error"; error: unknown }
+  /** The changeset isn't what was checked, or what the last step made it. */
+  | { why: "changed" }
+  /** Someone is editing the entry's draft in the changeset. */
+  | { why: "leased"; messages: string[] }
+  | { why: "lapse"; lapse: Lapse };
+
 export type Outcome =
   | { kind: "done"; view: View }
-  /** It stopped. `view`: the changeset as it is now, null when it couldn't be read. */
-  | { kind: "stopped"; step: TakeOutStep; view: View | null; why: "error"; error: unknown }
-  /** The entry or the rest of the changeset isn't what was checked. */
-  | { kind: "stopped"; step: TakeOutStep; view: View; why: "changed" }
-  /** Someone is editing the entry's draft in the changeset. */
-  | { kind: "stopped"; step: "remove"; view: View; why: "leased"; messages: string[] }
-  | { kind: "stopped"; step: "schedule"; view: View; why: "lapse"; lapse: Lapse };
+  /** The changeset couldn't be read, so nothing is known of it. `sent`: a step was, which may have changed it. */
+  | { kind: "unknown"; error: unknown; sent: boolean }
+  /** `view`: the changeset as it is now. */
+  | ({ kind: "stopped"; view: View } & Why);
 
 const WRITABLE: readonly string[] = ["open", "in_review", "approved"];
 
@@ -66,7 +75,16 @@ export class TakeOut {
   readonly #entry: string;
   readonly #keys = new CallKeys();
   #at = "";
+  /** The changeset's version as the person was shown it, then as the last step of this dialog's left it. */
   #version = 0;
+  /** It was approved before the entry goes out, which drops the approval: one version more, after the answer. */
+  #approved = false;
+  /** Taking it off its schedule was sent, and it isn't known whether that is what did it. */
+  #unsure = false;
+  #sent = false;
+  #removing = true;
+  /** What the last step failed with, for when the changeset can be read again. */
+  #error: unknown = null;
   #print = "";
   #rest = "";
 
@@ -105,44 +123,110 @@ export class TakeOut {
 
   /** The three steps, from where the changeset is. `removing` false: only schedules it again, with the entry still in it. */
   async run({ removing = true, despiteLease = false, despiteLapse = false, onStep }: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
-    let step: TakeOutStep = "unschedule";
-    const begin = (next: TakeOutStep) => {
-      step = next;
-      onStep?.(next);
-    };
-    try {
-      let view = await this.#read();
-      // Scheduled as it should be already: the last answer is what got lost.
-      if (this.#reached(view, removing)) return { kind: "done", view };
-      if (!isOffSchedule(view)) {
-        begin("unschedule");
-        const input = { changeset: this.#changeset, version: this.#version };
-        view = await this.#write("changesets.unschedule", input, null, (options) => this.#api.call("changesets.unschedule", input, options));
+    this.#removing = removing;
+    this.#error = null;
+    let last: TakeOutStep | null = null;
+    for (;;) {
+      const now = await this.#look();
+      if (now.kind !== "stopped" || now.why !== "paused") return now;
+      const { view } = now;
+      const step = view.state === "scheduled" ? "unschedule" : removing && holds(view, this.#entry) ? "remove" : "schedule";
+      // It was answered, and is still to be done: someone took it back.
+      if (step === last) return { kind: "stopped", view, why: "changed" };
+      last = step;
+      onStep?.(step);
+      try {
+        const why = await this.#step(step, view, despiteLease, despiteLapse);
+        if (why !== null) return { kind: "stopped", view, ...why };
+      } catch (error) {
+        this.#error = error;
+        const after = await this.#look();
+        return after.kind === "stopped" && after.why === "paused" ? { ...after, why: "error", error } : after;
       }
-      if (removing && holds(view, this.#entry)) {
-        begin("remove");
-        if (!this.#asChecked(view)) return { kind: "stopped", step, view, why: "changed" };
-        const input = { changeset: this.#changeset, entry: this.#entry };
-        const send = (options: AuthoringCallOptions) => this.#api.call("changesets.removeEntry", input, options);
-        const { result, token } = await dryRun(send);
-        const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
-        if (leased.length > 0 && !despiteLease) return { kind: "stopped", step: "remove", view, why: "leased", messages: leased.map((w) => w.message) };
-        view = await this.#write("changesets.removeEntry", input, token, send);
-      }
-      begin("schedule");
-      if (!this.#asChecked(view)) return { kind: "stopped", step, view, why: "changed" };
-      const input = { changeset: this.#changeset, publishAt: this.#at, contentHash: view.contentHash };
-      const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
-      const { result, token } = await dryRun(send);
-      const lapse = lapseOf(result.warnings ?? []);
-      if (lapse !== null && !despiteLapse) return { kind: "stopped", step: "schedule", view, why: "lapse", lapse };
-      const done = await this.#write("changesets.schedule", input, token, send);
-      return { kind: "done", view: done.changeset };
-    } catch (error) {
-      const view = await this.#read().catch(() => null);
-      if (view !== null && mayPass(error) && this.#reached(view, removing)) return { kind: "done", view };
-      return { kind: "stopped", step, view, why: "error", error };
     }
+  }
+
+  /** Reads the changeset again after it couldn't be, and says where it is. Goes on with nothing. */
+  async look(): Promise<Outcome> {
+    const now = await this.#look();
+    // A refusal still says why it stopped. A lost answer says nothing any more.
+    return now.kind === "stopped" && now.why === "paused" && this.#error !== null && !mayPass(this.#error) ? { ...now, why: "error", error: this.#error } : now;
+  }
+
+  /** Where the changeset is: as it should be in the end, changed by someone else, or ready for the next step (`paused`). */
+  async #look(): Promise<Outcome> {
+    let view: View;
+    try {
+      view = await this.#read();
+    } catch (error) {
+      return { kind: "unknown", error, sent: this.#sent };
+    }
+    if (this.#reached(view)) return { kind: "done", view };
+    try {
+      return { kind: "stopped", view, why: (await this.#own(view)) ? "paused" : "changed" };
+    } catch (error) {
+      return { kind: "stopped", view, why: "error", error };
+    }
+  }
+
+  /** Whether the changeset is as it was shown, or as this dialog's own steps left it. */
+  async #own(view: View): Promise<boolean> {
+    if (!this.#asChecked(view) || (!this.#removing && !holds(view, this.#entry))) return false;
+    if (view.version === this.#version) {
+      this.#approved = view.state === "approved" && holds(view, this.#entry);
+      return true;
+    }
+    if (view.version !== this.#version + 1 || !isOffSchedule(view)) return false;
+    // Off its schedule, by this dialog or by someone else: the same call again is answered as it was the first time, or
+    // refused, and changes nothing either way, since it names the version from before.
+    if (this.#unsure) {
+      try {
+        await this.#unschedule();
+      } catch (error) {
+        if (mayPass(error)) throw error;
+        this.#unsure = false;
+        return false;
+      }
+      this.#approved = view.state === "approved";
+      return view.version === this.#version;
+    }
+    if (!this.#approved || view.state !== "in_review" || holds(view, this.#entry)) return false;
+    this.#version = view.version;
+    this.#approved = false;
+    return true;
+  }
+
+  async #unschedule(): Promise<void> {
+    const input = { changeset: this.#changeset, version: this.#version };
+    this.#unsure = true;
+    const answer = await this.#write("changesets.unschedule", input, null, (options) => this.#api.call("changesets.unschedule", input, options));
+    this.#unsure = false;
+    this.#version = answer.version;
+  }
+
+  /** One step. What needs the person's word first is answered instead, with nothing written. */
+  async #step(step: TakeOutStep, view: View, despiteLease: boolean, despiteLapse: boolean): Promise<Why | null> {
+    if (step === "unschedule") {
+      await this.#unschedule();
+      return null;
+    }
+    if (step === "remove") {
+      const input = { changeset: this.#changeset, entry: this.#entry };
+      const send = (options: AuthoringCallOptions) => this.#api.call("changesets.removeEntry", input, options);
+      const { result, token } = await dryRun(send);
+      const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
+      if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
+      await this.#write("changesets.removeEntry", input, token, send);
+      return null;
+    }
+    const input = { changeset: this.#changeset, publishAt: this.#at, version: view.version, contentHash: view.contentHash };
+    const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
+    const { result, token } = await dryRun(send);
+    const lapse = lapseOf(result.warnings ?? []);
+    if (lapse !== null && !despiteLapse) return { why: "lapse", lapse };
+    const { changeset } = await this.#write("changesets.schedule", input, token, send);
+    this.#version = changeset.version;
+    return null;
   }
 
   /** The changeset as it is now. */
@@ -150,8 +234,9 @@ export class TakeOut {
     return this.#api.call("changesets.get", { changeset: this.#changeset });
   }
 
-  #reached(view: View, removing: boolean): boolean {
-    return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(this.#at) && this.#asChecked(view) && (!removing || !holds(view, this.#entry));
+  /** Scheduled as it should be in the end. */
+  #reached(view: View): boolean {
+    return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(this.#at) && this.#asChecked(view) && this.#removing !== holds(view, this.#entry);
   }
 
   /** The rest of the changeset is what was checked, and so is the entry while it is in it. */
@@ -180,6 +265,7 @@ export class TakeOut {
   }
 
   async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {
+    this.#sent = true;
     try {
       return await send({ idempotencyKey: this.#keys.of(operation, input), ...(token !== null ? { confirmToken: token } : {}) });
     } catch (error) {

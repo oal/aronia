@@ -4305,10 +4305,29 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
   await check(a.page, a.errors, "take out of the schedule");
   await shoot(a.page, "take-out-en-light-desktop");
+  // The answers to the first two steps are lost: the dialog reads what the changeset is, and goes on from there.
+  const losing = (url) => /\/(unschedule|entries\/[^/]+\/remove)$/.test(url.pathname) && url.searchParams.get("dryRun") !== "true";
+  const lost = new Set();
+  await a.page.route(losing, async (route) => {
+    const at = new URL(route.request().url()).pathname;
+    if (lost.has(at)) return route.continue();
+    lost.add(at);
+    await route.fetch();
+    await route.abort();
+  });
   await takeOut.getByTestId("take-out-confirm").click();
+  const stopped = takeOut.getByTestId("take-out-stopped");
+  await stopped.getByText("is still in it").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say what the changeset is after a lost answer: ${await takeOut.innerText()}`));
+  await takeOut.getByTestId("take-out-go-on").click();
+  await stopped.getByText("is out of it").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say that the entry is out after a lost answer: ${await takeOut.innerText()}`));
+  await check(a.page, a.errors.filter((e) => !/Failed to load resource|ERR_FAILED/.test(String(e))), "take out, stopped");
+  await shoot(a.page, "take-out-stopped-en-light-desktop");
+  await takeOut.getByTestId("take-out-go-on").click();
   await takeOut.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`taking the entry out stopped: ${await takeOut.innerText()}`));
   const after = await changesetOf(spring);
   if (after.state !== "scheduled" || after.publishAt !== at || after.entries.some((e) => e.id === hours)) fail(`after taking the entry out, the changeset is ${after.state} for ${after.publishAt} with ${after.entries.length} entries`);
+  await a.page.unroute(losing);
+  a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !/Failed to load resource|ERR_FAILED/.test(String(e))));
   await a.page.getByTestId("compare-done").waitFor({ timeout: 10_000 });
   ok("one entry came out of the scheduled changeset, and the rest is scheduled for the same time");
   await reviewAct(a.page, "manage-unschedule");
@@ -6594,14 +6613,21 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
       await marker.getByRole("button", { name: "Take theirs" }).click();
       await until("Take theirs didn't write the published heading", async () => (await inIt()).heading === "Layers for a hike in autumn");
       await marker.getByText("What to wear when the day starts with frost.").waitFor({ timeout: 15_000 }).catch(() => fail("the next field to decide didn't follow"));
-      await marker.getByRole("button", { name: "Keep mine" }).click();
-      await marker.waitFor({ state: "detached", timeout: 15_000 });
-      if ((await inIt()).summary !== "Three layers, and when to take each one off.") fail("Keep mine changed the summary");
+      // A key decides nothing. A third text does, once it is Done.
+      const summary = d.surface.getByRole("textbox", { name: /^Summary/ });
+      await summary.fill("T");
+      await until("what was typed isn't saved", async () => (await inIt()).summary === "T");
+      if (!(await marker.isVisible()) || !(await decide.textContent()).includes("1")) fail(`one key decided between the two texts: the bar says "${await decide.textContent()}", the field "${await d.surface.innerText()}"`);
+      if (!(await summary.evaluate((el) => el === document.activeElement))) fail("the focus left the field as it was typed in");
+      await summary.fill("Two layers are enough in autumn.");
+      await d.surface.getByRole("button", { name: "Done", exact: true }).click();
+      await d.surface.waitFor({ state: "detached", timeout: 15_000 });
+      if ((await inIt()).summary !== "Two layers are enough in autumn.") fail("Done didn't keep the third text");
       await until("the bar still asks for a decision", async () => (await decide.count()) === 0);
     }
     await d.context.close();
   }
-  ok("the bar led to each field with two texts, over the page on a desktop, a small screen and a phone; Take theirs, then Keep mine");
+  ok("the bar led to each field with two texts, over the page on a desktop, a small screen and a phone; Take theirs, then a third text and Done");
   const view = await asDev("GET", `changesets/${rewrite}`);
   await asDev("POST", `changesets/${rewrite}/publish`, { contentHash: view.contentHash });
   for (const [name, options] of [["desktop", { viewport: { width: 1440, height: 900 } }], ["phone", { device: "phone" }]]) {
@@ -6617,8 +6643,10 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await v.page.waitForTimeout(700);
     await shoot(v.page, `version-page-en-light-${name}`);
     await check(v.page, v.errors, `an earlier version's page (${name}, en, light)`, { strict: true });
-    await v.page.getByTestId("version-close").click();
+    await v.page.getByTestId("version-close").focus();
+    await v.page.keyboard.press("Enter");
     await stage.waitFor({ state: "detached", timeout: 10_000 });
+    await until("the keyboard's place was lost on the way back to the draft", () => v.page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body), 20);
     await v.context.close();
   }
   ok("the version a changeset replaced showed on its page, with what differs marked");

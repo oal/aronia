@@ -181,6 +181,9 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
   const decided = new Map<string, { options: ChangesetOptions; comment: string | null; at: string }>();
   const created = new Map<string, Row>();
   const overrides = new Map<string, { title?: string; description?: string | null }>();
+  /** What was taken out of the fixtures' changesets, and when they publish and at which version, once that changed. */
+  const takenOut = new Map<string, Set<string>>();
+  const rows = new Map<string, { version: number; publishAt: string | null }>();
   let nextId = 0;
   const now = (): string => new Date().toISOString();
   const copy = <T extends Json>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -233,7 +236,9 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
         review: emptyReview(id, state, decision),
       };
     }
-    const view = changesetView(id, decision?.options);
+    const view: Row = { ...changesetView(id, decision?.options), ...rows.get(id) };
+    const out = takenOut.get(id);
+    if (out) Object.assign(view, { entries: (view["entries"] as Body[]).filter((e) => !out.has(String(e["id"]))), contentHash: `c0ffee-${out.size}` });
     if (over?.title !== undefined) view["title"] = over.title;
     if (over?.description !== undefined) view["description"] = over.description;
     if (!decision?.options.approved && !decision?.options.rejected) return view;
@@ -307,7 +312,9 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       if (isCreated) return { status: 200, body: { changeset: id, contentHash: "c0ffee", state: viewOf(id)["state"] ?? "open", review: viewOf(id)["review"] ?? null, total: movedEntries(id).length, next: null, entries: (moved.get(id) ?? []).map(({ row, created }) => ({ entry: row.id, type: row.type, title: row.title, created, parts: [{ locale: row.locale, changes: [], conflicts: [] }], changes: [] })) } as Json };
       const answer = base ? await base(call) : undefined;
       const diff = bodyOf(answer);
-      return action === "diff" && diff !== null ? { ...answer!, body: { ...diff, review: viewOf(id)["review"] ?? null } } : answer;
+      const view = viewOf(id);
+      const entries = ((diff?.["entries"] ?? []) as Body[]).filter((e) => !takenOut.get(id)?.has(String(e["entry"])));
+      return diff !== null ? { ...answer!, body: { ...diff, contentHash: view["contentHash"] ?? null, state: view["state"] ?? null, total: entries.length, entries, review: view["review"] ?? null } } : answer;
     }
     if (action === "validate") return { status: 200, body: { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0 } };
     if (action === "update" && call.method === "PATCH") {
@@ -328,6 +335,13 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       }
       return ok({ ...viewOf(id), warnings: [] } as Json, dry ? "ct_add" : undefined);
     }
+    const entry = /\/entries\/([^/]+)\/remove$/.exec(path)?.[1];
+    if (!isCreated && entry !== undefined && call.method === "POST") {
+      const view = viewOf(id);
+      const left = { ...view, entries: (view["entries"] as Body[]).filter((e) => e["id"] !== entry), warnings: [] };
+      if (!dry) takenOut.set(id, new Set(takenOut.get(id)).add(entry));
+      return ok(left as Json, dry ? "ct_remove" : undefined);
+    }
     const next = Object.hasOwn(after, action) && call.method === "POST" ? after[action] : undefined;
     if (next === undefined) {
       if (base !== null) return base(call);
@@ -347,6 +361,10 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
     // Publishing or scheduling what was approved keeps its approval.
     const keeps = action === "publish" || action === "schedule";
     decided.set(id, keeps && before ? { ...before, options: { ...before.options, ...next } } : { options: next, comment, at: now() });
+    if (!isCreated && (action === "schedule" || action === "unschedule")) {
+      const view = viewOf(id);
+      rows.set(id, { version: Number(view["version"]) + 1, publishAt: typeof body["publishAt"] === "string" ? body["publishAt"] : null });
+    }
     if (isCreated && action === "schedule" && typeof body["publishAt"] === "string") created.get(id)!["publishAt"] = body["publishAt"];
     if (isCreated && action === "unschedule") created.get(id)!["publishAt"] = null;
     if (plan !== null) return { status: 200, body: { ...plan, changeset: viewOf(id) } as Json };

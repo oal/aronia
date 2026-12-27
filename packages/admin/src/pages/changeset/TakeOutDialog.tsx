@@ -1,18 +1,20 @@
 // Take an entry out of a scheduled changeset: what will happen, read from the changeset as it is, the three steps as they run
-// (takeOut.ts), and where they stopped when one fails, with what the changeset is now. While the changeset is off its schedule
-// the dialog closes only by a button that says so, and the browser asks before the tab closes. Holds no rule.
+// (takeOut.ts), and where they stopped when one fails: what the changeset is now, as it was just read, and nothing about it while it
+// can't be read. While it is off its schedule, or may be, the dialog closes only by a button that says so or a link in what it says,
+// and the browser asks before the tab closes. Holds no rule.
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp } from "../../app.js";
+import { useAccess, useApp, type Access } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { mayPass } from "../../editor/publish/sharedMove.js";
 import { changesetTitle } from "../../model/review.js";
 import { summaryOf } from "./ChangesetEntries.js";
 import { PublishProblems, useFormModel } from "./PublishProblems.js";
@@ -23,6 +25,7 @@ import { browserZone, formatInZone } from "./zones.js";
 type View = AuthoringResult<"changesets.get">;
 type Ready = Extract<Checked, { kind: "ready" }>;
 type Stopped = Extract<Outcome, { kind: "stopped" }>;
+type Unknown = Extract<Outcome, { kind: "unknown" }>;
 
 type Stage =
   | { kind: "checking" }
@@ -30,8 +33,9 @@ type Stage =
   | { kind: "unread"; error: unknown }
   | Extract<Checked, { kind: "blocked" }>
   | Ready
-  | { kind: "running"; ready: Ready; step: TakeOutStep; removing: boolean }
-  | { kind: "stopped"; ready: Ready; at: Stopped };
+  | { kind: "running"; ready: Ready; step: TakeOutStep | null; removing: boolean }
+  | { kind: "stopped"; ready: Ready; at: Stopped }
+  | { kind: "unknown"; ready: Ready; at: Unknown };
 
 const STEPS: readonly TakeOutStep[] = ["unschedule", "remove", "schedule"];
 
@@ -42,8 +46,8 @@ export interface TakeOutDialogProps {
   onClose: () => void;
   /** `contentHash`: the changeset's, with the entry out of it. */
   onDone: (words: string, contentHash: string) => void;
-  /** Closed with the changeset off its schedule. */
-  onLeft: () => void;
+  /** Closed with the changeset off its schedule (as it was read), or after a step with nothing known of it (null). */
+  onLeft: (view: View | null) => void;
   /** Goes on to asking for approval, or to choosing another time, with the changeset off its schedule. */
   onNext: (dialog: "requestReview" | "schedule") => void;
   mayRequestReview: boolean;
@@ -58,6 +62,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
+  const access = useAccess();
   const client = useQueryClient();
   const model = useFormModel();
   const [stage, setStage] = useState<Stage>({ kind: "checking" });
@@ -90,26 +95,43 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
     };
   }, []);
 
-  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean } = {}) => {
-    const removing = options.removing ?? true;
-    setStage({ kind: "running", ready, step: "unschedule", removing });
-    const outcome = await work.run({ ...options, onStep: (step) => setStage({ kind: "running", ready, step, removing }) });
+  const settle = async (ready: Ready, outcome: Outcome) => {
     if (outcome.kind === "done") setStage({ kind: "checking" });
+    else if (outcome.kind === "unknown") setStage({ kind: "unknown", ready, at: outcome });
     else setStage({ kind: "stopped", ready, at: outcome });
     await refreshAfterChange(client, view.id);
     if (outcome.kind !== "done" || !live.current) return;
     onDone(holds(outcome.view, entry.id) ? t("takeOut.scheduledAgain", { when: inZone(ready.at) }) : t("takeOut.done", { title: name, when: inZone(ready.at) }), outcome.view.contentHash);
     onClose();
   };
+  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean } = {}) => {
+    const removing = options.removing ?? true;
+    setStage({ kind: "running", ready, step: null, removing });
+    await settle(ready, await work.run({ ...options, onStep: (step) => setStage({ kind: "running", ready, step, removing }) }));
+  };
+  const readAgain = async (ready: Ready) => {
+    setStage({ kind: "running", ready, step: null, removing: true });
+    await settle(ready, await work.look());
+  };
 
-  // Off its schedule, or it couldn't be read, so it may be.
-  const loose = stage.kind === "stopped" && (stage.at.view === null || isOffSchedule(stage.at.view));
-  const holding = stage.kind === "running" || loose;
-  useBlocker({ shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname, enableBeforeUnload: () => holding, disabled: !holding });
+  const loose = stage.kind === "stopped" && isOffSchedule(stage.at.view);
+  const holding = stage.kind === "running" || loose || (stage.kind === "unknown" && stage.at.sent);
+  // A link in what the dialog says (to the field that stops it) leads on. Back doesn't: it would leave without a word.
+  const followed = useRef<string | null>(null);
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !(followed.current?.endsWith(next.pathname) ?? false),
+    enableBeforeUnload: () => holding,
+    disabled: !holding,
+  });
+  const onLink = (event: MouseEvent) => {
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (link !== null) followed.current = event.ctrlKey || event.metaKey || event.shiftKey || link.target === "_blank" ? null : new URL(link.href, window.location.href).pathname;
+  };
 
   const close = () => {
     onClose();
-    if (loose) onLeft();
+    if (stage.kind === "stopped" && loose) onLeft(stage.at.view);
+    else if (stage.kind === "unknown" && stage.at.sent) onLeft(null);
   };
   const next = (dialog: "requestReview" | "schedule") => {
     onClose();
@@ -155,6 +177,25 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
         <p>{t("takeOut.nothingChanged")}</p>
       </>
     );
+  } else if (stage.kind === "unknown") {
+    body = (
+      <>
+        <Notice tone="warning" role="alert" testId="take-out-unknown" title={t("takeOut.unknown.title")}>
+          <p>{t(stage.at.sent ? "takeOut.unknown.sent" : "takeOut.unknown.text")}</p>
+        </Notice>
+        <ProblemNotice error={stage.at.error} />
+      </>
+    );
+    actions = (
+      <>
+        <Button onPress={close} data-testid="take-out-leave">
+          {t("common.close")}
+        </Button>
+        <Button variant="primary" onPress={() => void readAgain(stage.ready)} data-testid="take-out-read">
+          {t("takeOut.readAgain")}
+        </Button>
+      </>
+    );
   } else {
     const ready = stage.kind === "ready" ? stage : stage.ready;
     const words: Record<TakeOutStep, string> = {
@@ -163,7 +204,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
       schedule: t("takeOut.step.schedule", { when: inZone(ready.at) }),
     };
     if (stage.kind === "stopped") {
-      body = <WhereItStopped at={stage.at} entry={entry.id} name={name} changeset={view.id} />;
+      body = <WhereItStopped at={stage.at} entry={entry.id} name={name} changeset={view.id} inZone={inZone} />;
       actions = <WaysOn at={stage.at} entry={entry.id} loose={loose} dueAt={ready.at} mayRequestReview={mayRequestReview} onClose={close} onNext={next} onRun={(options) => void run(ready, options)} />;
     } else {
       const running = stage.kind === "running" ? stage : null;
@@ -179,13 +220,13 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
           {running === null ? (
             <>
               <Notice tone="warning" testId="take-out-approval">
-                <p>{t(ready.view.review.approved ? "takeOut.approvalGoes" : "takeOut.approval")}</p>
+                <p>{t(needsApproval(access.data, ready) ? "takeOut.approvalNeeded" : ready.view.review.approved ? "takeOut.approvalGoes" : "takeOut.approval")}</p>
               </Notice>
               {ready.usedBy.length > 0 ? <p data-testid="take-out-used">{t("takeOut.usedBy", { names: names(ready.usedBy), title: name })}</p> : null}
               <p>{t("takeOut.noUndo")}</p>
             </>
           ) : (
-            <Loading label={t(`takeOut.running.${running.step}`)} />
+            <Loading label={t(running.step === null ? "content.action.checking" : `takeOut.running.${running.step}`)} />
           )}
         </>
       );
@@ -208,7 +249,9 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
           <Heading slot="title" className="dialog-title">
             {loose ? t("takeOut.looseTitle", { title }) : t("takeOut.title", { title: name })}
           </Heading>
-          <div className="dialog-body">{body}</div>
+          <div className="dialog-body" onClickCapture={onLink}>
+            {body}
+          </div>
           <div className="dialog-actions">{actions}</div>
         </Dialog>
       </Modal>
@@ -216,17 +259,35 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
   );
 }
 
-/** What the changeset is now, and why the step stopped. */
-function WhereItStopped({ at, entry, name, changeset }: { at: Stopped; entry: string; name: string; changeset: string }) {
+/** Whether scheduling the rest is refused until it is approved, as far as the core's answers (access.mine) tell. The hint only: the step decides. */
+function needsApproval(access: Access | undefined, { view, entry }: Ready): boolean {
+  if (access === undefined) return false;
+  if (access.publishApproval !== null) return true;
+  const sites = access.sites.filter((s) => (view.sites ?? []).includes(s.site));
+  return view.entries.some((e) => {
+    if (e.id === entry.id) return false;
+    const rows = sites.flatMap((s) => s.types).filter((type) => type.type === e.type);
+    return rows.length > 0 && rows.every((row) => row.publishApproval !== null);
+  });
+}
+
+/** What the changeset is now, and why nothing more was done. */
+function WhereItStopped({ at, entry, name, changeset, inZone }: { at: Stopped; entry: string; name: string; changeset: string; inZone: (at: string) => string }) {
   const { t } = useI18n();
-  const now = at.view === null ? t("takeOut.now.unknown") : !isOffSchedule(at.view) ? (at.view.state === "scheduled" ? t("takeOut.now.scheduled") : t("takeOut.now.other")) : holds(at.view, entry) ? t("takeOut.now.in", { title: name }) : t("takeOut.now.out", { title: name });
+  const still = holds(at.view, entry);
+  const when = at.view.state === "scheduled" ? at.view.publishAt : null;
+  const [title, text] = isOffSchedule(at.view)
+    ? ([still ? "takeOut.now.inTitle" : "takeOut.now.outTitle", still ? "takeOut.now.in" : "takeOut.now.out"] as const)
+    : when !== null
+      ? (["takeOut.now.scheduledTitle", still ? "takeOut.now.scheduledIn" : "takeOut.now.scheduledOut"] as const)
+      : (["takeOut.now.otherTitle", "takeOut.now.other"] as const);
   return (
     <>
-      <Notice tone="warning" role="alert" testId="take-out-stopped" title={t(`takeOut.stopped.${at.step}`)}>
-        <p>{now}</p>
+      <Notice tone="warning" role="alert" testId="take-out-stopped" title={t(title)}>
+        <p>{t(text, { title: name, when: when === null ? "" : inZone(when) })}</p>
       </Notice>
       {at.why === "error" ? <PublishProblems error={at.error} changeset={changeset} /> : null}
-      {at.why === "changed" ? <p>{t("takeOut.changed")}</p> : null}
+      {at.why === "changed" ? <p>{t(isOffSchedule(at.view) ? "takeOut.changed" : "takeOut.changedScheduled")}</p> : null}
       {at.why === "leased" ? (
         <>
           <p>{t("takeOut.leased", { title: name })}</p>
@@ -250,18 +311,25 @@ function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, on
       {t(loose ? "takeOut.leave" : "common.close")}
     </Button>
   );
-  if (at.view !== null && !loose) return away;
+  if (at.why === "changed" || (!loose && at.view.state !== "scheduled")) return away;
   const reason = at.why === "error" && isAroniaError(at.error) ? at.error.reason : null;
-  const still = at.view !== null && holds(at.view, entry);
+  const still = holds(at.view, entry);
   // Without the entry's removal nothing in it changed, so it can be scheduled as it was.
-  const back = still && at.why !== "changed" ? (
+  const back = still && loose ? (
     <Button onPress={() => onRun({ removing: false })} data-testid="take-out-back">
       {t("takeOut.scheduleWithIt")}
     </Button>
   ) : null;
   let on: ReactNode;
-  if (at.why === "changed") on = null;
-  else if (Date.parse(dueAt) <= Date.now()) {
+  if (!loose) {
+    // Nothing happened yet: a refusal would be the same again.
+    on =
+      at.why === "error" && !mayPass(at.error) ? null : (
+        <Button variant="primary" onPress={() => onRun({})} data-testid="take-out-go-on">
+          {t("common.retry")}
+        </Button>
+      );
+  } else if (Date.parse(dueAt) <= Date.now()) {
     on = (
       <Button variant="primary" icon="clock" onPress={() => onNext("schedule")} data-testid="take-out-time">
         {t("takeOut.pickTime")}
@@ -276,7 +344,7 @@ function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, on
   } else {
     on = (
       <Button variant="primary" onPress={() => onRun({ despiteLease: at.why === "leased", despiteLapse: at.why === "lapse" })} data-testid="take-out-go-on">
-        {t(at.step === "schedule" ? "takeOut.scheduleAgain" : "takeOut.goOn")}
+        {t(still ? "takeOut.goOn" : "takeOut.scheduleAgain")}
       </Button>
     );
   }
