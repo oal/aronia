@@ -399,6 +399,45 @@ public sealed class PackageContentTests
         Assert.Contains("initializer doesn't match [Default", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_sites_own_default_attribute_must_match_a_constant_collection()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default("a")] public IReadOnlyList<string> Tags { get; init; } = ["b"];
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("initializer doesn't match [Default", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_sites_own_default_attribute_without_initializer_must_match_the_csharp_default()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(true)] public bool Flag { get; init; }
+                [Default(false)] public bool Off { get; init; }
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("without an initializer", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("Flag", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("""
         using System;

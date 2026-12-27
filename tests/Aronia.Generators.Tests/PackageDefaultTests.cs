@@ -476,7 +476,7 @@ public sealed class PackageDefaultTests
             var modelType = siteAssembly.GetType("Sample.Model.PackageModel")!;
             var model = (Aronia.ContentModel)modelType.GetProperty("Model")!.GetValue(null)!;
             _ = compareKey;
-            var differences = Aronia.Testing.ContentPackageDefaults.Compare(packageAssembly, model, modelType);
+            var differences = Aronia.Testing.ContentPackageDefaults.Compare(packageAssembly, model);
             Assert.True(differences.Count == 0, $"{label}: {string.Join("; ", differences)}");
         }
         finally

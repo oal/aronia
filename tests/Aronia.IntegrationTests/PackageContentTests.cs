@@ -51,8 +51,16 @@ public sealed class PackageContentTests
     [Fact]
     public void The_packages_defaults_match_new_instances()
     {
-        var differences = ContentPackageDefaults.Compare(typeof(SurveyForm).Assembly, PackageSiteModel.Model, typeof(PackageSiteModel));
+        var differences = ContentPackageDefaults.Compare(typeof(SurveyForm).Assembly, PackageSiteModel.Model);
         Assert.Empty(differences);
+    }
+
+    [Fact]
+    public void The_package_defaults_backstop_refuses_an_assembly_with_no_types_in_the_model()
+    {
+        var exception = Assert.Throws<ArgumentException>(() => ContentPackageDefaults.Compare(typeof(string).Assembly, PackageSiteModel.Model));
+        Assert.Contains(typeof(string).Assembly.FullName!, exception.Message, StringComparison.Ordinal);
+        Assert.Contains("no content types or plain objects", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

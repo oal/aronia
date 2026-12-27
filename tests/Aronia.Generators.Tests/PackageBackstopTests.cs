@@ -177,7 +177,7 @@ public sealed class PackageBackstopTests
                 var siteAssembly = context.LoadSite(stream.ToArray());
                 var modelType = siteAssembly.GetType("Sample.Model.PackageModel")!;
                 var model = (Aronia.ContentModel)modelType.GetProperty("Model")!.GetValue(null)!;
-                var differences = Aronia.Testing.ContentPackageDefaults.Compare(packageAssembly, model, modelType);
+                var differences = Aronia.Testing.ContentPackageDefaults.Compare(packageAssembly, model);
                 Assert.True(differences.Count == 0, $"{kind}: {string.Join("; ", differences)}");
             }
             finally

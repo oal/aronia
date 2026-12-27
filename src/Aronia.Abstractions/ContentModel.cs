@@ -10,7 +10,8 @@ public sealed class ContentModel(
     string manifestJson,
     string manifestHash,
     IReadOnlyList<IContentTypeInfo> types,
-    IReadOnlyList<SiteDefinition> sites)
+    IReadOnlyList<SiteDefinition> sites,
+    IReadOnlyList<IObjectTypeInfo>? objects = null)
 {
     /// <summary>The schema manifest (<c>aronia.schema.json</c>) exactly as the build writes it.</summary>
     public string ManifestJson { get; } = manifestJson;
@@ -21,6 +22,9 @@ public sealed class ContentModel(
     public IReadOnlyList<IContentTypeInfo> Types { get; } = types;
 
     public IReadOnlyList<SiteDefinition> Sites { get; } = sites;
+
+    /// <summary>The package plain objects' serializers, by CLR type.</summary>
+    public IReadOnlyList<IObjectTypeInfo> Objects { get; } = objects ?? [];
 
     /// <summary>Finds the generated type info for a content type's CLR type.</summary>
     public ContentTypeInfo<T>? Find<T>() where T : class
@@ -77,6 +81,26 @@ public sealed class ContentTypeInfo<T>(string key, Func<T, JsonObject> toFields,
     JsonObject IContentTypeInfo.ToFields(object value) => toFields((T)value);
 
     object IContentTypeInfo.FromFields(JsonObject fields) => fromFields(fields)!;
+}
+
+/// <summary>A package plain object's generated serializer, without its CLR type.</summary>
+public interface IObjectTypeInfo
+{
+    /// <summary>The C# type.</summary>
+    Type ClrType { get; }
+
+    /// <summary>Writes an instance's field values as a <c>fields</c> object, keyed by field key.</summary>
+    JsonObject ToFields(object value);
+}
+
+/// <summary>A package plain object's generated serializer.</summary>
+public sealed class ObjectTypeInfo<T>(Func<T, JsonObject> toFields) : IObjectTypeInfo
+{
+    public Type ClrType => typeof(T);
+
+    public JsonObject ToFields(T value) => toFields(value);
+
+    JsonObject IObjectTypeInfo.ToFields(object value) => toFields((T)value);
 }
 
 /// <summary>A site declared in code.</summary>

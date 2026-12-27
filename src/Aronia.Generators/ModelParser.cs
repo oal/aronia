@@ -315,6 +315,7 @@ internal static class ModelParser
         if (package is null)
         {
             CheckPackageBaseChain(type, compilation, diagnostics, packageScopes, location);
+            CheckPackageFieldRedeclarations(type, compilation, diagnostics, location);
         }
 
         if (type.GetAttributes().Count(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute) > 1)
@@ -344,7 +345,6 @@ internal static class ModelParser
                 break;
         }
 
-        var aronia = AroniaAssemblies(compilation);
         var hasPublicParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public);
         var hasAccessibleParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
         var constructible = !type.IsAbstract && !type.IsStatic && type.TypeParameters.Length == 0 && hasAccessibleParameterless;
@@ -1227,6 +1227,14 @@ internal static class ModelParser
                         Add(reachable);
                     }
                 }
+                foreach (var property in type.GetMembers().OfType<IPropertySymbol>()
+                    .Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+                {
+                    foreach (var reachable in PackageReachableTypes(property.Type, assembly))
+                    {
+                        Add(reachable);
+                    }
+                }
             }
         }
         return new PackageScope(assembly, types,
@@ -1277,7 +1285,7 @@ internal static class ModelParser
     }
 
     private static void CheckPackageBaseChain(INamedTypeSymbol type, Compilation compilation, List<DiagnosticInfo> diagnostics,
-        Dictionary<string, PackageScope> packageScopes, Location? location)
+        Dictionary<string, PackageScope>? packageScopes, Location? location)
     {
         for (var current = type.BaseType; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
         {
@@ -1299,6 +1307,57 @@ internal static class ModelParser
         }
     }
 
+    private static void CheckPackageFieldRedeclarations(INamedTypeSymbol type, Compilation compilation, List<DiagnosticInfo> diagnostics, Location? location)
+    {
+        var aronia = AroniaAssemblies(compilation);
+        var packageFields = new Dictionary<string, (INamedTypeSymbol Declaring, IAssemblySymbol Assembly)>(StringComparer.Ordinal);
+        for (var current = type.BaseType; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            if (current.ContainingAssembly is not { } assembly || !HasContentPackage(assembly) || aronia.Contains(assembly))
+            {
+                continue;
+            }
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsFieldProperty))
+            {
+                if (!packageFields.ContainsKey(property.Name))
+                {
+                    packageFields[property.Name] = (current, assembly);
+                }
+            }
+        }
+        if (packageFields.Count == 0)
+        {
+            return;
+        }
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            if (current.ContainingAssembly is { } assembly && (HasContentPackage(assembly) || aronia.Contains(assembly)))
+            {
+                break;
+            }
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsFieldProperty))
+            {
+                if (packageFields.TryGetValue(property.Name, out var packageField))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, property.Locations.FirstOrDefault() ?? location,
+                        $"{current.Name}.{property.Name}", packageField.Assembly.Name,
+                        $"the field is redeclared from package base type '{packageField.Declaring.Name}'; package fields can't be overridden or hidden, rename or remove it"));
+                }
+            }
+        }
+    }
+
+    private static bool IsPropertyOutsidePackageScope(IPropertySymbol property, FieldContext context)
+    {
+        if (property.ContainingAssembly is not { } assembly || !HasContentPackage(assembly) ||
+            AroniaAssemblies(context.Compilation).Contains(assembly))
+        {
+            return false;
+        }
+        var scope = ScopeOf(assembly, context.Compilation, context.PackageScopes);
+        return !scope.Contains(property.ContainingType);
+    }
+
     private static bool CheckFieldPackageTypes(ITypeSymbol type, string propertyName, Location? location, FieldContext context)
     {
         if (type is not INamedTypeSymbol named)
@@ -1313,6 +1372,12 @@ internal static class ModelParser
         if (definition.ContainingAssembly is { } assembly && HasContentPackage(assembly) &&
             !AroniaAssemblies(context.Compilation).Contains(assembly))
         {
+            if (definition.TypeKind == TypeKind.Struct)
+            {
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, definition.Name, assembly.Name,
+                    $"the field '{propertyName}' uses it, but structs aren't supported as package field types; use a class or record"));
+                return false;
+            }
             var scope = ScopeOf(assembly, context.Compilation, context.PackageScopes);
             if (!scope.Contains(definition))
             {
@@ -1799,6 +1864,12 @@ internal static class ModelParser
         if (mapped is null && generic == "System.Collections.Generic.IReadOnlyList<T>" && typeArgument is not null)
         {
             var item = typeArgument;
+            if (item is ITypeParameterSymbol)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
+                    "; a type parameter can't be a field's type; declare the field with a concrete type"));
+                return null;
+            }
             if (item is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } || item.NullableAnnotation == NullableAnnotation.Annotated)
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
@@ -1895,9 +1966,11 @@ internal static class ModelParser
 
         if (mapped is null)
         {
-            var hint = fullName == "System.DateTime"
-                ? "; use DateTimeOffset for an instant or DateOnly for a date"
-                : "; supported: string, int, long, double, decimal, bool, DateOnly, TimeOnly, DateTimeOffset, enums, Slug, GeoPoint, JsonElement, RichText, RichText<T>, Link, Ref<T>, Refs<T>, Asset<T>, Component<T>, Components<T>, IReadOnlyList<T> of those primitives or of plain records, and plain records declared in the model";
+            var hint = type is ITypeParameterSymbol
+                ? "; a type parameter can't be a field's type; declare the field with a concrete type"
+                : fullName == "System.DateTime"
+                    ? "; use DateTimeOffset for an instant or DateOnly for a date"
+                    : "; supported: string, int, long, double, decimal, bool, DateOnly, TimeOnly, DateTimeOffset, enums, Slug, GeoPoint, JsonElement, RichText, RichText<T>, Link, Ref<T>, Refs<T>, Asset<T>, Component<T>, Components<T>, IReadOnlyList<T> of those primitives or of plain records, and plain records declared in the model";
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(), hint));
             return null;
         }
@@ -2000,9 +2073,13 @@ internal static class ModelParser
         if (!required && !clrNullable)
         {
             var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
-            var resolved = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType, out var defaultProblem);
+            var resolved = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType, out var defaultProblem, out var defaultRefused);
             if (resolved is null)
             {
+                if (defaultRefused)
+                {
+                    return null;
+                }
                 if (defaultProblem is not null)
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
@@ -2564,6 +2641,12 @@ internal static class ModelParser
                 starting.Locations.FirstOrDefault() ?? usedAt, type.Name,
                 "a plain object has no entries; put StartingContent on the entry or page type that holds it"));
         }
+        if (context.Package is null)
+        {
+            var objectLocation = usedAt ?? type.Locations.FirstOrDefault();
+            CheckPackageBaseChain(type, context.Compilation, context.Diagnostics, context.PackageScopes, objectLocation);
+            CheckPackageFieldRedeclarations(type, context.Compilation, context.Diagnostics, objectLocation);
+        }
 
         var hasPublicParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public);
         var hasAccessibleParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
@@ -2613,17 +2696,32 @@ internal static class ModelParser
                 fields.Add(field);
             }
         }
-        var model = new ObjectModel(type.Name, fullName, fields.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()),
-            context.Package is { Metadata: true } ? context.Package.AssemblyName : null);
+        var packageAssembly = context.Package is { Metadata: true }
+            ? context.Package.AssemblyName
+            : type.ContainingAssembly is { } objectAssembly && HasContentPackage(objectAssembly) && !AroniaAssemblies(context.Compilation).Contains(objectAssembly)
+                ? objectAssembly.Name
+                : null;
+        var model = new ObjectModel(type.Name, fullName, fields.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()), packageAssembly);
         context.Objects[fullName] = model;
         return model;
     }
 
     private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem)
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem, out bool refused)
     {
         problem = null;
+        refused = false;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
+        var fromMetadata = UsesPackageMetadata(property, context, syntax);
+        if (fromMetadata && IsPropertyOutsidePackageScope(property, context))
+        {
+            var assembly = property.ContainingAssembly!;
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, property.Locations.FirstOrDefault(),
+                property.ContainingType.Name, assembly.Name,
+                $"the field '{property.Name}' is declared on a type outside the package's model scope, so its default can't be read from metadata"));
+            refused = true;
+            return null;
+        }
         var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
         if (defaultAttribute is not null)
         {
@@ -2632,19 +2730,34 @@ internal static class ModelParser
             {
                 return null;
             }
-            if (context.Package is null && syntax?.Initializer?.Value is { } declared)
+            if (context.Package is null && property.ContainingAssembly is { } ownAssembly &&
+                SymbolEqualityComparer.Default.Equals(ownAssembly, context.Compilation.Assembly))
             {
-                var actual = EvaluateSourceInitializer(property, declared, accessor, objectModel, enumModel, context);
-                if (actual is not null && !actual.Equals(fromAttribute))
+                if (syntax?.Initializer?.Value is { } declared)
                 {
-                    context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                        "its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]"));
+                    var actual = EvaluateSourceInitializer(property, declared, accessor, objectModel, enumModel, context, itemAccessor);
+                    if (actual is not null && !actual.Equals(fromAttribute))
+                    {
+                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
+                            "its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]"));
+                    }
+                }
+                else
+                {
+                    var csharpDefault = CSharpDefaultValue(property.Type, accessor, clrNullable: false, enumModel, out var csharpProblem);
+                    if (csharpDefault is null || !csharpDefault.Equals(fromAttribute))
+                    {
+                        var reason = csharpProblem is null
+                            ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
+                            : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
+                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name, reason));
+                    }
                 }
             }
             return fromAttribute;
         }
 
-        if (UsesPackageMetadata(property, context, syntax))
+        if (fromMetadata)
         {
             // A package read from metadata (or a compilation reference) takes the metadata path whether or not its
             // symbols carry syntax: the package's build has already refused anything other than a constant or [Default]
@@ -2682,16 +2795,56 @@ internal static class ModelParser
                 _ => null,
             };
         }
-        return EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context);
+        return EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
     }
 
     /// <summary>Evaluates a source initializer a site's own type writes, or null when it isn't a simple constant the manifest can record.</summary>
     private static FieldDefault? EvaluateSourceInitializer(IPropertySymbol property, ExpressionSyntax initializer, string accessor,
-        ObjectModel? objectModel, EnumModel? enumModel, FieldContext context)
+        ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
     {
         if (accessor is "refs" or "components" or "list")
         {
-            return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
+            if (accessor != "list")
+            {
+                return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
+            }
+            var modelForList = SemanticModelOf(context.Compilation, initializer);
+            if (modelForList is null)
+            {
+                return null;
+            }
+            List<ExpressionSyntax?>? elements = initializer switch
+            {
+                CollectionExpressionSyntax collection => collection.Elements
+                    .Select(element => element is ExpressionElementSyntax expression ? expression.Expression : null).ToList(),
+                ArrayCreationExpressionSyntax { Initializer: { } array } => array.Expressions.Select(expression => (ExpressionSyntax?)expression).ToList(),
+                ImplicitArrayCreationExpressionSyntax { Initializer: { } array } => array.Expressions.Select(expression => (ExpressionSyntax?)expression).ToList(),
+                _ => null,
+            };
+            if (elements is null)
+            {
+                return null;
+            }
+            var items = new List<FieldDefault>();
+            foreach (var element in elements)
+            {
+                if (element is null)
+                {
+                    return null;
+                }
+                var itemConstant = modelForList.GetConstantValue(element);
+                if (!itemConstant.HasValue || itemConstant.Value is null)
+                {
+                    return null;
+                }
+                var item = DefaultFromValue(itemAccessor ?? "", itemConstant.Value, property.Type, enumModel, fromList: true, out _);
+                if (item is null)
+                {
+                    return null;
+                }
+                items.Add(item);
+            }
+            return FieldDefault.List(items.ToEquatableArray());
         }
         if (accessor == "object")
         {
@@ -3269,12 +3422,18 @@ internal static class ModelParser
 
     private static FieldDefault? CSharpDefaultValue(IPropertySymbol property, FieldModel field, FieldContext context, out string? problem)
     {
+        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
+        return CSharpDefaultValue(property.Type, field.Accessor, field.ClrNullable, enumModel, out problem);
+    }
+
+    private static FieldDefault? CSharpDefaultValue(ITypeSymbol propertyType, string accessor, bool clrNullable, EnumModel? enumModel, out string? problem)
+    {
         problem = null;
-        if (field.ClrNullable)
+        if (clrNullable)
         {
             return FieldDefault.None;
         }
-        switch (field.Accessor)
+        switch (accessor)
         {
             case "string" or "richText" or "object" or "list" or "refs" or "components" or "objects" or "ref" or "asset" or "component" or "link" or "blob" or "json":
                 problem = "a new C# instance has null for this field";
@@ -3288,8 +3447,7 @@ internal static class ModelParser
             case "decimal":
                 return new FieldDefault("decimal", "0");
             case "enum":
-                var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
-                var enumDefault = EnumDefault(property.Type, enumModel, 0m);
+                var enumDefault = EnumDefault(propertyType, enumModel, 0m);
                 if (enumDefault is null)
                 {
                     problem = "the enum has no member with value 0, so a new C# instance's value can't be recorded";

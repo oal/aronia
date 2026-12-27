@@ -926,7 +926,16 @@ public sealed class ModelGenerator : IIncrementalGenerator
         sb.Append("        ManifestJson,\n");
         sb.Append("        ManifestHash,\n");
         sb.Append("        [").Append(string.Join(", ", types.Select(t => names[t.FullName] + "Info"))).Append("],\n");
-        sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
+        var packageObjects = objects.Where(o => o.PackageAssembly is not null).ToList();
+        if (packageObjects.Count == 0)
+        {
+            sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
+        }
+        else
+        {
+            sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("],\n");
+            sb.Append("        [").Append(string.Join(", ", packageObjects.Select(o => "new global::Aronia.ObjectTypeInfo<" + o.FullName + ">(" + names[o.FullName] + "ToFields)"))).Append("]);\n");
+        }
 
         foreach (var type in types)
         {

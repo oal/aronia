@@ -13,27 +13,23 @@ public static class ContentPackageDefaults
     /// <summary>
     /// Compares every content type and plain object of <paramref name="package"/> with the defaults in
     /// <paramref name="model"/>'s manifest. Returns one text per difference; an empty list means they agree. Required
-    /// fields have no default in the manifest and are left out of the comparison. <paramref name="modelType"/> is the
-    /// generated partial class that declares <c>Model</c> (its private serializers write the plain objects).
+    /// fields have no default in the manifest and are left out of the comparison. Throws when the model has no content
+    /// type or plain object from that assembly.
     /// </summary>
-    public static IReadOnlyList<string> Compare(Assembly package, ContentModel model, Type modelType)
+    public static IReadOnlyList<string> Compare(Assembly package, ContentModel model)
     {
         var differences = new List<string>();
         var manifest = JsonNode.Parse(model.ManifestJson)!.AsObject();
-        var contentTypes = new HashSet<Type>(model.Types.Select(t => t.ClrType));
-        CompareContentTypes(package, model, manifest, differences);
-        CompareObjects(package, modelType, manifest, contentTypes, differences);
-        return differences;
-    }
-
-    private static void CompareContentTypes(Assembly package, ContentModel model, JsonObject manifest, List<string> differences)
-    {
-        foreach (var info in model.Types)
+        var contentTypes = model.Types.Where(t => t.ClrType.Assembly == package).ToList();
+        var objects = model.Objects.Where(o => o.ClrType.Assembly == package).ToList();
+        if (contentTypes.Count == 0 && objects.Count == 0)
         {
-            if (info.ClrType.Assembly != package)
-            {
-                continue;
-            }
+            throw new ArgumentException(
+                $"The assembly '{package.FullName}' has no content types or plain objects in this model. Pass the content package's assembly, not '{package.FullName}'.",
+                nameof(package));
+        }
+        foreach (var info in contentTypes)
+        {
             var declaration = manifest["types"]!.AsArray().FirstOrDefault(t => (string?)t!["key"] == info.Key)?.AsObject();
             if (declaration is null)
             {
@@ -47,55 +43,37 @@ public static class ContentPackageDefaults
             }
             CompareFields(info.ClrType.Name, info.ToFields(instance), declaration, differences);
         }
+        CompareObjects(objects, manifest, differences);
+        return differences;
     }
 
-    private static void CompareObjects(Assembly package, Type modelType, JsonObject manifest, HashSet<Type> contentTypes, List<string> differences)
+    private static void CompareObjects(IReadOnlyList<IObjectTypeInfo> objects, JsonObject manifest, List<string> differences)
     {
-        if (manifest["objects"] is not JsonArray objects)
+        if (manifest["objects"] is not JsonArray declarations)
         {
             return;
         }
-        foreach (var node in objects)
+        foreach (var info in objects)
         {
-            var declaration = node!.AsObject();
-            var name = (string?)declaration["name"] ?? "";
-            var candidates = package.GetTypes().Where(t => t.Name == name && !contentTypes.Contains(t)).ToList();
-            if (candidates.Count == 0)
+            var declaration = declarations.FirstOrDefault(o => (string?)o!["name"] == info.ClrType.Name)?.AsObject();
+            if (declaration is null)
             {
+                differences.Add($"{info.ClrType.Name}: the manifest has no plain object of that name");
                 continue;
             }
-            MethodInfo? serializer = null;
-            Type? objectType = null;
-            foreach (var candidate in candidates)
-            {
-                serializer = FindSerializer(modelType, candidate);
-                if (serializer is not null)
-                {
-                    objectType = candidate;
-                    break;
-                }
-            }
-            if (objectType is null || serializer is null)
-            {
-                differences.Add($"{name}: no generated serializer was found for the package's plain object");
-                continue;
-            }
-            var instance = NewInstance(objectType, name, differences);
+            var instance = NewInstance(info.ClrType, info.ClrType.Name, differences);
             if (instance is null)
             {
                 continue;
             }
-            JsonObject fresh;
             try
             {
-                fresh = (JsonObject)serializer.Invoke(null, [instance])!;
+                CompareFields(info.ClrType.Name, info.ToFields(instance), declaration, differences);
             }
-            catch (TargetInvocationException exception)
+            catch (Exception exception)
             {
-                differences.Add($"{name}: serializing a new instance threw {exception.InnerException?.Message ?? exception.Message}");
-                continue;
+                differences.Add($"{info.ClrType.Name}: serializing a new instance threw {exception.Message}");
             }
-            CompareFields(name, fresh, declaration, differences);
         }
     }
 
@@ -111,11 +89,6 @@ public static class ContentPackageDefaults
             return null;
         }
     }
-
-    private static MethodInfo? FindSerializer(Type modelType, Type objectType) =>
-        modelType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-            .FirstOrDefault(method => typeof(JsonObject).IsAssignableFrom(method.ReturnType) &&
-                method.GetParameters() is [{ } parameter] && parameter.ParameterType == objectType);
 
     private static void CompareFields(string label, JsonObject fresh, JsonObject declaration, List<string> differences)
     {
