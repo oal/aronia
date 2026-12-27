@@ -186,3 +186,44 @@ export function changesetOffers(state: string | null | undefined, may: (operatio
     abandon: writable && may("changesets.abandon"),
   };
 }
+
+/** What a person can do with a changeset under review: the bar has one of these as its main action, and may have one beside it. */
+export type ReviewStep = "publish" | "schedule" | "unschedule" | "requestReview" | "approve" | "reject" | "addEntry" | "fix";
+
+/** What the bar leads with. `says`: why there is nothing to press (or where the changeset is). */
+export interface ReviewMain {
+  main: ReviewStep | null;
+  beside: ReviewStep | null;
+  says: PlainKey | null;
+}
+
+export interface ReviewMainInput {
+  state: string | null | undefined;
+  /** The approval it has holds for its content as it is. */
+  approved: boolean;
+  entries: number;
+  offers: ChangesetOffers;
+  canApprove: boolean;
+  canReject: boolean;
+  /** The core's validation found something, or a field has a conflict. */
+  stopped: boolean;
+  /** The core's dry run said publishing needs an approval. */
+  blocked: boolean;
+}
+
+/** The action that fits the changeset's state and the person. A hint, as `changesetOffers` is: the core answers every call. */
+export function reviewMain({ state, approved, entries, offers, canApprove, canReject, stopped, blocked }: ReviewMainInput): ReviewMain {
+  const only = (says: PlainKey, beside: ReviewStep | null = null): ReviewMain => ({ main: null, beside, says });
+  const does = (main: ReviewStep, beside: ReviewStep | null = null): ReviewMain => ({ main, beside, says: null });
+  if (state === "published") return only("state.published");
+  if (state === "abandoned") return only("state.abandoned");
+  if (state === "scheduled") return only("state.scheduled", offers.unschedule ? "unschedule" : null);
+  if (state === "failed") return offers.unschedule ? does("unschedule") : only("state.failed");
+  if (state === "publishing") return only("state.publishing");
+  if (entries === 0) return offers.addEntry ? does("addEntry") : only("review.bar.empty");
+  if (canApprove && !approved) return does("approve", canReject ? "reject" : null);
+  if (stopped) return does("fix");
+  if (offers.publish && !blocked) return does("publish", approved ? (offers.schedule ? "schedule" : null) : offers.requestReview ? "requestReview" : null);
+  if (offers.requestReview) return does("requestReview");
+  return only(approved ? "state.approved" : state === "open" ? "review.bar.open" : "review.bar.waiting");
+}

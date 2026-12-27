@@ -1,155 +1,36 @@
-// A changeset's management on its page (docs/spec/13-admin.md#changesets): work in it, edit its title and description,
-// request review, schedule and unschedule, publish, abandon. What is offered follows the state and access.mine
-// (changesetOffers); every call is the core's to refuse, and a refusal shows as it comes. Scheduling and abandoning go
-// through a dry run first and the real call carries its confirm token when the dry run gave one.
+// The dialogs of a changeset's review (docs/spec/13-admin.md#changesets): its title and description, asking for approval,
+// scheduling and abandoning, and what the core says of publishing now. Every call is the core's to refuse, and a refusal
+// shows as it comes. Scheduling and abandoning go through a dry run first and the real call carries its confirm token when
+// the dry run gave one.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { dryRunOutdated } from "../../api.js";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { useApp, useWorkingIn } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
 import { lapseOf, type Lapse } from "../../editor/publish/sharedMove.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { changesetOffers, changesetTitle } from "../../model/review.js";
-import { PublishChangesetDialog } from "./PublishChangeset.js";
+import { changesetTitle } from "../../model/review.js";
 import { PublishProblems } from "./PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "./ScheduleFields.js";
-import { browserZone, formatInZone } from "./zones.js";
+import { formatInZone } from "./zones.js";
 
 type View = AuthoringResult<"changesets.get">;
 
-type Open = "edit" | "review" | "schedule" | "publish" | "abandon" | null;
-
-/** The page's management panel: what can be done with the changeset now. */
-export function ChangesetManage({ view }: { view: View }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const { api } = useApp();
-  const access = useAccess();
-  const client = useQueryClient();
-  const { changeset: workingIn, setChangeset } = useWorkingIn();
-  const [open, setOpen] = useState<Open>(null);
-  const [problem, setProblem] = useState<unknown>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const offers = changesetOffers(view.state, (op) => mayRun(access.data, op), view.mayRename);
-  const working = workingIn === view.id;
-  const zone = browserZone();
-  const blocked = usePublishBlocked(view, offers.publish);
-  const blockedId = useId();
-
-  const unschedule = () => {
-    setBusy(true);
-    setProblem(null);
-    setDone(null);
-    api
-      .call("changesets.unschedule", { changeset: view.id, version: view.version })
-      .then(async () => {
-        setDone(t("manage.unscheduled"));
-        await refreshAfterChange(client, view.id);
-      })
-      .catch((err: unknown) => setProblem(err))
-      .finally(() => setBusy(false));
-  };
-
-  const nothing = !offers.workIn && !offers.edit && !offers.requestReview && !offers.schedule && !offers.unschedule && !offers.publish && !offers.abandon;
-  return (
-    <section className="card manage-card" aria-labelledby="manage" data-testid="manage">
-      <h2 id="manage" className="section-title">
-        {t("manage.title")}
-      </h2>
-      {view.state === "scheduled" && view.publishAt ? (
-        <p className="manage-when" data-testid="publish-at">
-          {t("manage.publishesAt", { when: formatInZone(view.publishAt, zone, i18n.lang) })}
-        </p>
-      ) : null}
-      {view.state === "failed" ? <p className="section-text">{t(view.failure?.reason === "providerSignInRequired" ? "manage.failed.signIn" : "manage.failed")}</p> : null}
-      {view.state === "published" && view.publishedAt ? <p className="section-text">{t("manage.publishedAt", { when: i18n.dateTime(view.publishedAt) })}</p> : null}
-      {nothing ? <p className="muted">{t("manage.nothing")}</p> : null}
-      {done ? (
-        <Notice tone="success" role="status">
-          <p>{done}</p>
-        </Notice>
-      ) : null}
-      {problem ? <PublishProblems error={problem} changeset={view.id} /> : null}
-      <div className="manage-actions">
-        {offers.publish ? (
-          <Button
-            variant="primary"
-            icon="check"
-            onPress={() => setOpen("publish")}
-            isDisabled={blocked !== null}
-            {...(blocked !== null ? { "aria-describedby": blockedId } : {})}
-            data-testid="manage-publish"
-          >
-            {t("manage.publish")}
-          </Button>
-        ) : null}
-        {offers.requestReview ? (
-          <Button onPress={() => setOpen("review")} data-testid="manage-request-review">
-            {t("changeset.requestReview")}
-          </Button>
-        ) : null}
-        {offers.schedule ? (
-          <Button icon="clock" onPress={() => setOpen("schedule")} data-testid="manage-schedule">
-            {t("manage.schedule")}
-          </Button>
-        ) : null}
-        {offers.unschedule ? (
-          <Button onPress={unschedule} isDisabled={busy} data-testid="manage-unschedule">
-            {t("manage.unschedule")}
-          </Button>
-        ) : null}
-        {offers.workIn && !working ? (
-          <Button icon="pencil" onPress={() => void setChangeset(view.id)} data-testid="manage-work-in">
-            {t("manage.workIn")}
-          </Button>
-        ) : null}
-      </div>
-      {blocked !== null ? (
-        <p id={blockedId} className="muted manage-blocked" data-testid="manage-publish-blocked" data-reason={blocked}>
-          {blocked === "approvalStale" ? t("manage.publishBlocked.stale") : t("manage.publishBlocked.approval")}
-        </p>
-      ) : null}
-      {offers.workIn && working ? <p className="muted manage-working">{t("manage.workingIn")}</p> : null}
-      {offers.edit || offers.abandon ? (
-        <div className="manage-more">
-          {offers.edit ? (
-            <Button variant="quiet" icon="pencil" onPress={() => setOpen("edit")} data-testid="manage-edit">
-              {t("manage.edit")}
-            </Button>
-          ) : null}
-          {offers.abandon ? (
-            <Button variant="quiet" className="manage-abandon" icon="trash" onPress={() => setOpen("abandon")} data-testid="manage-abandon">
-              {t("manage.abandon")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      <PublishChangesetDialog changeset={view.id} isOpen={open === "publish"} onOpenChange={(o) => setOpen(o ? "publish" : null)} onPublished={() => setDone(t("manage.published"))} />
-      <EditDetailsDialog view={view} isOpen={open === "edit"} onClose={() => setOpen(null)} />
-      <RequestReviewDialog view={view} isOpen={open === "review"} onClose={() => setOpen(null)} onDone={() => setDone(t("manage.reviewRequested"))} />
-      <ScheduleDialog view={view} isOpen={open === "schedule"} onClose={() => setOpen(null)} onDone={(when) => setDone(t("manage.scheduled", { when }))} />
-      <AbandonDialog view={view} isOpen={open === "abandon"} onClose={() => setOpen(null)} />
-    </section>
-  );
-}
-
 /**
- * Why publishing is sure to be refused now, from the core's own dry run: asked only of a changeset in review that isn't
- * approved as it is (an approval it needs, or one an edit dropped). Null otherwise, and for any other answer (the
- * publish dialog shows those).
+ * Whether publishing is sure to be refused for an approval, from the core's own dry run: asked of a changeset that isn't
+ * approved as it is. `blocked` is null for any other answer (the publish dialog shows those); `checking` until it is known.
  */
-function usePublishBlocked(view: View, offered: boolean): "approvalRequired" | "approvalStale" | null {
+export function usePublishBlocked(view: View, offered: boolean): { blocked: "approvalRequired" | "approvalStale" | null; checking: boolean } {
   const { api } = useApp();
-  const asks = offered && view.state === "in_review" && !view.review.approved;
+  const asks = offered && view.entries.length > 0 && !view.review.approved;
   const check = useQuery({
-    queryKey: ["changeset-publish-check", view.id, view.contentHash],
+    queryKey: ["changeset-publish-check", view.id, view.state, view.contentHash],
     queryFn: async () => {
       try {
         await api.call("changesets.publish", { changeset: view.id, contentHash: view.contentHash }, { dryRun: true });
@@ -163,7 +44,7 @@ function usePublishBlocked(view: View, offered: boolean): "approvalRequired" | "
     staleTime: 30_000,
     retry: false,
   });
-  return asks ? (check.data ?? null) : null;
+  return { blocked: asks ? (check.data ?? null) : null, checking: asks && check.isPending };
 }
 
 export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpen: boolean; onClose: () => void }) {

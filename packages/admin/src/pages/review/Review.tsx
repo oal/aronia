@@ -1,0 +1,508 @@
+// A changeset under review (docs/spec/13-admin.md#comparing-on-the-pages-m24): the selected entry's page on the stage (as it
+// will be, before and after side by side, or beside its text) with what the changeset changes outlined, or its changes as a
+// document where no page shows it; the entries and their changes in the panel; the steps, the view and the actions in the
+// bar. The frames are mounted the first time a page shows and stay, whatever the change, the view or the panel does. What is
+// shown is in the address. Holds no rule: what changed, what stops it and what a press does are the core's answers.
+import { useQueries } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite, type ChangesetRecord } from "../../app.js";
+import { builtInLabel } from "../../components/fieldLabels.js";
+import { BarSlot, PanelSlot, useLentPanel } from "../../components/frame.js";
+import { Icon } from "../../components/icons.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { Button, EmptyState, HashDetails, Notice } from "../../components/ui.js";
+import { entryTitleQuery, useReferenceTitles } from "../../components/useTitles.js";
+import { entriesWithPages } from "../../editor/preview/changesetPage.js";
+import { useMediaQuery } from "../../editor/preview/layout.js";
+import { PreviewChannel, samePath, type FocusRequest, type ScrollPosition } from "../../editor/preview/link.js";
+import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
+import { useI18n } from "../../i18n/i18n.js";
+import { defaultCompareView, listEntryChanges } from "../../model/changes.js";
+import type { FormModel } from "../../model/form.js";
+import { actorName, changesetOffers, changesetTitle, reviewActions, reviewMain } from "../../model/review.js";
+import { siteLabelOf } from "../../model/site.js";
+import { usePublishBlocked } from "../changeset/ChangesetActions.js";
+import { openLocale, summaryOf, type Held } from "../changeset/ChangesetEntries.js";
+import type { LoadedDiff } from "../changeset/decision.js";
+import { EntryChanges } from "../changeset/EntryChanges.js";
+import type { FrameStatus, RevealRequest } from "../compare/CompareFrame.js";
+import { CompareNotes } from "../compare/CompareNotes.js";
+import { usePublishedDiff, type Comparison } from "../compare/published.js";
+import { relayScroll, type CompareSide } from "../compare/scroll.js";
+import type { CompareDevice, CompareSearch, CompareView } from "../compare/search.js";
+import { useReviewRows, useTicks } from "./entries.js";
+import { useReviewPages, type ReviewPage } from "./pages.js";
+import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
+import { ChangeSteps, DisplayMenu, ViewControl } from "./ReviewBar.js";
+import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
+import { ReviewFrames } from "./ReviewFrames.js";
+import { ReviewHistory } from "./ReviewHistory.js";
+import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
+import { isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
+import { useLetterKeys, useSteps } from "./steps.js";
+import { changeTargets, useOutlines } from "./targets.js";
+
+/** Below this width there is room for one page at a time. */
+export const NARROW_QUERY = "(max-width: 1099px)";
+
+/** A phone's screen: a page or its text, and the page drawn at a phone's width unless chosen otherwise. */
+export const PHONE_QUERY = "(max-width: 759px)";
+
+/** Whether the panel shows the wording of the changes beside a page: this tab's last choice. */
+const WORDING_KEY = "aronia:review:wording";
+
+function readWording(): boolean {
+  try {
+    return sessionStorage.getItem(WORDING_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+/** The states whose pages can be shown as they will be: until it is published or abandoned. */
+function hasPages(state: string): boolean {
+  return state === "open" || state === "in_review" || state === "approved" || state === "scheduled" || state === "failed";
+}
+
+export interface ReviewProps {
+  view: ChangesetRecord;
+  /** What it published, once it has. */
+  published: (Comparison & { complete: boolean }) | null;
+  loaded: LoadedDiff;
+  /** Every page of the changes is here. */
+  complete: boolean;
+  fetching: boolean;
+  /** Why the rest of the changes couldn't be read. */
+  error: Error | null;
+  validation: { result: Parameters<typeof ReviewProblems>[0]["result"]; error: Error | null; pending: boolean };
+  model: FormModel;
+  decision: Decision;
+  search: CompareSearch;
+  onSearch: (next: CompareSearch) => void;
+}
+
+export function Review({ view, published, loaded, complete, fetching, error, validation, model, decision, search, onSearch }: ReviewProps) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const access = useAccess();
+  const { sites } = useSite();
+  const navigate = useNavigate();
+  const hasPreview = useHasPreview();
+  const anyPreview = useAnyPreview();
+  const id = view.id;
+  const title = changesetTitle(view, i18n);
+  const panel = useLentPanel("today");
+  const panelShows = panel.shown === "today";
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const hints = !useMediaQuery("(pointer: coarse), (hover: none)");
+
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  // The change to begin at is said once, on the way back from the editor.
+  const replace = useCallback(
+    (next: CompareSearch) => {
+      const { change: _change, ...rest } = next;
+      onSearch(rest);
+    },
+    [onSearch],
+  );
+
+  // The entries, the selected one and its changes.
+  const rows = useReviewRows(view, published?.entries ?? null, loaded, model);
+  const { ticked, tick } = useTicks(id, rows);
+  const wording = published ? "looked" : "reviewed";
+  const row = rows.find((r) => r.id === search.entry) ?? rows[0] ?? null;
+  const selected = row?.id ?? "";
+  const at = rows.findIndex((r) => r.id === selected);
+  const publishedDiff = usePublishedDiff(row?.compared ?? null);
+  const heldDiff = useMemo(() => loaded.entries.find((e) => e.entry === selected), [loaded, selected]);
+  const diffPending = published ? row !== null && publishedDiff.pending : heldDiff === undefined && !complete && error === null;
+  const diff = diffPending ? undefined : published ? (publishedDiff.diff ?? undefined) : heldDiff;
+  const changes = useMemo(() => (diff ? listEntryChanges(diff, model) : []), [diff, model]);
+  const values = useMemo(() => (diff?.parts ?? []).flatMap((part) => part.changes.flatMap((c) => [c.before, c.after])), [diff]);
+  const titles = useReferenceTitles(values, id);
+
+  // Its page, and how it is shown.
+  const mayPreview = anyPreview && mayRun(access.data, "preview.createToken");
+  const pagesOn = mayPreview && (published !== null || hasPages(view.state));
+  const pages = useReviewPages({ id, row, published: published !== null, search, enabled: pagesOn });
+  const page = pages.shown;
+  const support = usePreviewSupport(page ? supportKey(page.template, page.site ?? "") : null);
+  const older = support === "older";
+  const roomForSides = !narrow && !older;
+  const viewEntry = row === null || diffPending ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
+  // A page that is new has nothing to stand beside.
+  const fallbackView: CompareView | null = viewEntry === null ? null : viewEntry.created ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
+  const lastView = useRef<CompareView | null>(null);
+  const wanted = search.view ?? fallbackView ?? lastView.current;
+  if (wanted !== null && pages.none === null) lastView.current = wanted;
+  const fits = (v: CompareView): CompareView => (v === "pages" && !roomForSides ? "page" : v === "both" && phone ? "text" : v);
+  const shows: CompareView | null = pages.none !== null ? "text" : wanted === null ? null : fits(wanted);
+  const showsText = shows === "text" || shows === "both";
+  const showsPage = shows !== null && shows !== "text";
+  const single = shows !== "pages";
+  const views: CompareView[] = ["page", ...(roomForSides ? (["pages"] as const) : []), ...(phone ? [] : (["both"] as const)), "text"];
+  const [showsWording, setShowsWording] = useState(readWording);
+  const onShowWording = (next: boolean) => {
+    setShowsWording(next);
+    try {
+      sessionStorage.setItem(WORDING_KEY, next ? "on" : "off");
+    } catch {
+      // Storage refused: the choice lasts for the page's life.
+    }
+  };
+  const wordingInPanel = !showsText && showsWording;
+
+  // Change by change.
+  const textRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState(0);
+  const select = (entry: string) => {
+    if (entry === selected) setAsked((n) => n + 1);
+    const { device, view: chosen } = searchRef.current;
+    replace({ entry, ...(device ? { device } : {}), ...(chosen ? { view: chosen } : {}) });
+  };
+  const start = useRef(search.change ?? null).current;
+  const enterRef = useRef<(entry: string, edge: "first" | "last" | null) => void>(() => {});
+  const steps = useSteps({
+    entry: selected,
+    changes,
+    start,
+    neighbour: (delta) => rows[at + delta]?.id ?? null,
+    onEntry: (entry, edge) => enterRef.current(entry, edge),
+    container: () => (showsText ? textRef.current : (panelRef.current?.closest<HTMLElement>(".side-panel-body") ?? null)),
+    shown: `${showsText ? "text" : wordingInPanel ? "panel" : "none"}:${panelShows ? "open" : "closed"}`,
+  });
+  enterRef.current = (entry, edge) => {
+    steps.enter(entry, edge);
+    select(entry);
+  };
+  const pick = (entry: string) => {
+    enterRef.current(entry, null);
+    panel.picked();
+  };
+  const go = (key: string) => {
+    steps.go(key);
+    setAsked((n) => n + 1);
+    panel.picked();
+  };
+  const before = steps.index > 0 || at > 0;
+  const after = (steps.index >= 0 && steps.index < changes.length - 1) || (at >= 0 && at < rows.length - 1);
+  const [side, setSide] = useState<CompareSide>("after");
+  useLetterKeys({
+    j: () => (after ? steps.move(1) : undefined),
+    k: () => (before ? steps.move(-1) : undefined),
+    ...(showsPage && single && page ? { f: () => setSide((s) => (s === "before" ? "after" : "before")) } : {}),
+  });
+  const onNext = () => {
+    if (row === null) return;
+    tick(row, true);
+    for (let step = 1; step < rows.length; step++) {
+      const next = rows[(at + step) % rows.length]!;
+      if (!ticked.has(next.id)) return enterRef.current(next.id, "first");
+    }
+  };
+
+  // The frames: a channel for each side, for as long as the review shows.
+  const channels = useMemo(() => ({ before: new PreviewChannel(), after: new PreviewChannel() }), []);
+  const mounted = useRef(false);
+  if (showsPage && page !== null) mounted.current = true;
+  const device: CompareDevice = search.device ?? (phone ? "phone" : "desktop");
+  const [outlined, setOutlined] = useState(true);
+  const [together, setTogether] = useState(true);
+  const [status, setStatus] = useState<Record<CompareSide, FrameStatus | null>>({ before: null, after: null });
+  const onStatus = useCallback((of: CompareSide, next: FrameStatus | null) => setStatus((s) => (s[of]?.ready === next?.ready && s[of]?.compares === next?.compares ? s : { ...s, [of]: next })), []);
+  const unsynced = (status.before?.ready === true && !status.before.compares) || (status.after?.ready === true && !status.after.compares);
+  const togetherRef = useRef(true);
+  togetherRef.current = together && !unsynced;
+  const onScroll = useCallback((from: CompareSide, position: ScrollPosition) => void relayScroll(from, position, channels, togetherRef.current), [channels]);
+  // A page the person went to inside a frame: both sides show it.
+  const onShowing = useCallback(
+    (from: CompareSide, path: string, own: boolean) => {
+      const now = page?.[from] ?? null;
+      if (own || (now !== null && samePath(now, path))) return;
+      replace({ ...searchRef.current, path, ...(page?.site ? { site: page.site } : {}) });
+    },
+    [page, replace],
+  );
+  // A region of another of the changeset's entries pressed in a frame selects it, on the same page.
+  const onFocus = useCallback(
+    (focus: FocusRequest) => {
+      if (focus.entry === selected || !rows.some((r) => r.id === focus.entry)) return;
+      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? page?.after ?? page?.before ?? undefined, ...(page?.site ? { site: page.site } : {}) });
+    },
+    [selected, rows, replace, page],
+  );
+  // Until a frame said that its site's overlay compares, one loads; for an older one, the side shown.
+  const first: CompareSide = page !== null && page.before === null ? "after" : "before";
+  const live = (of: CompareSide) => support === "compares" || (support === undefined ? of === first : of === side);
+
+  // What the frames are asked to show. The entry's title before is the one it has outside the changeset, or had in the
+  // version the changeset replaced.
+  const replaced = row?.compared?.parts.find((p) => p.before !== null)?.before ?? null;
+  const beforeRef = row === null || row.created || page === null ? null : published ? (replaced === null ? null : `${selected}@${replaced}`) : selected;
+  const [wasTitled] = useQueries({ queries: (beforeRef === null ? [] : [beforeRef]).map((ref) => entryTitleQuery(api, ref)) });
+  const current = steps.current?.key ?? null;
+  const outlines = useOutlines({ on: outlined, row, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
+  const targets = useMemo(() => changeTargets(row?.id ?? null, steps.current), [row?.id, steps.current]);
+  const seq = useRef({ token: "", value: 0 });
+  const token = `${selected}|${current ?? ""}|${shows ?? ""}|${asked}`;
+  if (seq.current.token !== token) seq.current = { token, value: seq.current.value + 1 };
+  // Never on the page kept while the entry's own are read, or behind an entry without one.
+  const ready = pages.chosen !== null && pages.none === null;
+  const revealOf = (of: CompareSide): RevealRequest | null => (ready && targets[of] !== null ? { ...targets[of], seq: seq.current.value } : null);
+  const onPage = (picked: ReviewPage) => {
+    setAsked((n) => n + 1);
+    replace({ ...searchRef.current, path: picked.after ?? picked.before ?? undefined, ...(picked.site ? { site: picked.site } : {}), ...(picked.locale ? { locale: picked.locale } : {}) });
+    panel.picked();
+  };
+
+  const labels = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
+  // Why a side has no page is said of the entry the page is of, which a new pick isn't yet.
+  const ownRow = page?.key === "own" ? (rows.find((r) => r.id === page.entry) ?? null) : null;
+  const noneHere = { title: t("compare.placeholder.none"), text: t("compare.placeholder.noneText") };
+  const placeholders = {
+    before: !ownRow?.created ? noneHere : published ? { title: t("compare.placeholder.createdTitle"), text: t("compare.placeholder.createdText") } : { title: t("compare.placeholder.newTitle"), text: t("compare.placeholder.newText") },
+    after: !ownRow?.down
+      ? noneHere
+      : published
+        ? { title: t("compare.placeholder.tookDownTitle"), text: t("compare.placeholder.tookDownText", { path: page?.before ?? page?.label ?? "/" }) }
+        : { title: t("compare.placeholder.downTitle"), text: t("compare.placeholder.downText") },
+  };
+
+  // What the person can do.
+  const actions = reviewActions(view.state, view.review);
+  const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));
+  const canApprove = actions.canApprove && mayApprove;
+  const canReject = actions.canReject && mayRun(access.data, "changesets.reject");
+  const offers = changesetOffers(view.state, (op) => mayRun(access.data, op), view.mayRename);
+  const { blocked, checking } = usePublishBlocked(view, offers.publish);
+  const busy = decision.approve.isPending || decision.reject.isPending || fetching || !complete;
+  const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result), blocked: blocked !== null });
+  const [dialog, setDialog] = useState<ReviewDialog>(null);
+  const [removing, setRemoving] = useState<Held | null>(null);
+  const touched = view.sites ?? [];
+  const previewable = pagesOn && published === null && rows.length > 0 && (touched.length === 0 || touched.some(hasPreview)) ? entriesWithPages(loaded.entries) : null;
+
+  // To the editor and back: the address keeps the entry, the view and the change, so the browser's Back returns here.
+  const gone = row?.compared?.kind === "deleted";
+  const edits = !published && offers.workIn;
+  const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}) };
+  const toEditor = (to: { changeset?: string; locale?: string }) => {
+    void (async () => {
+      await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(shows ? { view: search.view ?? shows } : {}), ...(current ? { change: current } : {}) }, replace: true });
+      await navigate({ to: "/entries/$id", params: { id: selected }, search: to });
+    })();
+  };
+  const leaving = (to: { changeset?: string; locale?: string }) => (event: MouseEvent) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    toEditor(to);
+  };
+  const conflicts = (row?.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
+  const conflictSearch = { changeset: id, ...(conflicts[0]?.locale ? { locale: conflicts[0].locale } : {}) };
+
+  const builtIn = builtInLabel(t);
+  const entryChanges = (level: 3 | 4) =>
+    diff ? (
+      <EntryChanges entry={diff} changeset={id} model={model} titles={titles} currentChange={current} level={level} />
+    ) : diffPending ? (
+      <Loading label={t("review.entryLoading")} />
+    ) : (
+      <p className="muted">{t("review.noFieldChanges")}</p>
+    );
+  const noPage: ReactNode =
+    pages.none === null ? null : pages.none.why === "noPreview" ? (
+      <p className="review-no-page" data-testid="compare-no-preview">
+        {t("compare.noPreviewOn.text", { site: siteLabelOf(sites, pages.none.site, i18n.lang), key: `Aronia:Sites:${pages.none.site}:PreviewUrl` })}
+      </p>
+    ) : view.state === "abandoned" ? null : (
+      <p className="review-no-page" data-testid="changeset-no-preview">
+        {t(!anyPreview ? "review.noPage.host" : !mayPreview ? "compare.noPreview.text" : "compare.noPage.text")}
+      </p>
+    );
+  const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
+  const againNote = row?.compared?.changedAgain ? t("compare.note.againShort", { who: actorName(row.compared.changedAgain.by, i18n), when: i18n.dateTime(row.compared.changedAgain.at) }) : null;
+  const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done: ticked.size, count: rows.length });
+  const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(actions.canApprove && !mayApprove ? [t("review.cannotApprove")] : [])];
+
+  return (
+    <div className="review-stage" aria-busy={busy} data-view={shows ?? undefined} data-testid="compare">
+      <BarSlot place="modes">
+        {rows.length > 0 ? (
+          <span className="review-bar">
+            <ChangeSteps index={Math.max(0, steps.index)} count={changes.length} before={before} after={after} onMove={steps.move} hints={hints} />
+            {pages.none === null && shows !== null ? <ViewControl views={views} view={shows} onView={(next) => replace({ ...searchRef.current, view: next })} /> : null}
+            {showsPage ? (
+              <DisplayMenu device={device} onDevice={(next) => replace({ ...searchRef.current, device: next })} outline={outlined} onOutline={setOutlined} together={single ? null : together} onTogether={setTogether} unsynced={unsynced} />
+            ) : null}
+          </span>
+        ) : null}
+      </BarSlot>
+      <BarSlot place="action">
+        <ReviewActions
+          view={view}
+          lead={lead}
+          offers={offers}
+          canApprove={canApprove}
+          canReject={canReject}
+          decision={decision}
+          busy={busy}
+          checking={checking}
+          blocked={blocked !== null}
+          previewable={previewable}
+          unticked={rows.filter((r) => !ticked.has(r.id)).map((r) => r.name)}
+          dialog={dialog}
+          onDialog={setDialog}
+          removing={removing}
+          onRemoving={setRemoving}
+          onFix={() => panel.show("today", PROBLEMS_ID)}
+          onEdit={edits && row !== null ? () => toEditor(editorSearch) : null}
+          narrow={phone}
+        />
+      </BarSlot>
+      <PanelSlot place="today">
+        <ReviewPanel
+          ref={panelRef}
+          view={view}
+          published={published}
+          contentHash={loaded.contentHash}
+          notes={why}
+          blocked={blocked}
+          progress={!published && !complete && loaded.consistent ? { loaded: loaded.entries.length, total: loaded.total } : null}
+          problems={published || view.state === "abandoned" ? null : <ReviewProblems changeset={id} rows={rows} conflicts={view.conflicts} {...validation} />}
+          history={loaded.review ? <ReviewHistory review={loaded.review} /> : null}
+          count={rows.length}
+          ticked={ticked.size}
+          wording={wording}
+          onNext={onNext}
+          onAdd={offers.addEntry && lead.main !== "addEntry" ? () => setDialog("addEntry") : null}
+          showsWording={showsText ? null : showsWording}
+          onShowWording={onShowWording}
+          entries={
+            <ReviewEntries rows={rows} selected={selected} onSelect={pick} ticked={ticked} wording={wording} onTick={tick} summary={(r) => (r.held ? summaryOf(r.held, model, builtIn, i18n) : null)}>
+              {wordingInPanel ? (
+                <div className="review-wording" data-testid="review-wording">
+                  {entryChanges(4)}
+                </div>
+              ) : diff ? (
+                <ReviewChanges diff={diff} changes={changes} current={current} model={model} onGo={go} />
+              ) : diffPending ? (
+                <p className="review-note">{t("review.entryLoading")}</p>
+              ) : (
+                <p className="review-note">{t("review.noFieldChanges")}</p>
+              )}
+              {againNote ? <p className="review-note">{againNote}</p> : null}
+              {pagesOn ? <ReviewPages title={row?.name ?? ""} pages={pages.pages} withoutPage={pages.withoutPage} current={pages.chosen?.key ?? null} onPage={onPage} /> : null}
+              <div className="review-entry-actions">
+                {conflicts.length > 0 ? (
+                  <Link to="/entries/$id" params={{ id: selected }} search={conflictSearch} onClick={leaving(conflictSearch)} className="text-link review-conflict" data-testid="entry-conflict">
+                    {t("csEntries.conflicts", { count: conflicts.reduce((n, p) => n + p.conflicts.length, 0) })}
+                  </Link>
+                ) : null}
+                {gone ? null : (
+                  <Link to="/entries/$id" params={{ id: selected }} search={editorSearch} onClick={leaving(editorSearch)} className="text-link" aria-label={t(edits ? "review.editNamed" : "review.openNamed", { title: row?.name ?? "" })} data-testid="review-edit">
+                    {t(edits ? "review.edit" : "review.open")}
+                  </Link>
+                )}
+                {offers.removeEntry && row?.held ? (
+                  <Button size="sm" variant="quiet" onPress={() => setRemoving(row.held)} aria-label={t("csEntries.removeNamed", { title: row.name })} data-testid="review-remove">
+                    {t("csEntries.remove")}
+                  </Button>
+                ) : null}
+              </div>
+            </ReviewEntries>
+          }
+        />
+      </PanelSlot>
+
+      <header className={panelShows ? "visually-hidden" : "review-strip"}>
+        <h1>{title}</h1>
+        {panelShows ? null : (
+          <button type="button" className="review-strip-open" aria-label={t("review.openPanel", { progress: progressWords })} onClick={() => panel.show("today", REVIEW_TITLE_ID)} data-testid="review-open-panel">
+            <Icon name="list" />
+            {progressWords}
+          </button>
+        )}
+      </header>
+      <div className="review-notices">
+        {decision.done ? (
+          <Notice tone="success" role="status" testId="compare-done">
+            <p>{decision.done}</p>
+          </Notice>
+        ) : null}
+        {decision.problem ? <ProblemNotice problem={decision.problem} changeset={id} /> : null}
+        {error ? <ProblemNotice error={error} /> : null}
+        {decision.changedSince && actions.canApprove ? (
+          <Notice tone="warning" role="alert" testId="changed-since" title={t("review.changedSince.title")}>
+            <p>{t("review.changedSince.text")}</p>
+            {decision.reviewedHash !== null ? <HashDetails hash={loaded.contentHash} opened={decision.reviewedHash} summary={t("review.changedSince.hashes")} testId="changed-since-hash" /> : null}
+            <div className="buttons">
+              <Button onPress={decision.confirmReviewed} isDisabled={!complete}>
+                {t("review.changedSince.confirm")}
+              </Button>
+            </div>
+          </Notice>
+        ) : null}
+        {row?.compared ? <CompareNotes entry={row.compared} moved={moved} /> : null}
+        {showsPage && (older || unsynced) ? (
+          <p className="review-older" role="status" data-testid={older ? "compare-older" : "compare-unsynced"}>
+            <Icon name="info" />
+            {t(older ? "compare.older" : "compare.unsynced")}
+          </p>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <div className="review-empty">
+          <EmptyState icon="content" title={t(published ? "compare.published.listEmpty" : "csEntries.empty")}>
+            {offers.addEntry ? <p>{t("csEntries.emptyText")}</p> : null}
+          </EmptyState>
+        </div>
+      ) : (
+        <div className="review-workspace" data-view={shows ?? undefined} data-loading={shows === null ? "true" : undefined}>
+          {shows === null ? <Loading label={t("compare.pages.loading")} /> : null}
+          {showsText && row !== null ? (
+            <section className="review-text" ref={textRef} onScroll={steps.onDiffScroll} aria-labelledby="review-text-title" tabIndex={0} data-testid="compare-diff">
+              <div className="review-text-body">
+                <header className="review-text-head">
+                  <h2 id="review-text-title">{row.name}</h2>
+                  <span className="muted">{row.typeName}</span>
+                </header>
+                {noPage}
+                {entryChanges(3)}
+              </div>
+            </section>
+          ) : null}
+          {showsPage && page === null ? <Loading label={t("compare.pages.loading")} /> : null}
+          {page !== null && mounted.current ? (
+            <ReviewFrames
+              id={id}
+              page={page}
+              versions={published !== null}
+              labels={labels}
+              placeholders={placeholders}
+              channels={channels}
+              single={single}
+              side={side}
+              onSide={setSide}
+              behind={!showsPage}
+              live={{ before: live("before"), after: live("after") }}
+              device={device}
+              outlines={outlines}
+              reveal={{ before: revealOf("before"), after: revealOf("after") }}
+              fallback={row?.id ?? null}
+              hints={hints}
+              onScroll={onScroll}
+              onShowing={onShowing}
+              onFocus={onFocus}
+              onStatus={onStatus}
+            />
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}

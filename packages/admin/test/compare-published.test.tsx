@@ -17,7 +17,7 @@ import { OUTDATED_PROBE_MS } from "../src/editor/preview/frame.js";
 
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const CS = changesets.published;
-const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
+const at = (extra = "") => `/admin/changesets/${CS}${extra}`;
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
 function viewport(width: number, height = 900) {

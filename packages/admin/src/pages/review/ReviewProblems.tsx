@@ -1,0 +1,121 @@
+// What stops a changeset from publishing, by the names of its entries: the fields in conflict and what changesets.validate
+// found. Holds no rule: both are the core's.
+import { Link } from "@tanstack/react-router";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { cyclePages, errorText, explainProblem } from "../../api.js";
+import { CyclePages } from "../../components/CyclePages.js";
+import { Icon } from "../../components/icons.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { Notice } from "../../components/ui.js";
+import { useI18n } from "../../i18n/i18n.js";
+import type { ReviewRow } from "./entries.js";
+
+type Validation = AuthoringResult<"changesets.validate">;
+type Problem = NonNullable<Validation["problem"]>;
+
+/** Where the bar's "See what stops it" goes. */
+export const PROBLEMS_ID = "review-problems";
+
+/** Whether the core found something that stops it, or a field has a conflict. */
+export function isStopped(conflicts: number, validation: Validation | undefined): boolean {
+  return conflicts > 0 || (validation !== undefined && !validation.valid);
+}
+
+export function ReviewProblems({ changeset, rows, conflicts, result, error, pending }: { changeset: string; rows: readonly ReviewRow[]; conflicts: number; result: Validation | undefined; error: Error | null; pending: boolean }) {
+  const { t } = useI18n();
+  const nameOf = (id: string) => rows.find((r) => r.id === id)?.name ?? id;
+  const inConflict = rows.flatMap((row) => {
+    const parts = (row.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
+    return parts.length > 0 ? [{ row, count: parts.reduce((n, p) => n + p.conflicts.length, 0), locale: parts[0]!.locale }] : [];
+  });
+  const listed = result?.problems ?? [];
+  const total = result?.problemCount ?? listed.length;
+  const groups = new Map<string | null, typeof listed>();
+  for (const item of listed) {
+    const entry = item.entry ?? null;
+    groups.set(entry, [...(groups.get(entry) ?? []), item]);
+  }
+  const problem = groups.size === 0 && result !== undefined && !result.valid ? (result.problem ?? null) : null;
+  return (
+    <section className="review-problems" id={PROBLEMS_ID} tabIndex={-1} aria-label={t("review.validation")}>
+      {conflicts > 0 ? (
+        <Notice tone="warning" role="alert" testId="changeset-conflicts" title={t("csEntries.conflictsTitle", { count: conflicts })}>
+          <p>{t("csEntries.conflictsText")}</p>
+          <ul className="problem-list">
+            {inConflict.map(({ row, count, locale }) => (
+              <li key={row.id}>
+                <Link to="/entries/$id" params={{ id: row.id }} search={{ changeset, ...(locale ? { locale } : {}) }} className="text-link" data-testid="problem-conflict">
+                  {row.name}
+                </Link>
+                {count > 1 ? ` (${count})` : null}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {pending ? (
+        <Loading label={t("review.validating")} />
+      ) : error ? (
+        <ProblemNotice error={error} />
+      ) : result?.valid ? (
+        conflicts > 0 ? null : (
+          <p className="review-valid">
+            <Icon name="check" />
+            {t("review.valid")}
+          </p>
+        )
+      ) : groups.size > 0 ? (
+        <Notice tone="warning" role="alert" title={t("review.problemsTitle")}>
+          <ul className="problem-list validation-problems" data-testid="validation-problems">
+            {[...groups].map(([entry, items]) => (
+              <li key={entry ?? "other"} data-entry={entry ?? undefined}>
+                {entry ? (
+                  <Link to="/entries/$id" params={{ id: entry }} search={{ changeset }} className="text-link">
+                    {nameOf(entry)}
+                  </Link>
+                ) : (
+                  t("review.problemsNoEntry")
+                )}
+                <ul className="problem-list">
+                  {items.map((item, i) => (
+                    <li key={i}>
+                      <ProblemText problem={item.problem} changeset={changeset} />
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          {total > listed.length ? <p className="muted">{t("review.problemsMore", { count: total, shown: listed.length })}</p> : null}
+        </Notice>
+      ) : problem ? (
+        <Notice tone="warning" role="alert" title={t("review.problemsTitle")}>
+          <ProblemText problem={problem} changeset={changeset} />
+        </Notice>
+      ) : null}
+    </section>
+  );
+}
+
+function ProblemText({ problem, changeset }: { problem: Problem; changeset: string }) {
+  const i18n = useI18n();
+  const said = explainProblem(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
+  const pages = cyclePages(problem.reason, problem.extensions);
+  return (
+    <>
+      <strong>{said.title}</strong>
+      {said.message ? <span> {said.message}</span> : null}
+      <CyclePages pages={pages} changeset={changeset} />
+      {pages.length === 0 && problem.errors && problem.errors.length > 0 ? (
+        <ul className="problem-list">
+          {problem.errors.map((e, i) => (
+            <li key={i}>
+              <code>{e.pointer}</code> {errorText(e, i18n)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {said.hint ? <p className="notice-hint">{said.hint}</p> : null}
+    </>
+  );
+}

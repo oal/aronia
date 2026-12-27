@@ -12,7 +12,7 @@ import { changesets, compareHost, ids, publishedCompareHost } from "../testing/f
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const SITE_ORIGIN = "https://www.example.com";
 const CS = changesets.newsletter;
-const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
+const at = (extra = "") => `/admin/changesets/${CS}${extra}`;
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
 function viewport(width: number, height = 900) {

@@ -3,6 +3,7 @@
 // are the frame's own, so a page keeps its state and its handlers.
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
 
 /** A step of the bar's address: a section to go back to, or (the last) the page itself. */
@@ -36,6 +37,20 @@ export interface Staged {
   title: string | null;
 }
 
+/** The panel as a page may use it: a page whose own content is in a tab shows that tab while it is there. */
+export interface PagePanel {
+  /** The tab shown, or null while the panel is closed. */
+  shown: PanelTab | null;
+  /** Shows a tab for as long as the page wants it (null: the person's own again). What the person chose is not forgotten. */
+  lend: (tab: PanelTab | null) => void;
+  /** Opens the panel at a tab, with the focus on `target` (an element's id), else on the tab. */
+  show: (tab: PanelTab, target?: string) => void;
+  /** Something in the panel was picked: over the page, the panel makes way for it. */
+  picked: () => void;
+}
+
+const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, picked: () => {} };
+
 export interface ShellControls {
   /** The entry on the stage, with its title as its form has it (null as it leaves). */
   setStaged: (staged: Staged | null) => void;
@@ -43,9 +58,10 @@ export interface ShellControls {
   /** The page's breadcrumbs (null: the section's name). */
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
   slots: Slots;
+  panel: PagePanel;
 }
 
-export const ShellContext = createContext<ShellControls>({ setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS });
+export const ShellContext = createContext<ShellControls>({ setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);
@@ -103,6 +119,17 @@ export function BarSlot({ place, children }: { place: BarPlace; children: ReactN
 export function PanelSlot({ place, children }: { place: PanelPlace; children: ReactNode }) {
   const slot = useContext(ShellContext).slots[place];
   return slot ? createPortal(children, slot) : null;
+}
+
+/** The frame's panel, with `tab` shown for as long as the calling page is there (over the page it stays closed until it is opened). */
+export function useLentPanel(tab: PanelTab): PagePanel {
+  const { panel } = useContext(ShellContext);
+  const { lend } = panel;
+  useEffect(() => {
+    lend(tab);
+    return () => lend(null);
+  }, [tab, lend]);
+  return panel;
 }
 
 /** The window's lower edge for something that floats over the page: the bar's top, or the window's own without a bar. */
