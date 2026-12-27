@@ -118,7 +118,7 @@ internal static class PlanMerge
         // The entries the plan's steps give a visibility: they are given one, public included.
         var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var images = new PlanImages(connection, folder, display, ns, originals, ct);
+        var images = new PlanImages(connection, folder, display, ns, originals, Target, ct);
         // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, and the entry it
         // belongs to. A file named by a nested value, or by a step this export doesn't map, is never written.
         var textReferences = new List<(string? Entry, bool Mapped, string Reference)>();
@@ -267,14 +267,46 @@ internal static class PlanMerge
 
         void FillFields(string id, PlanExport.Exported entry, string locale, JsonObject hostFields, List<FieldWriter> writers, FieldWriter fallback)
         {
-            var lastSetter = new Dictionary<string, FieldWriter>(StringComparer.Ordinal);
+            static string CanonicalField(ManifestType type, string key)
+            {
+                var field = type.Fields.FirstOrDefault(f => f.Key == key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true);
+                return field?.Key ?? key;
+            }
+            var beforeKeys = new Dictionary<FieldWriter, List<(string RawKey, string Canonical, JsonNode? Value)>>(ReferenceEqualityComparer.Instance);
             foreach (var writer in writers.Where(w => w.Before is not null))
-                foreach (var key in writer.Before!.Select(p => p.Key))
-                    lastSetter[key] = writer;
+            {
+                var collapsed = new List<(string RawKey, string Canonical, JsonNode? Value)>();
+                var at = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var (rawKey, value) in writer.Before!)
+                {
+                    var canonical = CanonicalField(entry.Type, rawKey);
+                    if (at.TryGetValue(canonical, out var existing))
+                    {
+                        collapsed[existing] = (rawKey, canonical, value);
+                    }
+                    else
+                    {
+                        at[canonical] = collapsed.Count;
+                        collapsed.Add((rawKey, canonical, value));
+                    }
+                }
+                beforeKeys[writer] = collapsed;
+            }
+            var lastSetter = new Dictionary<string, (FieldWriter Writer, string RawKey, JsonNode? Value)>(StringComparer.Ordinal);
+            foreach (var writer in writers.Where(w => w.Before is not null))
+            {
+                foreach (var (rawKey, canonical, value) in beforeKeys[writer])
+                {
+                    lastSetter[canonical] = (writer, rawKey, value);
+                }
+            }
             var assigned = new Dictionary<FieldWriter, Dictionary<string, JsonNode?>>(ReferenceEqualityComparer.Instance);
             void Assign(FieldWriter writer, string key, JsonNode? value)
             {
-                if (!assigned.TryGetValue(writer, out var fields)) assigned[writer] = fields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+                if (!assigned.TryGetValue(writer, out var fields))
+                {
+                    assigned[writer] = fields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+                }
                 fields[key] = value;
             }
             var hostKeys = hostFields.Select(p => p.Key).ToList();
@@ -283,12 +315,11 @@ internal static class PlanMerge
                 var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
                 if (lastSetter.TryGetValue(key, out var setter))
                 {
-                    var beforeValue = setter.Before![key];
-                    if (mapper.Same(hostValue, beforeValue, true, field))
+                    if (mapper.Same(hostValue, setter.Value, true, field))
                     {
                         continue;
                     }
-                    Assign(setter, key, mapper.MapField(hostValue, beforeValue, true, field, $"{id}.{setter.Name}.{key}"));
+                    Assign(setter.Writer, setter.RawKey, mapper.MapField(hostValue, setter.Value, true, field, $"{id}.{setter.Writer.Name}.{setter.RawKey}"));
                 }
                 else if (!IsDefault(field, hostValue))
                 {
@@ -298,20 +329,27 @@ internal static class PlanMerge
             foreach (var writer in writers)
             {
                 var output = new JsonObject();
-                var used = new HashSet<string>(StringComparer.Ordinal);
+                var usedCanonical = new HashSet<string>(StringComparer.Ordinal);
                 if (writer.Before is not null)
                 {
-                    foreach (var (key, value) in writer.Before)
+                    foreach (var (rawKey, canonical, value) in beforeKeys[writer])
                     {
                         JsonNode? now = null;
-                        var changed = assigned.TryGetValue(writer, out var values) && values.TryGetValue(key, out now);
-                        output[key] = changed ? now?.DeepClone() : value?.DeepClone();
-                        used.Add(key);
+                        var changed = assigned.TryGetValue(writer, out var values) && values.TryGetValue(rawKey, out now);
+                        output[rawKey] = changed ? now?.DeepClone() : value?.DeepClone();
+                        usedCanonical.Add(canonical);
                     }
                 }
                 if (assigned.TryGetValue(writer, out var extra))
+                {
                     foreach (var key in hostKeys)
-                        if (!used.Contains(key) && extra.TryGetValue(key, out var value)) output[key] = value?.DeepClone();
+                    {
+                        if (!usedCanonical.Contains(key) && extra.TryGetValue(key, out var value))
+                        {
+                            output[key] = value?.DeepClone();
+                        }
+                    }
+                }
                 writer.Step["fields"] = output;
             }
         }
@@ -849,6 +887,7 @@ internal static class PlanMerge
             {
                 await images.RewriteAssetUsesAsync(Projected(), asset, key).ConfigureAwait(false);
             }
+            images.InvalidateWriters();
         }
         foreach (var asset in images.Values.Keys.ToList())
         {
