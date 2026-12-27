@@ -6833,6 +6833,11 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     });
     for (const width of [1440, 1024, 900, 390, 320]) {
       await low.page.setViewportSize({ width, height: 844 });
+      // A phone has one button for the modes, and a shorter main action.
+      await low.page.evaluate((phone) => {
+        document.querySelector(".bar-modes .button").style.width = phone ? "60px" : "290px";
+        document.querySelector(".bar-action .button").style.width = phone ? "90px" : "130px";
+      }, width < 600);
       await low.page.waitForTimeout(150);
       const bar = await low.page.evaluate(() => {
         const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));

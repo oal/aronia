@@ -11414,6 +11414,10 @@ table.redirect-table th:nth-child(2) {
 .menu-item > .menu-item-text + .icon {
   margin-left: auto;
 }
+/* Beside a long name it keeps its width. */
+.today-compare {
+  flex: none;
+}
 /* ---------- Under a finger ----------
    Controls at least 44 px, inputs at 16 px (iOS zooms the page in on a smaller one, and stays there), and a dialog's buttons
    in sight while the rest scrolls. Last, so it holds whatever a part of a page says of its own controls. */
