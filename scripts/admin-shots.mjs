@@ -3554,6 +3554,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
       within: at.top >= panel.top && at.bottom <= Math.min(panel.bottom, window.innerHeight),
       onTop: el.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
       rowClear: row.bottom <= foot.top || row.top >= foot.bottom,
+      row: [document.activeElement.getAttribute("aria-label"), document.activeElement.tagName, ...[row.top, row.bottom, foot.top, foot.bottom].map(Math.round)],
     };
   });
   if (seen.scrolled === 0) fail("the panel isn't scrolled, so this proves nothing about a refused move there");

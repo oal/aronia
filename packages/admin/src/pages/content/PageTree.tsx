@@ -176,7 +176,6 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
     if (!row) return;
     focusAfter.current = null;
     row.focus();
-    clearOfFoot(row);
   }, []);
   /**
    * After a change, focus goes to the page it was about (where it moved to), or to what `pick` answers once `read` is
@@ -711,7 +710,11 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   // Rows brought into view stand clear of what is stuck to the lower edge.
   const footRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    treeRef.current?.style.setProperty("--tree-foot", `${footRef.current?.offsetHeight ?? 0}px`);
+    const foot = footRef.current;
+    // It sticks above the padding of what scrolls, which a scroll margin is measured without.
+    const scroller = foot && scrollerOf(foot);
+    const under = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
+    treeRef.current?.style.setProperty("--tree-foot", `${foot ? foot.offsetHeight + under : 0}px`);
   });
   // A notice that comes over the row with the focus: the row moves out from under it, once.
   const says = saying !== null;
@@ -721,7 +724,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   }, [says]);
 
   return (
-    <div className={`content-tree content-tree-${variant}`}>
+    <div className={`content-tree content-tree-${variant}`} onFocus={(e) => (rowFocused(e.target) ? clearOfFoot(e.target) : undefined)}>
       {top === undefined || (top.loading && top.items.length === 0) ? (
         <Loading label={t("common.loading")} />
       ) : top.error && top.items.length === 0 ? (
