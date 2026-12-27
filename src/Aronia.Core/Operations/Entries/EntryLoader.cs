@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -528,7 +529,7 @@ internal static partial class EntryLoader
         var result = new Dictionary<Guid, ReferencedEntry>();
         foreach (var row in rows)
         {
-            if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
+            if (row.DocumentJson is { } json && StoredJson.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
                     row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = json.Length };

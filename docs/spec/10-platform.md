@@ -102,6 +102,49 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 
   The log stays append-only: what happened is never changed. Two writes touch an event's text without its place or its cursor: deleting a
   user pseudonymizes them, and a schema plan that renames a visibility group renames it in `entry.visibilityChanged`. Expired `draft` events are removed by a declared, non-destructive maintenance job.
+- **Event types from modules.** A module registers event types with `cms.AddEventTypes(…)` ([Modules](#modules)): each has
+  its name, retention class and labels in English and Norwegian. The first version has no document or entry flag. A
+  module type's name follows the webhook event rule in one place (`EventPatterns`): lower-case letters, optionally
+  followed by a dot and letters, such as `form.submitted`, without digits, capitals, wildcards or extra dots. The part
+  before the dot must not be one of the core's own event areas, taken from `EventTypes`, so `entry.somethingNew` is
+  refused and `entry.*` keeps matching only entry events. The error also says that a newer Aronia may have taken the
+  area, and that stored webhooks need the new name after a rename. The host's `EventCatalog` service is made from the
+  core's types and the registered ones; `events.types`, the webhook save checks and emission checks read it. Event
+  handlers match by `EventFilters` without reading the catalog. The host doesn't start when a name is registered twice,
+  is one of the core's, is invalid or uses a core area, or lacks a label. An operation emits a registered type with
+  `OperationContext.Emit`; a module's endpoint, job or handler emits one with `EventCatalog.AppendAsync` or
+  `EventCatalog.Record`, in the transaction it writes in. Those methods refuse an unregistered type clearly;
+  `IStorageSession.Events.AppendAsync` itself doesn't check, so a module doesn't call it directly. The event stores
+  the registered retention class, so `retention.prune` removes a `draft`-class module event after 90 days as it does the
+  core's, on both storages. Patterns such as `form.*` match module types and `*` includes them. A stored webhook may
+  name a type whose module is no longer installed: it stays as it is, no module emits that type any more, and the
+  admin shows the type's name. A host without the module still consumes events of its types from the log, and a
+  site-only host registers the types without writing, so neither a site-only host nor a rolling deploy stops consumers
+  or loses events.
+- **Payload names the core reads.** The core's readers take a payload member only when it has the expected JSON kind;
+  any other kind is absent. The names with a meaning to the core are `site` (string), `type` (string, a content type
+  key), `locale` (string), `locales` (array of strings), `entries` (array of objects with `type` and `entry`, both
+  strings with `entry` a UUID), `moved` (array of UUID strings), `user` (string, a person's id), and `owner` and `from`
+  (actor references: objects with `kind` and `id`, and optionally `client`). Webhook and event-handler filters use
+  `site`, `type`, `locale`, `locales` and `entries`, while the feeds and moves use `entries` and `moved`. A module that
+  wants filters by site, content type or language sets `site`, `type` and `locale` or `locales` as strings (never
+  another kind); `entries` and `moved` are the core's own shapes. Deleting a user matches top-level `user` equal to
+  their id and `owner` or `from` actor references of kind `user` with their id: `user` gets the pseudonym and the
+  top-level `email`, `name` and `userName` beside it are removed (so `{"user":"ada","name":"Contact form"}` loses its
+  `name`), and `owner` and `from` get the pseudonym in their `id` and `client` and lose their nested `name` and
+  `email`; a person's id under any other name stays. A payload holds ids and no personal data: webhooks,
+  `entries.events` and the assistant get payloads as they are. `user` is indexed (`events_user`), so keep it short. The
+  search and vector indexers read the entry and `entries` ids of every event, module events and event types from a
+  newer Aronia included, so a module event costs only an extra re-index; the page cache follows cache tags only. Every
+  way to emit (`OperationContext.Emit`, `EventCatalog.Record` and `EventCatalog.AppendAsync`) refuses a payload that
+  gives a property twice or nests deeper than 32 levels, naming the event type (and the 32-level limit for depth), so
+  stored payloads stay readable by every consumer. The admin, audit and history reads pass a payload through as JSON.
+- **Actors for module events.** `EventCatalog.AppendAsync` and `Record` take the actor the event names. A handler uses
+  `Actor.ForCode(handlerName, access)` (in `context.Session`'s transaction), so the handler's loop skips the event it
+  caused; a job uses `Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor))` (in the session it
+  writes in), keeping the handler that queued it as origin, so that handler's loop skips it too. An endpoint uses the
+  request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
+  it emits feed itself.
 - **Read surfaces built on the log:**
   - entry history (`GET /entries/{id}/events`);
   - audit (`GET /events`);
@@ -249,16 +292,24 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
 - **Draft events are not coalesced.** `entry.draftSaved` fires on every autosave; a webhook on it is noisy by design.
   The docs point to quieter events (`entry.checkpointSaved`, `changeset.reviewRequested`, `entry.published`).
   Coalescing per (entry, layer) over a window is later.
+- **The catalog.** Event types come from the host's `EventCatalog` service, made from the core's types and the types a
+  module registers with `cms.AddEventTypes(…)`. A webhook pattern matches a module type like any other: `form.*` matches
+  `form.submitted` and `*` includes it. A stored webhook can name a type whose module is no longer installed: it stays
+  as it is and the admin shows the type's name. A host without the module still dispatches events of that type from the
+  log to matching webhooks, so a rolling deploy loses none.
 - **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
-  (en and nb), for the admin's webhook form and the CLI.
+  (en and nb), for the admin's webhook form and the CLI, including module types.
 
 As built (M18-B):
 
-- **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) holds every event type's document source,
-  whether it is an entry event, and its labels; a new event type needs a row there (`EventCatalog.All` throws, and
-  `WebhookDocumentTests` checks it). `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
-  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them, and
-  `aronia webhooks events` prints them.
+- **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) is the host's service over the core's rows and the
+  event types modules register with `cms.AddEventTypes(…)`: each row holds the document source, whether it is an entry
+  event, and its labels in English and Norwegian. A new core event type needs a row there (the catalog throws at startup
+  without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
+  a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
+  that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
+  and `aronia webhooks events` prints them.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
@@ -506,8 +557,8 @@ public sealed class NotifySlack : IEventHandler
 
 - **Its own consumer.** Each handler is a consumer named `handler:{name}` with its own cursor, so a slow or broken
   handler holds back only itself. The framework claims batches; the handler is called once per event its definition
-  matches (event types with `entry.*`/`*` prefixes, and optional sites, types, kinds and locales; sites, types and
-  locales filter as they do for webhooks); events it doesn't match only move the cursor. `Kinds` names the manifest's
+  matches (the host's event types, including a module's, with `entry.*`/`*` prefixes, and optional sites, types, kinds
+  and locales; sites, types and locales filter as they do for webhooks); events it doesn't match only move the cursor. `Kinds` names the manifest's
   kinds (`page`, `entry`, `component`, `asset`) and is resolved to type keys against the registry's current schema
   when an event is matched, so a type added while the host runs is followed; an event that names no type matches, and
   `Types` and `Kinds` together narrow.
@@ -1052,6 +1103,9 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 
 - operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
   ([08](08-agents.md#module-tools));
+- event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name that follows the webhook event rule
+  and avoids the core's event areas, a retention class and labels in English and Norwegian; the first version has no
+  document or entry flag;
 - jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do). They get no sign-in and no rate limit unless the module adds them
@@ -1060,6 +1114,21 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
   `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
+
+A module's handler or job emits its registered event in the transaction it writes in, naming itself so the handler's
+own loop guard skips it:
+
+```csharp
+// In an event handler, in context.Session's transaction:
+await catalog.AppendAsync(context.Session, FormEvents.Submitted, null, null,
+    Actor.ForCode(context.Definition.Name, access), payload, FormJsonContext.Default.Submitted,
+    context.Clock.GetUtcNow(), cancellationToken: ct);
+
+// In a job, in the session it writes in, keeping the handler that queued it as origin:
+await catalog.AppendAsync(session, FormEvents.Submitted, null, null,
+    Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor)), payload, FormJsonContext.Default.Submitted,
+    context.Clock.GetUtcNow(), cancellationToken: ct);
+```
 
 ## EF Core beside Aronia
 

@@ -278,8 +278,9 @@ public sealed class WebhookDocumentTests
         Assert.Null(cleared["reader"]);
 
         // events.types describes every event type: its document source and labels.
+        var catalog = host.Services.GetRequiredService<EventCatalog>();
         var types = (await host.Authoring.GetJson("events/types")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
-        Assert.Equal(EventTypes.All.Count, types.Count);
+        Assert.Equal(catalog.All.Count, types.Count);
         var published = types.Single(t => (string?)t!["name"] == "entry.published")!;
         Assert.Equal("published", (string?)published["document"]);
         Assert.True((bool)published["entry"]!);
@@ -319,7 +320,7 @@ public sealed class WebhookDocumentTests
 
     [Fact]
     public void The_event_catalog_describes_every_event_type() =>
-        Assert.Equal(EventTypes.All.Select(t => t.Name), EventCatalog.All.Select(t => t.Name));
+        Assert.Equal(EventTypes.All.Select(t => t.Name), EventCatalog.Core.All.Select(t => t.Name));
 
     /// <summary>Records how many events each claim of the event log asks for.</summary>
     public class ClaimRecorder : DispatchProxy

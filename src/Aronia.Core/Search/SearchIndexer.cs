@@ -70,16 +70,16 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
                     {
                         layers.Add(layer);
                     }
-                    foreach (var entry in logged.Event.Payload["entries"] is JsonArray entries ? entries.OfType<JsonObject>() : [])
+                    foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
                     {
-                        if (Guid.TryParse((string?)entry["entry"], out var named))
+                        if (EventPayloads.Id(entry["entry"]) is { } named)
                         {
                             ids.Add(named);
                         }
                     }
-                    foreach (var below in logged.Event.Payload["moved"] is JsonArray descendants ? descendants : [])
+                    foreach (var below in EventPayloads.Items(logged.Event.Payload["moved"]))
                     {
-                        if (Guid.TryParse((string?)below, out var descendant))
+                        if (EventPayloads.Id(below) is { } descendant)
                         {
                             moved.Add(descendant);
                         }

@@ -83,5 +83,6 @@ internal sealed partial class AroniaHttpJsonContext : JsonSerializerContext
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        MaxDepth = Aronia.Json.StoredJson.MaxDepth,
     });
 }

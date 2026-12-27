@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Aronia.AspNetCore;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -59,7 +60,7 @@ public sealed partial class AssistantTools
             {
                 continue;
             }
-            var schema = JsonNode.Parse(executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
+            var schema = StoredJson.Parse(executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
             schema.Remove("additionalProperties");
             schema.Remove("unevaluatedProperties");
             schema.Remove("$schema");
@@ -268,7 +269,7 @@ public sealed class AssistantPrompt
             rules.Append("\n\n# The site's instructions\n\n").Append(instructions.Trim());
         }
         Rules = rules.ToString();
-        Schema = Summarize(JsonNode.Parse(schema.Model.ManifestJson)!.AsObject());
+        Schema = Summarize(StoredJson.Parse(schema.Model.ManifestJson)!.AsObject());
     }
 
     /// <summary>The first system block: the rules and the site's instructions.</summary>

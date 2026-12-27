@@ -159,7 +159,7 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSo
             reader.GetUuid(5),
             reader.GetUuid(6),
             JsonSerializer.Deserialize(reader.GetString(7), AroniaJson.Context.ActorRef)!,
-            JsonNode.Parse(reader.GetString(8))!.AsObject(),
+            StoredJson.Parse(reader.GetString(8))!.AsObject(),
             reader.GetFieldValue<string[]>(9),
             reader.GetTime(10));
         return new LoggedEvent(reader.GetInt64(0), reader.GetFieldValue<ulong>(1), record);

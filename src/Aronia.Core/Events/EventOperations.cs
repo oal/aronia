@@ -16,7 +16,7 @@ public sealed record ListEventTypes : IOperation<EventTypeList>;
 /// <summary>Every event type Aronia writes, described.</summary>
 public sealed record EventTypeList(IReadOnlyList<EventTypeDescription> Items);
 
-internal sealed class ListEventTypesHandler : IOperationHandler<ListEventTypes, EventTypeList>
+internal sealed class ListEventTypesHandler(EventCatalog catalog) : IOperationHandler<ListEventTypes, EventTypeList>
 {
-    public ValueTask<EventTypeList> Handle(ListEventTypes op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(new EventTypeList(EventCatalog.All));
+    public ValueTask<EventTypeList> Handle(ListEventTypes op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(new EventTypeList(catalog.All));
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Schema;
 
@@ -154,4 +155,21 @@ public sealed record ChangesetFailedPayload(string Title, string Code, string? R
 public static class EventPayloads
 {
     public static JsonArray Strings(IEnumerable<string> values) => new([.. values.Select(v => (JsonNode)v)]);
+
+    /// <summary>
+    /// A payload member as text only when it is a JSON string; any other kind is absent. A module's payload may hold anything,
+    /// so consumers never cast a value or assume the kind of a reserved name
+    /// (docs/spec/10-platform.md#event-log).
+    /// </summary>
+    public static string? Text(JsonNode? node) =>
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.String && value.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>A payload member as a UUID only when it is a JSON string with that form; any other kind is absent.</summary>
+    public static Guid? Id(JsonNode? node) => Guid.TryParse(Text(node), out var id) ? id : null;
+
+    /// <summary>A payload member's array items, or none when it isn't a JSON array.</summary>
+    public static IReadOnlyList<JsonNode?> Items(JsonNode? node) => node is JsonArray array ? [.. array] : [];
+
+    /// <summary>A payload member's strings, taking any item that isn't a JSON string as absent.</summary>
+    public static IReadOnlyList<string> Texts(JsonNode? node) => [.. Items(node).Select(Text).OfType<string>()];
 }

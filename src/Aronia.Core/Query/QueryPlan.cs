@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 
@@ -1006,7 +1007,7 @@ public static class QueryParser
             default:
                 try
                 {
-                    using var document = System.Text.Json.JsonDocument.Parse(value);
+                    using var document = System.Text.Json.JsonDocument.Parse(value, StoredJson.Options);
                     return document.RootElement.ValueKind is not (System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array);
                 }
                 catch (System.Text.Json.JsonException)

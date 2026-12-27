@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Aronia.Events;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -53,18 +54,18 @@ internal static class PublicationHistory
         switch (e.Type)
         {
             case "entry.published":
-                foreach (var part in e.Payload["parts"] as JsonArray ?? [])
+                foreach (var part in EventPayloads.Items(e.Payload["parts"]).OfType<JsonObject>())
                 {
-                    if (part?["version"] is JsonValue version && Guid.TryParse((string?)version, out var id))
+                    if (EventPayloads.Id(part["version"]) is { } id)
                     {
-                        live[(string?)part["locale"] ?? ""] = id;
+                        live[EventPayloads.Text(part["locale"]) ?? ""] = id;
                     }
                 }
                 break;
             case "entry.unpublished":
-                foreach (var part in e.Payload["parts"] as JsonArray ?? [])
+                foreach (var part in EventPayloads.Items(e.Payload["parts"]))
                 {
-                    live.Remove((string?)part ?? "");
+                    live.Remove(EventPayloads.Text(part) ?? "");
                 }
                 break;
             case "entry.deleted":

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Npgsql;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Operations;
 using Aronia.Storage;
@@ -211,7 +212,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         {
             return null;
         }
-        return (reader.GetString(0), reader.IsDBNull(1) ? null : JsonNode.Parse(reader.GetString(1)) as JsonObject, reader.GetBoolean(2));
+        return (reader.GetString(0), reader.IsDBNull(1) ? null : StoredJson.Parse(reader.GetString(1)) as JsonObject, reader.GetBoolean(2));
     }
 
     private const string TransformColumns = "blob_sha256, params_hash, params, storage_key, media_type, size, created_at, last_used_at, pregenerated";
@@ -273,7 +274,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     private const string QueueColumns = "blob_sha256, params_hash, params, request::text, queued_at, attempts, preset";
 
     private static QueuedTransformRow MapQueued(NpgsqlDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), JsonNode.Parse(r.GetString(3))!.AsObject(), r.GetTime(4), r.GetInt32(5)) { Preset = r.GetBoolean(6) };
+        new(r.GetString(0), r.GetString(1), r.GetString(2), StoredJson.Parse(r.GetString(3))!.AsObject(), r.GetTime(4), r.GetInt32(5)) { Preset = r.GetBoolean(6) };
 
     public async ValueTask<bool> EnqueueTransformAsync(QueuedTransformRow t, int max, CancellationToken ct) =>
         await ExecuteAsync("""
@@ -305,7 +306,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             WHERE head -> 'fields' -> 'blob' ->> 'mediaType' LIKE 'image/%' AND ($1::uuid IS NULL OR entry_id > $1)
             ORDER BY entry_id
             LIMIT $2
-            """, r => new PublishedImageRow(r.GetGuid(0), JsonNode.Parse(r.GetString(1))!.AsObject()), ct, Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+            """, r => new PublishedImageRow(r.GetGuid(0), StoredJson.Parse(r.GetString(1))!.AsObject()), ct, Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
 
     // Jobs
 
@@ -318,7 +319,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             ct, Sql.Text(name), Sql.Time(firstRun), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<JsonObject?> GetJobStateAsync(string name, CancellationToken ct) =>
-        await SingleAsync("SELECT state::text FROM jobs WHERE name = $1 AND jsonb_typeof(state) = 'object'", r => JsonNode.Parse(r.GetString(0))!.AsObject(), ct, Sql.Text(name))
+        await SingleAsync("SELECT state::text FROM jobs WHERE name = $1 AND jsonb_typeof(state) = 'object'", r => StoredJson.Parse(r.GetString(0))!.AsObject(), ct, Sql.Text(name))
             .ConfigureAwait(false);
 
     public async ValueTask SetJobStateAsync(string name, JsonObject? state, DateTimeOffset now, CancellationToken ct) =>
@@ -345,9 +346,9 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     private static JobRunRow MapRun(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetActor(5), r.GetInt32(6), r.GetTime(7),
-        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : JsonNode.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14))
+        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : StoredJson.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14))
     {
-        Input = r.IsDBNull(15) ? null : JsonNode.Parse(r.GetString(15)),
+        Input = r.IsDBNull(15) ? null : StoredJson.Parse(r.GetString(15)),
         Key = r.GetText(16),
     };
 

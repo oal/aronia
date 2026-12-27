@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 
@@ -85,7 +86,7 @@ public sealed class PublishedDocument<T> where T : class, IEntry
         // The generated reader reads the code's shape: upgrade to the code's schema, even while a plan is pending and
         // queries read with the applied one.
         var (info, schema) = _types.Current(typeof(T));
-        var stored = JsonNode.Parse(Document)?["fields"] as JsonObject;
+        var stored = StoredJson.Parse(Document)?["fields"] as JsonObject;
         return (T)info.FromFields(schema.Upgrade(stored));
     }
 }

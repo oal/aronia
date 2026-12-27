@@ -449,6 +449,9 @@ public sealed partial record Hero : ISection
     public string? Kicker { get; init; }
 
     public Asset<Aronia.Assets.Image>? Background { get; init; }
+
+    /// <summary>A raw JSON value inside a component (on purpose, ARN0023): a stored document can nest past the default JSON reader.</summary>
+    public JsonElement? Raw { get; init; }
 }
 
 /// <summary>A component with nested components.</summary>

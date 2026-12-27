@@ -158,7 +158,7 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(host, "GET", "/passkeys"))["items"] as Body[]).length).toBe(2);
     expect(((await ask(host, "GET", "/connections"))["items"] as Body[]).length).toBe(2);
     expect(((await ask(host, "GET", "/entries?type=image"))["items"] as Body[]).length).toBe(3);
-    expect(((await ask(host, "GET", "/webhooks"))["items"] as Body[]).length).toBe(4);
+    expect(((await ask(host, "GET", "/webhooks"))["items"] as Body[]).length).toBe(5);
     expect(((await ask(host, "GET", "/jobs"))["items"] as Body[]).length).toBe(3);
     expect(((await ask(host, "GET", "/handlers"))["items"] as Body[]).length).toBe(3);
   });

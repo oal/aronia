@@ -82,7 +82,7 @@ internal sealed class GetSchemaHandler : IOperationHandler<GetSchema, SchemaResu
     public async ValueTask<SchemaResult> Handle(GetSchema op, OperationContext ctx, CancellationToken ct)
     {
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
-        return new SchemaResult(ctx.Schema.Hash, latest?.Hash == ctx.Schema.Hash, latest?.Hash, JsonNode.Parse(ctx.Schema.Json)!);
+        return new SchemaResult(ctx.Schema.Hash, latest?.Hash == ctx.Schema.Hash, latest?.Hash, StoredJson.Parse(ctx.Schema.Json)!);
     }
 }
 

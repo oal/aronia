@@ -15,7 +15,9 @@ explicit SQL ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)).
    ([ADR 0013](../adr/0013-projected-published-documents.md)).
 2. **JSONB for field values, real columns for everything the system queries.** Field values live in JSONB.
    Identity, placement, status, locale, pointers and timestamps are typed columns with foreign keys.
-   `[Filterable]` and `[Sortable]` fields get expression indexes on the read model.
+   `[Filterable]` and `[Sortable]` fields get expression indexes on the read model. A JSON value Aronia stores
+   nests at most 1000 levels deep, the writer's maximum, and stored JSON is read to that depth (`StoredJson`), so
+   documents, drafts, versions, events and their wrappers read back as written.
 3. **Integrity in the database where it is cheap:** foreign keys, unique constraints and check constraints. Rules
    that need the schema or the policy are enforced in the domain core. No business logic in triggers (triggers that silently
    overwrite values and race are a known trap).

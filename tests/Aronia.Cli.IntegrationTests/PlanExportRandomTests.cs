@@ -118,11 +118,7 @@ public sealed class PlanExportRandomTests
                 ["key"] = "note", ["kind"] = "richText", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
                 ["default"] = EmptyDoc(), ["constraints"] = new JsonObject(), ["builtIn"] = false,
             });
-            heroFields.Add(new JsonObject
-            {
-                ["key"] = "raw", ["kind"] = "json", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
-                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
-            });
+            // TestModel.Hero already carries Raw (json), so the plan model uses it as its JSON field.
             heroFields.Add(new JsonObject
             {
                 ["key"] = "meta", ["kind"] = "object", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,

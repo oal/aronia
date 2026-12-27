@@ -219,7 +219,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
 
     private static RunRow MapRun(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), JsonSerializer.Deserialize(r.GetString(2), AroniaJson.Context.Actor)!, r.GetString(3), r.GetObject(4), r.GetObject(5),
-        r.GetObject(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)), r.IsDBNull(8) ? null : r.GetObject(8), r.GetBoolean(9), r.GetInt32(10),
+        r.GetObject(6), r.IsDBNull(7) ? null : StoredJson.Parse(r.GetString(7)), r.IsDBNull(8) ? null : r.GetObject(8), r.GetBoolean(9), r.GetInt32(10),
         r.GetTimeOrNull(11), r.GetTime(12), r.GetTime(13), r.GetTimeOrNull(14));
 
     public async ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken ct)

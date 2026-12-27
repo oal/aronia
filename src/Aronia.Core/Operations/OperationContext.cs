@@ -201,7 +201,11 @@ public sealed class OperationContext
         Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new();
         RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new();
         JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue;
+        EventCatalog = services.GetService(typeof(EventCatalog)) as EventCatalog ?? global::Aronia.Events.EventCatalog.Core;
     }
+
+    /// <summary>The host's event catalog (core types and module-registered ones).</summary>
+    public EventCatalog EventCatalog { get; private set; } = global::Aronia.Events.EventCatalog.Core;
 
     /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>
     public Media.IAssetUrls? AssetUrls { get; private set; }
@@ -407,9 +411,12 @@ public sealed class OperationContext
         Emit(type, entryId, null, payload, payloadInfo, cacheTags);
 
     /// <summary>Records an event that belongs to a changeset (its <c>changesetId</c>).</summary>
-    public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
-        _events.Add(new EventRecord(NewId(), type.Name, type.Retention, entryId, changesetId, Actor.ToRef(),
-            JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], Now));
+    public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null)
+    {
+        var description = EventCatalog.Require(type);
+        _events.Add(new EventRecord(NewId(), description.Name, description.Retention, entryId, changesetId, Actor.ToRef(),
+            global::Aronia.Events.EventCatalog.PreparePayload(type, payload, payloadInfo), cacheTags ?? [], Now));
+    }
 
     /// <summary>Drops the events recorded so far for a changeset that was created and removed again in this operation.</summary>
     internal void DiscardEvents(Guid changesetId) => _events.RemoveAll(e => e.ChangesetId == changesetId);

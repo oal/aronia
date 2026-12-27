@@ -567,9 +567,9 @@ internal static class SyncCursor
         }
         if (logged.Event.Type == EventTypes.ChangesetPublished.Name)
         {
-            foreach (var entry in logged.Event.Payload["entries"]?.AsArray().OfType<JsonObject>() ?? [])
+            foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
             {
-                if (Guid.TryParse((string?)entry["entry"], out var id))
+                if (EventPayloads.Id(entry["entry"]) is { } id)
                 {
                     yield return id;
                 }
