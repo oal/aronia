@@ -347,10 +347,15 @@ function Editor({
 
   // The way back to the entry's page in the frame, once the person walked to another entry's: taken when they stay here.
   const walkedOff = useRef<(() => void) | null>(null);
-  const leaving = useLeaveCheck(session, target, model, type, frame.pending, mayLeaveField, () => {
+  const takeBack = useCallback(() => {
     walkedOff.current?.();
     walkedOff.current = null;
-  });
+  }, []);
+  const leaving = useLeaveCheck(session, target, model, type, frame.pending, mayLeaveField, takeBack);
+  // Back pressed before the other entry was read: this form never went, so nothing else takes the frame back.
+  useEffect(() => {
+    if (!frame.pending) takeBack();
+  }, [frame.pending, takeBack]);
 
   const values = session.values;
   const sys = session.sys;

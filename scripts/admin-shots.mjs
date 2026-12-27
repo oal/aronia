@@ -3097,14 +3097,16 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   await a.page.waitForTimeout(300);
   await shoot(a.page, "link-hint-en-light");
   await listed.click({ modifiers: ["Alt"] });
-  await until(async () => `Alt-click on the listed article didn't open its form (the admin is at ${a.page.url()})${await report(a.page, a.site)}`, async () => a.page.url().includes(listedEntry), 40);
+  // It is another entry's: the bar says so, and its button goes there.
+  await a.page.getByTestId("editor-edit-other").click({ timeout: 10_000 }).catch(async () => fail(`Alt-click on the listed article didn't say whose it is${await report(a.page, a.site)}`));
+  await until(async () => `Edit on the listed article's note didn't open its form (the admin is at ${a.page.url()})${await report(a.page, a.site)}`, async () => a.page.url().includes(listedEntry), 40);
   await formReady(a.page);
   await until("Alt-click didn't focus the article's Heading", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 20);
   // The form opened through aronia:focus for the article's Heading, not by following the link (the pane may then load
   // the article's own page, as opening any routed entry does).
   const heard = await a.page.evaluate(() => window.__aroniaMessages);
   if (!heard.some((m) => m.includes('"aronia:focus"') && m.includes(listedEntry) && m.includes('"heading"'))) fail(`Alt-click didn't send aronia:focus for the article's Heading; the admin heard ${JSON.stringify(heard.slice(-8))}`);
-  ok("Alt-click on a link that holds a field opens that field in the form through aronia:focus, not by following the link");
+  ok("Alt-click on a link that holds another entry's field says whose it is through aronia:focus, not by following the link, and Edit opens the field there");
   await shoot(a.page, "link-alt-click-en-light");
   await axeCheck(a.page, "editing on the page (en, light)");
   await cspCheck(a.page, "editing on the page (en, light)", a.errors);
@@ -6082,6 +6084,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     );
     if (keyboard)
       await a.context.addInitScript(onScreenKeyboard);
+    const refreshes = serverCalls(a.page);
     await a.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
     await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page on the stage didn't load"));
     const site = a.page.frameLocator('[data-testid="preview-frame"]');
@@ -6094,7 +6097,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const named = async (name) => (await a.page.getByRole("dialog", { name }).count()) === 1;
     const kind = () => surface.getAttribute("data-surface");
     const gone = (what) => surface.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(what));
-    return { ...a, site, surface, named, kind, gone };
+    return { ...a, site, surface, named, kind, gone, refreshes };
   };
   /** The first thing done on a page just opened: once, as a person would, when the overlay has heard which fields there are. */
   const opens = async (v, what, act, opened) => {
@@ -6399,6 +6402,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await until("closing the drawer didn't give the page the focus back", () => frame.evaluate((el) => el === document.activeElement), 20);
 
   // Formatted text takes what the keyboard leaves.
+  // The page's refresh after the change taken back puts it where it was scrolled: finished before it is scrolled here.
+  await p.refreshes.settled("the page after Undo changes in the drawer");
   await body(p).scrollIntoViewIfNeeded();
   await body(p).locator("p").first().tap();
   await until("a tap on the formatted text didn't open it", () => p.named("Text"), 20);

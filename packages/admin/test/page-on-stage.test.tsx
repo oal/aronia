@@ -95,6 +95,8 @@ class Cms {
   /** The changeset's state, and whether the entries can be read, as another person leaves them. */
   state: () => string = () => "open";
   readable: () => boolean = () => true;
+  /** Waited for before an entry is answered: a slow read. */
+  reading: (id: string) => Promise<void> | undefined = () => undefined;
 
   constructor(leases: Json[] = []) {
     this.drafts.get(ID)!.leases = leases;
@@ -147,7 +149,10 @@ function host(options: { leases?: Json[]; operations?: string[]; leaseAnswer?: P
     }
     for (const id of [ID, ARTICLE2]) {
       if (path === `${BASE}/entries/${id}` && call.method === "PATCH") return cms.write(id, call.body as { set?: { heading?: string }; baseRevision: number });
-      if (path === `${BASE}/entries/${id}` && call.method === "GET") return cms.readable() ? { status: 200, body: cms.read(id) } : { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry" } };
+      if (path === `${BASE}/entries/${id}` && call.method === "GET") {
+        await cms.reading(id);
+        return cms.readable() ? { status: 200, body: cms.read(id) } : { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry" } };
+      }
     }
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: author() };
     if (path.endsWith("/leases") && options.leaseAnswer) return { status: 200, body: await options.leaseAnswer };
@@ -388,6 +393,25 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     await waitFor(() => expect(location(router).pathname).toBe(`/entries/${ARTICLE2}`));
     expect(cms.heading(ID)).toBe("Hello");
     expect(cms.heading(ARTICLE2)).toBe("Elsewhere");
+  });
+
+  it("takes the page back when Back is pressed before the entry of a page followed in the frame was read", async () => {
+    const cms = new Cms();
+    const { router, iframe } = await start(cms);
+    await offered(iframe);
+    let answer: () => void = () => undefined;
+    cms.reading = (id) => (id === ARTICLE2 ? new Promise((resolve) => (answer = resolve)) : undefined);
+    fromSite(iframe, ready("/news/elsewhere"));
+    await waitFor(() => expect(location(router).pathname).toBe(`/entries/${ARTICLE2}`));
+    act(() => router.history.back());
+    await waitFor(() => expect(location(router).pathname).toBe(`/entries/${ID}`));
+    await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(iframe));
+    const back = await frame();
+    expect(new URL(back.src).searchParams.get("path")).toBe("/news/hello");
+    act(() => answer());
+    fromSite(back, ready("/news/hello"));
+    expect(location(router).pathname).toBe(`/entries/${ID}`);
+    expect(screen.getByTestId("preview-frame")).toBe(back);
   });
 
   it("writes what isn't written yet before a page followed in the frame closes it, asking nothing", async () => {
