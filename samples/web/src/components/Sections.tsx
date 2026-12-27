@@ -7,7 +7,7 @@ import type { Article, Hero, Quote } from "../aronia.gen";
  */
 export function Sections({ entry }: { entry: Article }) {
   const { sections } = entry.fields;
-  if (sections.length === 0) return null;
+  if (!sections?.length) return null;
   return (
     <div className="sections">
       <ComponentList items={sections} of={entry} field="sections" components={{ hero: HeroSection, quote: QuoteSection }} />

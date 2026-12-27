@@ -10,10 +10,12 @@ public sealed class ManifestTests
     [InlineData("samples/Example.Model/aronia.schema.json")]
     [InlineData("tests/Aronia.TestModel/aronia.schema.json")]
     [InlineData("tests/Aronia.PackageModel/aronia.schema.json")]
+    [InlineData("tests/Aronia.TestPackageModel/aronia.schema.json")]
     public void The_committed_manifest_matches_the_generated_one(string path)
     {
         var expected = path.StartsWith("samples", StringComparison.Ordinal)
             ? Example.Model.ExampleModel.ManifestJson
+            : path.Contains("TestPackageModel", StringComparison.Ordinal) ? Aronia.TestPackageModel.PackageOnlyModel.ManifestJson
             : path.Contains("PackageModel", StringComparison.Ordinal) ? Aronia.PackageModel.PackageSiteModel.ManifestJson : TestModel.TestModel.ManifestJson;
         var committed = File.ReadAllText(Path.Combine(RepositoryRoot(), path)).Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Equal(expected + "\n", committed);

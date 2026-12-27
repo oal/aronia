@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    In the outer build of a multi-targeted content package, the project does not import build/ targets through its
+    package reference. Pack its Labels.*.resx files here, so they reach the package. The build/ target packs them in
+    single-target builds, and the conditions keep a project from adding the same file twice.
+  -->
+  <ItemGroup Condition="'$(AroniaContentPackage)' == 'true' and '$(TargetFramework)' == ''">
+    <None Include="$(MSBuildProjectDirectory)/Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels/$(AssemblyName)" />
+  </ItemGroup>
+</Project>

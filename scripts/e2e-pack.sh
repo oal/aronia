@@ -83,11 +83,11 @@ pack() {
   done
   exec 9>&-
 
-  # One solution of everything under src/ and the templates, so the packages build once and at once. The admin demonstration
-  # is left out: no E2E script uses it, and it builds the demonstration.
+  # One solution of everything under src/, the templates and the test content packages, so the packages build once and at
+  # once. The admin demonstration is left out: no E2E script uses it, and it builds the demonstration.
   {
     echo '<Solution>'
-    for project in "$snapshot"/src/*/*.csproj "$snapshot"/templates/*/*.csproj; do
+    for project in "$snapshot"/src/*/*.csproj "$snapshot"/templates/*/*.csproj "$snapshot"/tests/Aronia.TestPackage/*.csproj "$snapshot"/tests/Aronia.TestPackage.Dependent/*.csproj; do
       [[ "$project" == */Aronia.Admin.Demo.csproj ]] || echo "  <Project Path=\"${project#"$snapshot/"}\" />"
     done
     echo '</Solution>'

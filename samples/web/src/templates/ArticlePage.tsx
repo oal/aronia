@@ -32,6 +32,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
   const editable = useEditable();
   const preview = usePreview() !== null;
   const words = wordsOf(entry.locale);
+  const shownKind = kind ?? "story";
   // From GraphQL: the author whole (the resolve's stub has only its title) and each tag's label.
   const details = useContext(ArticleDetailsContext)?.entry;
   const graphqlAuthor = details?.__typename === "Article" && details.author ? readFragment(AuthorCard, details.author) : null;
@@ -40,15 +41,15 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
     <article className="article">
       <header className="article-header">
         <Breadcrumbs crumbs={page.breadcrumbs} locale={entry.locale} />
-        <p className={`eyebrow kind kind-${kind}`}>{words.kinds[kind]}</p>
+        <p className={`eyebrow kind kind-${shownKind}`}>{words.kinds[shownKind]}</p>
         <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
         {(summary !== null || preview) && (
           <p className="summary" {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
         )}
         <p className="byline">
           {/* The author is a reference stub: its title is enough for a byline. */}
-          {author !== null && <span className="author">{`${words.by} ${author.sys.title ?? ""}`}</span>}
-          <time dateTime={publishedOn}>{formatDate(publishedOn, entry.locale)}</time>
+          {author && <span className="author">{`${words.by} ${author.sys.title ?? ""}`}</span>}
+          {publishedOn && <time dateTime={publishedOn}>{formatDate(publishedOn, entry.locale)}</time>}
         </p>
       </header>
       {hero !== null && (
@@ -68,11 +69,11 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
       </div>
       <Sections entry={entry} />
       <footer className="article-footer">
-        {(graphqlTags ?? tags).length > 0 && (
+        {(graphqlTags ?? tags ?? []).length > 0 && (
           <ul className="tags" aria-label={words.tags}>
             {graphqlTags !== null
               ? graphqlTags.map((tag) => <li key={tag.id}>{tag.label}</li>)
-              : tags.map((tag) => <li key={tag.id}>{tag.sys.title}</li>)}
+              : (tags ?? []).map((tag) => <li key={tag.id}>{tag.sys.title}</li>)}
           </ul>
         )}
         {graphqlAuthor !== null && (
@@ -92,7 +93,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
  */
 ArticlePage.head = (entry: Article): TemplateHead => {
   const { seo, summary, body } = entry.fields;
-  const description = seo.description ?? summary ?? (stegaClean(toPlainText(body)).slice(0, 160) || null);
+  const description = seo.description ?? summary ?? (body ? stegaClean(toPlainText(body)).slice(0, 160) || null : null);
   return seo.title !== null ? { title: seo.title, description } : { description };
 };
 
@@ -106,11 +107,11 @@ ArticlePage.jsonLd = (entry: Article, { absolute }: JsonLdContext): JsonLdInput 
     "@type": "Article",
     headline: heading,
     description: summary,
-    datePublished: publishedOn,
+    ...(publishedOn ? { datePublished: publishedOn } : {}),
     dateModified: entry.sys.publishedAt,
     author: { "@type": "Person", name: author?.sys.title },
     image: absolute(hero?.url),
-    keywords: tags.map((tag) => tag.sys.title),
+    keywords: (tags ?? []).map((tag) => tag.sys.title),
     inLanguage: entry.locale,
   };
 };

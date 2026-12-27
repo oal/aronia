@@ -18,5 +18,4 @@ It takes part in the preview protocol too: [preview](../../packages/preview/AGEN
   (`RenderGate`), without sleeps.
 - The overlay's script that `Aronia.Razor` serves is the build of `packages/razor` (private) over `@aronia-cms/preview`, made and
   embedded by the .NET build as the admin's is. `packages/razor/test` runs the built file, so it needs `pnpm build` first.
-- 07's examples of visitors who sign in and forms are the code in `tests/Aronia.Razor.Tests/Examples` (`DocsExampleTests` compares them, by the
-  fences' `example=…`): change both.
+- `tests/Aronia.Razor.Tests/Examples` is an app that uses the visitor hook, a form and page endpoints as the website documents them: change both.

@@ -48,6 +48,8 @@ ARN0044 | Aronia.Model | Error | Content package error
 ARN0045 | Aronia.Model | Error | Default attribute doesn't fit the field
 ARN0046 | Aronia.Model | Error | Matched attribute doesn't apply
 ARN0047 | Aronia.Model | Warning | An invariant item field is outside a matched list
+ARN0048 | Aronia.Model | Error | Invalid content package setting
+ARN0049 | Aronia.Model | Warning | Content package labels aren't packed
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name

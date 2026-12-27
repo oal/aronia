@@ -500,6 +500,10 @@ makes its own gate script or lock.
   the defaults in the site model's manifest. It throws when the model has no content type or plain object from that
   assembly. `ContentModel.PackageObjects` gives it only the plain objects that come from packages, through their
   generated serializers.
+- `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is the release check for a content package
+  ([10](10-platform.md#writing-a-content-package)): it reports changes a site's schema plan can't safely apply, and
+  refuses an empty baseline or current manifest. A test model that includes only the package writes its manifest; keep
+  the manifest of the latest release beside it as the baseline and move the baseline at a release, never before.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
@@ -771,8 +775,8 @@ shows up. A page at `/admin` is refused while the site and the CMS share a host 
 `HostNameTests` hold the rest: what answers on which host name, no background work, and a host deployed before or after the
 other. `SiteOnlyDatabaseTests` ask a site-only host for everything it serves as a database user that may only read. `AroniaTestHost.StartReplicaAsync(changes)` starts such a second host over a test's database.
 
-[07](07-frontend.md#visitors-who-sign-in)'s examples of visitors who sign in and of a form are in `tests/Aronia.Razor.Tests/Examples`, and run; a
-test keeps the page's blocks (marked `example=…`) equal to them. `scripts/e2e-template.sh` proves the starter from the packages, without Node on the
+`tests/Aronia.Razor.Tests/Examples` is an app with visitors who sign in, a form and page endpoints, as the website documents them, and
+`ExampleAppTests` runs it. `scripts/e2e-template.sh` proves the starter from the packages, without Node on the
 `PATH`: built without a warning, `ARN0034` when a template is removed, tested, under `aronia dev` (the page, a 404, preview, a publish, an edited
 template), the output of `dotnet publish` in Production, and under its AppHost. `ARONIA_E2E_TPL_ONLY=razor` runs that pass alone.
 

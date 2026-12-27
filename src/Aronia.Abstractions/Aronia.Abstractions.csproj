@@ -20,5 +20,6 @@
     <None Include="../Aronia.Generators/bin/$(Configuration)/netstandard2.0/Aronia.Generators.dll"
           Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="build/Aronia.Abstractions.props;build/Aronia.Abstractions.targets" Pack="true" PackagePath="build" />
+    <None Include="buildMultiTargeting/Aronia.Abstractions.targets" Pack="true" PackagePath="buildMultiTargeting" />
   </ItemGroup>
 </Project>
