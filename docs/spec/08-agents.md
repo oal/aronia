@@ -741,7 +741,7 @@ publish: true
   plan says what the site has. Each `$asset` value stays as its own step and field wrote it, with its reference form
   (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field,
   or a new reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in
-  step order, without the fields the asset localizes when the step's locale differs from that value's: the new step
+  step order, without the fields the asset localizes (also through an earlier key) when the step's locale differs from that value's: the new step
   doesn't set texts the site doesn't have in that locale. A translation of an asset whose localized fields are all
   empty can't be written by a plan, since a `set` step that changes no value creates no variant, so the export says
   with a warning that it leaves it out. References to the plan's entries are `{ $key }`, and an asset the plan names

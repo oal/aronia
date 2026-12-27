@@ -492,6 +492,60 @@ public sealed class PlanExportFaultTests
             (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
     }
 
+    private sealed class RenamedCaptionModel : IContentModel
+    {
+        private const string Hash = "sha256:renamedcaption000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            var caption = manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "image")!["fields"]!.AsArray()
+                .OfType<JsonObject>().Single(f => (string?)f["key"] == "caption");
+            caption["renamedFrom"] = new JsonArray("oldCaption");
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task A_new_translation_using_an_image_omits_its_localized_fields_written_under_earlier_keys()
+    {
+        await using var source = await SampleHost.StartAsync<RenamedCaptionModel>();
+        await using var target = await SampleHost.StartAsync<RenamedCaptionModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot, oldCaption: Old } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var asset = AssetId(Convert.FromBase64String(Png));
+        (await cli.RunAsync("locale", "add", Id("one"), "nb", "--from", "en", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = await ReadPlanAsync(plan);
+        var set = exported["steps"]!.AsArray().OfType<JsonObject>()
+            .Single(s => s["set"] is not null && (string?)s["locale"] == "nb");
+        var hero = set["fields"]!["hero"]!.AsObject();
+        Assert.False(hero.ContainsKey("oldCaption"), hero.ToJsonString());
+        Assert.False(hero.ContainsKey("caption"), hero.ToJsonString());
+        var localesBefore = (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString();
+        var fieldsBefore = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(localesBefore, (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString());
+        Assert.Equal(fieldsBefore, (await GetAsync(cli, asset))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(localesBefore, (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
+        Assert.Equal(fieldsBefore, (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
     // #855: an entry that exists only outside the default locale exports as a plan an empty host takes.
     [Fact]
     public async Task An_article_only_in_other_locales_exports_as_a_plan_an_empty_host_takes()

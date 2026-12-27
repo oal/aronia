@@ -1082,7 +1082,9 @@ internal sealed class PlanValueMapper
                 continue;
             }
             var head = name.Split('.', '[')[0];
-            if (type.Fields.FirstOrDefault(f => f.Key == head)?.Localized == true)
+            var field = type.Fields.FirstOrDefault(f => f.Key == head)
+                ?? type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true);
+            if (field?.Localized == true)
             {
                 value.Remove(name);
             }
