@@ -5,7 +5,7 @@ using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
-/// <summary>The review's findings against the paged tree (docs/perf/v1-readiness.md, finding 21 and after).</summary>
+/// <summary>The review's findings against the paged tree.</summary>
 public sealed class TreeFixTests
 {
     private static async Task<List<string>> ChildrenAsync(AroniaTestHost host, string root, string? token = null)

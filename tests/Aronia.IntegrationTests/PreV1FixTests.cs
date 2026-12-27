@@ -8,7 +8,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Fixes before v1, from the open findings of the stress tests (docs/perf/v1-readiness.md#open-findings), where no
+/// Fixes before v1, from the open findings of the stress tests, where no
 /// better home exists.
 /// </summary>
 public sealed class PreV1FixTests

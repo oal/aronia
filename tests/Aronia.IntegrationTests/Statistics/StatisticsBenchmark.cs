@@ -14,7 +14,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 namespace Aronia.IntegrationTests.Statistics;
 
 /// <summary>
-/// The statistics operations on a large site (docs/perf/statistics.md): <c>ARONIA_PERF_ENTRIES</c> published pages (default
+/// The statistics operations on a large site: <c>ARONIA_PERF_ENTRIES</c> published pages (default
 /// 100 000) under 100 sections, a tenth of them (another tenth each day) with views every day of the last 180, a hundredth with fetches by
 /// each of three AI bots, 2 000 terms and 500 missing addresses a day. Reports p50/p95 of each over HTTP; the bar is 300 ms for
 /// <c>statistics.pages</c> and 750 ms for <c>statistics.findings</c>, which is measured once more with 1 500 missing addresses that all
