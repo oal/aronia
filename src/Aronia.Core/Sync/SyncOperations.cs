@@ -753,9 +753,9 @@ internal static class SyncItems
         var result = new JsonObject();
         foreach (var (key, value) in values ?? [])
         {
-            if (type.FindField(key) is { Retired: false } field && !type.Computed.Contains(field))
+            if (UpdateEntryHandler.FindField(type, key) is { Retired: false } field && !type.Computed.Contains(field))
             {
-                result[key] = value?.DeepClone();
+                result[field.Key] = value?.DeepClone();
             }
         }
         RetiredFields.Strip(schema, type, result);

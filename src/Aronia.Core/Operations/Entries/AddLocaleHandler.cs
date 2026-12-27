@@ -42,7 +42,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         }
         foreach (var (path, _) in op.Fields ?? [])
         {
-            if (type.FindField(EntryWrites.TopField(path)) is { Localized: false })
+            if (UpdateEntryHandler.FindField(type, EntryWrites.TopField(path)) is { Localized: false })
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{path}' is an invariant field; a variant holds localized fields only.",
                     "Change invariant fields with entries.update.", [new ProblemError("/fields/" + path, "badInput", "Not a localized field")]);

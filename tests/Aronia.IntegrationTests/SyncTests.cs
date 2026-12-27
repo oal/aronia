@@ -1185,6 +1185,61 @@ public sealed class SyncTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A field in a sync feed under its earlier key (<c>RenamedFrom</c>) is written under its current key, and a value
+    /// that can't be written is set aside as for any field.
+    /// </summary>
+    [Fact]
+    public async Task A_field_that_arrives_under_its_earlier_name_is_stored_under_its_current_one()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        values["title"] = values["heading"]?.DeepClone();
+        values.Remove("heading");
+        page = page with { Items = [item with { Invariant = values }] };
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page }) };
+        do
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        while (results[^1].More);
+        Assert.Empty(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("published", results[^1].Step);
+        var read = (await target.Query.GetJson($"entries/{root}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Heading home", Field(read, "heading"));
+        Assert.Equal("Heading home", Field(read, "title"));
+    }
+
+    [Fact]
+    public async Task A_field_that_arrives_under_its_earlier_name_with_a_value_that_cant_be_written_is_reported_invalid()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        values["title"] = 123;
+        values.Remove("heading");
+        page = page with { Items = [item with { Invariant = values }] };
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page }) };
+        do
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        while (results[^1].More);
+        var conflict = Assert.Single(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("invalid", conflict.Reason);
+        Assert.Contains("'heading' must be a string", conflict.Detail, StringComparison.Ordinal);
+        (await target.Query.GetJson($"entries/{root}?site=main&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
     [Fact]
     public async Task A_push_waits_for_approval_on_a_production_like_target_and_applies_directly_in_development()
     {

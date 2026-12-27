@@ -352,8 +352,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? []).Select(EntryWrites.TopField)
             .Select(f => FindField(type, f)).OfType<FieldSchema>()];
 
-    /// <summary>A field by its key, or by one it had before a rename (a patch may name it so).</summary>
-    private static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
+    /// <summary>A field by its key, or by an earlier key it was renamed from (input may name it so).</summary>
+    internal static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
 
     /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
     private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>
