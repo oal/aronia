@@ -3386,19 +3386,21 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   ok("at phone width neither tree scrolls sideways, the panel's rows are 44 px or more, and picking a page closes the panel");
 
   // 10b. The panel's tree at desktop width: the page on the stage is filled, whichever way it was opened.
-  const p = await open();
-  await p.page.goto(`${host}/admin/entries/${contact.id}?locale=en`);
-  await panelRow(p.page, "Contact").waitFor({ timeout: 15_000 }).catch(() => fail("the panel's tree doesn't open the pages above the page on the stage"));
-  await until("the page on the stage isn't marked in the panel's tree", async () => (await panelRow(p.page, "Contact").getAttribute("aria-current")) === "page", 40);
-  await check(p.page, p.errors, "the panel's tree beside the page on the stage (en, light, desktop)");
-  await shoot(p.page, "site-tab-en-light-desktop");
-  await panelRow(p.page, "About us").click();
-  await p.page.waitForURL(new RegExp(`/admin/entries/${about.id}`), { timeout: 15_000 });
-  await until("the mark didn't follow to About us", async () => (await panelTree(p.page).locator('[aria-current="page"]').getAttribute("data-key")) === about.id, 40);
-  await p.page.locator('[data-path="heading"] :is(input, textarea)').first().waitFor({ timeout: 15_000 });
-  await p.page.goto(`${host}/admin/`);
-  await p.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
-  await p.context.close();
+  const beside = await open();
+  // Content chooses the site (`watch`): under All sites the panel has no tree.
+  await openTree(beside.page);
+  await beside.page.goto(`${host}/admin/entries/${contact.id}?locale=en`);
+  await panelRow(beside.page, "Contact").waitFor({ timeout: 15_000 }).catch(() => fail("the panel's tree doesn't open the pages above the page on the stage"));
+  await until("the page on the stage isn't marked in the panel's tree", async () => (await panelRow(beside.page, "Contact").getAttribute("aria-current")) === "page", 40);
+  await check(beside.page, beside.errors, "the panel's tree beside the page on the stage (en, light, desktop)");
+  await shoot(beside.page, "site-tab-en-light-desktop");
+  await panelRow(beside.page, "About us").click();
+  await beside.page.waitForURL(new RegExp(`/admin/entries/${about.id}`), { timeout: 15_000 });
+  await until("the mark didn't follow to About us", async () => (await panelTree(beside.page).locator('[aria-current="page"]').getAttribute("data-key")) === about.id, 40);
+  await beside.page.locator('[data-path="heading"] :is(input, textarea)').first().waitFor({ timeout: 15_000 });
+  await beside.page.goto(`${host}/admin/`);
+  await beside.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
+  await beside.context.close();
   ok("the panel's tree opened the pages above Contact, marked it, and followed to About us when that was picked");
 
   // 11. The preview: an image uploaded in place, never published, shows through a URL bound to the preview token.
@@ -7547,7 +7549,9 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await row("Help centre").waitFor({ timeout: 15_000 }).catch(() => fail("Docs' tree doesn't show Help centre"));
   if ((await row(mainHome.title).count()) !== 0) fail(`Docs' tree shows ${mainHome.title}, main's front page`);
   types = await indexed();
-  if (!types.includes("Guide") || types.includes("Article") || types.includes("Journal") || types.includes("Site settings")) fail(`Docs' Also on the site lists ${types.join(", ")}`);
+// The tree's own types have their lists beside the tree on the stage.
+  const treeTypes = (await a.page.locator(".tree-types li").allInnerTexts()).map((t) => t.trim());
+  if (!treeTypes.includes("Guide") || treeTypes.includes("Journal") || types.includes("Article") || types.includes("Site settings")) fail(`Docs lists ${treeTypes.join(", ")} beside its tree and ${types.join(", ")} in the panel`);
   await check(a.page, a.errors, "the page tree in Docs (en, light, desktop)");
   await shoot(a.page, "tree-docs-en-light-desktop");
   ok("the switcher lists All sites, Example and Docs; each site's tree and Also on the site are its own (a guide only in Docs, an article only in Example)");
