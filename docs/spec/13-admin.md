@@ -359,8 +359,8 @@ A page opens in Browse, and an entry just made opens in Edit. A mode that can't 
 page, Edit and Translate for a person who may only read. With one mode left there is no control. The mode is in the address
 (`?mode=edit`), which a link to another page keeps, so a reload and Back work. A link to a field (`?field=`) opens in Edit.
 
-The entry's lease is held while the person can change it: in Edit and Translate, and in Browse while the drawer shows the fields
-([Edit leases](#edit-leases)). So looking around the site keeps nobody out. In Browse the frame is told so with `aronia:browse`
+The entry's lease is held while the person can change it: in Edit and Translate, and in Browse from the first field in the
+drawer they go into or change until the drawer closes ([Edit leases](#edit-leases)). So looking around the site keeps nobody out. In Browse the frame is told so with `aronia:browse`
 ([07](07-frontend.md#browsing-the-page)), only when its overlay named the feature. With an older overlay the regions are still
 outlined, and a click on one does nothing.
 

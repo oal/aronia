@@ -248,6 +248,14 @@ export async function seed({ host, ola, kari, dev }) {
 /** The page tree on the stage (/admin/content), and the panel's Site tab's: both can be on one page. */
 const stageTree = (page) => page.getByTestId("content-tree");
 const panelTree = (page) => page.getByTestId("panel-tree");
+/** Opens a page's row. The tree opens its root itself, maybe a moment later: a press on the chevron then would close it. */
+async function openRow(row) {
+  const opened = () => row.and(row.page().locator('[aria-expanded="true"]')).waitFor({ timeout: 5_000 });
+  await opened().catch(async () => {
+    await row.locator(".tree-chevron").click();
+    await opened();
+  });
+}
 /** A page's row by its title: the row's name goes on with its marks ("Contact, Changed in the shared draft"). */
 const named = (title) => new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(,|$)`);
 const treeRow = (page, title) => stageTree(page).getByRole("row", { name: named(title) });
@@ -327,9 +335,11 @@ async function watch(context, { site = "main" } = {}) {
     const response = await route.fetch().catch(() => null);
     if (response === null) return route.abort().catch(() => {});
     if (!response.ok()) return route.fulfill({ response });
-    const body = await response.json();
+    // The tab may have closed meanwhile, and the answer with it.
+    const body = await response.json().catch(() => null);
+    if (body === null) return route.abort().catch(() => {});
     for (const type of body.manifest?.types ?? []) delete type.writeMode;
-    await route.fulfill({ response, json: body });
+    await route.fulfill({ response, json: body }).catch(() => {});
   });
   await context.addInitScript((site) => {
     window.__cspViolations = [];
@@ -453,7 +463,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
         await root.waitFor({ timeout: 15_000 });
-        if ((await root.getAttribute("aria-expanded")) === "false") await root.locator(".tree-chevron").click();
+        await openRow(root);
         await stageTree(page).locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
       }
       if (name === "treecs") {
@@ -1141,6 +1151,9 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   if (await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly)) fail("taking over didn't make the form editable");
   const kariLease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
   if (!kariLease.takenOver) fail(`Kari wasn't told the lease was taken over: ${JSON.stringify(kariLease)}`);
+  // Leaving the page gives the lease up (closing the context doesn't), so the page isn't read-only in a later flow.
+  await c.page.goto(`${host}/admin/`);
+  await c.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
   await c.context.close();
   ok("under Kari's lease the form was read-only with Take over; taking over made it editable and Kari was told");
 
@@ -3957,7 +3970,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await d.page.goto(`${host}/admin/content`);
   const row = (title) => treeRow(d.page, title);
   await row(home.title).waitFor({ timeout: 15_000 });
-  if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
+  await openRow(row(home.title));
   await row("Seasonal guides").waitFor({ timeout: 15_000 });
   await row("Seasonal guides").getByRole("button", { name: "Actions for Seasonal guides" }).click();
   await d.page.getByRole("menuitem", { name: "Delete" }).click();
@@ -4568,10 +4581,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const row = stageTree(d.page).locator(`[role="row"][data-key="${tours}"]`);
   const home = stageTree(d.page).locator(`[role="row"][data-key="${homeId}"]`);
   await home.waitFor({ timeout: 15_000 });
-  // The tree opens its root itself, maybe a moment later: a press on the chevron then would close it.
-  await row.waitFor({ timeout: 5_000 }).catch(async () => {
-    if ((await home.getAttribute("aria-expanded")) !== "true") await home.locator(".tree-chevron").click();
-  });
+  await openRow(home);
   await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await stageTree(d.page).innerText().catch(() => "")).slice(0, 600)}`));
   await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
   await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
@@ -5514,7 +5524,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   const tree = stageTree(a.page);
   const row = (title) => treeRow(a.page, title);
   await row(home.title).waitFor({ timeout: 15_000 });
-  if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
+  await openRow(row(home.title));
   await row("Members' corner").waitFor({ timeout: 15_000 });
   await row("Members' corner").getByText("Visibility changed", { exact: true }).waitFor({ timeout: 15_000 }).catch(() => fail("the tree doesn't mark the section's drafted visibility change"));
   await row("Members' corner").getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail("the tree has no lock on the section"));
@@ -5690,7 +5700,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await rowOf(home.id).waitFor({ timeout: 15_000 });
   if ((await rowOf(home.id).getByTestId("tree-readonly").count()) !== 1) fail("the front page, outside Liv's section, isn't marked read-only");
   if ((await rowOf(home.id).getByRole("button", { name: /Drag/ }).count()) !== 0) fail("the front page, outside Liv's section, can be dragged");
-  if ((await rowOf(section.id).count()) === 0) await rowOf(home.id).getByRole("button", { name: "Show the pages under" }).click();
+  await openRow(rowOf(home.id));
   await rowOf(section.id).waitFor({ timeout: 15_000 });
   if ((await rowOf(section.id).getByTestId("tree-readonly").count()) !== 0) fail(`${section.title}, Liv's section, is marked read-only`);
   const others = children.filter((p) => p.id !== section.id);
@@ -5728,7 +5738,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await formReady(l.page);
   const sectionTitle = l.page.locator('[data-path="heading"] :is(input, textarea)').first();
   await sectionTitle.waitFor({ timeout: 15_000 });
-  await until(`${section.title}'s title isn't editable for Liv`, async () => !(await sectionTitle.evaluate((el) => el.readOnly)));
+  await until(async () => `${section.title}'s title isn't editable for Liv: ${await l.page.locator(".editor-strip").innerText({ timeout: 1000 }).catch(() => "")}`, async () => !(await sectionTitle.evaluate((el) => el.readOnly)));
   if ((await l.page.getByTestId("editor-outside-limits").count()) !== 0) fail(`${section.title} says it's outside Liv's limits`);
   ok("the editor: the front page read-only with the reason and no lease taken; Liv's section editable");
   const livState = await l.context.storageState();
@@ -8447,7 +8457,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   await a.page.goto(`${host}/admin/content`);
   const row = stageTree(a.page).locator(`[role="row"][data-key="${returns}"]`);
   await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).waitFor({ timeout: 15_000 });
-  if ((await row.count()) === 0) await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click();
+  await openRow(stageTree(a.page).locator(`[role="row"][data-key="${home}"]`));
   await row.getByRole("button", { name: /^Actions for/ }).click({ timeout: 15_000 });
   await a.page.getByRole("menuitem", { name: /Unpublish/ }).click();
   const unpublish = a.page.getByRole("alertdialog");
