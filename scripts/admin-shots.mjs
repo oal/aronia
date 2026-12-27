@@ -4308,9 +4308,10 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const together = (await asDev("GET", "changesets?state=published&limit=100")).items.filter((x) => !before.includes(x.id));
   if (together.length !== 0) fail(`the two pages went out through ${JSON.stringify(together.map((x) => x.title))}, not in one publish`);
   await shoot(e.page, "published-several-en-light-desktop");
-  const same = await openDialog(e.page, paths);
-  await same.getByTestId("publish-nothing").filter({ hasText: "is the same as on the site" }).waitFor({ timeout: 15_000 });
-  await check(e.page, e.errors, "publish dialog with nothing to publish");
+  await e.page.goto(`${host}/admin/entries/${paths}?locale=en`);
+  await e.page.getByTestId("editor-nothing").waitFor({ timeout: 15_000 }).catch(() => fail("the bar doesn't say that a page live as it is has nothing to publish"));
+  if ((await e.page.getByTestId("editor-publish").count()) > 0) fail("the bar offers to publish a page that is live as it is");
+  await check(e.page, e.errors, "a page with nothing to publish");
   await e.context.close();
   ok("two pages were published together with Ctrl+Enter, past one with a problem; a page live as it is says so");
 
