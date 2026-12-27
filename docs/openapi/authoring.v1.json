@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:79a174f9e4a6fd74c4075d251a719cf61a20743defc9b74704c3558b6206cc3f"
+    "x-aronia-catalog-hash": "sha256:1e2a463f5c2443ce2344dcf7e8b1429737a7d94e4f64f6ad1e0b77313fc875e5"
   },
   "servers": [
     {
@@ -5207,7 +5207,6 @@
           "validation/treeTooDeep",
           "validation/publishUntilConflict",
           "validation/publishUntilPassed",
-          "validation/publishUntilPassed",
           "validation/referenced",
           "validation/liveChildren",
           "validation/mountInUse",
@@ -5340,7 +5339,6 @@
           "validation/liveChildren",
           "validation/mountInUse",
           "validation/publishUntilConflict",
-          "validation/publishUntilPassed",
           "validation/publishUntilPassed",
           "validation/breaksScheduled",
           "not_found/entry",
