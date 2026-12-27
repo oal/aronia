@@ -1137,8 +1137,7 @@ A NuGet package can bring entry and component types to a site's model without ch
 The package builds like any library; it declares what it is and its prefix, and a site names it. It writes no manifest
 and has no host.
 
-**The project.** Reference `Aronia.Abstractions`, which carries the attributes, the source generator, its build target
-and the packing and reading of the package's labels. Mark the project packable and as a content package:
+**The project.** Reference `Aronia.Abstractions`. Mark the project packable and as a content package:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1155,20 +1154,14 @@ and the packing and reading of the package's labels. Mark the project packable a
 </Project>
 ```
 
-In this repository a package project sets `<AroniaModelProject>true</AroniaModelProject>` instead of the package
-reference, and still sets `<AroniaContentPackage>true</AroniaContentPackage>` (see `tests/Aronia.TestPackage`). The
-same targets file reads labels from a `ProjectReference` in this repository and from a `PackageReference` from a feed,
-so a consuming project needs no import of its own.
+In this repository a package project also sets `<AroniaModelProject>true</AroniaModelProject>`.
 
-**The assembly and its types.** `[assembly: ContentPackage("form")]` declares the package and the prefix its type keys
-start with: the prefix itself, or the prefix followed by an uppercase letter (`form`, `formEmailInput`). The package's
-build refuses what a compiled assembly can't express and anything unsafe in a stored field: page types, starting
-content, computed values with a `[Visibility]`, visibility groups, site declarations (`[Site]`), `[AllowedIn<T>]`
-on a package's type, non-public types, properties and constructors, keys without the prefix and field initializers
-that don't match what the site records ([04](04-schema.md#content-types-from-packages)). Sites and which sites allow a
-package's type belong to the site's model. Entry and component types are public records or classes with the compiler's
-parameterless constructor, public auto-property fields, and `[Default(…)]` where the default isn't what the C# default
-or initializer states. A package can't declare a visibility group; declare it in the site's model assembly.
+**The assembly and its types.** `[assembly: ContentPackage("form")]` declares the package and its key prefix (`form`,
+or `formEmailInput`). Packages declare entry and component types only, as public records or classes with the compiler's
+parameterless constructor, public auto-property fields, and `[Default(…)]` where the default differs from C#. Their build
+refuses page types, starting content, computed values with a `[Visibility]`, visibility groups, sites, generic
+`[AllowedIn<T>]`, non-public types, and unsafe fields or initializers ([04](04-schema.md#content-types-from-packages)).
+Sites and which sites allow a type belong to the site's model.
 
 **What the site chooses.** The site names the package with `[ContentModel(Include = typeof(…))]` and can't change the
 package's types. It can:
@@ -1180,36 +1173,21 @@ package's types. It can:
   interface field loses it from its list.
 
 **Labels.** The package ships `Labels.{language}.resx` files beside its types, in the model's key form (`{type}`,
-`{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)). With `AroniaContentPackage=true`,
-`Aronia.Abstractions` packs them into `buildTransitive/labels/<AssemblyName>/` whatever the package id is, also in the
-outer build of a multi-targeted package. A site build, or a project referencing a package project, adds the label files
-of its package and project references directly to `AdditionalFiles`, with the referenced assembly's name in
-`AroniaPackageAssembly` metadata that `CompilerVisibleItemMetadata` exposes to the generator. The generator compares that assembly name with the included
-package assemblies case-sensitively.
+`{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)); `AroniaContentPackage=true` packs them with
+the package, including for a multi-targeted package. The site's own label for a key wins, key by key and language by
+language; two packages translating one key differently in a language are `ARN0031` unless the site's own file chooses.
+A package's own build refuses a key it doesn't have (`ARN0031`) and reads only its own label files, not a dependency's.
+At a site, keys of left-out types and unknown keys are ignored; labels of a package the model doesn't include are
+ignored too.
 
-The site's own label for the same key wins, key by key and language by language. Two packages giving one key different
-text in a language is an error until the site's own file chooses. A language the package has no file for falls back to
-the default text. A package's file is checked in the package's own build: a key the package doesn't have is `ARN0031`
-there. At a site, nothing in a package's file is an error: keys of types the site left out, and any key the model
-doesn't have, are ignored. A package's own build reads only its own label files, not label files of a package it
-depends on. Labels of a package a model doesn't include are ignored, and installing a package without naming it changes
-nothing.
-
-**Testing it.** A test model that includes only the package and a site writes the package's manifest, committed beside
-the package's test model (in this repository `tests/Aronia.TestPackageModel`). Commit the manifest of the latest release
-beside it as the baseline and test that `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is empty.
-For a first release, commit the first release's manifest as the baseline; a null or empty baseline is refused with a message saying to commit it.
-`Compare` plans the two manifests with `SchemaPlanner.Plan` and reports unsupported steps; destructive steps except
-pruning what the released manifest had retired; required steps; singleton changes; and narrowing changes, except
-narrowing caused only by removing component types the released manifest had retired. It also reports a new required
-field without a default, which the plan doesn't say. **At a release, move the committed
-baseline**: copy the current manifest over the released one in the release commit, after the package's changes are
-final, never earlier; the next change is then measured against what users of that release have. For a break on purpose,
-move the baseline by hand and say so in the package's release notes. Use `ContentPackageDefaults.Compare` in the same
-tests as a backstop that a new C# instance has the defaults the manifest records. Test the packed packages from a local
-NuGet feed too: their labels must arrive in a site's build and show in the running admin's model, with the site's own
-label replacing one of them, including a package that depends on another and a package whose id differs from its
-assembly's name, and a site that includes only one of them.
+**Testing it.** A test model that includes only the package and a site writes the package's manifest. Commit it beside
+the package's test model with the manifest of the latest release as the baseline; `ContentPackageReleases.Compare`
+reports changes a site's schema plan can't safely apply, and is empty for a compatible release. At a release, copy the
+current manifest over the baseline after the changes are final, never earlier; for an intended break, move it by hand
+and say so in the package's release notes. Use `ContentPackageDefaults.Compare` as a backstop that a new C# instance has
+the defaults the manifest records. Test the packed package from a local NuGet feed too: its labels arrive in a site's
+build and running admin model, with the site's own label winning, including a dependent package and a package whose id
+differs from its assembly's name.
 
 **Changing it between releases.** Updating a package is an ordinary schema plan on the site ([04](04-schema.md#schema-migrations)):
 a renamed field names its earlier key with `[RenamedFrom]`, a field or type being removed is marked `[Retired]` for at

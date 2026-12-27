@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Everyday Query API reads on an ordinary test-model content set (docs/perf/typed-reads.md): whole and selected listings
+/// Everyday Query API reads on an ordinary test-model content set: whole and selected listings
 /// of small/medium articles, typed and GraphQL projections, a resolved page with an expanded reference, a preview stack,
 /// and search with a snippet. Reports median allocated bytes and elapsed time over <c>ARONIA_PERF_RUNS</c> (default 5)
 /// runs after two warm-ups. Runs only with <c>ARONIA_PERF=1</c>.
@@ -25,7 +25,7 @@ public sealed class EverydayReadsBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task Representative_reads_report_allocations_before_and_after_the_storage_cut()
     {
-        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the everyday reads benchmark (docs/perf/typed-reads.md).");
+        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the everyday reads benchmark.");
         var runs = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_RUNS"), out var r) && r > 0 ? r : 5;
         var count = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var n) && n > 0 ? n : 40;
         await using var host = await Hosts.StartAsync();

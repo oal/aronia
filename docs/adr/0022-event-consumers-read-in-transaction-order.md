@@ -330,7 +330,7 @@ larger operations run beside the writers of other entries.
   too) waits for it instead of only those of the entries it touches. Creating an entry locks no existing one, and reads take no such lock.
   Before this, an operation between 1,600 and about 14,000 entries kept only the writers of its own entries waiting; now it keeps all of them.
   A changeset of 2,000 pages publishes in about 2.6 seconds on Postgres' default settings; four editors of other pages saved about 1,900
-  times in as long without it, and 31 times beside it, the longest waiting 2.6 seconds ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)).
+  times in as long without it, and 31 times beside it, the longest waiting 2.6 seconds.
 - **Other locks stay few.** Changeset and user locks are a handful per transaction, placement locks one per parent a chunk of a plan
   (500 steps) places pages under, and row locks aren't in the table.
 - **A full table is a typed problem** all the same (`unavailable`/`lockTableFull`, naming the setting), since other databases and

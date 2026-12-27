@@ -394,9 +394,6 @@ open/in_review/approved ──abandon──▶ abandoned
 failed ──reopen──▶ open
 ```
 
-In v0 there are no approvals ([12 Roadmap](12-roadmap.md#left-out-of-v0)): a changeset goes from `open` (or
-`in_review`) straight to `scheduled` or `publishing`.
-
 As built (M8-B2): `changesets.requestReview` (`POST …/request-review`, optional `comment`) validates the changeset as
 publishing would, writes a checkpoint (reason `review`) of each of its drafts through the same function as a save, moves
 it from `open` to `in_review` (again from `in_review` or `approved` changes nothing) and emits
@@ -532,7 +529,7 @@ comes due.
   paging and draft-only routes therefore go through the same query engine code as published reads.
 - Preview responses are never cached publicly. Previewing "as of time T" (every changeset scheduled before T) is
   planned, and is a stack of the scheduled changesets in `publishAt` order.
-- **Two more read sources** (M24, [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24); the first built in M24-A1, the second in M24-B1), for comparing a
+- **Two more read sources** (M24; the first built in M24-A1, the second in M24-B1), for comparing a
   changeset on its pages ([13](13-admin.md#comparing-on-the-pages-m24)):
   - **published only**: what is live now, read as a preview: the published source itself (not a stack with no layers, which reads
     the same but costs a stack's statement), with a preview's behaviour on the read (`private, no-store`, a reader admitted to every

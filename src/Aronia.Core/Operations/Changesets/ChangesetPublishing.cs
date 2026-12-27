@@ -333,6 +333,7 @@ internal static class ChangesetPublishing
         if (publishing)
         {
             await Publisher.CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publisher.ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
         try
