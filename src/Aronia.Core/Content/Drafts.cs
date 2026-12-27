@@ -167,13 +167,35 @@ public static partial class Drafts
         if (normalizer is not null)
         {
             var used = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var change in changes)
+            for (var i = 0; i < changes.Count; i++)
             {
-                Walk(change, (set, values) => used.UnionWith(ComponentKeys.Collect(normalizer.Schema, set, values)));
+                var change = changes[i];
+                if (change.Value is null || change.Schema is not { } field)
+                {
+                    continue;
+                }
+                // An inner path's value takes the place of the matching part of an outer value: the outer value's keys
+                // there are not named by this write, so they don't keep a keyless list from reusing them.
+                var value = change.Value;
+                var replaced = changes.Where((other, j) => j != i && IsInside(other.Path, change.Path)).ToList();
+                if (replaced.Count > 0)
+                {
+                    value = value.DeepClone();
+                    foreach (var inner in replaced)
+                    {
+                        Prune(value, change.Segments, inner.Segments);
+                    }
+                }
+                var wrapper = change.Segments[^1].Key is not null ? new JsonArray(value) : null;
+                var holder = new JsonObject { [field.Key] = wrapper ?? value };
+                used.UnionWith(ComponentKeys.Collect(normalizer.Schema, new SingleField(field), holder));
+                holder.Remove(field.Key);
+                wrapper?.Clear();
             }
             // Whole values keep their stored keys wherever their input leaves keys out: matched lists at every level
             // compare with the list the item held before, and other lists and single components keep the stored key by
             // position and type. Applying the same input twice then changes nothing.
+            var wholeNexts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             var previousPositions = new ItemPositions();
             foreach (var change in changes)
             {
@@ -184,18 +206,41 @@ public static partial class Drafts
                 var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous);
                 var rootField = type.FindField(change.Segments[0].Field!);
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
+                var wholeNext = rootField is null ? null : WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
                 if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
                 {
                     MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
                         item, change.Pointer, normalizer.Notes, used, inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
-                        rootField: rootField, wholePrevious: wholePrevious);
+                        rootField: rootField, wholePrevious: wholePrevious, wholeNext: wholeNext);
                 }
                 else
                 {
                     MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, change.Value,
-                        change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious);
+                        change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious, wholeNext);
                 }
+            }
+
+            JsonNode? WholeNext(FieldSchema rootField)
+            {
+                if (wholeNexts.TryGetValue(rootField.Key, out var known))
+                {
+                    return known;
+                }
+                var holder = new JsonObject { [rootField.Key] = snapshot[rootField.Key]?.DeepClone() };
+                var positions = new ItemPositions();
+                foreach (var change in changes)
+                {
+                    if (change.Segments.Count == 0 || change.Segments[0].Field != rootField.Key)
+                    {
+                        continue;
+                    }
+                    Lay(holder, change.Segments, change.Value?.DeepClone(), positions);
+                }
+                var result = holder[rootField.Key];
+                holder.Remove(rootField.Key);
+                wholeNexts[rootField.Key] = result;
+                return result;
             }
             var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);
             taken.UnionWith(used);
@@ -275,6 +320,70 @@ public static partial class Drafts
     /// <summary>Whether <paramref name="path"/> addresses something inside the value at <paramref name="outer"/> (<c>sections[k:a].headline</c> inside <c>sections</c>).</summary>
     internal static bool IsInside(string path, string outer) =>
         path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
+
+    /// <summary>Removes from the value at <paramref name="outerSegments"/> the part that <paramref name="innerSegments"/> replaces.</summary>
+    private static void Prune(JsonNode root, IReadOnlyList<PathSegment> outerSegments, IReadOnlyList<PathSegment> innerSegments)
+    {
+        var at = outerSegments.Count;
+        JsonNode? current = root;
+        if (outerSegments[^1].HasFields && at < innerSegments.Count && innerSegments[at].Field is not null &&
+            current is JsonObject outerItem && outerItem["fields"] is JsonObject outerFields)
+        {
+            current = outerFields;
+        }
+        for (var i = at; i < innerSegments.Count; i++)
+        {
+            var segment = innerSegments[i];
+            var last = i == innerSegments.Count - 1;
+            if (segment.Key is { } key)
+            {
+                if (current is not JsonArray list)
+                {
+                    return;
+                }
+                var index = -1;
+                for (var j = 0; j < list.Count; j++)
+                {
+                    if (ItemPositions.KeyOf(list[j]) == key)
+                    {
+                        index = j;
+                        break;
+                    }
+                }
+                if (index < 0)
+                {
+                    return;
+                }
+                if (last)
+                {
+                    list.RemoveAt(index);
+                    return;
+                }
+                var item = list[index];
+                var next = innerSegments[i + 1];
+                current = segment.HasFields && next.Field is not null && item is JsonObject obj && obj["fields"] is JsonObject itemFields
+                    ? itemFields
+                    : item;
+            }
+            else
+            {
+                if (current is not JsonObject obj || segment.Field is not { } field)
+                {
+                    return;
+                }
+                if (last)
+                {
+                    obj.Remove(field);
+                    return;
+                }
+                var value = obj[field];
+                var next = innerSegments[i + 1];
+                current = segment.HasFields && next.Field is not null && value is JsonObject item && item["fields"] is JsonObject itemFields
+                    ? itemFields
+                    : value;
+            }
+        }
+    }
 
     /// <summary>
     /// Those of <paramref name="paths"/> that <paramref name="path"/> is inside (<see cref="IsInside"/>), the outermost

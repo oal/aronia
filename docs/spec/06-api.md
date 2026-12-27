@@ -997,16 +997,17 @@ objects' fields (`seo.title`) and items of component lists and lists of plain ob
 the patch also writes applies on top of it (`seo` and `seo.title` together: the object, then its field).
 `ops` (insert, move, remove, as built in M3) are applied in order after `set`: each names a list (a component list or
 a list of plain objects, also nested: `sections[k:7Hq2].items`), and `insert` takes a `value` (after or before a key,
-or at the end; a value without a key gets a new one), `move` a `key` (after or before another, or to the end),
-`remove` a `key`. They become a set of the whole list, so normalisation, references and conflicts follow the same
-rules; an unknown key is `not_found`/`component`. A `set` inside an item of the list (`sections[k:7Hq2].headline`)
-composes with them, applied on top of the list the ops make: it moves with its item, it may address an item an
-`insert` adds with its own key, and one inside an item an op removes is `usage`/`badPath` (it would be lost); the
-write reports the list once, its items and order compared with what was there. An item an insert op gives without a
-key gets a new key when the op is applied, in any list, matched or not; a dry run and the real call may give different
-new keys. A list that `set` or `unset` names, or one inside a value `set` writes whole (`sections[k:7Hq2]` with an op on
-`sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are detected per
-top-level field, so a component list counts as one field.
+or at the end; a value whose key is missing or null gets a new one in such a list), `move` a `key` (after or before
+another, or to the end), `remove` a `key`. They become a set of the whole list, so normalisation, references and
+conflicts follow the same rules; an unknown key is `not_found`/`component`. A `set` inside an item of the list
+(`sections[k:7Hq2].headline`) composes with them, applied on top of the list the ops make: it moves with its item, it
+may address an item an `insert` adds with its own key, and one inside an item an op removes is `usage`/`badPath` (it
+would be lost); the write reports the list once, its items and order compared with what was there. An item an insert
+op gives in a component or plain-object list with its key missing or null gets a new key when the op is applied, matched
+or not; a key that isn't text is left as sent for validation to refuse, and free-form JSON adds no key. A dry run and
+the real call may give different new keys. A list that `set` or `unset` names, or one inside a value `set` writes whole
+(`sections[k:7Hq2]` with an op on `sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are
+detected per top-level field, so a component list counts as one field.
 
 A matched-list write changes the entry's other languages in the layer written, as [03](03-content-model.md#components)
 describes.

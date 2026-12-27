@@ -934,8 +934,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   language's part is refused whole with `validation`/`fieldInvalid`, naming the language and the key.
   - **Lists sent without keys.** A matched list sent whole with keyless items reuses stored keys by position and warns
     `matchedListKeys` at the field's pointer when it has the same length, the same type at every position, any named key
-    matches the stored position, and no stored key it would reuse is named elsewhere in the same write; otherwise named
-    keys stay, the others get new keys, and it warns `matchedListKeys` when an existing item goes away, while keeping
+    matches the stored position, and no stored key it would reuse is named elsewhere in the same write, outside a part
+    another path in the patch replaces; otherwise named keys stay, the others get new keys, and it warns
+    `matchedListKeys` when an existing item goes away, its key is nowhere in the field after the write, while keeping
     every existing item and only adding is a plain addition without a warning. The same rule applies at every nested
     matched list: a list inside an item is compared with the list the item with the same key, or the same position when
     the outer list was paired so, held before, wherever in the field that item stood. A single component or plain

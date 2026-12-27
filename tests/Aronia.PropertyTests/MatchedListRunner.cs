@@ -437,6 +437,24 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
                 body["ops"] = new JsonArray(op);
                 break;
             }
+            case OuterOpKeylessNested outer:
+            {
+                body["ops"] = new JsonArray(new JsonObject
+                {
+                    ["op"] = "insert", ["path"] = "inputs", ["value"] = new JsonObject
+                    {
+                        ["key"] = outer.Key,
+                        ["type"] = "formInput",
+                        ["fields"] = new JsonObject { ["label"] = outer.Label, ["name"] = outer.Name },
+                    },
+                });
+                var set = model.SetBodyFor(command);
+                if (set.Count > 0)
+                {
+                    body["set"] = set;
+                }
+                break;
+            }
             case SetWhole whole:
                 body["set"] = new JsonObject
                 {
@@ -650,6 +668,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             "insert-choice", "move-choice", "remove-choice", "set-whole", "set-extra", "clear-extra",
             "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease", "add-locale", "replace-part",
             "move-option-0", "move-option-1", "move-option-2", "move-option-3", "set-nested-list-keyless", "resend-list-keyless",
+            "insert-input-keyless-options",
         ];
         var missing = kinds.Where(k => !_kinds.ContainsKey(k)).ToList();
         if (missing.Count > 0)

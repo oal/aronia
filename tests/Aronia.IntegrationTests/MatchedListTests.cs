@@ -1478,12 +1478,14 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         };
         var body = new JsonObject { ["locale"] = "en", ["target"] = "shared", ["set"] = set };
         var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(dry["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
         Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
         var dryNew = Fields(InputAt(dry["entry"]!, "a"))["options"]![0]!["key"]?.GetValue<string>();
         Assert.NotNull(dryNew);
         Assert.NotEqual("p", dryNew);
 
         var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
         Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
         var en = await EntryAsync(host, id, "en");
         var newKey = Fields(InputAt(en, "a"))["options"]![0]!["key"]?.GetValue<string>();
@@ -1639,5 +1641,114 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         Assert.Equal("a", (string?)item["key"]);
         Assert.Equal(newKey, item["fields"]!["options"]![0]!["key"]?.GetValue<string>());
         Assert.DoesNotContain(whole["warnings"]?.AsArray() ?? [], w => (string?)w!["code"] == "matchedListKeys");
+    }
+
+    [Fact]
+    public async Task A_nested_list_sent_without_keys_keeps_its_keys_when_the_patch_changes_the_outer_list()
+    {
+        await using var host = await Hosts.StartAsync();
+
+        async Task<string> SetupAsync()
+        {
+            var created = (await host.Authoring.PostJson("entries", Form("Form", NestedInput("a", "en")))).Expect(HttpStatusCode.Created).Json;
+            var id = (string)created["entry"]!["id"]!;
+            (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+            {
+                ["title"] = "Skjema",
+                ["inputs"] = new JsonArray(NestedInput("a", "nb")),
+            })).Expect(HttpStatusCode.Created);
+            return id;
+        }
+
+        async Task<JsonNode> SendAsync(string id, JsonObject body, bool dry)
+        {
+            var path = $"entries/{id}" + (dry ? "?dryRun=true" : "");
+            return (await host.Authoring.PatchJson(path, (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        }
+
+        static void Positional(JsonNode response)
+        {
+            var warnings = response["warnings"]?.AsArray() ?? [];
+            Assert.Contains(warnings, w => (string?)w!["code"] == "matchedListKeys" &&
+                ((string?)w["message"] ?? "").Contains("took the stored keys by position and type", StringComparison.Ordinal));
+            Assert.DoesNotContain(warnings, w => (string?)w!["code"] == "matchedListKeys" &&
+                ((string?)w["message"] ?? "").Contains("goes away", StringComparison.Ordinal));
+        }
+
+        static JsonArray Options(JsonNode entry) => Fields(InputAt(entry, "a"))["options"]!.AsArray();
+
+        // An op on the outer list and a nested options list set by its path without keys.
+        var firstId = await SetupAsync();
+        var firstEn = await EntryAsync(host, firstId, "en");
+        var firstBody = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs[k:a].options"] = KeylessOptions(Options(firstEn)) },
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }),
+        };
+        var firstDry = await SendAsync(firstId, firstBody, dry: true);
+        Positional(firstDry);
+        var firstDryOptions = Options(firstDry["entry"]!);
+        Assert.Equal("o1", (string?)firstDryOptions[0]!["key"]);
+        Assert.Equal("c", (string?)firstDryOptions[0]!["fields"]!["options"]![0]!["key"]);
+        Assert.Equal("eo1", (string?)firstDryOptions[0]!["fields"]!["extra"]!["key"]);
+        Assert.Contains(firstDry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var firstWritten = await SendAsync(firstId, firstBody, dry: false);
+        Positional(firstWritten);
+        var firstNb = Fields(InputAt(await EntryAsync(host, firstId, "nb"), "a"));
+        Assert.Equal("o1", (string?)firstNb["options"]![0]!["key"]);
+        Assert.Equal("Option nb", (string?)firstNb["options"]![0]!["fields"]!["text"]);
+        Assert.Equal("c", (string?)firstNb["options"]![0]!["fields"]!["options"]![0]!["key"]);
+        Assert.Equal("Child nb", (string?)firstNb["options"]![0]!["fields"]!["options"]![0]!["fields"]!["text"]);
+        Assert.Equal("eo1", (string?)firstNb["options"]![0]!["fields"]!["extra"]!["key"]);
+        Assert.Equal("Option extra nb", (string?)firstNb["options"]![0]!["fields"]!["extra"]!["fields"]!["note"]);
+
+        // The same one level deeper: the child list under o1, with the outer list changed by an op.
+        var deeperId = await SetupAsync();
+        var deeperEn = await EntryAsync(host, deeperId, "en");
+        var childOptions = Fields(Options(deeperEn)[0]!.AsObject())["options"]!.AsArray();
+        var deeperBody = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs[k:a].options[k:o1].options"] = KeylessOptions(childOptions) },
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }),
+        };
+        var deeperDry = await SendAsync(deeperId, deeperBody, dry: true);
+        Positional(deeperDry);
+        var deeperDryOptions = Options(deeperDry["entry"]!);
+        Assert.Equal("o1", (string?)deeperDryOptions[0]!["key"]);
+        Assert.Equal("c", (string?)deeperDryOptions[0]!["fields"]!["options"]![0]!["key"]);
+        Assert.Contains(deeperDry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var deeperWritten = await SendAsync(deeperId, deeperBody, dry: false);
+        Positional(deeperWritten);
+        var deeperNb = Fields(InputAt(await EntryAsync(host, deeperId, "nb"), "a"));
+        Assert.Equal("Option nb", (string?)deeperNb["options"]![0]!["fields"]!["text"]);
+        Assert.Equal("c", (string?)deeperNb["options"]![0]!["fields"]!["options"]![0]!["key"]);
+        Assert.Equal("Child nb", (string?)deeperNb["options"]![0]!["fields"]!["options"]![0]!["fields"]!["text"]);
+
+        // The whole outer list with its keys, while the nested options list is set by path without keys.
+        var wholeId = await SetupAsync();
+        var wholeEn = await EntryAsync(host, wholeId, "en");
+        var wholeBody = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject
+            {
+                ["inputs"] = wholeEn["fields"]!["inputs"]!.DeepClone(),
+                ["inputs[k:a].options"] = KeylessOptions(Options(wholeEn)),
+            },
+        };
+        var wholeDry = await SendAsync(wholeId, wholeBody, dry: true);
+        Positional(wholeDry);
+        Assert.Equal("o1", (string?)Options(wholeDry["entry"]!)[0]!["key"]);
+        Assert.Equal("c", (string?)Options(wholeDry["entry"]!)[0]!["fields"]!["options"]![0]!["key"]);
+        var wholeWritten = await SendAsync(wholeId, wholeBody, dry: false);
+        Positional(wholeWritten);
+        Assert.Empty(wholeWritten["otherLocales"]!.AsArray());
+        var wholeNb = Fields(InputAt(await EntryAsync(host, wholeId, "nb"), "a"));
+        Assert.Equal("o1", (string?)wholeNb["options"]![0]!["key"]);
+        Assert.Equal("Option nb", (string?)wholeNb["options"]![0]!["fields"]!["text"]);
+        Assert.Equal("c", (string?)wholeNb["options"]![0]!["fields"]!["options"]![0]!["key"]);
+        Assert.Equal("Child nb", (string?)wholeNb["options"]![0]!["fields"]!["options"]![0]!["fields"]!["text"]);
     }
 }

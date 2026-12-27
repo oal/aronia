@@ -167,21 +167,12 @@ internal static class MatchedWrites
         }
         foreach (var carry in plan.Locales)
         {
-            try
+            if (ComponentKeys.FindDuplicate(ctx.Schema, type.Variant, carry.After) is { } duplicate)
             {
-                ComponentKeys.CheckUnique(ctx.Schema, type.Variant, carry.After);
-            }
-            catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Validation && ex.Problem.Reason == "fieldInvalid")
-            {
-                var error = ex.Problem.Errors.FirstOrDefault();
-                var message = error?.Message ?? "";
-                var start = message.IndexOf('\'');
-                var end = start < 0 ? -1 : message.IndexOf('\'', start + 1);
-                var key = start >= 0 && end > start ? message[(start + 1)..end] : "?";
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
-                    $"Carrying the matched list into '{carry.Locale}' would use the key '{key}' more than once in that language's draft.",
+                    $"Carrying the matched list into '{carry.Locale}' would use the key '{duplicate.Key}' more than once in that language's draft.",
                     "Give the item another key, or remove the item in that language that holds it.",
-                    [new ProblemError(error?.Pointer ?? "/fields", "fieldInvalid", $"The key '{key}' is already used in '{carry.Locale}'")]);
+                    [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used in '{carry.Locale}'")]);
             }
         }
         foreach (var carry in plan.Locales)

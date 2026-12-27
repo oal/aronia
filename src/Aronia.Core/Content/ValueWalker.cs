@@ -718,9 +718,26 @@ public static class ComponentKeys
     }
 
 
-    /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
-    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
-    public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
+    /// <summary>The key a part uses more than once, with its second holder's pointer and what the two holders are.</summary>
+    internal sealed record DuplicateKey(string Key, string Pointer, bool Item, bool FirstItem)
+    {
+        public string Holder => (FirstItem, Item) switch
+        {
+            (false, false) => "component key",
+            (true, true) => "item key",
+            _ => "key",
+        };
+
+        public string Owner => (FirstItem, Item) switch
+        {
+            (false, false) => "component",
+            (true, true) => "item",
+            _ => "component and item",
+        };
+    }
+
+    /// <summary>The first key used more than once in a part, with its second holder's pointer; null when every key is unique.</summary>
+    internal static DuplicateKey? FindDuplicate(ContentSchema schema, IFieldSet set, JsonObject values)
     {
         // Each key's first holder: whether it is an item of a list of plain objects (else a component). The first pass
         // needs no pointers and allocates no paths; only a duplicate walks again to point at the second holder.
@@ -736,28 +753,35 @@ public static class ComponentKeys
         });
         if (!duplicate)
         {
-            return;
+            return null;
         }
         var pointed = new Dictionary<string, bool>(StringComparer.Ordinal);
+        DuplicateKey? found = null;
         Visit(schema, set, values, "/fields", pointers: true, (item, pointer, isItem) =>
         {
-            if (item["key"] is not JsonValue value || value.GetValueKind() != JsonValueKind.String || !value.TryGetValue<string>(out var key))
+            if (found is not null || item["key"] is not JsonValue value || value.GetValueKind() != JsonValueKind.String ||
+                !value.TryGetValue<string>(out var key))
             {
                 return;
             }
             if (!pointed.TryAdd(key, isItem))
             {
-                var holders = (pointed[key], isItem) switch
-                {
-                    (false, false) => ("component key", "component"),
-                    (true, true) => ("item key", "item"),
-                    _ => ("key", "component and item"),
-                };
-                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
-                    $"The {holders.Item1} '{key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
-                    $"Give each {holders.Item2} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
-                    [new ProblemError(pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
+                found = new DuplicateKey(key, pointer + "/key", isItem, pointed[key]);
             }
         });
+        return found;
+    }
+
+    /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
+    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
+    public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        if (FindDuplicate(schema, set, values) is { } duplicate)
+        {
+            throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                $"The {duplicate.Holder} '{duplicate.Key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
+                $"Give each {duplicate.Owner} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
+                [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used")]);
+        }
     }
 }

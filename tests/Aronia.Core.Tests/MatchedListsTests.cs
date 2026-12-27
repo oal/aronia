@@ -461,6 +461,30 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void SettleKeys_warns_about_a_gone_key_only_when_it_is_nowhere_in_the_field_after_the_write()
+    {
+        static JsonObject KeylessOption(string value, string text) => new()
+        {
+            ["type"] = "option",
+            ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+        };
+        var old = List(FieldSet("a", "input", "A", "n", options: List(Option("p", "v1", "P"), Option("q", "v2", "Q"))),
+            FieldSet("b", "input", "B", "n"));
+        var moved = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
+            FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"), Option("q", "v2", "Q moved"))));
+        var warnings = new List<WriteWarning>();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, moved, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+            rootField: Inputs, wholePrevious: old, wholeNext: moved);
+        Assert.DoesNotContain(warnings, w => w.Code == "matchedListKeys");
+
+        var partly = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
+            FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"))));
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, partly, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+            rootField: Inputs, wholePrevious: old, wholeNext: partly);
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
     public void SettleKeys_reuses_nested_matched_keys_by_position_and_a_single_component_key_by_type()
     {
         var old = List(FieldSet("a", "input", "A", "n",

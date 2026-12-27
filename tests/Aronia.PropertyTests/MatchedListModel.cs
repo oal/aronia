@@ -204,12 +204,22 @@ internal sealed record NestedOp(int Actor, bool Changeset, int Locale, int BaseA
 internal sealed record MoveOptionCase(int Actor, bool Changeset, int Locale, int BaseAgo, int Case, bool ClearExtra, bool OnlyMissingExtra, string? Note, string? Code) : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
 {
     public override string Kind => $"move-option-{Case}";
+
+    /// <summary>Send the moved option's nested options list without keys in the same patch.</summary>
+    public bool KeylessChild { get; init; }
 }
 
 /// <summary>Sends the written language's inputs back with keys missing inside them, whole (PathOnly false) or as one nested options list set by path.</summary>
 internal sealed record ResendKeys(int Actor, bool Changeset, int Locale, int BaseAgo, bool PathOnly) : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
 {
     public override string Kind => PathOnly ? "set-nested-list-keyless" : "resend-list-keyless";
+}
+
+/// <summary>Inserts an input with an op on the outer matched list and sets a nested options list without keys in the same patch.</summary>
+internal sealed record OuterOpKeylessNested(int Actor, bool Changeset, int Locale, int BaseAgo, string Key, string? Label, string? Name)
+    : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "insert-input-keyless-options";
 }
 
 internal sealed record WholeItem(string Key, string? Label, string? Name);
@@ -293,6 +303,7 @@ internal sealed class MatchedModel
     private readonly List<Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)>> _history = [];
     private int _tick;
     private JsonArray? _lastWriterInputs;
+    private string? _lastMovedOptionKey;
 
     public MatchedModel()
     {
@@ -435,6 +446,7 @@ internal sealed class MatchedModel
     public MatchedOutcome Execute(MatchedCommand command, bool blockingLeases, bool limitedActor)
     {
         _lastWriterInputs = null;
+        _lastMovedOptionKey = null;
         BeforeViews = Snapshot().ToDictionary(p => p.Key, p => p.Value.Fields, StringComparer.Ordinal);
         PendingBefore = [.. _drafts.Where(d => Pending(d.Changeset, d.Locale)).Select(d => (d.Changeset ? "changeset:" : "shared:") + LocaleCodes[d.Locale])];
         var outcome = Run(command, blockingLeases, limitedActor);
@@ -685,7 +697,7 @@ internal sealed class MatchedModel
         }
     }
 
-    private static string? Apply(FieldsModel fields, MatchedCommand command)
+    private string? Apply(FieldsModel fields, MatchedCommand command)
     {
         switch (command)
         {
@@ -829,6 +841,19 @@ internal sealed class MatchedModel
                 return ApplyMoveOption(fields, move);
             case ResendKeys:
                 return null;
+            case OuterOpKeylessNested outer:
+            {
+                if (fields.Inputs.Any(i => i.Key == outer.Key))
+                {
+                    return "badInput";
+                }
+                if (AllKeys(fields).Contains(outer.Key))
+                {
+                    return "fieldInvalid";
+                }
+                fields.Inputs.Add(new InputModel { Key = outer.Key, Label = outer.Label, Name = outer.Name });
+                return null;
+            }
             case SetWhole whole:
             {
                 if (whole.Items.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != whole.Items.Count)
@@ -909,7 +934,7 @@ internal sealed class MatchedModel
         }
     }
 
-    private static string? ApplyMoveOption(FieldsModel fields, MoveOptionCase move)
+    private string? ApplyMoveOption(FieldsModel fields, MoveOptionCase move)
     {
         var options = new List<(OptionModel Option, List<OptionModel> Parent)>();
         CollectOptions(fields.Inputs, options);
@@ -919,6 +944,7 @@ internal sealed class MatchedModel
             return null;
         }
         var p = moving.Option;
+        _lastMovedOptionKey = p.Key;
         var source = moving.Parent;
         if (move.Case == 3)
         {
@@ -1537,15 +1563,59 @@ internal sealed class MatchedModel
     public JsonObject SetBodyFor(MatchedCommand command)
     {
         var fields = WriterView(command.Changeset, command.Locale);
-        if (command is ResendKeys resend && resend.PathOnly && fields.Inputs.FirstOrDefault(i => i.Type == "formInput") is { } target)
+        if (command is OuterOpKeylessNested)
         {
-            return new JsonObject { ["inputs[k:" + target.Key + "].options"] = StripOptionKeys(target.Options) };
+            return fields.Inputs.FirstOrDefault(i => i.Type == "formInput") is { } target
+                ? new JsonObject { ["inputs[k:" + target.Key + "].options"] = StripOptionKeys(target.Options) }
+                : new JsonObject();
+        }
+        if (command is ResendKeys resend && resend.PathOnly && fields.Inputs.FirstOrDefault(i => i.Type == "formInput") is { } first)
+        {
+            return new JsonObject { ["inputs[k:" + first.Key + "].options"] = StripOptionKeys(first.Options) };
         }
         if (command is ResendKeys)
         {
             return new JsonObject { ["inputs"] = StripInputKeys(fields.Inputs) };
         }
+        if (command is MoveOptionCase { KeylessChild: true } && _lastWriterInputs is not null && _lastMovedOptionKey is { } movedKey)
+        {
+            var inputs = (JsonArray)_lastWriterInputs.DeepClone();
+            if (FindOptionJson(inputs, movedKey) is { } moved && moved["fields"] is JsonObject movedFields &&
+                movedFields["options"] is JsonArray children)
+            {
+                movedFields["options"] = StripOptionArrayKeys(children);
+            }
+            return new JsonObject { ["inputs"] = inputs };
+        }
         return new JsonObject { ["inputs"] = _lastWriterInputs?.DeepClone() ?? InputsJson(fields.Inputs) };
+    }
+
+    private static JsonObject? FindOptionJson(JsonNode? node, string key)
+    {
+        var stack = new Stack<JsonNode?>();
+        stack.Push(node);
+        while (stack.TryPop(out var current))
+        {
+            if (current is JsonObject obj)
+            {
+                if ((string?)obj["key"] == key && (string?)obj["type"] == "formOption")
+                {
+                    return obj;
+                }
+                foreach (var (_, value) in obj)
+                {
+                    stack.Push(value);
+                }
+            }
+            else if (current is JsonArray array)
+            {
+                foreach (var item in array)
+                {
+                    stack.Push(item);
+                }
+            }
+        }
+        return null;
     }
 
     private static JsonArray InputsJson(List<InputModel> items) => new([.. items.Select(i => (JsonNode?)InputJson(i))]);

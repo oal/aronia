@@ -58,13 +58,15 @@ public static class MatchedLists
     /// keep the pointer rule, and named keys stay.
     /// </summary>
     internal static void SettleKeys(ContentSchema schema, FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
-        List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null, JsonNode? wholePrevious = null) =>
-        SettleKeys(new KeyContext(schema, warnings, used, rootField, wholePrevious), field, context, previous, next, pointer, inheritUnmatched);
+        List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null, JsonNode? wholePrevious = null,
+        JsonNode? wholeNext = null) =>
+        SettleKeys(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previous, next, pointer, inheritUnmatched);
 
     internal static void SettleItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? previousItem, JsonObject nextItem,
         string pointer, List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null,
-        JsonNode? wholePrevious = null) =>
-        SettleItem(new KeyContext(schema, warnings, used, rootField, wholePrevious), field, context, previousItem, nextItem, pointer, inheritUnmatched);
+        JsonNode? wholePrevious = null, JsonNode? wholeNext = null) =>
+        SettleItem(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previousItem, nextItem, pointer,
+            inheritUnmatched);
 
     private static void SettleKeys(KeyContext keys, FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
         bool inheritUnmatched)
@@ -192,7 +194,8 @@ public static class MatchedLists
         else if (hasKeyless)
         {
             var oldKeys = old.Select(item => Text(item["key"])).OfType<string>().ToHashSet(StringComparer.Ordinal);
-            if (!oldKeys.IsSubsetOf(next.Select(item => Text(item["key"])).OfType<string>()))
+            var nextKeys = next.Select(item => Text(item["key"])).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (oldKeys.Any(key => !nextKeys.Contains(key) && !keys.InField(key)))
             {
                 keys.Warnings.Add(new WriteWarning("matchedListKeys", pointer,
                     "The matched list was sent without keys and an existing item goes away, so the other languages' texts in it were replaced."));
@@ -223,11 +226,16 @@ public static class MatchedLists
         SettleFields(keys, set, field.ChildContext(context), previousFields, nextFields, pointer + "/fields", inheritUnmatched);
     }
 
-    private sealed class KeyContext(ContentSchema schema, List<WriteWarning> warnings, HashSet<string> used, FieldSchema? rootField, JsonNode? wholePrevious)
+    private sealed class KeyContext(ContentSchema schema, List<WriteWarning> warnings, HashSet<string> used, FieldSchema? rootField, JsonNode? wholePrevious,
+        JsonNode? wholeNext)
     {
         private Dictionary<string, JsonObject>? _previous;
+        private HashSet<string>? _fieldKeys;
+
         public ContentSchema Schema { get; } = schema;
+
         public List<WriteWarning> Warnings { get; } = warnings;
+
         public HashSet<string> Used { get; } = used;
 
         public JsonObject? PreviousAnywhere(string key)
@@ -236,6 +244,26 @@ public static class MatchedLists
             _previous ??= IndexItems(Schema, rootField, MatchedContext.Entry, wholePrevious);
             return _previous.GetValueOrDefault(key);
         }
+
+        public bool InField(string key)
+        {
+            if (rootField is null || wholeNext is null) return false;
+            _fieldKeys ??= FieldKeys();
+            return _fieldKeys.Contains(key);
+        }
+
+        private HashSet<string> FieldKeys()
+        {
+            var holder = new JsonObject { [rootField!.Key] = wholeNext!.DeepClone() };
+            return ComponentKeys.Collect(Schema, new OneField(rootField), holder);
+        }
+    }
+
+    private sealed class OneField(FieldSchema field) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
+
+        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
     }
 
     private static Dictionary<string, JsonObject> IndexItems(ContentSchema schema, FieldSchema rootField, MatchedContext rootContext, JsonNode? root)

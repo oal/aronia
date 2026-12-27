@@ -12,8 +12,10 @@ internal static class MatchedListPrograms
     public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma", "", null, "Ålesund"];
     public static readonly string[] Keys = ["a", "b", "c", "d", "u"];
     public static readonly string[] FixedKeys = ["fa", "fb", "fc"];
+    public static readonly string[] NewKeys = ["n", "x", "y", "z", "w", "j", "k", "m"];
 
     private static readonly Gen<string> Key = Gen.Int[0, Keys.Length - 1].Select(i => Keys[i]);
+    private static readonly Gen<string> NewKey = Gen.Int[0, NewKeys.Length - 1].Select(i => NewKeys[i]);
     private static readonly Gen<string> FixedKey = Gen.Int[0, FixedKeys.Length - 1].Select(i => FixedKeys[i]);
     private static readonly Gen<string?> Text = Gen.Int[0, Texts.Length - 1].Select(i => Texts[i]);
     private static readonly Gen<bool> Unset = Gen.Frequency((7, Gen.Const(false)), (1, Gen.Const(true)));
@@ -73,9 +75,15 @@ internal static class MatchedListPrograms
                 Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))),
                 Text,
                 Text,
-                (optionCase, clear, note, code) => (MatchedCommand)new MoveOptionCase(actor, changeset, locale, 0, optionCase, clear, false, note, code)),
+                Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))),
+                (optionCase, clear, note, code, keyless) => (MatchedCommand)new MoveOptionCase(actor, changeset, locale, 0, optionCase, clear, false, note, code)
+                {
+                    KeylessChild = keyless && optionCase == 2,
+                }),
             14 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, false)),
             15 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, true)),
+            16 => baseAgo.SelectMany(b => Gen.Select(NewKey, Text, Text, (key, label, name) =>
+                (MatchedCommand)new OuterOpKeylessNested(actor, changeset, locale, b, key, label, name))),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -139,6 +147,7 @@ internal static class MatchedListPrograms
         commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 3, false, false, null, null));
         commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, false));
         commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, true));
+        commands.Add(new OuterOpKeylessNested(0, false, MatchedModel.En, 0, "covop", "Cov op", "cov-op"));
         commands.Add(new AddLocaleCommand(0, false, MatchedModel.Fr, 0));
         commands.Add(new ReplacePartCommand(0, false, MatchedModel.Fr, 0));
         return [.. commands];
@@ -150,12 +159,14 @@ internal static class MatchedListPrograms
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 0, false, false, null, null)],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 1, false, false, null, null)],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, true, false, null, null)],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, true, false, null, null) { KeylessChild = true }],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, false, "Changed note", "changed-code")],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, true, "Set note", "set-code")],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 3, false, false, null, null)],
         [new NestedOp(0, true, MatchedModel.En, 0, "a", false, "remove", "u", null, null, null)],
         [new ResendKeys(0, false, MatchedModel.En, 0, false)],
         [new ResendKeys(0, false, MatchedModel.En, 0, true)],
+        [new OuterOpKeylessNested(0, false, MatchedModel.En, 0, "n", "Nested op", "nested-op")],
         [
             new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "A", false),
             new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "B", false),
@@ -184,7 +195,8 @@ internal static class MatchedListPrograms
                 (1, Gen.Const(12)),
                 (2, Gen.Const(13)),
                 (1, Gen.Const(14)),
-                (1, Gen.Const(15))).SelectMany(kind => Kind(kind, t)));
+                (1, Gen.Const(15)),
+                (1, Gen.Const(16))).SelectMany(kind => Kind(kind, t)));
         var command = Gen.Frequency((12, write), (2, Lease(allowLimited)));
         return command.Array[1, 12];
     }
