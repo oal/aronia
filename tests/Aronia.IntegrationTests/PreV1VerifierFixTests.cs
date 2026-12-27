@@ -4,7 +4,7 @@ using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
 
-/// <summary>The verifier's findings against the fixes before v1 (docs/perf/v1-readiness.md#open-findings).</summary>
+/// <summary>The verifier's findings against the fixes before v1.</summary>
 public sealed class PreV1VerifierFixTests
 {
     /// <summary>A document of <paramref name="count"/> paragraphs of one text node each: 1 + 2 × count nodes.</summary>

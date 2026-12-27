@@ -21,7 +21,7 @@ Aronia is built in two cuts ([12 Roadmap](12-roadmap.md)):
 - **v1 is the production cut.** It adds the surfaces and hardening v0 leaves out: built-in users and passkeys,
   approvals and a review UI, GraphQL, sync and the rest of the [scope below](#scope-v1-core).
 
-This page describes v1. The roadmap lists what v0 leaves out.
+Both are built; the [roadmap](12-roadmap.md) says what is left.
 
 ## Who it's for
 
@@ -136,7 +136,7 @@ These are deliberate. Each one is a common source of scope creep and of bugs in 
 
 These are v1 gates. v0 measures and reports the latency, publish and startup bars without being blocked by them. The
 types and security bars hold from the first milestone. The read latency measured at M4 (in process, 100 000 pages): a cache-miss resolve is 2.0 ms at
-p95; see [docs/perf/m4.md](../perf/m4.md). Measured for v1 ([docs/perf/v1.md](../perf/v1.md)): every bar holds with
+p95. Measured for v1 ([docs/perf/v1.md](../perf/v1.md)): every bar holds with
 room. Publishing missed its bar at M10-C2 for 500 created pages (about 2.3 s); M10-D batched the publishing pipeline
 across entries, and a changeset of 500 edits now publishes in about 0.31 s, one creating 500 pages in about 0.42 s.
 

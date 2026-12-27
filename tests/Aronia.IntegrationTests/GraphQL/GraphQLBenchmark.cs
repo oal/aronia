@@ -7,7 +7,7 @@ using Aronia.GraphQL;
 namespace Aronia.IntegrationTests.GraphQL;
 
 /// <summary>
-/// What GraphQL costs on top of REST for the sample ArticlePage query (docs/perf/m9-graphql.md): the same resolve run in
+/// What GraphQL costs on top of REST for the sample ArticlePage query: the same resolve run in
 /// process through the query engine with REST's select, and through the GraphQL executor (parse, validate, compile, the
 /// engine, projection), plus parse and validate alone and compile alone (no database). Runs only with ARONIA_PERF=1;
 /// ARONIA_PERF_SAMPLES sets the samples (default 2000).
@@ -21,7 +21,7 @@ public sealed class GraphQLBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task GraphQL_overhead_over_REST()
     {
-        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the GraphQL benchmark (docs/perf/m9-graphql.md).");
+        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the GraphQL benchmark.");
         var ct = TestContext.Current.CancellationToken;
         await using var host = await SampleContent.StartAsync();
         var gql = new GraphQLHarness(host);
