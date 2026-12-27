@@ -21,6 +21,7 @@ internal sealed class PlanWriters
     private readonly string _defaultLocale;
     private readonly bool _localized;
     private readonly Dictionary<string, Key?> _keys = new(StringComparer.Ordinal);
+    private bool _renamedInPath;
 
     public PlanWriters(SchemaManifest schema, ManifestType type, string defaultLocale)
     {
@@ -65,8 +66,7 @@ internal sealed class PlanWriters
         }
         var end = key.IndexOfAny(['.', '[']);
         var head = end < 0 ? key : key[..end];
-        var field = _type.Fields.FirstOrDefault(f => f.Key == head)
-            ?? _type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true);
+        var field = FieldOf(_type.Fields, head);
         var path = end < 0 ? null : key[head.Length..];
         var result = field is null ? null : new Key(field, key, head, path is null ? null : CanonicalPath(field, path));
         _keys[key] = result;
@@ -116,7 +116,8 @@ internal sealed class PlanWriters
     public bool Merge(IReadOnlyList<Writer> writers, IReadOnlyList<FieldValue> host, PlanValueMapper mapper, string owner,
         Func<ManifestField, string?, JsonNode?, Writer?> fallback, Func<ManifestField, JsonNode?, JsonNode?>? normalize = null)
     {
-        var changed = Normalize(writers);
+        _renamedInPath = false;
+        var changed = RenameNested(writers);
         foreach (var (field, locale, hostValue) in host)
         {
             var fieldLocale = Locale(field, locale);
@@ -180,7 +181,11 @@ internal sealed class PlanWriters
             if (last.Key.Whole)
             {
                 var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}");
-                RemovePaths(last.Writer, field, fieldLocale);
+                // A path that can't be followed may be one the core refuses; the whole value after it says everything.
+                foreach (var writer in valid ? [last.Writer] : writers)
+                {
+                    RemovePaths(writer, field, fieldLocale);
+                }
                 RemoveWhole(last.Writer, field, fieldLocale, last.Key.RawKey);
                 last.Writer.Target[last.Key.RawKey] = mapped;
             }
@@ -197,40 +202,29 @@ internal sealed class PlanWriters
             }
             changed = true;
         }
-        return changed;
+        return changed || _renamedInPath;
     }
 
-    /// <summary>Keeps earlier keys only on an entry's own top-level fields; nested fields and path keys are written under their current keys so the plan applies.</summary>
-    private bool Normalize(IReadOnlyList<Writer> writers)
+    /// <summary>Gives nested fields and path keys their current keys, since the core takes an earlier one only as a key's first segment. A value a path writes is renamed where the path ends (<see cref="SetAt"/>), since only there its field is known.</summary>
+    private bool RenameNested(IReadOnlyList<Writer> writers)
     {
         var changed = false;
         foreach (var writer in writers)
         {
-            foreach (var name in writer.Target.Select(p => p.Key).ToList())
+            for (var i = 0; i < writer.Target.Count; i++)
             {
-                if (writer.Directives && name is "$asset" or "type")
+                var (name, value) = writer.Target.GetAt(i);
+                if ((writer.Directives && name is "$asset" or "type") || ReadKey(name) is not { } key)
                 {
                     continue;
                 }
-                if (ReadKey(name) is not { } key)
+                if (key.Whole)
                 {
-                    continue;
+                    changed |= RenameIn(key.Field, value);
                 }
-                if (!key.Whole)
+                else if (key.WriteKey != name)
                 {
-                    if (key.WriteKey != name)
-                    {
-                        var value = writer.Target[name]?.DeepClone();
-                        writer.Target.Remove(name);
-                        writer.Target[key.WriteKey] = value;
-                        changed = true;
-                    }
-                    continue;
-                }
-                var normalized = CanonicalValue(key.Field, writer.Target[name], out var valueChanged);
-                if (valueChanged)
-                {
-                    writer.Target[name] = normalized;
+                    i = RenameAt(writer.Target, i, key.WriteKey);
                     changed = true;
                 }
             }
@@ -238,175 +232,95 @@ internal sealed class PlanWriters
         return changed;
     }
 
-    private JsonNode? CanonicalValue(ManifestField field, JsonNode? value, out bool changed)
+    /// <summary>Renames the key at an index in its place, and gives the index to go on from. A current key beside it wins.</summary>
+    private static int RenameAt(JsonObject target, int index, string name)
     {
-        changed = false;
+        var value = target.GetAt(index).Value;
+        target.RemoveAt(index);
+        if (target.ContainsKey(name))
+        {
+            return index - 1;
+        }
+        target.Insert(index, name, value);
+        return index;
+    }
+
+    /// <summary>Gives the fields inside a field's value their current keys, in place. Returns whether any had an earlier one.</summary>
+    private bool RenameIn(ManifestField field, JsonNode? value)
+    {
         switch (field.Kind)
         {
-            case "object" when value is JsonObject obj && ObjectFields(field.Object) is { } fields:
-                return CanonicalFields(obj, fields, out changed);
-            case "component" when value is JsonObject envelope:
-                return CanonicalEnvelope(envelope, out changed);
-            case "components" when value is JsonArray list:
+            case "object":
+                return RenameFields(value as JsonObject, ObjectFields(field.Object));
+            case "component":
+                return RenameItem(field, value);
+            case "components" or "objects" when value is JsonArray items:
             {
-                var result = new List<JsonNode?>();
-                var any = false;
-                foreach (var item in list)
-                {
-                    if (item is JsonObject envelope)
-                    {
-                        var canonical = CanonicalEnvelope(envelope, out var itemChanged);
-                        any |= itemChanged;
-                        result.Add(itemChanged ? canonical : envelope.DeepClone());
-                    }
-                    else
-                    {
-                        result.Add(item?.DeepClone());
-                    }
-                }
-                changed = any;
-                return any ? new JsonArray([.. result]) : value;
-            }
-            case "objects" when value is JsonArray items && ObjectFields(field.Object) is { } itemFields:
-            {
-                var result = new List<JsonNode?>();
-                var any = false;
+                var changed = false;
                 foreach (var item in items)
                 {
-                    if (item is JsonObject entry && entry["fields"] is JsonObject fields)
-                    {
-                        var canonical = CanonicalFields(fields, itemFields, out var itemChanged);
-                        any |= itemChanged;
-                        if (itemChanged)
-                        {
-                            var copy = (JsonObject)entry.DeepClone();
-                            copy["fields"] = canonical;
-                            result.Add(copy);
-                        }
-                        else
-                        {
-                            result.Add(entry.DeepClone());
-                        }
-                    }
-                    else
-                    {
-                        result.Add(item?.DeepClone());
-                    }
+                    changed |= RenameItem(field, item);
                 }
-                changed = any;
-                return any ? new JsonArray([.. result]) : value;
+                return changed;
             }
             case "richText":
-                return CanonicalRich(value, out changed);
+                return RenameInRichText(value);
             default:
-                return value;
+                return false;
         }
     }
 
-    private JsonNode? CanonicalEnvelope(JsonObject envelope, out bool changed)
-    {
-        changed = false;
-        if (envelope["fields"] is not JsonObject fields)
-        {
-            return envelope;
-        }
-        var typeName = Text(envelope["type"]) ?? Text(envelope["componentType"]);
-        if (TypeFields(typeName) is not { } typeFields)
-        {
-            return envelope;
-        }
-        var canonical = CanonicalFields(fields, typeFields, out changed);
-        if (!changed)
-        {
-            return envelope;
-        }
-        var copy = (JsonObject)envelope.DeepClone();
-        copy["fields"] = canonical;
-        return copy;
-    }
+    private bool RenameItem(ManifestField field, JsonNode? item) =>
+        item is JsonObject envelope && RenameFields(envelope["fields"] as JsonObject,
+            field.Kind == "objects" ? ObjectFields(field.Object) : TypeFields(Text(envelope["type"])));
 
-    private JsonNode? CanonicalRich(JsonNode? node, out bool changed)
+    private bool RenameInRichText(JsonNode? node)
     {
-        changed = false;
+        var changed = false;
         if (node is JsonArray array)
         {
-            var result = new List<JsonNode?>();
-            var any = false;
             foreach (var item in array)
             {
-                var child = CanonicalRich(item, out var childChanged);
-                any |= childChanged;
-                result.Add(childChanged ? child : item?.DeepClone());
+                changed |= RenameInRichText(item);
             }
-            changed = any;
-            return any ? new JsonArray([.. result]) : node;
         }
-        if (node is not JsonObject obj)
+        else if (node is JsonObject obj)
         {
-            return node;
-        }
-        if (Text(obj["componentType"]) is { } componentType && obj["fields"] is JsonObject fields && TypeFields(componentType) is { } typeFields)
-        {
-            var canonical = CanonicalFields(fields, typeFields, out var fieldsChanged);
-            var any = fieldsChanged;
-            var result = new JsonObject();
+            var fields = TypeFields(Text(obj["componentType"]));
             foreach (var (name, value) in obj)
             {
-                if (name == "fields")
-                {
-                    result[name] = fieldsChanged ? canonical : value?.DeepClone();
-                }
-                else
-                {
-                    var child = CanonicalRich(value, out var childChanged);
-                    any |= childChanged;
-                    result[name] = childChanged ? child : value?.DeepClone();
-                }
+                changed |= name == "fields" && fields is not null ? RenameFields(value as JsonObject, fields) : RenameInRichText(value);
             }
-            changed = any;
-            return any ? result : obj;
         }
-        var copy = new JsonObject();
-        var changedHere = false;
-        foreach (var (name, value) in obj)
-        {
-            var child = CanonicalRich(value, out var childChanged);
-            changedHere |= childChanged;
-            copy[name] = childChanged ? child : value?.DeepClone();
-        }
-        changed = changedHere;
-        return changedHere ? copy : obj;
+        return changed;
     }
 
-    private JsonNode? CanonicalFields(JsonObject source, List<ManifestField>? fields, out bool changed)
+    private bool RenameFields(JsonObject? values, List<ManifestField>? fields)
     {
-        changed = false;
-        if (fields is null)
+        if (values is null || fields is null)
         {
-            return source;
+            return false;
         }
-        var result = new JsonObject();
-        var any = false;
-        foreach (var (name, value) in source)
+        var changed = false;
+        for (var i = 0; i < values.Count; i++)
         {
-            var field = fields.FirstOrDefault(f => f.Key == name)
-                ?? fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
-            if (field is null)
+            var (name, value) = values.GetAt(i);
+            if (FieldOf(fields, name) is not { } field)
             {
-                result[name] = value?.DeepClone();
                 continue;
             }
+            changed |= RenameIn(field, value);
             if (field.Key != name)
             {
-                any = true;
+                i = RenameAt(values, i, field.Key);
+                changed = true;
             }
-            var child = CanonicalValue(field, value, out var childChanged);
-            any |= childChanged;
-            result[field.Key] = childChanged ? child : value?.DeepClone();
         }
-        changed = any;
-        return any ? result : source;
+        return changed;
     }
+
+    private static ManifestField? FieldOf(List<ManifestField> fields, string name) =>
+        fields.FirstOrDefault(f => f.Key == name) ?? fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
 
     private string CanonicalPath(ManifestField field, string path)
     {
@@ -439,9 +353,7 @@ internal sealed class PlanWriters
             {
                 return path;
             }
-            var child = definitions.FirstOrDefault(f => f.Key == name)
-                ?? definitions.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
-            if (child is null)
+            if (FieldOf(definitions, name) is not { } child)
             {
                 return path;
             }
@@ -496,6 +408,7 @@ internal sealed class PlanWriters
     {
         if (index == segments.Count)
         {
+            _renamedInPath |= RenameIn(field, value);
             updated = value?.DeepClone();
             return true;
         }
@@ -514,6 +427,7 @@ internal sealed class PlanWriters
             }
             if (index + 1 == segments.Count)
             {
+                _renamedInPath |= RenameItem(field, value);
                 var at = list.IndexOf(item);
                 var replacement = value is JsonObject replacementObject ? (JsonObject)replacementObject.DeepClone() : null;
                 if (replacement is null)

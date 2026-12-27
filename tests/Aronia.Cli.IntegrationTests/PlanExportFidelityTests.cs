@@ -3891,6 +3891,9 @@ public sealed class PlanExportFidelityTests
             var seo = manifest["objects"]!.AsArray().OfType<JsonObject>().Single(o => (string?)o["name"] == "SeoMeta")!;
             var title = seo["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "title");
             title["renamedFrom"] = new JsonArray("oldTitle");
+            var source = manifest["objects"]!.AsArray().OfType<JsonObject>().Single(o => (string?)o["name"] == "FactSource")!;
+            source["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "name")["renamedFrom"] = new JsonArray("oldName");
+            quote["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "attribution")["renamedFrom"] = new JsonArray("oldAttribution");
             manifest["hash"] = Hash;
             return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
         }
@@ -4154,6 +4157,57 @@ public sealed class PlanExportFidelityTests
         (await cli.RunAsync("export", Id("two"), "--into", plan)).Ok();
 
         Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    public static TheoryData<string, string> StepsWithEarlierKeysInPathValues => new()
+    {
+        { "null in an object", "  - set: { $key: art }\n    fields: { factBox.source: { oldName: null } }\n" },
+        { "null beside another", "  - set: { $key: art }\n    fields: { factBox.source: { link: null, oldName: null } }\n" },
+        { "a value in an object", "  - set: { $key: art }\n    fields: { factBox.source: { oldName: N } }\n" },
+        { "null in a keyed item", "  - set: { $key: art }\n    fields: { \"sections[k:q1]\": { type: quote, key: q1, fields: { text: Quoted, oldAttribution: null } } }\n" },
+        { "a value in a keyed item", "  - set: { $key: art }\n    fields: { \"sections[k:q1]\": { type: quote, key: q1, fields: { oldText: Quoted } } }\n" },
+        { "a path through a component", "  - set: { $key: art }\n    fields: { \"sections[k:q1].oldText\": Quoted }\n" },
+        {
+            "a path before a whole value",
+            "  - set: { $key: art }\n    fields: { \"sections[k:q1].oldText\": Other }\n"
+            + "  - set: { $key: art }\n    fields: { sections: [{ type: quote, key: q1, fields: { text: Quoted } }] }\n"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(StepsWithEarlierKeysInPathValues))]
+    public async Task An_earlier_key_in_a_paths_value_leaves_a_plan_that_applies(string name, string steps)
+    {
+        await using var source = await SampleHost.StartAsync<RenamedFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RenamedFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var create = Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields:\n      slug: art\n      heading: Art\n      publishedOn: 2026-01-02\n"
+            + "      factBox: { type: factBox, key: fb, fields: { title: Facts, source: { name: N } } }\n"
+            + "      sections: [{ type: quote, key: q1, fields: { text: Quoted } }]\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(create + steps
+            .Replace("oldName", "name", StringComparison.Ordinal)
+            .Replace("oldText", "text", StringComparison.Ordinal)
+            .Replace("oldAttribution", "attribution", StringComparison.Ordinal)));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var stored = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        await File.WriteAllTextAsync(plan, Plan(create + steps), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var written = await File.ReadAllTextAsync(plan, Ct);
+        Assert.False(written.Contains("old", StringComparison.Ordinal), $"{name}:\n{written}");
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(stored, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(written, await File.ReadAllTextAsync(plan, Ct));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        var copy = Path.Combine(toFolder, "plan.yaml");
+        File.Copy(plan, copy, overwrite: true);
+        (await to.RunAsync("apply", copy)).Ok();
+        Assert.Equal(stored, (await GetAsync(to, Id("art")))["fields"]!.ToJsonString());
     }
 
     [Fact]
