@@ -4,14 +4,11 @@
 import { useEffect, useLayoutEffect } from "react";
 import { useVisible } from "../editor/surface/useVisible.js";
 
-/** More of the window covered than a browser's own bar takes. */
-export const KEYBOARD_MIN = 120;
-/** With less than this in sight a dialog's buttons scroll with it: kept in place they would leave no room for the rest. */
-const LOW = 360;
+/** With less than this in sight what is kept in place (a dialog's buttons, a drawer's head) scrolls with the rest, or takes less. */
+export const LOW = 360;
 
 export function useKeyboardRoom(): void {
-  const { top, height, under } = useVisible();
-  const up = under >= KEYBOARD_MIN;
+  const { top, height, under, keyboard: up } = useVisible();
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (up) {

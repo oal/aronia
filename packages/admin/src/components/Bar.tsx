@@ -93,8 +93,11 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((s
     observer?.observe(el, { box: "border-box" });
     // What a page puts there comes after the bar.
     if (modes) observer?.observe(modes);
+    // A window that only gets lower doesn't change the bar's own size.
+    window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
+      window.removeEventListener("resize", measure);
       root.style.removeProperty("--bar-height");
     };
   }, [bar]);

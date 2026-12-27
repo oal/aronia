@@ -6002,17 +6002,20 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   return written;
 }
 
-/** Run in a page before it loads: `__keyboard(px)` is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
+/** Run in a page before it loads: `__keyboard(px, top)`, with the view moved down by `top`, is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
 function onScreenKeyboard() {
   const real = window.visualViewport;
   let under = 0;
+  let down = 0;
   const fake = new EventTarget();
-  for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
+  for (const key of ["width", "offsetLeft", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
   Object.defineProperty(fake, "height", { get: () => real.height - under });
+  Object.defineProperty(fake, "offsetTop", { get: () => real.offsetTop + down });
   real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
   Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
-  window.__keyboard = (px) => {
+  window.__keyboard = (px, top = 0) => {
     under = px;
+    down = top;
     fake.dispatchEvent(new Event("resize"));
   };
 }
@@ -9359,6 +9362,153 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
     await s.context.close();
   }
   ok("at 320 px in Norwegian and dark the bar has at most two rows, one in a review, and one on a phone's side");
+
+  // 13. Low windows, with the browser's own bars taken off a phone on its side: what is typed in is in sight over the
+  // keyboard, and everything in the review's strip can be pressed.
+  /** How many pixels of a control, down its left side, are drawn over everything else and over the keyboard. */
+  const drawn = (locator) =>
+    locator.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      let rows = 0;
+      for (let y = Math.max(0, Math.ceil(box.top)); y < Math.min(box.bottom, visualViewport.offsetTop + visualViewport.height); y++) if (el.contains(document.elementFromPoint(box.left + 20, y))) rows++;
+      return rows;
+    });
+  const LINE = 24;
+  const inSight = async (locator, where) => {
+    let rows;
+    await until(() => `${where}: ${rows} px of what is typed in are in sight`, async () => (rows = await drawn(locator)) >= LINE, 12);
+  };
+  for (const [width, height] of [[660, 320], [568, 320], [844, 390]]) {
+    const s = await start({ device: undefined, viewport: { width, height }, touch: true });
+    const at = `${width}x${height}`;
+    await s.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+    await ready(s.page);
+    await openDrawer(s.page);
+    const typed = s.page.locator('.editor-drawer [data-path="heading"]').locator("input, textarea").first();
+    for (const keys of [0, 150, 200]) {
+      await keyboard(s.page, 0);
+      await typed.tap();
+      await keyboard(s.page, keys);
+      await s.page.keyboard.press("End");
+      await inSight(typed, `All fields at ${at} with ${keys} px of keyboard`);
+      if (keys === 200) await shoot(s.page, `low-all-fields-${at}`);
+    }
+    await keyboard(s.page, 0);
+    await s.page.getByTestId("editor-drawer-close").tap();
+    const one = s.page.getByTestId("field-surface");
+    const top = frame(s.page).locator("h1").first();
+    await until(`a tap opened no field at ${at}`, async () => {
+      await top.tap();
+      return one.waitFor({ timeout: 1_500 }).then(() => true, () => false);
+    }, 10);
+    const single = one.locator("input, textarea").first();
+    await single.tap();
+    for (const keys of [150, 200]) {
+      await keyboard(s.page, keys);
+      await inSight(single, `the heading's drawer at ${at} with ${keys} px of keyboard`);
+      if ((await drawn(s.page.getByTestId("field-surface-done"))) < 40) fail(`Done can't be pressed at ${at} with ${keys} px of keyboard`);
+    }
+    await shoot(s.page, `low-field-${at}`);
+    await s.page.getByTestId("field-surface-done").tap();
+    await keyboard(s.page, 0);
+    await panel(s.page, "site");
+    const find = s.page.getByTestId("palette-input");
+    await find.tap();
+    await keyboard(s.page, 200);
+    await s.page.keyboard.type("bulbs", { delay: 30 });
+    await s.page.getByTestId("palette").getByRole("option").first().waitFor({ state: "attached", timeout: 15_000 });
+    await inSight(find, `Find at ${at}`);
+
+    await s.page.goto(`${host}/admin/changesets/${asked}`);
+    await s.page.getByTestId("review-thumb").waitFor({ timeout: 20_000 });
+    const strip = async (where) => {
+      const covered = await s.page.evaluate(() =>
+        [...document.querySelectorAll(".review-thumb button")].flatMap((el) => {
+          const box = el.getBoundingClientRect();
+          const over = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return el.contains(over) ? [] : [`${el.dataset.testid} under ${over?.className}`];
+        }),
+      );
+      if (covered.length > 0) fail(`${where} at ${at}: the strip can't be pressed: ${covered.join("; ")}`);
+    };
+    for (const [button, value] of [["compare-side-before", "Before"], ["compare-side-after", "After"], ["compare-view-text", "Text"]]) {
+      await s.page.getByTestId(button).tap({ timeout: 5_000 }).catch(() => fail(`${value} can't be pressed at ${at}`));
+      await until(`${value} wasn't chosen at ${at}`, async () => (await s.page.getByTestId(button).getAttribute("aria-checked")) === "true", 20);
+      await s.page.waitForTimeout(300);
+      await strip(value);
+      await keyboard(s.page, 150);
+      await s.page.waitForTimeout(150);
+      await strip(`${value} with a keyboard`);
+      await keyboard(s.page, 0);
+      if (button === "compare-side-after") await shoot(s.page, `low-review-${at}`);
+    }
+    await s.context.close();
+  }
+  ok("in windows 320 px low the field typed in is in sight over the keyboard, and the review's strip can be pressed");
+
+  // 14. iOS moves its view down to an input: the bar stands on the keyboard there too.
+  const moved = await start();
+  await moved.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+  await ready(moved.page);
+  for (const top of [0, 210, 320]) {
+    await moved.page.evaluate(([px, down]) => window.__keyboard(px, down), [KEYS, top]);
+    await barHolds(moved.page, 1, `the view moved ${top} px down`);
+  }
+  await moved.context.close();
+
+  // A window that only gets lower lays its bar out as one that opened that low.
+  const lower = await start({ device: undefined, viewport: { width: 900, height: 800 }, touch: true });
+  await lower.page.goto(`${host}/admin/changesets/${asked}`);
+  await lower.page.getByTestId("review-thumb").or(lower.page.getByTestId("compare")).first().waitFor({ timeout: 20_000 });
+  const barSizeOf = () => lower.page.getByTestId("bar").getAttribute("data-size");
+  const roomy = await barSizeOf();
+  await lower.page.setViewportSize({ width: 900, height: 450 });
+  await until(`the bar kept its size (${roomy}) in a window that got lower`, async () => (await barSizeOf()) !== roomy, 20);
+  await lower.context.close();
+
+  // With text twice as large the review is no wider than the phone, and its main action is high enough for a thumb.
+  for (const width of [390, 320]) {
+    const large = await start({ device: undefined, viewport: { width, height: 844 }, touch: true });
+    await large.page.goto(`${host}/admin/changesets/${asked}`);
+    await large.page.getByTestId("review-thumb").waitFor({ timeout: 20_000 });
+    await large.page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    // The bar measures itself when the window changes.
+    await large.page.setViewportSize({ width, height: 843 });
+    await until(`the review is wider than a ${width} px phone with text at 200 %`, () => large.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 20);
+    const low = await large.page.evaluate(() => [...document.querySelectorAll(".bar-action > .button")].map((el) => Math.round(el.getBoundingClientRect().height)).filter((height) => height > 0 && height < 44));
+    if (low.length > 0) fail(`the review's main action is ${low} px high on a ${width} px phone with text at 200 %`);
+    await large.context.close();
+  }
+
+  // 15. A title in write mode holds one line, and the caret stays where a line break was put in.
+  for (const [name, options] of [["desktop", { device: "desktop" }], ["phone", {}]]) {
+    const w = await start(options);
+    await writeMode(w.context);
+    await w.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+    const line = w.page.locator('[data-testid="write-document"] [data-path="heading"] textarea');
+    await line.waitFor({ timeout: 20_000 }).catch(() => fail(`${name}: the article didn't open in write mode`));
+    const was = await line.inputValue();
+    const caret = "Planting bulbs".length;
+    await line.focus();
+    const put = () => line.evaluate((el, n) => el.setSelectionRange(n, n), caret);
+    await put();
+    await line.evaluate((el) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", " at\nhome\n");
+      // A script's paste puts nothing in by itself: what the browser would.
+      if (el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))) document.execCommand("insertText", false, " at\nhome\n");
+    });
+    await w.page.keyboard.type(" now");
+    await w.page.keyboard.press("Shift+Enter");
+    await w.page.keyboard.type("!");
+    const wanted = `${was.slice(0, caret)} at home now!${was.slice(caret)}`;
+    if ((await line.inputValue()) !== wanted) fail(`${name}: after a line break in the title the typing went elsewhere: ${JSON.stringify(await line.inputValue())}, not ${JSON.stringify(wanted)}`);
+    await until(`${name}: the title was never saved`, async () => (await read()).fields.heading === wanted);
+    await line.fill(was);
+    await until(`${name}: the title wasn't put back`, async () => (await read()).fields.heading === was);
+    await w.context.close();
+  }
+  ok("the bar stands on the keyboard with the view moved down, and a line break in a title leaves the caret in its place");
   await asDev("POST", `changesets/${asked}/abandon`, {}).catch(() => {});
   await asDev("POST", `entries/${spare}/delete`, {}).catch(() => {});
   return written;

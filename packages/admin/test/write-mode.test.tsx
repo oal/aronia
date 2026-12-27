@@ -363,6 +363,29 @@ describe("write mode", () => {
     expect(patches(fake)).toHaveLength(0);
   });
 
+  it("keeps the caret where a line break came into the title, which holds one line", async () => {
+    await open(host({ fields: { heading: "Hello world" } }));
+    const title = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Heading" });
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    /** What the browser leaves after text is put in at `at`: the new value, the caret behind it, one input event. */
+    const put = (text: string, at: number) => {
+      set.call(title, title.value.slice(0, at) + text + title.value.slice(at));
+      title.setSelectionRange(at + text.length, at + text.length);
+      fireEvent.input(title);
+    };
+    title.focus();
+    for (const [text, value, caret] of [
+      ["\n", "Hello world", 5],
+      [" big\nwide\n", "Hello big wide world", 14],
+      ["\r\n", "Hello world", 5],
+    ] as const) {
+      fireEvent.change(title, { target: { value: "Hello world" } });
+      put(text, 5);
+      expect(title.value).toBe(value);
+      expect([title.selectionStart, title.selectionEnd]).toEqual([caret, caret]);
+    }
+  });
+
   it("shows a problem with a block itself on the block, and marks the chip of a field with one inside it", async () => {
     const says = "'sections' doesn't allow the component type 'banner'";
     const fake = host({

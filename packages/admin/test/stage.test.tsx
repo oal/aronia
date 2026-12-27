@@ -560,6 +560,20 @@ describe("on a phone", () => {
       });
       expect(root.style.getPropertyValue("--keyboard")).toBe("320px");
       expect(root.dataset["keyboard"]).toBe("");
+      // iOS moves the view down to the input: less is covered under it, or nothing, and the keyboard is still up.
+      for (const [top, under] of [[240, "80px"], [320, "0px"]] as const) {
+        act(() => {
+          view.offsetTop = top;
+          view.dispatchEvent(new Event("scroll"));
+        });
+        expect(root.dataset["keyboard"]).toBe("");
+        expect(root.style.getPropertyValue("--keyboard")).toBe(under);
+        expect(root.style.getPropertyValue("--visible-top")).toBe(`${top}px`);
+      }
+      // Pinched in, the view is lower than the window with no keyboard.
+      act(() => Object.assign(view, { height: 450, width: 195, scale: 2, offsetTop: 100 }).dispatchEvent(new Event("resize")));
+      expect(root.dataset["keyboard"]).toBeUndefined();
+      Object.assign(view, { width: 390, scale: 1, offsetTop: 0 });
       // A browser's own bar coming and going isn't a keyboard.
       act(() => {
         view.height = 840;

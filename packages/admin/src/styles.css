@@ -3399,12 +3399,12 @@ table.list tbody tr:hover td {
   }
   .button {
     height: auto;
-    min-height: 40px;
+    min-height: 44px;
     white-space: normal;
   }
   .bar-segment {
     height: auto;
-    min-height: 38px;
+    min-height: 44px;
     white-space: normal;
   }
   .bar-segments {
@@ -11354,6 +11354,8 @@ table.redirect-table th:nth-child(2) {
 .review-thumb {
   display: flex;
   flex: none;
+  /* With very large text the sides get a row of their own. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -11387,6 +11389,7 @@ table.redirect-table th:nth-child(2) {
   background: var(--surface-3);
 }
 .review-show {
+  flex: none;
   min-width: 44px;
   height: 44px;
   padding: 0 10px;
@@ -11496,4 +11499,34 @@ table.redirect-table th:nth-child(2) {
 }
 :root[data-low] .dialog .dialog-actions {
   position: static;
+}
+/* A phone on its side: the page takes the height that is left, and nothing lies over the strip. */
+.review-stage:has(.review-thumb) .compare-frames {
+  min-height: 0;
+}
+/* And with the keyboard up: what is written has the room, the heads and the tools scroll away with it. */
+:root[data-low][data-keyboard] {
+  .editor-drawer {
+    scroll-padding-top: 0;
+  }
+  :is(.editor-drawer-head, .editor-drawer .rt-toolbar, .field-drawer .rt-toolbar) {
+    position: static;
+  }
+  .split-tabs.panel-tabs {
+    position: static;
+  }
+  .find-box {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .field-drawer-handle {
+    display: none;
+  }
+  .field-drawer .field-surface-head {
+    padding-block: 2px;
+  }
+  .field-drawer .field-surface-body {
+    padding-block: 0;
+  }
 }
