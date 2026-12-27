@@ -864,13 +864,23 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   in that item; components inside rich text are not matched. Which entry a shared component refers to is the same in
   every language. The core's schema answers both questions in one place: a field is a matched list when it is
   `[Matched]` or sits inside a matched item, and an item field is invariant only there (so outside a matched list
-  `[Invariant]` on an item's field does nothing). A component or plain object type used in a matched item anywhere in
-  the model is used correctly, so it is not warned about when it is also used in an ordinary list; a type never used
-  in a matched item is warned about with `ARN0047`. `[Matched]` on a field that isn't a localized `Components<T>` field,
-  on a page or component type with no languages, or inside a component or plain object that isn't itself used in a
-  localized field is `ARN0046`. Turning either on for a field in an applied manifest is an `unsupported` schema plan
-  step, because existing languages may differ and `entries.alignList` is not built yet; the plan refuses it rather
-  than treating the lists as aligned. Turning either off is an `alterField` step that changes no stored data.
+  `[Invariant]` on an item's field does nothing). `[Matched]` is allowed on a localized `Components<T>` field of a
+  type whose entries have languages: a page, an entry, an asset with such a field, or a localized standalone component.
+  On a component type or plain object that is only ever embedded it is `ARN0046`: a list inside a matched item is
+  matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to
+  pair. A standalone component that is also embedded keeps `[Matched]`, which then counts for its own entries.
+  `[Matched]` on a field that isn't a localized `Components<T>` field or on a type whose entries have no languages is
+  also `ARN0046`. A component or plain object type used in a matched item anywhere in the model is used correctly, so
+  it is not warned about when it is also used in an ordinary list; a site's own type never used in a matched item is
+  warned about with `ARN0047`. A package's own build never reports `ARN0047`, and a site never reports it about a type
+  that comes from a package, since neither can change the other's model. Turning `[Matched]` on for a field in an
+  applied manifest is an `unsupported` schema plan step, because existing languages may differ and `entries.alignList`
+  is not built yet; the plan refuses it rather than treating the lists as aligned. Turning an item field's `[Invariant]`
+  on is refused only when a matched list held that field in the applied model and the new model still reaches it, directly
+  or through nested lists: only then may its languages already differ. A new matched field, a component type newly allowed in a matched list, and an
+  `[Invariant]` added to a component held only by ordinary lists are allowed. Turning either off is an `alterField`
+  step that changes no stored data. The step says to take the attribute away again, or put it on a new field and move
+  the content there.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within

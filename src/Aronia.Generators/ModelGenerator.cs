@@ -267,7 +267,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         }
         var packageObjects = declared.SelectMany(t => t.Objects).GroupBy(o => o.FullName, StringComparer.Ordinal).Select(g => g.First()).ToList();
         var matchedDiagnostics = new List<Diagnostic>();
-        ModelResolver.CheckMatched(declared.Items, packageObjects, matchedDiagnostics, package.AssemblyName);
+        ModelResolver.CheckMatched(declared.Items, packageObjects, matchedDiagnostics, package.AssemblyName, packageBuild: true);
         foreach (var diagnostic in matchedDiagnostics)
         {
             context.ReportDiagnostic(diagnostic);

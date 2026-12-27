@@ -243,12 +243,15 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         {
             // What the model's code threw may quote values: an error marked as a computed field's says so to whoever withholds them.
             var thrown = blocked.Where(s => s.Thrown is not null).ToList();
+            var ownHints = blocked.Select(s => s.UnsupportedHint).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             throw Fail.Usage(UsageReason.NotSupported,
                 "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + "." +
                     string.Concat(thrown.Select(s => $" {s.Thrown}")),
                 thrown.Count == blocked.Count
                     ? "Nothing was changed. The plan applies once the getters can compute every published entry."
-                    : "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
+                    : ownHints.Count > 0
+                        ? string.Join(" ", ownHints)
+                        : "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
                 [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description)),
                     .. thrown.SelectMany(s => s.Affected.Select(entry =>
                         new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "fieldInvalid", ComputedValues.NotComputed) { Entry = entry }))]);

@@ -280,6 +280,12 @@ public sealed record SchemaStep
     [JsonIgnore]
     internal IReadOnlyList<string> StoredObjects { get; init; } = [];
 
+    /// <summary>
+    /// A step's own hint when it can't apply, instead of the general expand/contract advice in <c>schema.apply</c>.
+    /// </summary>
+    [JsonIgnore]
+    internal string? UnsupportedHint { get; init; }
+
     /// <summary>The enum member key a <see cref="SchemaCheck.FormerMember"/> step is about.</summary>
     [JsonIgnore]
     internal string? StoredMember { get; init; }
@@ -381,8 +387,10 @@ public static class SchemaPlanner
         PlanGroups(applied, code, steps);
         // The key history once the plan is applied.
         var history = applied is null ? SchemaHistory.Empty : new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
-        var renames = PlanTypes(applied, code, history, steps);
-        PlanObjects(applied, code, history, renames, steps);
+        var appliedMatched = MatchedReach.Of(applied);
+        var codeMatched = MatchedReach.Of(code);
+        var renames = PlanTypes(applied, code, history, steps, appliedMatched, codeMatched);
+        PlanObjects(applied, code, history, renames, steps, appliedMatched, codeMatched);
         return new SchemaPlan { FromHash = applied?.Hash, ToHash = code.Hash, Steps = steps };
     }
 
@@ -650,7 +658,8 @@ public static class SchemaPlanner
     }
 
     /// <summary>Plans the types, and gives those renamed: the new key by the earlier one.</summary>
-    private static Dictionary<string, string> PlanTypes(ContentSchema? applied, ContentSchema code, SchemaHistory history, List<SchemaStep> steps)
+    private static Dictionary<string, string> PlanTypes(ContentSchema? applied, ContentSchema code, SchemaHistory history, List<SchemaStep> steps,
+        MatchedReach appliedMatched, MatchedReach codeMatched)
     {
         var matched = new HashSet<string>(StringComparer.Ordinal);
         // Type renames in this plan, by earlier key: references and component fields that name the earlier key still accept the type.
@@ -700,7 +709,7 @@ public static class SchemaPlanner
                 continue;
             }
             matched.Add(previous.Key);
-            PlanType(previous, type, code, history, renames, steps);
+            PlanType(previous, type, code, history, renames, steps, appliedMatched, codeMatched);
             PlanMinimum(previous, type, steps, GroupRenames(steps));
         }
 
@@ -788,7 +797,8 @@ public static class SchemaPlanner
         static string? EnumOf(FieldSchema field) => (field.Item ?? field).Manifest.Enum;
     }
 
-    private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps)
+    private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps,
+        MatchedReach appliedMatched, MatchedReach codeMatched)
     {
         var key = type.Key;
         if (previous.Kind != type.Kind)
@@ -934,7 +944,7 @@ public static class SchemaPlanner
                 continue;
             }
             matched.Add(old.Key);
-            PlanField(previous, type, old, field, code, history, renames, steps, ref rebuildForRename);
+            PlanField(previous, type, old, field, code, history, renames, steps, ref rebuildForRename, appliedMatched, codeMatched);
             PlanFieldVisibility(type, previous, null, null, old, field, steps, GroupRenames(steps));
         }
 
@@ -1034,7 +1044,8 @@ public static class SchemaPlanner
     /// removed (and not renamed) is pruned, wherever the object is stored. Each is compared with the applied types whose values it takes
     /// over (<see cref="ContentSchema.EarlierObjects"/>), whatever their classes are called.
     /// </summary>
-    private static void PlanObjects(ContentSchema? applied, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps)
+    private static void PlanObjects(ContentSchema? applied, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps,
+        MatchedReach appliedMatched, MatchedReach codeMatched)
     {
         if (applied is null)
         {
@@ -1049,7 +1060,7 @@ public static class SchemaPlanner
             var planned = new List<SchemaStep>();
             foreach (var previous in earlier[obj])
             {
-                PlanObject(previous, obj, carried[obj].Contains(previous), code, renames, planned, ref rebuild);
+                PlanObject(previous, obj, carried[obj].Contains(previous), code, renames, planned, ref rebuild, appliedMatched, codeMatched);
             }
             // Classes that became one can each have the same change.
             steps.AddRange(planned.DistinctBy(s => s.Description));
@@ -1116,7 +1127,8 @@ public static class SchemaPlanner
         }
     }
 
-    private static void PlanObject(ObjectSchema previous, ObjectSchema obj, bool carriesValues, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild)
+    private static void PlanObject(ObjectSchema previous, ObjectSchema obj, bool carriesValues, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild,
+        MatchedReach appliedMatched, MatchedReach codeMatched)
     {
         if (carriesValues)
         {
@@ -1153,7 +1165,7 @@ public static class SchemaPlanner
                 });
             }
             var path = $"{obj.Name}.{field.Key}";
-            PlanMatched(path, old, field, null, obj.Name, steps);
+            PlanMatched(path, old, field, null, obj.Name, steps, appliedMatched.Contains(previous, old) && codeMatched.Contains(obj, field));
             if (KindChange(path, old, field) is { } kindChange)
             {
                 if (!carriesValues)
@@ -1522,11 +1534,12 @@ public static class SchemaPlanner
     private static bool Widens(Content.VisibilityRule? was, Content.VisibilityRule? now) =>
         was is not null && (now is null || (!now.Names.Contains(FieldSchema.NobodyName) && (was.Names.Contains(FieldSchema.NobodyName) || now.Widens(was))));
 
-    private static void PlanField(ContentTypeSchema previous, ContentTypeSchema owner, FieldSchema old, FieldSchema field, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild)
+    private static void PlanField(ContentTypeSchema previous, ContentTypeSchema owner, FieldSchema old, FieldSchema field, ContentSchema code, SchemaHistory history, Dictionary<string, string> renames, List<SchemaStep> steps, ref bool rebuild,
+        MatchedReach appliedMatched, MatchedReach codeMatched)
     {
         var type = owner.Key;
         var path = $"{type}.{field.Key}";
-        PlanMatched(path, old, field, type, null, steps);
+        PlanMatched(path, old, field, type, null, steps, appliedMatched.Contains(previous, old) && codeMatched.Contains(owner, field));
         if (KindChange(path, old, field) is { } kindChange)
         {
             steps.Add(Unsupported(type, field.Key, kindChange));
@@ -1615,12 +1628,127 @@ public static class SchemaPlanner
     }
 
     /// <summary>
-    /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
-    /// values stay as they are, and each language becomes independent. Turning one on is refused until a plan can bring
-    /// existing languages in line (<c>entries.alignList</c>, part 4): lists that already have content may differ, and the
-    /// plan must not claim they are aligned.
+    /// The fields reached from a matched list in one manifest, through nested component lists and lists of plain objects
+    /// (components inside rich text are not matched). Used to tell an applied matched list from a matched list a plan
+    /// introduces or extends, where turning an item field invariant is safe.
     /// </summary>
-    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps)
+    private sealed class MatchedReach
+    {
+        private readonly HashSet<string> _fields;
+
+        private MatchedReach(HashSet<string> fields) => _fields = fields;
+
+        public bool Contains(ContentTypeSchema type, FieldSchema field) => _fields.Contains(FieldId(type, field));
+
+        public bool Contains(ObjectSchema obj, FieldSchema field) => _fields.Contains(FieldId(obj, field));
+
+        private static string FieldId(ContentTypeSchema type, FieldSchema field) => $"t:{type.Key}:{field.Key}";
+
+        private static string FieldId(ObjectSchema obj, FieldSchema field) => $"o:{obj.Name}:{field.Key}";
+
+        public static MatchedReach Of(ContentSchema? schema)
+        {
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            if (schema is null)
+            {
+                return new MatchedReach(fields);
+            }
+            var types = schema.Types.ToDictionary(t => t.Key, StringComparer.Ordinal);
+            var objects = schema.Objects.ToDictionary(o => o.Name, StringComparer.Ordinal);
+            var seenTypes = new HashSet<string>(StringComparer.Ordinal);
+            var seenObjects = new HashSet<string>(StringComparer.Ordinal);
+            var open = new Queue<(bool Type, string Key)>();
+            void Enqueue(string? component)
+            {
+                if (component is not null && types.ContainsKey(component) && seenTypes.Add(component))
+                {
+                    open.Enqueue((true, component));
+                }
+            }
+            void EnqueueObject(ObjectSchema? obj)
+            {
+                if (obj is not null && seenObjects.Add(obj.Name))
+                {
+                    open.Enqueue((false, obj.Name));
+                }
+            }
+            void Items(FieldSchema field)
+            {
+                if (field.Kind == FieldKind.RichText)
+                {
+                    return;
+                }
+                if (field.Kind is FieldKind.Component or FieldKind.Components)
+                {
+                    foreach (var key in field.Components)
+                    {
+                        Enqueue(key);
+                    }
+                }
+                else if (field.Kind is FieldKind.Object or FieldKind.Objects)
+                {
+                    EnqueueObject(field.Object);
+                }
+            }
+            foreach (var type in schema.Types)
+            {
+                foreach (var field in type.Fields)
+                {
+                    if (field.Manifest.Matched)
+                    {
+                        fields.Add(FieldId(type, field));
+                        Items(field);
+                    }
+                }
+            }
+            foreach (var obj in schema.Objects)
+            {
+                foreach (var field in obj.Fields)
+                {
+                    if (field.Manifest.Matched)
+                    {
+                        fields.Add(FieldId(obj, field));
+                        Items(field);
+                    }
+                }
+            }
+            while (open.Count > 0)
+            {
+                var (isType, key) = open.Dequeue();
+                if (isType)
+                {
+                    if (!types.TryGetValue(key, out var type))
+                    {
+                        continue;
+                    }
+                    foreach (var field in type.Fields)
+                    {
+                        fields.Add(FieldId(type, field));
+                        Items(field);
+                    }
+                }
+                else if (objects.TryGetValue(key, out var obj))
+                {
+                    foreach (var field in obj.Fields)
+                    {
+                        fields.Add(FieldId(obj, field));
+                        Items(field);
+                    }
+                }
+            }
+            return new MatchedReach(fields);
+        }
+    }
+
+    /// <summary>
+    /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
+    /// values stay as they are, and each language becomes independent. Turning <c>[Matched]</c> on is refused until a
+    /// plan can bring existing languages in line (<c>entries.alignList</c>, part 4), because a list that already has
+    /// content may differ. Turning an item field's <c>[Invariant]</c> on is refused only when an applied matched list also
+    /// held the field (directly or through nested lists): only then may its languages already differ. Otherwise the new
+    /// matched list or the newly allowed component has no stored items, so the change is safe.
+    /// </summary>
+    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps, bool matchedInBoth)
     {
         if (old.Manifest.Matched != field.Manifest.Matched)
         {
@@ -1629,6 +1757,7 @@ public static class SchemaPlanner
                 {
                     Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
                     Description = $"Turn on [Matched] for '{path}': existing entries may have different items in each language, and aligning them needs entries.alignList (not built yet)",
+                    UnsupportedHint = "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
                 }
                 : new SchemaStep
                 {
@@ -1639,11 +1768,18 @@ public static class SchemaPlanner
         if (old.Manifest.MatchedInvariant != field.Manifest.MatchedInvariant)
         {
             steps.Add(field.Manifest.MatchedInvariant
-                ? new SchemaStep
-                {
-                    Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
-                    Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages may differ, and aligning them needs entries.alignList (not built yet)",
-                }
+                ? matchedInBoth
+                    ? new SchemaStep
+                    {
+                        Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
+                        Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages may differ, and aligning them needs entries.alignList (not built yet)",
+                        UnsupportedHint = "Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
+                    }
+                    : new SchemaStep
+                    {
+                        Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                        Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): no matched list in the applied model held it, so stored values stay as they are",
+                    }
                 : new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,

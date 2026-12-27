@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Schema;
 
 namespace Aronia.Core.Tests;
@@ -159,28 +160,128 @@ public sealed class MatchedListSchemaTests
         Assert.False(removed.Fields.Single(f => f.Key == "label").MatchedInvariant);
     }
 
-    [Fact]
-    public void The_plan_refuses_turning_matched_or_item_invariance_on_and_allows_turning_it_off()
+    private static JsonObject ManifestOf(bool matched, bool invariant, bool objectInvariant, string hash)
     {
-        var older = Schema(matched: false, invariant: false, objectInvariant: false, hash: "sha256:older");
-        var newer = Schema(matched: true, invariant: true, objectInvariant: true, hash: "sha256:newer");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(Schema(matched, invariant, objectInvariant).Json)!.AsObject();
+        manifest["hash"] = hash;
+        return manifest;
+    }
 
-        var on = SchemaPlanner.Plan(older, newer);
-        var matched = Assert.Single(on.Steps, s => s.Type == "form" && s.Field == "inputs");
-        Assert.Equal(SchemaStepKind.Unsupported, matched.Kind);
-        Assert.False(matched.Supported);
-        Assert.Contains("Turn on [Matched] for 'form.inputs'", matched.Description, StringComparison.Ordinal);
-        Assert.Contains("entries.alignList", matched.Description, StringComparison.Ordinal);
-        var invariant = Assert.Single(on.Steps, s => s.Type == "input" && s.Field == "name");
-        Assert.Equal(SchemaStepKind.Unsupported, invariant.Kind);
-        Assert.False(invariant.Supported);
-        Assert.Contains("Make 'input.name' the same in every language", invariant.Description, StringComparison.Ordinal);
-        var objectField = Assert.Single(on.Steps, s => s.Object == "Choice" && s.Field == "key");
-        Assert.Equal(SchemaStepKind.Unsupported, objectField.Kind);
-        Assert.False(objectField.Supported);
-        Assert.False(on.CanApply);
+    private static void AddShared(JsonObject manifest, bool matchedInvariant)
+    {
+        JsonObject Field(string key, bool localized, bool itemInvariant = false)
+        {
+            var field = new JsonObject
+            {
+                ["key"] = key, ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = localized,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            };
+            if (itemInvariant)
+            {
+                field["matchedInvariant"] = true;
+            }
+            return field;
+        }
 
-        var off = SchemaPlanner.Plan(newer, older);
+        manifest["types"]!.AsArray().Add(new JsonObject
+        {
+            ["key"] = "shared", ["name"] = "Shared", ["kind"] = "component", ["localized"] = true,
+            ["titleField"] = null, ["route"] = null, ["standalone"] = true,
+            ["fields"] = new JsonArray(Field("code", localized: false, matchedInvariant), Field("label", localized: true)),
+        });
+    }
+
+    private static JsonObject FormField(JsonObject manifest, string key) =>
+        (JsonObject)manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
+
+    private static JsonObject AddFormField(JsonObject manifest, JsonObject field)
+    {
+        var clone = (JsonObject)field.DeepClone();
+        manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!["fields"]!.AsArray().Add(clone);
+        return clone;
+    }
+
+    [Fact]
+    public void A_new_matched_field_over_an_existing_component_with_invariant_fields_is_allowed()
+    {
+        var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        AddShared(older, matchedInvariant: false);
+        var newer = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
+        AddShared(newer, matchedInvariant: true);
+        var added = AddFormField(newer, FormField(older, "extra"));
+        added["key"] = "newInputs";
+        added["components"] = new System.Text.Json.Nodes.JsonArray("shared");
+        added["matched"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.DoesNotContain(plan.Steps, s => !s.Supported);
+        Assert.True(plan.CanApply);
+        var step = Assert.Single(plan.Steps, s => s.Type == "shared" && s.Field == "code");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+        Assert.Contains("newInputs", plan.Steps.Select(s => s.Field));
+    }
+
+    [Fact]
+    public void A_component_type_newly_allowed_in_an_existing_matched_list_is_allowed()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        AddShared(older, matchedInvariant: false);
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        AddShared(newer, matchedInvariant: true);
+        FormField(newer, "inputs")["components"] = new System.Text.Json.Nodes.JsonArray("input", "shared");
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.DoesNotContain(plan.Steps, s => !s.Supported);
+        Assert.True(plan.CanApply);
+        var step = Assert.Single(plan.Steps, s => s.Type == "shared" && s.Field == "code");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void Adding_invariance_to_a_component_field_inside_an_existing_matched_list_is_refused_directly_and_nested()
+    {
+        var older = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
+        var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer").ToJsonString());
+
+        var plan = SchemaPlanner.Plan(older, newer);
+
+        Assert.False(plan.CanApply);
+        var direct = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
+        Assert.Equal(SchemaStepKind.Unsupported, direct.Kind);
+        Assert.False(direct.Supported);
+        Assert.Equal("Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.", direct.UnsupportedHint);
+        var nested = Assert.Single(plan.Steps, s => s.Type == "option" && s.Field == "value");
+        Assert.Equal(SchemaStepKind.Unsupported, nested.Kind);
+        Assert.False(nested.Supported);
+    }
+
+    [Fact]
+    public void Adding_invariance_to_a_component_field_held_only_by_ordinary_lists_is_allowed()
+    {
+        var older = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
+        var newer = ContentSchema.Parse(ManifestOf(matched: false, invariant: true, objectInvariant: false, "sha256:newer").ToJsonString());
+
+        var plan = SchemaPlanner.Plan(older, newer);
+
+        Assert.DoesNotContain(plan.Steps, s => !s.Supported);
+        Assert.True(plan.CanApply);
+        var step = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void The_plan_turns_matched_and_item_invariance_off_with_safe_steps()
+    {
+        var older = ContentSchema.Parse(ManifestOf(matched: true, invariant: true, objectInvariant: true, "sha256:older").ToJsonString());
+        var newer = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer").ToJsonString());
+
+        var off = SchemaPlanner.Plan(older, newer);
+
         Assert.All(off.Steps, s => Assert.True(s.Supported));
         Assert.True(off.CanApply);
         var unmatched = Assert.Single(off.Steps, s => s.Type == "form" && s.Field == "inputs");
@@ -194,5 +295,22 @@ public sealed class MatchedListSchemaTests
         var objectMutable = Assert.Single(off.Steps, s => s.Object == "Choice" && s.Field == "key");
         Assert.Equal(SchemaStepKind.AlterField, objectMutable.Kind);
         Assert.True(objectMutable.ConsumerSafe);
+    }
+
+    [Fact]
+    public void Turning_matched_on_for_an_existing_field_is_refused()
+    {
+        var older = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
+        var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer").ToJsonString());
+
+        var on = SchemaPlanner.Plan(older, newer);
+
+        var matched = Assert.Single(on.Steps, s => s.Type == "form" && s.Field == "inputs");
+        Assert.Equal(SchemaStepKind.Unsupported, matched.Kind);
+        Assert.False(matched.Supported);
+        Assert.Contains("Turn on [Matched] for 'form.inputs'", matched.Description, StringComparison.Ordinal);
+        Assert.Contains("entries.alignList", matched.Description, StringComparison.Ordinal);
+        Assert.Equal("Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.", matched.UnsupportedHint);
+        Assert.False(on.CanApply);
     }
 }

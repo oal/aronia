@@ -128,29 +128,7 @@ public sealed class MatchedListTests
     }
 
     [Fact]
-    public void Matched_inside_a_component_not_used_in_a_localized_field_is_refused()
-    {
-        var run = Run("""
-            [Entry("form")]
-            public sealed partial record Form : IEntry
-            {
-                [Title] public required string Name { get; init; }
-                public Components<Input> Inputs { get; init; } = [];
-            }
-            [Component("input")] public sealed partial record Input : IComponent
-            {
-                [Matched] public Components<Option> Options { get; init; } = [];
-            }
-            [Component("option")] public sealed partial record Option : IComponent { public string? Text { get; init; } }
-            """);
-
-        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
-        Assert.Equal("ARN0046", diagnostic.Id);
-        Assert.Equal("[Matched] on 'Input.Options' doesn't apply: it is inside the component type 'Input', which isn't itself used in a localized field", diagnostic.GetMessage(CultureInfo.InvariantCulture));
-    }
-
-    [Fact]
-    public void Matched_inside_a_component_used_in_a_localized_field_is_allowed()
+    public void Matched_inside_a_component_that_is_only_embedded_always_says_why()
     {
         var run = Run("""
             [Entry("form"), Localized]
@@ -166,14 +144,39 @@ public sealed class MatchedListTests
             [Component("option")] public sealed partial record Option : IComponent { public string? Text { get; init; } }
             """);
 
-        Assert.Empty(run.GeneratorDiagnostics);
-        Assert.Empty(run.CompileErrors);
-        Assert.Contains("\"key\": \"options\",\n          \"kind\": \"components\",", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
-        Assert.Contains("\"localized\": false,\n          \"matched\": true,", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+        const string Why = "which is only ever embedded: a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair";
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0046", diagnostic.Id);
+        Assert.Equal($"[Matched] on 'Input.Options' doesn't apply: it is inside the component type 'Input', {Why}", diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Fact]
-    public void Matched_inside_a_plain_object_not_used_in_a_localized_field_is_refused()
+    public void Matched_on_a_localized_standalone_component_field_is_allowed_even_when_it_is_also_embedded()
+    {
+        var run = Run("""
+            [Entry("form")]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public Components<Shared> Inputs { get; init; } = [];
+            }
+            [Component("shared", Standalone = true), Localized]
+            public sealed partial record Shared : IComponent
+            {
+                [Title] public required string Name { get; init; }
+                [Matched] public Components<Option> Options { get; init; } = [];
+            }
+            [Component("option")] public sealed partial record Option : IComponent { public string? Text { get; init; } }
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Contains("\"key\": \"options\",\n          \"kind\": \"components\",", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("\"localized\": true,\n          \"matched\": true,", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Matched_inside_a_plain_object_says_why()
     {
         var run = Run("""
             [Entry("form")]
@@ -189,9 +192,10 @@ public sealed class MatchedListTests
             [Component("option")] public sealed partial record Option : IComponent { public string? Text { get; init; } }
             """);
 
+        const string Why = "which is only ever embedded: a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair";
         var diagnostic = Assert.Single(run.GeneratorDiagnostics);
         Assert.Equal("ARN0046", diagnostic.Id);
-        Assert.Equal("[Matched] on 'Choice.Options' doesn't apply: it is inside the plain object type 'Choice', which isn't itself used in a localized field", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal($"[Matched] on 'Choice.Options' doesn't apply: it is inside the plain object type 'Choice', {Why}", diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -407,7 +411,7 @@ public sealed class MatchedListTests
     }
 
     [Fact]
-    public void A_package_build_and_the_site_report_the_same_outside_matched_list_warning()
+    public void A_package_type_never_gets_the_outside_matched_list_warning()
     {
         const string WarningPackage = """
             using System.Collections.Generic;
@@ -418,34 +422,37 @@ public sealed class MatchedListTests
             public sealed record FormEntry : IEntry
             {
                 [Title] public required string Name { get; init; }
-                public Components<FormNote> Notes { get; init; } = [];
             }
             [Component("formNote")] public sealed record FormNote : IComponent
             {
                 [Invariant] public string? Code { get; init; }
             }
             """;
-        const string Expected = "'FormNote' in assembly 'Sample.Package': [Invariant] on 'FormNote.Code' does nothing outside a matched list: the component type 'FormNote' is not an item of any matched list in the model (ARN0047)";
 
         var built = GeneratorHarness.RunGeneratorInAssembly("Sample.Package", new ModelGenerator(), WarningPackage);
-        var fromBuild = Assert.Single(built.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        Assert.Equal(DiagnosticSeverity.Warning, fromBuild.Severity);
-        Assert.Equal(Expected, fromBuild.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Empty(built.GeneratorDiagnostics);
+        Assert.Empty(built.CompileErrors);
 
         var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Package", WarningPackage);
         foreach (var (kind, reference) in compiled.AllReferences())
         {
             var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], """
+                using System.Collections.Generic;
                 using Aronia;
                 using Sample.Package;
                 namespace Sample.Model;
                 [ContentModel(Include = typeof(FormEntry))]
                 public sealed partial class PackageModel : IContentModel;
                 [Site("main", "en", "nb")] public sealed partial class MainSite : ISite;
+                [Entry("siteForm"), Localized]
+                public sealed partial record SiteForm : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                    [Matched] public Components<FormNote> Inputs { get; init; } = [];
+                }
                 """);
-            var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-            Assert.Equal(Expected, diagnostic.GetMessage(CultureInfo.InvariantCulture));
+            Assert.Empty(run.GeneratorDiagnostics);
+            Assert.Empty(run.CompileErrors);
             _ = kind;
         }
     }

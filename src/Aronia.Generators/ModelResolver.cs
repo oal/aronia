@@ -109,15 +109,16 @@ internal static class ModelResolver
     }
 
     /// <summary>
-    /// The rules that need the whole model's field usage: where [Matched] applies and where [Invariant] on an item field
-    /// is meaningful. A component or plain object type is used "correctly somewhere" when it is reachable inside a matched
-    /// item anywhere in the model (not through rich text, where components are not matched), so a type used in both a
-    /// matched and an ordinary list gets no warning. Returns the types with the item meaning of [Invariant] recorded only
-    /// on standalone component fields (whose own invariant part already uses <c>localized: false</c>) where the type is an
-    /// item of a matched list.
+    /// The matched-list rules that need the whole model: where [Matched] may stand, whether [Invariant] on an item field
+    /// is meaningful, and which site's own types are never in a matched item. A component or plain object type is used
+    /// "correctly somewhere" when it is reachable inside a matched item anywhere in the model (not through rich text,
+    /// where components are not matched), so a type used in both a matched and an ordinary list gets no outside-list
+    /// warning. That warning depends on the whole model, so a package build never reports it and a site never reports it
+    /// about a package type. Returns the types with the item meaning of [Invariant] recorded only on standalone component
+    /// fields (whose own invariant part already uses <c>localized: false</c>) where the type is an item of a matched list.
     /// </summary>
     internal static (IReadOnlyList<TypeModel> Types, IReadOnlyList<ObjectModel> Objects) CheckMatched(
-        IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, List<Diagnostic> diagnostics, string? packageAssembly = null)
+        IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, List<Diagnostic> diagnostics, string? packageAssembly = null, bool packageBuild = false)
     {
         var typeByKey = types.GroupBy(t => t.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var objectByFullName = objects.GroupBy(o => o.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -146,44 +147,6 @@ internal static class ModelResolver
             "object" or "objects" => ObjectsOf(field),
             _ => [],
         };
-        List<string> LocalizedItemsOf(FieldModel field) =>
-            field.Kind == "richText" ? ComponentsOf(field) : ItemsOf(field);
-
-        // Where values are inside a localized field (or matched list): its components and plain objects are per language.
-        var localizedPlace = new HashSet<string>(StringComparer.Ordinal);
-        var open = new Queue<string>();
-        void Reach(string id, HashSet<string> mark)
-        {
-            if (mark.Add(id))
-            {
-                open.Enqueue(id);
-            }
-        }
-        foreach (var type in types)
-        {
-            foreach (var field in type.Fields.Where(f => f.Localized))
-            {
-                foreach (var id in LocalizedItemsOf(field))
-                {
-                    Reach(id, localizedPlace);
-                }
-            }
-        }
-        while (open.Count > 0)
-        {
-            var id = open.Dequeue();
-            if (!owners.TryGetValue(id, out var fields))
-            {
-                continue;
-            }
-            foreach (var field in fields)
-            {
-                foreach (var inner in LocalizedItemsOf(field))
-                {
-                    Reach(inner, localizedPlace);
-                }
-            }
-        }
 
         // Types and plain objects that are part of a matched item (components inside rich text are not matched).
         var matchedUsed = new HashSet<string>(StringComparer.Ordinal);
@@ -263,6 +226,9 @@ internal static class ModelResolver
         string? PackageOf(string? own) => own ?? packageAssembly;
         void Report(string? package, string owner, Location? location, DiagnosticDescriptor descriptor, params string[] args) =>
             diagnostics.Add(Error(package, owner, location, descriptor, args));
+        // ARN0047 depends on the whole model, which a package alone and a site reading a package's types cannot know.
+        bool ReportsOutsideList(string? ownerPackage) => !packageBuild && ownerPackage is null;
+        const string OnlyEmbedded = "which is only ever embedded: a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair";
 
         foreach (var type in types)
         {
@@ -293,13 +259,13 @@ internal static class ModelResolver
                                 $"the field isn't localized; mark it [Localized] or make '{type.Name}' localized");
                         }
                     }
-                    else if (!localizedPlace.Contains("t:" + type.Key))
+                    else
                     {
                         Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
-                            $"it is inside the component type '{type.Name}', which isn't itself used in a localized field");
+                            $"it is inside the component type '{type.Name}', {OnlyEmbedded}");
                     }
                 }
-                if (field.MatchedInvariant && type.Kind == "component" && !type.Standalone && !matchedUsed.Contains("t:" + type.Key))
+                if (field.MatchedInvariant && type.Kind == "component" && !type.Standalone && !matchedUsed.Contains("t:" + type.Key) && ReportsOutsideList(type.PackageAssembly))
                 {
                     Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedInvariantOutsideList, path,
                         $"the component type '{type.Name}' is not an item of any matched list in the model");
@@ -319,10 +285,10 @@ internal static class ModelResolver
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
                             $"it is a {field.Kind} field; [Matched] is for a localized Components<T> field");
                     }
-                    else if (!localizedPlace.Contains("o:" + obj.FullName))
+                    else
                     {
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
-                            $"it is inside the plain object type '{obj.Name}', which isn't itself used in a localized field");
+                            $"it is inside the plain object type '{obj.Name}', {OnlyEmbedded}");
                     }
                 }
                 if (field.MatchedInvariant)
@@ -332,7 +298,7 @@ internal static class ModelResolver
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.LocalizationMisuse, path,
                             $"fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list, and '{obj.Name}' is not used in a list");
                     }
-                    else if (!matchedUsed.Contains("o:" + obj.FullName))
+                    else if (!matchedUsed.Contains("o:" + obj.FullName) && ReportsOutsideList(obj.PackageAssembly))
                     {
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedInvariantOutsideList, path,
                             $"the plain object type '{obj.Name}' is not an item of any matched list in the model");
