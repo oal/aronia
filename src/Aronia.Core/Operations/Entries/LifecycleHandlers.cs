@@ -146,6 +146,12 @@ internal static class ChangeRecording
         await DraftProjection.ProjectLayerAsync(ctx, loaded, entryChanges, ct).ConfigureAwait(false);
 
         var view = await EntryLoader.BuildViewAsync(ctx, loaded, EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locales?.FirstOrDefault()), ct).ConfigureAwait(false);
+        // An agent confirms a recorded delete too: the token binds to where the dry run shows the page. A plan's binds as its publish does.
+        if (kind == ChangeKinds.Delete && !ctx.InStep)
+        {
+            ctx.Observe($"gone:{entryId}", string.Join(";", view.Sys.Alternates.Select(a => $"{a.Key}:{a.Value}").Order(StringComparer.Ordinal)
+                .Prepend($"{view.Sys.Parent}:{view.Sys.Url}")));
+        }
         return Unpublishing.Result(ctx, view, unchanged: false, warning is null ? null : [warning], target: WriteTarget.For(changeset));
     }
 
