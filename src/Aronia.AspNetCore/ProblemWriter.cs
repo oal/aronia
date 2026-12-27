@@ -83,6 +83,10 @@ public static class ProblemWriter
             {
                 writer.WriteString("locale", locale);
             }
+            if (error.Target is { } target)
+            {
+                writer.WriteString("target", target);
+            }
             writer.WriteEndObject();
         }
         writer.WriteEndArray();

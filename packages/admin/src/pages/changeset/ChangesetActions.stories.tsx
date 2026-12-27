@@ -1,3 +1,4 @@
+// Covers: ScheduleFields.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";

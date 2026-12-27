@@ -389,6 +389,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         return true;
     }
 
+    private static JsonObject TogetherBody(PublishTogether p, Guid[] entries) => new() { ["with"] = new JsonArray(entries[p.Second].ToString(), entries[p.Third].ToString()) };
+
     private static int? SlotOf(Command command) => command switch
     {
         Set s => s.Slot,
@@ -451,6 +453,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
                 : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
             PublishEntry p => (HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null),
+            PublishTogether p => (HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", TogetherBody(p, entries)),
             PublishChangeset p => (HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null),
             AbandonChangeset a => (HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null),
             Unpublish u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null),
@@ -486,6 +489,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Patch(s.Slot, s.Entry, s.Values);
             case PublishEntry p:
                 return model.PublishEntry(p.Entry);
+            case PublishTogether p:
+                return model.PublishTogether(p.Entry, p.Second, p.Third);
             case PublishChangeset p:
                 return model.PublishChangeset(p.Slot);
             case AbandonChangeset a:
@@ -573,6 +578,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             }
             case PublishEntry p:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null, model.PublishEntry(p.Entry));
+                break;
+            case PublishTogether p:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", TogetherBody(p, entries), model.PublishTogether(p.Entry, p.Second, p.Third));
                 break;
             case PublishChangeset p:
             {

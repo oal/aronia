@@ -87,11 +87,12 @@ Today's code holds nearly all of it. The work is mostly to put it in one place a
 
 ### Operations it uses
 
-No new operation is needed for the steps below.
+No new operation is needed for the steps below. `entries.publish` got one field, `with`.
 
-- **Several ticked pages** publish together through a changeset: `changesets.create`, `changesets.addEntry` with `move` for each,
-  `changesets.publish`. They go live in one transaction, and the review request already works this way. One page uses
-  `entries.publish`. A step that fails leaves the changeset, and the dialog links to it.
+- **Several ticked pages** publish together with `entries.publish` and `with`
+  ([06](../spec/06-api.md#publishing-entries-together)), judged by one dry run and live in one transaction. Scheduling them and
+  asking for approval go through a changeset: `changesets.create`, `changesets.addEntry` with `move` for each, then
+  `changesets.schedule` or `changesets.requestReview`. A step that fails leaves the changeset, and the dialog links to it.
 - **Carry on writing** is `entries.find` with `editedBy=me` and the statuses of unpublished edits, newest first.
 - **One entry out of a scheduled changeset** is `changesets.unschedule`, `changesets.removeEntry`, `changesets.schedule` with the same
   time. A scheduled changeset takes no writes ([03](../spec/03-content-model.md)), so an approval may be needed again. The dialog
@@ -124,7 +125,7 @@ time once what they need is in.
 
 | Step | What | Needs |
 |---|---|---|
-| **C1** | The publish dialog with ticks, **Schedule…** and **Ask for approval…**. The page stays on the stage after asking, and the bar says who has it | B1 |
+| **C1** | The publish dialog with ticks, **Schedule…** and **Ask for approval…**. The page stays on the stage after asking, and the bar says who has it (the dialog is built, on the editor as it is until B1) | B1 |
 | **C2** | The review on the stage: the changeset's page and compare as one, with its entries and changes in the panel and its actions in the bar | B1, A3 |
 | **C3** | History on the stage, with all of it or one field brought back. A conflict decided at its field on the page. One entry out of a scheduled changeset | B2, C2 |
 

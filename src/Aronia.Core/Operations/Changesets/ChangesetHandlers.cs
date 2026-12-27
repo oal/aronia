@@ -241,6 +241,8 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
+        CheckBaseRevision(op, parts);
+
         // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
         // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
         long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
@@ -284,6 +286,26 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                 AroniaJson.Context.ChangesetEntryPayload);
         }
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Refuses a shared draft that isn't the one the caller read. Parts the changeset has already aren't taken from it.</summary>
+    private static void CheckBaseRevision(AddChangesetEntry op, IReadOnlyCollection<PartState> parts)
+    {
+        var taken = parts.Where(p => p.Draft is null).ToList();
+        if (op.BaseRevision is not { } read || taken.Count == 0)
+        {
+            return;
+        }
+        long? now = taken.Max(p => p.SharedDraft?.Revision);
+        if (now != read)
+        {
+            throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                now is null
+                    ? $"The entry '{op.Entry.Id}' has no shared draft any more; it was read at revision {read}."
+                    : $"The shared draft of '{op.Entry.Id}' is at revision {now}, not {read}.",
+                "Read the entry's drafts again (drafts.list), and send the newest revision of the shared draft's parts as baseRevision if they should still go into the changeset.",
+                fix: new ProblemFix("drafts.list", new JsonObject { ["entry"] = op.Entry.Id.ToString() }));
+        }
     }
 }
 

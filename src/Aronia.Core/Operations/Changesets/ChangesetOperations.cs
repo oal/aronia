@@ -219,7 +219,7 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 [HttpEndpoint("POST", "changesets/{changeset}/entries")]
 [OperationExample("Fork an entry from published into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "published" }""")]
 [OperationExample("Move the shared draft into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, UsageReason.BadInput, RefusedReason.DraftLeased)]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, UsageReason.BadInput, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -245,8 +245,19 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
     /// </summary>
     public bool? Move { get; init; }
 
+    /// <summary>
+    /// With <c>from: "shared"</c> or <c>move</c>: the newest <c>revision</c> of the shared draft's parts as the caller last read them
+    /// (<c>drafts.list</c>, those without a changeset). When the shared draft was written or taken away since, nothing is forked and
+    /// the call is refused (<c>revisionMismatch</c>).
+    /// </summary>
+    public long? BaseRevision { get; init; }
+
     public IEnumerable<ProblemError> Validate()
     {
+        if (BaseRevision is not null && Move != true && From != Forking.FromShared)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' is the shared draft's, so it needs move, or from: \"shared\"");
+        }
         if (Move == true && (From is Forking.FromPublished || DiscardShared == false))
         {
             yield return new ProblemError("/move", "badInput", "'move' forks from the shared draft and discards it: leave out 'from' and 'discardShared'");

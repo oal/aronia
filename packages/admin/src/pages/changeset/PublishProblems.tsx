@@ -57,55 +57,60 @@ function fieldOf(model: FormModel, type: string | undefined, pointer: string, t:
 }
 
 export function PublishProblems({ error, changeset, entry }: { error: unknown; changeset: string | null; entry?: string | undefined }) {
+  // The notice lists a loop's pages itself; its one error says no more.
+  const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
+  return (
+    <ProblemNotice error={error} changeset={changeset}>
+      <ProblemList errors={errors} changeset={changeset} entry={entry} />
+    </ProblemNotice>
+  );
+}
+
+/** A problem's errors, each with the entry and field it is about; `inRow` where the entry is named beside them already. */
+export function ProblemList({ errors, changeset, entry, inRow = false }: { errors: readonly ProblemError[]; changeset: string | null; entry?: string | undefined; inRow?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const model = useFormModel();
-  // The notice lists a loop's pages itself; its one error says no more.
-  const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? error.fieldErrors : [];
   const ids = useMemo(() => errors.flatMap((e) => [e.entry ?? entry, e.target].filter((id): id is string => typeof id === "string")), [errors, entry]);
   const titles = useEntryTitles(ids, changeset);
   const untitled = t("entry.untitled");
+  if (errors.length === 0) return null;
   return (
-    <ProblemNotice error={error} changeset={changeset}>
-      {errors.length > 0 ? (
-        <ul className="problem-list publish-problems" data-testid="publish-problems">
-          {errors.map((e, i) => {
-            const about = e.entry ?? entry ?? null;
-            const known = about ? titles.get(about) : undefined;
-            const field = fieldOf(model, known?.type, e.pointer, t);
-            const target = e.target ? titles.get(e.target) : undefined;
-            return (
-              <li key={i} data-code={e.code}>
-                {about ? (
-                  <Link
-                    to="/entries/$id"
-                    params={{ id: about }}
-                    search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
-                    className="text-link"
-                  >
-                    {known?.title ?? untitled}
-                    {field ? ` · ${field.label}` : ""}
-                  </Link>
-                ) : null}
-                {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}{" "}
-                {e.code === "requiredRefNotLive" && e.target ? (
-                  <span>
-                    {i18n.rich("publish.mustPublishFirst", {
-                      entry: (
-                        <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
-                          {target?.title ?? untitled}
-                        </Link>
-                      ),
-                    })}
-                  </span>
-                ) : (
-                  <span>{errorText(e, i18n)}</span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-    </ProblemNotice>
+    <ul className="problem-list publish-problems" data-testid="publish-problems">
+      {errors.map((e, i) => {
+        const about = e.entry ?? entry ?? null;
+        const known = about ? titles.get(about) : undefined;
+        const field = fieldOf(model, known?.type, e.pointer, t);
+        const target = e.target ? titles.get(e.target) : undefined;
+        return (
+          <li key={i} data-code={e.code}>
+            {about ? (
+              <Link
+                to="/entries/$id"
+                params={{ id: about }}
+                search={{ ...(e.locale ? { locale: e.locale } : {}), ...(changeset ? { changeset } : {}), ...(field ? { field: field.key } : {}) }}
+                className="text-link"
+              >
+                {inRow && field ? field.label : `${known?.title ?? untitled}${field ? ` · ${field.label}` : ""}`}
+              </Link>
+            ) : null}
+            {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}{" "}
+            {e.code === "requiredRefNotLive" && e.target ? (
+              <span>
+                {i18n.rich("publish.mustPublishFirst", {
+                  entry: (
+                    <Link to="/entries/$id" params={{ id: e.target }} search={changeset ? { changeset } : {}} className="text-link">
+                      {target?.title ?? untitled}
+                    </Link>
+                  ),
+                })}
+              </span>
+            ) : (
+              <span>{errorText(e, i18n)}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -199,6 +199,59 @@ internal static class EntryLimits
     }
 
     /// <summary>
+    /// <see cref="RequirePublishAsync"/> for entries published together, each refused on its own: those the actor may not publish
+    /// where the publish leaves them, with the refusal. The chains are read for all of them at once.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<(Guid Entry, Problem Refusal)>> RefusedPublishesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        if (Unlimited(ctx))
+        {
+            return [];
+        }
+        var refused = new List<(Guid, Problem)>();
+        var reads = new ChainReads(ctx);
+        await PrefetchAsync(ctx, outcomes, reads, ct).ConfigureAwait(false);
+        foreach (var outcome in outcomes)
+        {
+            if (DecidePublish(ctx, ctx.Actor, ctx.LimitPermissions, await PublishPlacesAsync(ctx, [outcome], ct, reads).ConfigureAwait(false)) is { } refusal)
+            {
+                refused.Add((outcome.After.Entry.Id, refusal));
+            }
+        }
+        return refused;
+    }
+
+    /// <summary><see cref="RequireAsync(OperationContext, LoadedEntry, IReadOnlyList{string?}, CancellationToken, IReadOnlyList{string}?)"/> for several entries, each refused on its own, with their chains read at once.</summary>
+    public static async ValueTask<IReadOnlyList<(Guid Entry, Problem Refusal)>> RefusedAsync(OperationContext ctx, IReadOnlyList<(LoadedEntry Entry, IReadOnlyList<string?> Locales)> entries,
+        CancellationToken ct)
+    {
+        if (entries.Count == 0 || Unlimited(ctx))
+        {
+            return [];
+        }
+        var refused = new List<(Guid, Problem)>();
+        var reads = new ChainReads(ctx);
+        var starts = new List<(Guid, Guid?)>();
+        foreach (var (entry, _) in entries)
+        {
+            if (await UpAsync(ctx, entry, reads, ct).ConfigureAwait(false) is { } up)
+            {
+                starts.Add((up, entry.Layer));
+            }
+        }
+        await reads.PrefetchAsync(starts, ct).ConfigureAwait(false);
+        foreach (var (entry, locales) in entries)
+        {
+            var place = await PlaceAsync(ctx, entry, locales, ct, reads).ConfigureAwait(false);
+            if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
+            {
+                refused.Add((entry.Entry.Id, refusal));
+            }
+        }
+        return refused;
+    }
+
+    /// <summary>
     /// The policy's answer for a publish judged at <paramref name="places"/>: <paramref name="permissions"/> at every place,
     /// and <c>content.delete</c> where the publish deletes an entry. Approval counting asks it for the approver.
     /// </summary>

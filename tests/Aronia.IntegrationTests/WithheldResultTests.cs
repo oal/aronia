@@ -216,6 +216,18 @@ public sealed class WithheldResultTests
     }
 
     [Fact]
+    public async Task What_the_others_of_a_publish_changed_is_withheld_too()
+    {
+        await using var host = await StartAsync();
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
+        var author = await Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" } });
+        var publish = new PublishEntry { Entry = new EntryRef(Guid.Parse(page)), With = [new EntryRef(Guid.Parse(author))] };
+        var result = await host.Executor.ExecuteAsync(publish, new ExecutionOptions(Withholding) { DryRun = true }, Ct);
+        Assert.True(Assert.Single(Assert.Single(result.With!).Changes, c => c.Path == "email").Withheld);
+        Assert.DoesNotContain(Mark, Text(host, host.Services.GetRequiredService<OperationCatalog>().Get(typeof(PublishEntry)), result), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_replayed_result_is_withheld_as_the_first_one_was()
     {
         await using var host = await StartAsync();
