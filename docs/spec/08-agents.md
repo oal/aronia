@@ -1750,7 +1750,8 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   `@file` rules, and every operation) to `.claude/skills/aronia/` beside aronia.json, since it describes that project's
   model; with `--user`, or where there is no aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions
   read. The "Changing the model" section covers choosing pages, entries, standalone components and plain records, lists,
-  localization (`ARN0021`), abstract base records, dates and instants, `[RenamedFrom]` and `[Retired]`, schema plans and
+  localization and matched lists (`ARN0021`, `ARN0046`, `ARN0047`), abstract base records, dates and instants,
+  `[RenamedFrom]` and `[Retired]`, schema plans and
   analyzer diagnostics, plus a **field types** table from C# type to field kind with what isn't accepted and what to use
   instead (a list of links is a list of a plain record with a `Link` and a text; several assets are `Refs<T>`).
   "The front end" points at `codegen.output`, page templates and component views (a missing one is a type error),

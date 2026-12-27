@@ -181,6 +181,12 @@ internal sealed record ManifestField
 
     public bool Localized { get; init; }
 
+    /// <summary>The components field is a matched list (<c>[Matched]</c>).</summary>
+    public bool Matched { get; init; }
+
+    /// <summary>An item field is the same in every language of its matched list (<c>[Invariant]</c>).</summary>
+    public bool MatchedInvariant { get; init; }
+
     public JsonElement? Default { get; init; }
 
     public ManifestConstraints? Constraints { get; init; }

@@ -855,6 +855,22 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   its own fields' localization doesn't apply there. A standalone component type follows `[Localized]`/`[Invariant]`
   like an entry type, so a shared component entry has an invariant part and variants, and an entry that uses it gets
   the first live variant in the reading chain of the locale being read.
+- **Matched lists.** A localized `Components<T>` field marked `[Matched]` is a **matched list**: its items have the same
+  keys in the same order in every language an entry has, while each language keeps its whole list in its own variant.
+  A field of a component or of a plain object in a list marked `[Invariant]` is an **invariant item field**, the same
+  value in every language and carried like a move (`fields[].matchedInvariant` in the manifest, distinct from
+  `localized: false` on a standalone component's field). Every other item field is per language. Component lists and
+  lists of plain objects inside a matched item are matched too, and a single component or plain object inside one stays
+  in that item; components inside rich text are not matched. Which entry a shared component refers to is the same in
+  every language. The core's schema answers both questions in one place: a field is a matched list when it is
+  `[Matched]` or sits inside a matched item, and an item field is invariant only there (so outside a matched list
+  `[Invariant]` on an item's field does nothing). A component or plain object type used in a matched item anywhere in
+  the model is used correctly, so it is not warned about when it is also used in an ordinary list; a type never used
+  in a matched item is warned about with `ARN0047`. `[Matched]` on a field that isn't a localized `Components<T>` field,
+  on a page or component type with no languages, or inside a component or plain object that isn't itself used in a
+  localized field is `ARN0046`. Turning either on for a field in an applied manifest is an `unsupported` schema plan
+  step, because existing languages may differ and `entries.alignList` is not built yet; the plan refuses it rather
+  than treating the lists as aligned. Turning either off is an `alterField` step that changes no stored data.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within

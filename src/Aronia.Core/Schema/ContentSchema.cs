@@ -109,6 +109,8 @@ public sealed class FieldSchema
         PersonalData = Manifest.PersonalData || applied.Any(f => f.Manifest.PersonalData);
         IndexesText = _indexesText || (Kind is FieldKind.Text or FieldKind.Slug && applied.Any(f => f._indexesText));
         PersonalDataPlaceholder = applied.Select(f => f.Manifest.PersonalDataPlaceholder).FirstOrDefault(p => p is not null) ?? Manifest.PersonalDataPlaceholder;
+        Matched = Manifest.Matched || applied.Any(f => f.Matched);
+        MatchedInvariant = Manifest.MatchedInvariant || applied.Any(f => f.MatchedInvariant);
     }
 
     /// <summary>
@@ -181,6 +183,15 @@ public sealed class FieldSchema
             _ => throw new InvalidManifestException($"The field '{owner}.{field.Key}' has kind '{field.Kind}', which this version of Aronia doesn't know."),
         };
         IndexesText = _indexesText = Kind is FieldKind.Text or FieldKind.Slug && (field.Filterable || (field.Sortable && Kind != FieldKind.Text));
+        if (Kind == FieldKind.Components && field.Matched)
+        {
+            Matched = true;
+        }
+        else if (field.Matched)
+        {
+            throw new InvalidManifestException($"The field '{owner}.{field.Key}' is marked matched, but it is a '{field.Kind}' field rather than a components list.");
+        }
+        MatchedInvariant = field.MatchedInvariant;
         if (Kind == FieldKind.Text && field.Format is not null)
         {
             // [Format] on a text field: a hint for the admin's input, and a check (docs/spec/04-schema.md#editor-and-query-metadata).
@@ -499,6 +510,41 @@ public sealed class FieldSchema
 
     /// <summary>One value per locale (stored in variants), or one shared by all locales (the invariant part).</summary>
     public bool Localized => Manifest.Localized;
+
+    /// <summary>
+    /// Whether this components field is marked <c>[Matched]</c> (a matched list of its own), or follows the applied
+    /// model when a host runs an older one. Nested lists ask <see cref="IsMatchedList"/> with their context instead.
+    /// </summary>
+    public bool Matched { get; private set; }
+
+    /// <summary>
+    /// Whether this item field is marked <c>[Invariant]</c> (the same in every language of a matched list), or follows
+    /// the applied model when a host runs an older one. Ask <see cref="IsItemInvariant"/> with the item's context.
+    /// </summary>
+    public bool MatchedInvariant { get; private set; }
+
+    /// <summary>
+    /// Whether this field is a matched list where its values sit: a <c>[Matched]</c> components list, or any component
+    /// list or list of plain objects inside a matched item (docs/spec/03-content-model.md#components). Components inside
+    /// rich text are not matched: reset the context with <see cref="InsideMatchedItem"/> when crossing rich text.
+    /// </summary>
+    public bool IsMatchedList(bool insideMatchedItem) =>
+        (Kind == FieldKind.Components && Matched) || (insideMatchedItem && Kind is FieldKind.Components or FieldKind.Objects);
+
+    /// <summary>Whether this field is the same in every language of the matched item it sits in (its item's <c>[Invariant]</c>).</summary>
+    public bool IsItemInvariant(bool insideMatchedItem) => insideMatchedItem && MatchedInvariant;
+
+    /// <summary>
+    /// The matched context of values inside this field, given the context of the field's own values: a
+    /// <c>[Matched]</c> list and a nested component or plain-object list start matched items, single components and
+    /// plain objects stay in their item, and components inside rich text are not matched.
+    /// </summary>
+    public bool InsideMatchedItem(bool insideMatchedItem) => Kind switch
+    {
+        FieldKind.RichText => false,
+        FieldKind.Components or FieldKind.Objects => insideMatchedItem || IsMatchedList(insideMatchedItem),
+        _ => insideMatchedItem,
+    };
 
     public bool BuiltIn => Manifest.BuiltIn;
 
@@ -848,6 +894,15 @@ public sealed class ContentTypeSchema : IFieldSet
 
     /// <summary>Whether the type has variants: some of its fields are localized.</summary>
     public bool HasVariants => Variant.Fields.Count > 0;
+
+    /// <summary>Whether <paramref name="field"/> is a matched list where its values sit, answering from this type's schema (<see cref="FieldSchema.IsMatchedList"/>).</summary>
+    public bool IsMatchedList(FieldSchema field, bool insideMatchedItem = false) => field.IsMatchedList(insideMatchedItem);
+
+    /// <summary>Whether <paramref name="field"/> is the same in every language of the matched item it sits in (<see cref="FieldSchema.IsItemInvariant"/>).</summary>
+    public bool IsItemInvariant(FieldSchema field, bool insideMatchedItem = false) => field.IsItemInvariant(insideMatchedItem);
+
+    /// <summary>The matched context of values inside <paramref name="field"/> (<see cref="FieldSchema.InsideMatchedItem"/>).</summary>
+    public bool InsideMatchedItem(FieldSchema field, bool insideMatchedItem = false) => field.InsideMatchedItem(insideMatchedItem);
 
     /// <summary>The invariant part's fields: every field that isn't localized.</summary>
     public PartSchema Invariant { get; }

@@ -1153,6 +1153,7 @@ public static class SchemaPlanner
                 });
             }
             var path = $"{obj.Name}.{field.Key}";
+            PlanMatched(path, old, field, null, obj.Name, steps);
             if (KindChange(path, old, field) is { } kindChange)
             {
                 if (!carriesValues)
@@ -1525,6 +1526,7 @@ public static class SchemaPlanner
     {
         var type = owner.Key;
         var path = $"{type}.{field.Key}";
+        PlanMatched(path, old, field, type, null, steps);
         if (KindChange(path, old, field) is { } kindChange)
         {
             steps.Add(Unsupported(type, field.Key, kindChange));
@@ -1609,6 +1611,44 @@ public static class SchemaPlanner
                 Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
                 Description = Change(path, changes, check),
             });
+        }
+    }
+
+    /// <summary>
+    /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
+    /// values stay as they are, and each language becomes independent. Turning one on is refused until a plan can bring
+    /// existing languages in line (<c>entries.alignList</c>, part 4): lists that already have content may differ, and the
+    /// plan must not claim they are aligned.
+    /// </summary>
+    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps)
+    {
+        if (old.Manifest.Matched != field.Manifest.Matched)
+        {
+            steps.Add(field.Manifest.Matched
+                ? new SchemaStep
+                {
+                    Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
+                    Description = $"Turn on [Matched] for '{path}': existing entries may have different items in each language, and aligning them needs entries.alignList (not built yet)",
+                }
+                : new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Stop keeping the items of '{path}' matched across languages (each language's list is independent from now on; stored lists stay as they are)",
+                });
+        }
+        if (old.Manifest.MatchedInvariant != field.Manifest.MatchedInvariant)
+        {
+            steps.Add(field.Manifest.MatchedInvariant
+                ? new SchemaStep
+                {
+                    Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
+                    Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages may differ, and aligning them needs entries.alignList (not built yet)",
+                }
+                : new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Stop keeping '{path}' the same in every language of its matched list ([Invariant] removed; each language's value is its own from now on, and stored values stay as they are)",
+                });
         }
     }
 
