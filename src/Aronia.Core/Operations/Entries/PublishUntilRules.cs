@@ -287,7 +287,7 @@ internal static class PublishUntilRules
         IReadOnlyList<Guid> descendants = entryEnds && after.Type.IsTreePage
             ? await state.DescendantsAsync(entry.Id, ct).ConfigureAwait(false)
             : [];
-        var docs = (await state.LiveDocumentsAsync(targetIds.Concat(referrerIds).Concat(descendants).Distinct().ToList(), ct).ConfigureAwait(false));
+        var docs = await state.LiveDocumentsAsync(targetIds.Concat(referrerIds).Concat(descendants).Append(entry.Id).Distinct().ToList(), ct).ConfigureAwait(false);
         await state.PrefetchPublishUntilAsync(targetIds.Concat(referrerIds).Concat(ancestors).Concat(descendants), ct).ConfigureAwait(false);
 
         // A required reference to an entry that ends sooner.

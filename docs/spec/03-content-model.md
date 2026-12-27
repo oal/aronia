@@ -532,8 +532,9 @@ changeset.
   changeset due at the same moment as a part's old end time that sets or clears that time is the later will and the
   part stays up. An end-time change due after the old end doesn't bring a part back. Where approval is required, a
   changeset can't be scheduled at or after the end time of an entry it holds, because its approval would be stale by
-  then; setting a time that would do that to a scheduled changeset is refused with `breaksScheduled`, naming the
-  changeset, with `approvalStale` as the cause. Change the time or unschedule it.
+  then, unless it is scheduled at that exact end time and sets or clears the end time that ends the entry; setting a
+  time that would make a scheduled changeset stale is refused with `breaksScheduled`, naming the changeset, with
+  `approvalStale` as the cause. Change the time or unschedule it.
 - **A passed end time.** Content whose effective end time would already have passed at the moment it is published is
   refused (`publishUntilPassed`): a direct publish fails at now, an open changeset's publish and `changesets.validate`
   report it, and a failed changeset is validated at now rather than its old `publishAt`. A scheduled changeset is judged
@@ -549,17 +550,17 @@ changeset.
   that makes its mount).
 - **At its time.** One due-work loop processes scheduled changesets and end times together, in time order. After
   downtime it goes through the moments one by one, each as it would have been then. At a moment T everything whose end
-  time is at or before T comes down together, judged on the state after all of it is down, except parts whose old end is
-  exactly T and that a changeset due at T sets or clears. Each changeset due at T tries to publish in the same
-  transaction as the takedowns due by then, validated on the state after both. The takedown is Aronia's own act: its
-  events have the system actor and no changeset, and the changeset's author, approvals and grants neither cover it nor
-  are asked about it. A joint plan keeps the changeset's plans and the largest set of due takedowns that can validate
-  with them, leaving out what is refused and what live content still needs. If a joint plan with a changeset is refused,
-  what can comes down and the changeset is judged on what is stored, failing as before if still refused, and another
-  changeset due at T still gets its own attempt. An unexpected database fault is isolated to the failing entry, recorded without database text, and the rest
-  go on. A failure is recorded only for what is still refused at the end of the run, with a wait before retry and one
-  event; a refused entry never holds up another entry, language or changeset. Entries that need one another across
-  batches come down in later passes of the same run.
+  time is at or before T comes down together, judged on the state after all of it is down. Each changeset due at T
+  tries to publish in the same transaction as the takedowns due by then, validated on the state after both. The
+  takedown is Aronia's own act: its events have the system actor and no changeset, and the changeset's author,
+  approvals and grants neither cover it nor are asked about it. The takedowns that can validate beside the changeset
+  are kept, leaving out what is refused and what live content still needs; the changeset's own changes are never left
+  out. If they cannot validate together, what can comes down and the changeset is judged on what is stored, failing as
+  before if still refused, and another changeset due at T still gets its own attempt. An unexpected database fault is
+  isolated to the failing entry, recorded without database text, and the rest go on. A failure is recorded only for
+  what is still refused at the end of the run, with a wait before retry and one event; a refused entry never holds up
+  another entry, language or changeset. Entries that need one another in one moment come down in later passes of the
+  same run.
 - **Pages below.** A page is not taken down with its children; each needs a time of its own.
 - **Sync.** A change feed's item carries the time with published state, and its three-way hash includes the time only
   when set. A carried time that has already passed at the target publishes with it and the worker takes the entry down
@@ -567,11 +568,9 @@ changeset.
   repeating neither brings it up nor takes it down again. A site-only host does nothing.
 - **Restored mode.** It takes entries down, as it publishes scheduled changesets.
 
-Validation of scheduled changesets simulates the timeline: an entry whose end time is at or before a scheduled publish is
-ended there, except a part whose old end is exactly the scheduled publish and whose end time that changeset sets or
-clears, which stays up as the later will; required references and approval checks see that. When due work runs, a
-scheduled changeset is validated on the stored state after the takedowns that came down, never assuming an end time not
-written. A publish's own validation checks a new end time against current state, ignores content whose end is no later,
+Validation of scheduled changesets simulates the timeline under the same-moment rule above; required references and
+approval checks see it. When due work runs, a scheduled changeset is validated on the stored state after the takedowns
+that came down, never assuming an end time not written. A publish's own validation checks a new end time against current state, ignores content whose end is no later,
 and refuses a time already past at its moment (`publishUntilPassed`). Rule 8's checks cover the times related to the
 publish: targets of its required references, entries that require it, its tree ancestors and descendants, and mount
 relations.
@@ -732,11 +731,10 @@ relations.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
-  every valid changeset due before it produces, with end times applied before a changeset due at the same moment unless
-  that changeset sets or clears the part's old end time then, in which case it is the later will and its part stays up,
-  and refuses with its own problem if that fails. A publishUntil change it holds must end after `publishAt`
-  (`usage`/`badInput`). Where approval is required it also refuses (`conflict`/`approvalStale`) a changeset scheduled
-  at or after the end time of an entry it holds. Any publish,
+  every valid changeset due before it produces, following the timeline above, and refuses with its own problem if that
+  fails. A publishUntil change it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it
+  also refuses (`conflict`/`approvalStale`) a changeset scheduled at or after the end time of an entry it holds, unless
+  it is scheduled at that exact end time and sets or clears the end time that ends the entry. Any publish,
   unpublish, delete, schedule or unschedule then simulates each scheduled changeset in order, with and without the
   change; one that fails only with the change refuses it with `breaksScheduled` (naming the changeset, with the cause
   and a fix to unschedule it). One already failing without the change doesn't block unrelated work. A publish that

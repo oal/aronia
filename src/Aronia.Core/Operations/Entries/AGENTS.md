@@ -15,7 +15,7 @@
   a section (`FutureState.Sections`, looked up through `StoredPaths`), and pages planned before follow a later move (`Routing.FollowRoutesAsync`). Whether
   a change moves a page is asked of the state before it (`WasAtAsync`), never of what is stored alone. A new way a
   publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
-- Publish until (03): a changeset due at the same moment as a part's old end time that sets or clears it is the later will, so the part stays up; an end-time change due after the old end does not bring it back. A due moment's joint plan keeps the changeset's fixed plans and the largest set of due takedowns that validate with them, never drops a fixed plan to make takedowns fit, and retries dropped parts once what stays down is known.
+- Publish until (03): a changeset due at the same moment as a part's old end time that sets or clears it is the later will, so the part stays up; an end-time change due after the old end does not bring it back. At a due moment the changeset's own plans are fixed, the largest set of due takedowns that validate with them is kept, and dropped parts are retried once what stays down is known.
 - Every draft write goes through `EntryWrites.SaveDraftAsync`, which first runs the autosave history
   (`Checkpoints.AutosaveAsync`: the draft as it stood becomes a checkpoint when it was last written in an earlier bucket
   of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints

@@ -1017,7 +1017,8 @@ so production can't be mistaken for anything else.
   own/effective visibility, placement or drafted place, routes, and its parent's published placement, routes and
   visibility). Any edit after approval drops it (`approvalStale`). End times and scheduled publishes form one timeline
   ([03](03-content-model.md#publish-until)); where approval is required, a changeset can't be scheduled at or after the
-  end time of an entry it holds, because its approval would be stale by then (`conflict`/`approvalStale` at schedule, or
+  end time of an entry it holds, because its approval would be stale by then, unless it is scheduled at that exact end
+  time and sets or clears the end time that ends the entry (`conflict`/`approvalStale` at schedule, or
   `breaksScheduled` with that cause when setting a time would do so).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;

@@ -609,6 +609,21 @@ public sealed class PublishUntilTests
     }
 
     [Fact]
+    public async Task Rule8_a_live_referrer_without_an_end_stops_a_publish_of_the_entry_it_requires()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''",
+            Parse(At(host, TimeSpan.FromHours(1))), Guid.Parse(author));
+        var cs = await Cs.CreateAsync(host, "Draft the author");
+        (await Cs.PatchAsync(host, author, cs, new JsonObject { ["name"] = "Renamed" })).Expect(HttpStatusCode.OK);
+
+        var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
+        Assert.Contains(author, (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Contains(root, (string?)refused["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Rule8_a_mounted_page_cannot_outlive_the_settings_singleton_that_makes_its_mount()
     {
         await using var host = await Hosts.StartAsync();
@@ -1571,6 +1586,353 @@ public sealed class PublishUntilTests
         Assert.False(await LiveAsync(host, offer));
         Assert.True(await LiveAsync(host, replacement));
         Assert.True(await LiveAsync(host, story));
+    }
+
+
+    private static async Task FailFailureRecordingAsync(AroniaTestHost host, string entryId)
+    {
+        var id = Guid.Parse(entryId).ToString("D");
+        await Database.ExecuteAsync(host, TestDb.Either($"""
+            CREATE OR REPLACE FUNCTION aronia.test_fail_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF OLD.entry_id = '{id}'::uuid AND (OLD.publish_until_failure IS DISTINCT FROM NEW.publish_until_failure OR OLD.publish_until_attempts IS DISTINCT FROM NEW.publish_until_attempts) THEN
+                    RAISE EXCEPTION 'secret failure' USING ERRCODE = '22000';
+                END IF;
+                RETURN NEW;
+            END $$;
+            DROP TRIGGER IF EXISTS test_fail_failure ON aronia.parts;
+            CREATE TRIGGER test_fail_failure BEFORE UPDATE ON aronia.parts FOR EACH ROW EXECUTE FUNCTION aronia.test_fail_failure();
+            """, $"""
+            CREATE TRIGGER test_fail_failure BEFORE UPDATE ON parts WHEN OLD.entry_id = '{id}' AND (OLD.publish_until_failure IS NOT NEW.publish_until_failure OR OLD.publish_until_attempts IS NOT NEW.publish_until_attempts)
+            BEGIN SELECT RAISE(ABORT, 'secret failure'); END;
+            """));
+    }
+
+    private static async Task<string> ScheduleFaultyEndTimeChangesetAsync(AroniaTestHost host, string entry, string locale, DateTimeOffset at)
+    {
+        var cs = await Cs.CreateAsync(host, "Faulty end language");
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") })).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "INSERT INTO aronia.changes (changeset_id, entry_id, locale, kind, payload, created_at, created_by) " +
+            "SELECT id, $2, $3, 'publishUntil', $4::jsonb, $5, owner FROM aronia.changesets WHERE id = $1",
+            "INSERT INTO changes (changeset_id, entry_id, locale, kind, payload, created_at, created_by) " +
+            "SELECT id, $2, $3, 'publishUntil', $4, $5, owner FROM changesets WHERE id = $1"),
+            Guid.Parse(cs), Guid.Parse(entry), locale, new JsonObject { ["publishUntil"] = at.AddHours(1).ToString("O") }.ToJsonString(), host.Clock.GetUtcNow());
+        return cs;
+    }
+
+    private static async Task<AroniaTestHost> FaultyHostAsync(FaultyStorage.Faults faults) =>
+        await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unrelated_changeset_at_the_same_moment_keeps_an_entry_another_changeset_extends(bool otherFirst)
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var extended = await Routes.PageAsync(host, "extended", root);
+        var otherPage = await Routes.PageAsync(host, "other", root);
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, extended, end)).Expect(HttpStatusCode.OK);
+        var first = await Cs.CreateAsync(host, "First");
+        var second = await Cs.CreateAsync(host, "Second");
+        var (other, extend) = string.CompareOrdinal(first, second) < 0 ? (first, second) : (second, first);
+        if (!otherFirst)
+        {
+            (other, extend) = (extend, other);
+        }
+        (await Cs.PatchAsync(host, otherPage, other, new JsonObject { ["heading"] = "Edited by other" })).Expect(HttpStatusCode.OK);
+        var later = At(host, TimeSpan.FromHours(2));
+        (await SetUntilAsync(host, extended, later, changeset: extend)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{other}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{extend}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, other))["state"]);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, extend))["state"]);
+        Assert.True(await LiveAsync(host, extended));
+        Assert.Equal(Parse(later), await StoredUntilAsync(host, extended));
+        Assert.Equal("Edited by other", await Cs.PublishedHeadingAsync(host, "/other"));
+    }
+
+    [Fact]
+    public async Task A_changeset_after_the_moment_publishes_when_another_changeset_kept_its_entry()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, docsRoot) = await DocsAsync(host);
+        var otherRoot = await Routes.PageAsync(host, "home");
+        var otherPage = await Routes.PageAsync(host, "other", otherRoot);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kept"));
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, author, end)).Expect(HttpStatusCode.OK);
+        var articleCs = await Cs.CreateAsync(host, "Later article");
+        await Entries.CreateAsync(host, Entries.Article("later", "Later", author, parent: docsRoot).With("changeset", articleCs));
+        (await host.Authoring.PostJson($"changesets/{articleCs}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromMinutes(90)) }))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+
+        var first = await Cs.CreateAsync(host, "First");
+        var second = await Cs.CreateAsync(host, "Second");
+        var (other, extend) = string.CompareOrdinal(first, second) < 0 ? (first, second) : (second, first);
+        (await Cs.PatchAsync(host, otherPage, other, new JsonObject { ["heading"] = "Other at the moment" })).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, author, null, changeset: extend)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{other}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{extend}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{articleCs}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromMinutes(90)) })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunDueAsync(host);
+
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, other))["state"]);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, extend))["state"]);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, articleCs))["state"]);
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.Null(await StoredUntilAsync(host, author));
+        var article = (string)(await Cs.GetAsync(host, articleCs))["entries"]!.AsArray().Single()!["id"]!;
+        Assert.True(await LiveAsync(host, article, "docs", "en"));
+    }
+
+    [Fact]
+    public async Task A_failing_extend_at_the_moment_takes_the_old_entry_down()
+    {
+        await using var host = await Hosts.StartAsync();
+        var mainRoot = await Routes.PageAsync(host, "home");
+        var extended = await Routes.PageAsync(host, "extended", mainRoot);
+        var otherPage = await Routes.PageAsync(host, "other", mainRoot);
+        var (_, docsRoot) = await DocsAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Gone"));
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, extended, end)).Expect(HttpStatusCode.OK);
+        var first = await Cs.CreateAsync(host, "Other");
+        var second = await Cs.CreateAsync(host, "Failing extend");
+        var (other, extend) = string.CompareOrdinal(first, second) < 0 ? (first, second) : (second, first);
+        (await Cs.PatchAsync(host, otherPage, other, new JsonObject { ["heading"] = "Other" })).Expect(HttpStatusCode.OK);
+        var article = await Entries.CreateAsync(host, Entries.Article("requires-author", "Requires", author, parent: docsRoot).With("changeset", extend));
+        (await SetUntilAsync(host, extended, At(host, TimeSpan.FromHours(2)), changeset: extend)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{other}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{extend}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        // Make the scheduled draft invalid after scheduling, through the database, so the extend fails when due.
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.drafts SET data = jsonb_set(data, '{heading}', $3::jsonb) WHERE changeset_id = $1::uuid AND entry_id = $2::uuid",
+            "UPDATE drafts SET data = json_set(data, '$.heading', json($3)) WHERE changeset_id = $1 AND entry_id = $2"),
+            Guid.Parse(extend), Guid.Parse(article),
+            JsonValue.Create(new string('x', 200))!.ToJsonString());
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, other))["state"]);
+        Assert.Equal("failed", (string?)(await Cs.GetAsync(host, extend))["state"]);
+        Assert.False(await LiveAsync(host, extended));
+        Assert.Null(await StoredUntilAsync(host, extended));
+    }
+
+    [Fact]
+    public async Task A_busy_moment_stops_the_run_and_the_next_run_finishes_in_order()
+    {
+        var faults = new FaultyStorage.Faults();
+        await using var host = await FaultyHostAsync(faults);
+        var root = await Routes.PageAsync(host, "home");
+        var extended = await Routes.PageAsync(host, "extended", root);
+        var laterPage = await Routes.PageAsync(host, "later", root);
+        var end = At(host, TimeSpan.FromHours(1));
+        var later = At(host, TimeSpan.FromHours(3));
+        (await SetUntilAsync(host, extended, end)).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, laterPage, At(host, TimeSpan.FromHours(1.5)))).Expect(HttpStatusCode.OK);
+        var extend = await Cs.CreateAsync(host, "Extend");
+        (await SetUntilAsync(host, extended, later, changeset: extend)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{extend}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+
+        faults.NextCommit = TestDb.TransientFailure();
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunDueAsync(host);
+        Assert.Null(faults.NextCommit);
+        Assert.True(await LiveAsync(host, extended));
+        Assert.True(await LiveAsync(host, laterPage));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, extend))["state"]);
+
+        await RunDueAsync(host);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, extend))["state"]);
+        Assert.True(await LiveAsync(host, extended));
+        Assert.Equal(Parse(later), await StoredUntilAsync(host, extended));
+        Assert.False(await LiveAsync(host, laterPage));
+    }
+
+    [Fact]
+    public async Task A_faulty_scheduled_end_time_does_not_stop_another_entry_coming_down()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var healthy = await Routes.PageAsync(host, "healthy", root);
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, healthy, end)).Expect(HttpStatusCode.OK);
+        await ScheduleFaultyEndTimeChangesetAsync(host, healthy, "xx", Parse(end));
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.False(await LiveAsync(host, healthy));
+        Assert.Null(await StoredUntilAsync(host, healthy));
+    }
+
+    [Fact]
+    public async Task A_faulty_scheduled_end_time_over_the_bound_does_not_stop_the_batch()
+    {
+        await using var host = await Hosts.StartAsync();
+        var healthy = await Routes.PageAsync(host, "healthy");
+        var end = At(host, TimeSpan.FromHours(1));
+        for (var i = 0; i < 501; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.Author($"Dummy {i}"));
+        }
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id IN (SELECT id FROM aronia.entries WHERE type = 'author')", Parse(end));
+        (await SetUntilAsync(host, healthy, end)).Expect(HttpStatusCode.OK);
+        await ScheduleFaultyEndTimeChangesetAsync(host, healthy, "xx", Parse(end));
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.False(await LiveAsync(host, healthy));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries e JOIN aronia.parts p ON p.entry_id = e.id WHERE e.type = 'author' AND p.publish_until IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task Scheduling_a_changeset_after_an_end_uses_the_earlier_changeset_that_keeps_the_entry_live()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, docsRoot) = await DocsAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Extendable"));
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, author, end)).Expect(HttpStatusCode.OK);
+        var articleCs = await Cs.CreateAsync(host, "Article after");
+        await Entries.CreateAsync(host, Entries.Article("after", "After", author, parent: docsRoot).With("changeset", articleCs));
+        var refused = await host.Authoring.PostJson($"changesets/{articleCs}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromMinutes(90)) });
+        refused.Expect(HttpStatusCode.UnprocessableEntity);
+
+        var extend = await Cs.CreateAsync(host, "Keep author");
+        (await SetUntilAsync(host, author, null, changeset: extend)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{extend}/schedule", new JsonObject { ["publishAt"] = end })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{articleCs}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromMinutes(90)) })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunDueAsync(host);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, extend))["state"]);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, articleCs))["state"]);
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.Null(await StoredUntilAsync(host, author));
+        var article = (string)(await Cs.GetAsync(host, articleCs))["entries"]!.AsArray().Single()!["id"]!;
+        Assert.True(await LiveAsync(host, article, "docs", "en"));
+    }
+
+    [Fact]
+    public async Task A_selection_call_limit_keeps_the_last_valid_takedown_plan()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, docsRoot) = await DocsAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Still needed"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("needs-author", "Needs", author, parent: docsRoot));
+        var ok = await Routes.PageAsync(host, "ok");
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, ok, end)).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''", Parse(end), Guid.Parse(author));
+        host.Services.GetRequiredService<DueWorkPublisher>().SelectionCallLimit = 2;
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        Assert.False(await LiveAsync(host, ok));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.NotNull(await StoredUntilAsync(host, author));
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.publishUntilFailed"));
+    }
+
+    [Fact]
+    public async Task A_changeset_end_time_on_a_part_that_is_not_live_is_not_stored()
+    {
+        await using var host = await Hosts.StartAsync();
+        var page = await Routes.PageAsync(host, "timed");
+        var end = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, page, end)).Expect(HttpStatusCode.OK);
+        var cs = await Cs.CreateAsync(host, "Too late");
+        var newEnd = At(host, TimeSpan.FromHours(2));
+        (await SetUntilAsync(host, page, newEnd, changeset: cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1.5)) })).Expect(HttpStatusCode.OK);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.False(await LiveAsync(host, page));
+        host.Clock.Advance(TimeSpan.FromMinutes(45));
+        await RunDueAsync(host);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
+        Assert.False(await LiveAsync(host, page));
+        Assert.Null(await StoredUntilAsync(host, page));
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        Assert.True(await LiveAsync(host, page));
+    }
+
+    [Fact]
+    public async Task Scheduling_an_extension_of_an_approved_changeset_at_its_old_end_is_allowed()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        var page = (await AsSystem(host, new CreateEntry
+        {
+            Type = "landingPage", Site = "main", Target = "shared",
+            Fields = new JsonObject { ["slug"] = "extended", ["heading"] = "Extended", ["publishedOn"] = "2027-03-01" },
+        })).Entry.Id;
+        await AsSystem(host, new PublishEntry { Entry = page });
+        var end = host.Clock.GetUtcNow().AddHours(1);
+        await AsSystem(host, new SetPublishUntil { Entry = page, PublishUntil = end });
+        var cs = await Cs.CreateAsync(host, "Approved extension");
+        var later = end.AddHours(1);
+        (await SetUntilAsync(host, page.ToString(), later.ToString("O"), changeset: cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/request-review")).Expect(HttpStatusCode.OK);
+        var hash = (string)(await Cs.GetAsync(host, cs))["contentHash"]!;
+        await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.changeset_reviews (id, changeset_id, kind, content_hash, actor, method, at) " +
+            "SELECT gen_random_uuid(), changeset_id, 'approved', $2, actor, 'passkey', now() FROM aronia.changeset_reviews WHERE changeset_id = $1::uuid AND kind = 'requested'",
+            Guid.Parse(cs), hash);
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'approved' WHERE id = $1::uuid", Guid.Parse(cs));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = end.ToString("O") })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
+        Assert.True(await LiveAsync(host, page.ToString()));
+        Assert.Equal(later, await StoredUntilAsync(host, page.ToString()));
+    }
+
+    [Fact]
+    public async Task A_failure_record_that_cannot_be_written_does_not_stop_the_others()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, docsRoot) = await DocsAsync(host);
+        var first = await Entries.CreateAndPublishAsync(host, Entries.Author("Blocked One"));
+        var second = await Entries.CreateAndPublishAsync(host, Entries.Author("Blocked Two"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("one", "One", first, parent: docsRoot));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("two", "Two", second, parent: docsRoot));
+        var end = At(host, TimeSpan.FromHours(1));
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''", Parse(end), Guid.Parse(first));
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''", Parse(end), Guid.Parse(second));
+        await FailFailureRecordingAsync(host, first);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.NotNull(await Database.ScalarTextAsync(host, "SELECT publish_until_failure::text FROM aronia.parts WHERE entry_id = $1 AND locale = ''", Guid.Parse(second)));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT publish_until_attempts FROM aronia.parts WHERE entry_id = $1 AND locale = ''", Guid.Parse(second)));
+        Assert.Null(await Database.ScalarTextAsync(host, "SELECT publish_until_failure::text FROM aronia.parts WHERE entry_id = $1 AND locale = ''", Guid.Parse(first)));
+
+        // A second run also returns rather than throwing on the entry that can't be recorded.
+        host.Clock.Advance(TimeSpan.FromSeconds(30));
+        await RunDueAsync(host);
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT publish_until_attempts FROM aronia.parts WHERE entry_id = $1 AND locale = ''", Guid.Parse(second)));
     }
 
 }

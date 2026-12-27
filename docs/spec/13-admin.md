@@ -878,9 +878,8 @@ publishing does.
   change. Where an approval is needed, the time is part of what is approved. When the worker is refused at the time, the
   entry stays live and keeps its time, and the editor shows the problem; Home lists it with the `publishUntilFailed`
   filter. A page with live pages below it needs each of them to end no later, and the time is refused where the unpublish
-  would be ([03](03-content-model.md#publish-until)). The scheduled changeset's time and the entry's end time are one
-  timeline: an end time runs first, except that a changeset due at the same moment as a part's old end time that sets or
-  clears that time is the later will and the part stays up.
+  would be ([03](03-content-model.md#publish-until)). The scheduled changeset's time and the entry's end time follow the
+  same timeline.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for
   confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
   builds a confirmation of its own.

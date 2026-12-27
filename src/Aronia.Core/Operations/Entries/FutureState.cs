@@ -1095,14 +1095,19 @@ internal sealed class FutureState
     /// </summary>
     public async ValueTask<DateTimeOffset?> EffectivePublishUntilAsync(Guid entryId, string? locale, CancellationToken ct)
     {
+        var (invariant, variant) = await OwnPublishUntilAsync(entryId, locale, ct).ConfigureAwait(false);
+        return invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+    }
+
+    /// <summary>The invariant part's own end time and the locale variant's own end time in this state, before taking the earlier of them.</summary>
+    public async ValueTask<(DateTimeOffset? Invariant, DateTimeOffset? Locale)> OwnPublishUntilAsync(Guid entryId, string? locale, CancellationToken ct)
+    {
         if (_entries.TryGetValue(entryId, out var after))
         {
-            return PublishUntilRules.Effective(after, locale);
+            return locale is null ? (after.Invariant.PublishUntil, null) : PublishUntilRules.OwnTimes(after, locale);
         }
         await PrefetchPublishUntilAsync([entryId], ct).ConfigureAwait(false);
-        var invariant = StoredPublishUntil(entryId, PartRow.Invariant);
-        var variant = locale is null ? null : StoredPublishUntil(entryId, locale);
-        return invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+        return (StoredPublishUntil(entryId, PartRow.Invariant), locale is null ? null : StoredPublishUntil(entryId, locale));
     }
 
     /// <summary>Whether an entry is live in a site and locale at this state's <see cref="At"/>, its end time not reached.</summary>

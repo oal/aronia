@@ -412,6 +412,24 @@ public static class Programs
                 new SetPublishUntil(0, 1, 1, null),
                 new ScheduleMoment(0, 600),
                 new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(1, 1, 600),
+                new Set(0, 0, 0, "tagline", "Other at the moment"),
+                new SetPublishUntil(1, 1, 1, 30000),
+                new ScheduleMoment(0, 600),
+                new ScheduleMoment(1, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(1, 1, 600),
+                new Set(0, 0, 0, "tagline", "Other at the moment"),
+                new SetPublishUntil(1, 1, 1, null),
+                new ScheduleMoment(0, 600),
+                new ScheduleMoment(1, 600),
+                new Tick(),
             ])));
 
     public static readonly Gen<Command[]> Program = Gen.Select(DirectScenario,

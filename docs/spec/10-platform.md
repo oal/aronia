@@ -482,10 +482,10 @@ A small scheduler kept in the database, with no external dependency.
   must run whether or not jobs are enabled.
 - **Scheduled publishing is not a job.** It is changeset state, processed by a dedicated worker loop that is always
   on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). It processes due end times and
-  changesets in time order. Each due changeset tries the joint plan with the takedowns due at its moment as the actor
-  who scheduled it, whose rights are checked again; what remains due comes down in bounded batches, and a changeset
-  whose joint plan was refused is validated alone on what is stored, failing with a generic problem when the database
-  refuses the data.
+  changesets in time order. Each due changeset tries to publish together with the takedowns due at its moment as the
+  actor who scheduled it, whose rights are checked again; what remains due comes down in batches of at most 500
+  entries, and a changeset that couldn't publish together is validated alone on what is stored, failing with a generic
+  problem when the database refuses the data.
 
 ### Jobs with input (M18-A)
 

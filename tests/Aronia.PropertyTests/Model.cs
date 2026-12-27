@@ -938,7 +938,8 @@ public sealed class NoteModel
             }
             foreach (var part in Enumerable.Range(0, 3))
             {
-                if (Entries[entry].Parts[part].PublishUntilIn.TryGetValue(slot, out var until) && until is { } untilAt
+                if (trial.Entries[entry].Parts[part].Published is not null
+                    && Entries[entry].Parts[part].PublishUntilIn.TryGetValue(slot, out var until) && until is { } untilAt
                     && trial.EndSetProblem(entry, part, untilAt) is { } timed)
                 {
                     AddCount(timed);
@@ -957,7 +958,7 @@ public sealed class NoteModel
             // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have); an entry the
             // changeset only holds without changing its published fields doesn't gain a conflict.
             var changesetPublish = ChangesetPending(entry, slot);
-            var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
+            var changesetTime = Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null && Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
             if ((changesetPublish.Count > 0 || changesetTime) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
@@ -1022,7 +1023,7 @@ public sealed class NoteModel
                 var part = e.Parts[i];
                 if (!deletedHere && !takenDown.Contains(i))
                 {
-                    if (part.PublishUntilIn.TryGetValue(slot, out var until))
+                    if (part.Published is not null && part.PublishUntilIn.TryGetValue(slot, out var until))
                     {
                         part.PublishUntil = until;
                         part.PublishUntilFailure = null;

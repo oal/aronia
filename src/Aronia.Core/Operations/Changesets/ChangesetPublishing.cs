@@ -43,9 +43,6 @@ internal static class ChangesetPublishing
                 ? EntryLoader.Load(ctx, input, changeset.Id)
                 : throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
             var changesFor = byEntry[id].ToList();
-            var untilChanges = changesFor.Where(c => c.Kind == ChangeKinds.PublishUntil)
-                .GroupBy(c => c.Locale ?? PartRow.Invariant, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => EntryLoader.ParsePublishUntil(g.Last().Payload), StringComparer.Ordinal);
             if (over?.Get(id) is { } future)
             {
                 loaded = Overlay(loaded, future, ctx.Now);
@@ -64,18 +61,28 @@ internal static class ChangesetPublishing
         var deleted = loaded.Entry.Lifecycle != "active";
         var delete = changes.Any(c => c.Kind == ChangeKinds.Delete);
         var restore = changes.Any(c => c.Kind == ChangeKinds.Restore);
+        var create = changes.Any(c => c.Kind == ChangeKinds.Create);
         var published = loaded.AllParts.Where(p => p.Published is not null).ToList();
+        IReadOnlyList<PartState> publish = delete ? [] : [.. loaded.AllParts.Where(p => p.HasPending)];
         IReadOnlyList<PartState> unpublish = delete
             ? published
             : changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale is null)
                 ? published
                 : [.. published.Where(p => !p.IsInvariant && changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))];
+        var lifecycle = delete && !deleted ? "deleted" : restore && deleted ? "active" : loaded.Entry.Lifecycle;
+        var activeAfter = lifecycle == "active" && (create ? null : loaded.Entry.CreatedIn) is null;
+        HashSet<string> liveLocales = activeAfter
+            ? loaded.AllParts
+                .Where(p => !unpublish.Any(u => u.Locale == p.Locale) && (p.Published is not null || publish.Any(pub => pub.Locale == p.Locale)))
+                .Select(p => p.Locale)
+                .ToHashSet(StringComparer.Ordinal)
+            : [];
         return new EntryPlan(loaded)
         {
-            Publish = delete ? [] : [.. loaded.AllParts.Where(p => p.HasPending)],
+            Publish = publish,
             Unpublish = unpublish,
             Lifecycle = delete && !deleted ? "deleted" : restore && deleted ? "active" : null,
-            Create = changes.Any(c => c.Kind == ChangeKinds.Create),
+            Create = create,
             Changes = changes,
             // The loader put a recorded move in the layer's view of the placement.
             Move = loaded.Moved && !delete ? loaded.Placement : null,
@@ -83,6 +90,7 @@ internal static class ChangesetPublishing
             PublishUntilChanges = delete ? new Dictionary<string, DateTimeOffset?>() : changes
                 .Where(c => c.Kind == ChangeKinds.PublishUntil)
                 .GroupBy(c => c.Locale ?? PartRow.Invariant)
+                .Where(g => liveLocales.Contains(g.Key))
                 .ToDictionary(g => g.Key, g => EntryLoader.ParsePublishUntil(g.Last().Payload)),
         };
     }
@@ -244,8 +252,50 @@ internal static class ChangesetPublishing
             {
                 await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct).ConfigureAwait(false);
             }
-            var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
-            var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
+            FutureState? withState = null;
+            ProblemException? problem = null;
+            Exception? withFault = null;
+            try
+            {
+                (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not ProblemException)
+            {
+                withFault = ex;
+            }
+            FutureState? withoutState = null;
+            Exception? withoutFault = null;
+            try
+            {
+                (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not ProblemException)
+            {
+                withoutFault = ex;
+            }
+            if (withFault is not null)
+            {
+                // A changeset faulty by itself doesn't hold up unrelated work; when only the change makes it fault, it breaks it.
+                if (withoutFault is not null || problem is not null || withoutState is null) // both failed, or without already failed as a problem
+                {
+                    continue;
+                }
+                var fault = new Problem
+                {
+                    Code = ProblemCode.Internal,
+                    Title = "The scheduled changeset couldn't be validated",
+                    Detail = "Validating the scheduled changeset failed with an unexpected error.",
+                };
+                throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
+                    ? BreaksScheduled(changeset, fault, rerouted is not null)
+                    : BreaksUnseenScheduled(changeset, fault, rerouted is not null);
+            }
+            if (withoutFault is not null)
+            {
+                // The changeset is already faulty without the change, so it can't be broken by it.
+                with = withState ?? with;
+                continue;
+            }
             if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
                 throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
@@ -352,17 +402,44 @@ internal static class ChangesetPublishing
         var beforeState = WithoutHorizon(before);
         await beforeState.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
         var beforeDocs = await beforeState.LiveDocumentsAsync(ids, ct).ConfigureAwait(false);
+        var endChanges = changes.Where(c => c.Kind == ChangeKinds.PublishUntil)
+            .GroupBy(c => c.EntryId)
+            .ToDictionary(g => g.Key, g => g.GroupBy(c => c.Locale ?? PartRow.Invariant, StringComparer.Ordinal)
+                .ToDictionary(l => l.Key, l => EntryLoader.ParsePublishUntil(l.Last().Payload), StringComparer.Ordinal));
         foreach (var entry in ids)
         {
-            var end = await EarliestEndAsync(beforeState, beforeDocs.GetValueOrDefault(entry) ?? [], entry, ct).ConfigureAwait(false);
-            if (end is not { } at || at > publishAt)
+            var entryChanges = endChanges.GetValueOrDefault(entry) ?? [];
+            foreach (var doc in beforeDocs.GetValueOrDefault(entry) ?? [])
             {
-                continue;
+                var old = await beforeState.EffectivePublishUntilAsync(entry, doc.Locale, ct).ConfigureAwait(false);
+                if (old is not { } at || at > publishAt)
+                {
+                    continue;
+                }
+                var kept = false;
+                if (at == publishAt)
+                {
+                    var (invariant, variant) = await beforeState.OwnPublishUntilAsync(entry, doc.Locale, ct).ConfigureAwait(false);
+                    if (entryChanges.TryGetValue(PartRow.Invariant, out var newInvariant))
+                    {
+                        invariant = newInvariant;
+                    }
+                    if (entryChanges.TryGetValue(doc.Locale, out var newVariant))
+                    {
+                        variant = newVariant;
+                    }
+                    var after = invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+                    kept = after is null || after.Value > publishAt;
+                }
+                if (kept)
+                {
+                    continue;
+                }
+                throw Fail.Conflict(ConflictReason.ApprovalStale,
+                    $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) can't be scheduled for {publishAt.UtcDateTime:O}: '{entry}' ends at {at.UtcDateTime:O}, so the approval would be stale by then.",
+                    "Change the entry's end time so it is later than the changeset's publish time, or publish the changeset before it ends.",
+                    extensions: new JsonObject { ["changeset"] = changeset.Id.ToString(), ["entry"] = entry.ToString(), ["publishUntil"] = at.ToString("O", CultureInfo.InvariantCulture) });
             }
-            throw Fail.Conflict(ConflictReason.ApprovalStale,
-                $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) can't be scheduled for {publishAt.UtcDateTime:O}: '{entry}' ends at {at.UtcDateTime:O}, so the approval would be stale by then.",
-                "Change the entry's end time so it is later than the changeset's publish time, or publish the changeset before it ends.",
-                extensions: new JsonObject { ["changeset"] = changeset.Id.ToString(), ["entry"] = entry.ToString(), ["publishUntil"] = at.ToString("O", CultureInfo.InvariantCulture) });
         }
         return setsEnd;
     }
