@@ -653,7 +653,9 @@ internal static class Publisher
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
+        var endTimesChanged = plans.Any(p => p.PublishUntilChanges.Any(c => c.Value is not null));
+        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted,
+            endTimesChanged).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
     }

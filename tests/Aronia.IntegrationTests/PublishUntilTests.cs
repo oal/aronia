@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
+using Aronia.Content;
 using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
@@ -9,6 +11,7 @@ using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.Sync;
+using Aronia.Sqlite;
 using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -301,6 +304,71 @@ public sealed class PublishUntilTests
         await AsSystem(approvals, new PublishChangeset { Changeset = Guid.Parse(setting) });
     }
 
+    [Fact]
+    public async Task Rule6_an_end_time_in_any_live_language_of_a_held_entry_makes_a_scheduled_changesets_approval_stale()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        var author = (await AsSystem(host, new CreateEntry { Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari" } })).Entry.Id;
+        await AsSystem(host, new PublishEntry { Entry = author });
+        async Task<string> BothLocalesAsync(Guid id, string slug)
+        {
+            (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = slug },
+            })).Expect(HttpStatusCode.Created);
+            await AsSystem(host, new PublishEntry { Entry = id, Locales = ["nb"] });
+            return id.ToString();
+        }
+        var root = (await AsSystem(host, new CreateEntry
+        {
+            Type = "article", Site = "docs", Target = "shared",
+            Fields = new JsonObject { ["heading"] = "Home", ["slug"] = "home", ["publishedOn"] = "2027-03-01", ["author"] = author.ToString() },
+        })).Entry.Id;
+        await AsSystem(host, new PublishEntry { Entry = root });
+        var rootId = await BothLocalesAsync(root, "home");
+        async Task<string> ArticleAsync(string slug)
+        {
+            var id = (await AsSystem(host, new CreateEntry
+            {
+                Type = "article", Site = "docs", Target = "shared", Parent = new EntryRef(Guid.Parse(rootId)),
+                Fields = new JsonObject { ["heading"] = "One", ["slug"] = slug, ["publishedOn"] = "2027-03-01", ["author"] = author.ToString() },
+            })).Entry.Id;
+            await AsSystem(host, new PublishEntry { Entry = id });
+            return await BothLocalesAsync(id, slug);
+        }
+        async Task<string> ApprovedDraftAsync(Guid article)
+        {
+            var cs = await Cs.CreateAsync(host, "Held");
+            (await Cs.PatchAsync(host, article.ToString(), cs, new JsonObject { ["heading"] = "Held" }, "en")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{cs}/request-review")).Expect(HttpStatusCode.OK);
+            var hash = (string)(await Cs.GetAsync(host, cs))["contentHash"]!;
+            await Database.ExecuteAsync(host,
+                "INSERT INTO aronia.changeset_reviews (id, changeset_id, kind, content_hash, actor, method, at) " +
+                "SELECT gen_random_uuid(), changeset_id, 'approved', $2, actor, 'passkey', now() FROM aronia.changeset_reviews WHERE changeset_id = $1::uuid AND kind = 'requested'",
+                Guid.Parse(cs), hash);
+            await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'approved' WHERE id = $1::uuid", Guid.Parse(cs));
+            return cs;
+        }
+
+        // Setting nb's end after the changeset holding only en was scheduled breaks its approval.
+        var first = (await ArticleAsync("first"));
+        var held = await ApprovedDraftAsync(Guid.Parse(first));
+        (await host.Authoring.PostJson($"changesets/{held}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
+        var setting = await Cs.CreateAsync(host, "End nb");
+        (await SetUntilAsync(host, first.ToString(), At(host, TimeSpan.FromMinutes(90)), ["nb"], changeset: setting)).Expect(HttpStatusCode.OK);
+        var problem = await Assert.ThrowsAsync<ProblemException>(() => AsSystem(host, new PublishChangeset { Changeset = Guid.Parse(setting) }));
+        Assert.Equal("breaksScheduled", problem.Problem.Reason);
+        Assert.Equal("approvalStale", (string?)problem.Problem.Extensions!["cause"]!["reason"]);
+
+        // Scheduling after that end time is set is refused too.
+        var second = (await ArticleAsync("second"));
+        await AsSystem(host, new SetPublishUntil { Entry = Guid.Parse(second), PublishUntil = host.Clock.GetUtcNow().AddMinutes(90), Locales = ["nb"] });
+        var late = await ApprovedDraftAsync(Guid.Parse(second));
+        (await host.Authoring.PostJson($"changesets/{late}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(2)) }))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+    }
+
     // Rule 7.
     [Fact]
     public async Task Rule7_a_time_is_refused_where_the_unpublish_would_be_refused_then_and_content_ending_no_later_does_not_count()
@@ -344,6 +412,39 @@ public sealed class PublishUntilTests
         (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task Rule7_fallback_languages_are_part_of_whether_a_required_reference_counts_at_its_end()
+    {
+        await using var host = await Hosts.StartAsync();
+        // A Category is live in en and nb, and a Product in the docs site requires it. Ending the nb variant is allowed:
+        // the Product's nb document falls back to en, where the Category still lives.
+        var category = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "category", ["site"] = "docs", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
+        });
+        (await host.Authoring.PostJson($"entries/{category}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["name"] = "Sykler", ["slug"] = "sykler" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{category}/publish")).Expect(HttpStatusCode.OK);
+        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "docs",
+            ["fields"] = new JsonObject { ["slug"] = "p", ["name"] = "P", ["category"] = category },
+        });
+        (await SetUntilAsync(host, category, At(host, TimeSpan.FromHours(1)), ["nb"])).Expect(HttpStatusCode.OK);
+
+        // The other way round: an Article live only in nb requires an Author live only in en. nb's chain reaches en, but
+        // when en ends nothing remains there: that end is refused.
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Only en"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("only-nb", "Only nb", author, locale: "nb"));
+        var refused = (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(2)), ["en"]))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        Assert.Contains(article, (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.NotNull(product);
+    }
+
     // Rule 8.
     [Fact]
     public async Task Rule8_a_later_publish_is_refused_when_it_would_make_an_end_time_impossible()
@@ -375,6 +476,23 @@ public sealed class PublishUntilTests
         (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
         (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
         (await SetUntilAsync(host, story, At(host, TimeSpan.FromHours(2)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
+    }
+
+    [Fact]
+    public async Task Rule8_a_mounted_page_cannot_outlive_the_settings_singleton_that_makes_its_mount()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, _) = await Cs.PagesAsync(host, "a");
+        var news = await Routes.PageAsync(host, "news", parent: root);
+        var settings = await Routes.SettingsAsync(host, news);
+        (await SetUntilAsync(host, settings, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
+        var story = await Entries.CreateAsync(host, Routes.Story("s"));
+        // The story has no end, so it would outlive the settings that make its mount.
+        var refused = (await host.Authoring.PostJson($"entries/{story}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
+        Assert.Contains(settings, (string?)refused["detail"], StringComparison.Ordinal);
+        // An end no later than the settings' publishes.
+        (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -447,6 +565,46 @@ public sealed class PublishUntilTests
         await SeedAsync(10, 10_000);
         var large = await StatementsAsync();
         Assert.Equal(small, large);
+    }
+
+    [Fact]
+    public async Task A_publish_on_a_site_without_end_times_costs_what_it_did_on_main()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "page");
+        var scheduled = await Cs.CreateAsync(host, "Scheduled");
+        (await Cs.PatchAsync(host, pages[0], scheduled, new JsonObject { ["heading"] = "Changed" })).Expect(HttpStatusCode.OK);
+        await host.ExecuteAsync(new ScheduleChangeset { Changeset = Guid.Parse(scheduled), PublishAt = host.Clock.GetUtcNow().AddHours(1) });
+        var author = await Entries.CreateAsync(host, Entries.Author("New"));
+        long count = 0;
+        if (host.Services.GetRequiredService<IStorage>() is SqliteStorage sqlite)
+        {
+            var before = sqlite.StatementCount;
+            (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+            count = sqlite.StatementCount - before;
+        }
+        else
+        {
+            var database = new Npgsql.NpgsqlConnectionStringBuilder(host.ConnectionString).Database;
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == "Npgsql",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity =>
+                {
+                    if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database)
+                    {
+                        Interlocked.Increment(ref count);
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+            (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+            count = Interlocked.Read(ref count);
+        }
+        // What main did for this publish (a scheduled changeset with a draft, no end times, no approvals): 76 on
+        // SQLite and 48 on Postgres. CheckApprovalAtEndAsync skips before reading drafts, changes and heads.
+        Assert.Equal(host.Services.GetRequiredService<IStorage>() is SqliteStorage ? 76 : 48, count);
     }
 
     // Rule 9.

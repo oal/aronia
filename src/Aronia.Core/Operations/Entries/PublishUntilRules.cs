@@ -163,75 +163,14 @@ internal static class PublishUntilRules
                 continue;
             }
             var invariant = locale == PartRow.Invariant;
-            // Live content requires the entry.
-            var referrers = await state.RequiredReferrersAsync([entry.Id], ct).ConfigureAwait(false);
-            if (referrers.Count > 0)
+            // Ask the takedown's own checks at the time: the state's horizon ends content that ends no later, so only
+            // what would still be live then counts, in the fallback chain each reader actually looks through.
+            var atState = state.Clone();
+            atState.At = at;
+            await Publishing.CheckReferrersAsync(ctx, atState, after, ct).ConfigureAwait(false);
+            if (after.Type.IsPage)
             {
-                var referrerIds = referrers.Select(r => r.FromEntryId).Distinct().ToList();
-                await state.PrefetchPublishUntilAsync(referrerIds, ct).ConfigureAwait(false);
-                var docs = await state.LiveDocumentsAsync(referrerIds, ct).ConfigureAwait(false);
-                var blocking = new List<(ReferenceRow Row, DocumentKey Doc)>();
-                foreach (var row in referrers)
-                {
-                    foreach (var doc in docs.GetValueOrDefault(row.FromEntryId) ?? [])
-                    {
-                        if (row.FromLocale.Length > 0 && row.FromLocale != doc.Locale)
-                        {
-                            continue;
-                        }
-                        if (!invariant && doc.Locale != locale)
-                        {
-                            continue;
-                        }
-                        if (await state.EffectivePublishUntilAsync(row.FromEntryId, doc.Locale, ct).ConfigureAwait(false) is { } referrerEnd && referrerEnd <= at)
-                        {
-                            continue; // ends no later, so it doesn't count
-                        }
-                        blocking.Add((row, doc));
-                    }
-                }
-                if (blocking.Count > 0)
-                {
-                    throw Fail.Validation(ValidationReason.Referenced, "The entry is still required at its end time",
-                        $"Published content would require '{entry.Id}' at {at.UtcDateTime:O}: {string.Join("; ", blocking.Select(b => $"'{b.Row.FieldPath}' of '{b.Row.FromEntryId}' ({b.Doc.Locale})").Distinct())}.",
-                        "Change or end those entries no later than this time, or remove the references first.",
-                        [.. blocking.Select((b, i) => new ProblemError($"/referrers/{i}", "referenced",
-                            $"'{b.Row.FieldPath}' of entry '{b.Row.FromEntryId}' requires it in '{b.Doc.Locale}'") { Entry = b.Row.FromEntryId, Locale = b.Doc.Locale })]);
-                }
-            }
-            // It has live pages below it.
-            if (after.Type.IsPage && entry.SiteId is { } siteId)
-            {
-                var live = state.LiveKeys(after);
-                foreach (var key in live)
-                {
-                    if (!invariant && key.Locale != locale)
-                    {
-                        continue;
-                    }
-                    var children = await state.RoutedChildrenAsync(entry.Id, siteId, key.Locale, ct).ConfigureAwait(false);
-                    if (children.Count == 0)
-                    {
-                        continue;
-                    }
-                    await state.PrefetchPublishUntilAsync(children, ct).ConfigureAwait(false);
-                    var blocking = new List<Guid>();
-                    foreach (var child in children)
-                    {
-                        if (await state.EffectivePublishUntilAsync(child, key.Locale, ct).ConfigureAwait(false) is { } childEnd && childEnd <= at)
-                        {
-                            continue;
-                        }
-                        blocking.Add(child);
-                    }
-                    if (blocking.Count > 0)
-                    {
-                        throw Fail.Validation(ValidationReason.LiveChildren, "The page still has live children at its end time",
-                            $"{blocking.Count} published page(s) sit under '{entry.Id}' in '{key.Locale}' at {at.UtcDateTime:O} ({string.Join(", ", blocking)}).",
-                            "Give those pages an end time no later than this one, or move them elsewhere first.",
-                            [.. blocking.Select((c, i) => new ProblemError($"/children/{i}", "liveChildren", $"Entry '{c}' is a live child in '{key.Locale}'") { Entry = c, Locale = key.Locale })]);
-                    }
-                }
+                await Publishing.CheckChildrenAsync(ctx, atState, after, after, ct).ConfigureAwait(false);
             }
             // Something is mounted on it.
             if (after.Type.IsTreePage)
@@ -417,7 +356,8 @@ internal static class PublishUntilRules
                     break;
                 }
                 var pageEnd = Effective(after, key.Locale);
-                // The outcome is a mounted page: its mount target is the page the settings point to.
+                // The outcome is a mounted page: its mount target is the page the settings point to, and the settings
+                // singleton that makes the mount must live for the page too.
                 if (after.Type.Route?.Mount is { } mount)
                 {
                     if (await state.MountAsync(site, key.Locale, mount.SettingsType!, mount.Field!, ct).ConfigureAwait(false) is { } mounted)
@@ -429,9 +369,19 @@ internal static class PublishUntilRules
                                 $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after its mount page '{mounted.Page}' ends at {targetEnd?.UtcDateTime:O}.",
                                 [new ProblemError("/entry", "publishUntilConflict", $"The mount page '{mounted.Page}' ends sooner") { Entry = entry.Id, Locale = key.Locale, Target = mounted.Page }]);
                         }
+                        var settingsId = await state.SingletonAsync(mount.SettingsType!, site.Id, ct).ConfigureAwait(false);
+                        var mountSettingsEnd = settingsId is { } settings ? await state.EffectivePublishUntilAsync(settings, key.Locale, ct).ConfigureAwait(false) : (DateTimeOffset?)null;
+                        if (settingsId is { } settingsEntry && Earlier(mountSettingsEnd, pageEnd))
+                        {
+                            throw Conflict(ctx, entry, settingsEntry,
+                                $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after the settings '{settingsEntry}' that make its mount end at {mountSettingsEnd?.UtcDateTime:O}.",
+                                [new ProblemError("/entry", "publishUntilConflict", $"The mount settings '{settingsEntry}' end sooner") { Entry = entry.Id, Locale = key.Locale, Target = settingsEntry }]);
+                        }
                     }
                 }
-                // The outcome is a mount settings singleton: pages mounted below its target can't outlive the target.
+                // The outcome is a mount settings singleton: pages mounted below its target can't outlive the target or
+                // the settings singleton that makes the mount.
+                var settingsEnd = Effective(after, key.Locale);
                 foreach (var mountedType in ctx.Schema.Types.Where(t => t.Route?.Mount is not null && t.Route.AnchorKey is not null && t.Route.Mount.SettingsType == after.Type.Key))
                 {
                     var mountKey = mountedType.Route!.AnchorKey!;
@@ -452,6 +402,12 @@ internal static class PublishUntilRules
                     foreach (var page in mounted)
                     {
                         var mountedEnd = await state.EffectivePublishUntilAsync(page, key.Locale, ct).ConfigureAwait(false);
+                        if (Earlier(settingsEnd, mountedEnd))
+                        {
+                            throw Conflict(ctx, entry, page,
+                                $"Pages mounted under '{anchor.Path}' ({key.Locale}) would stay live until {mountedEnd?.UtcDateTime:O}, after the settings '{entry.Id}' ends at {settingsEnd?.UtcDateTime:O}.",
+                                [new ProblemError("/mounted/0", "publishUntilConflict", $"'{page}' is mounted there and outlives the settings") { Entry = page, Locale = key.Locale }]);
+                        }
                         if (Earlier(targetEnd, mountedEnd))
                         {
                             throw Conflict(ctx, entry, page,

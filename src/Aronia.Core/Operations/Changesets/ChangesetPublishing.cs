@@ -189,11 +189,11 @@ internal static class ChangesetPublishing
     /// an address reserved since it was scheduled, while only the site's fallback mode changes).
     /// </param>
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
-        Rerouted? rerouted = null)
+        Rerouted? rerouted = null, bool endTimesChanged = false)
     {
         foreach (var changeset in scheduled)
         {
-            if (changeset.PublishAt is { } due)
+            if (endTimesChanged && changeset.PublishAt is { } due && ctx.Approvals is not ApprovalPolicy { MayRequire: false })
             {
                 await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct).ConfigureAwait(false);
             }
@@ -218,6 +218,10 @@ internal static class ChangesetPublishing
     private static async ValueTask CheckApprovalAtEndAsync(OperationContext ctx, ChangesetRow changeset, FutureState with, FutureState without,
         DateTimeOffset due, CancellationToken ct)
     {
+        if (ctx.Approvals is ApprovalPolicy { MayRequire: false })
+        {
+            return;
+        }
         var subject = await ChangesetReviews.SubjectAsync(ctx, changeset, changeset.ScheduledBy ?? ctx.Actor, ct).ConfigureAwait(false);
         if (ctx.Approvals.Requires(subject) is null)
         {
@@ -225,24 +229,27 @@ internal static class ChangesetPublishing
         }
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
-        var held = drafts.Select(d => (d.EntryId, Locale: d.Locale))
-            .Concat(changes.Select(c => (c.EntryId, Locale: c.Locale ?? PartRow.Invariant)))
+        var ids = drafts.Select(d => d.EntryId)
+            .Concat(changes.Select(c => c.EntryId))
             .Distinct().ToList();
-        if (held.Count == 0)
+        if (ids.Count == 0)
         {
             return;
         }
-        var ids = held.Select(h => h.EntryId).Distinct().ToList();
-        await with.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
-        await without.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
-        foreach (var (entry, locale) in held)
+        var withState = WithoutHorizon(with);
+        var withoutState = WithoutHorizon(without);
+        await withState.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        await withoutState.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        var withDocs = await withState.LiveDocumentsAsync(ids, ct).ConfigureAwait(false);
+        var withoutDocs = await withoutState.LiveDocumentsAsync(ids, ct).ConfigureAwait(false);
+        foreach (var entry in ids)
         {
-            var end = await with.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            var end = await EarliestEndAsync(withState, withDocs.GetValueOrDefault(entry) ?? [], entry, ct).ConfigureAwait(false);
             if (end is not { } at || at > due)
             {
                 continue;
             }
-            var before = await without.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            var before = await EarliestEndAsync(withoutState, withoutDocs.GetValueOrDefault(entry) ?? [], entry, ct).ConfigureAwait(false);
             if (before is { } old && old <= due)
             {
                 continue; // it was already scheduled at or after that end
@@ -265,36 +272,42 @@ internal static class ChangesetPublishing
     /// Rule 5 and rule 6 for scheduling a changeset at <paramref name="publishAt"/>: an end time the changeset sets must be
     /// after it, and where approval is required it can't be at or after the end time of an entry the changeset holds.
     /// </summary>
-    public static async ValueTask CheckScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, FutureState before, CancellationToken ct)
+    public static async ValueTask<bool> CheckScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, FutureState before, CancellationToken ct)
     {
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+        var setsEnd = false;
         foreach (var change in changes.Where(c => c.Kind == ChangeKinds.PublishUntil))
         {
-            if (EntryLoader.ParsePublishUntil(change.Payload) is { } until && until <= publishAt)
+            if (EntryLoader.ParsePublishUntil(change.Payload) is { } until)
             {
-                throw Fail.Usage(UsageReason.BadInput, "The end time must be after the time the changeset publishes.",
-                    "Set publishUntil later than publishAt, or publish the changeset now.",
-                    [new ProblemError("/publishUntil", "badInput", "not after publishAt") { Entry = change.EntryId, Locale = change.Locale }]);
+                setsEnd = true;
+                if (until <= publishAt)
+                {
+                    throw Fail.Usage(UsageReason.BadInput, "The end time must be after the time the changeset publishes.",
+                        "Set publishUntil later than publishAt, or publish the changeset now.",
+                        [new ProblemError("/publishUntil", "badInput", "not after publishAt") { Entry = change.EntryId, Locale = change.Locale }]);
+                }
             }
         }
         var subject = await ChangesetReviews.SubjectAsync(ctx, changeset, ctx.Actor, ct).ConfigureAwait(false);
         if (ctx.Approvals.Requires(subject) is null)
         {
-            return;
+            return setsEnd;
         }
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
-        var held = drafts.Select(d => (d.EntryId, Locale: d.Locale))
-            .Concat(changes.Select(c => (c.EntryId, Locale: c.Locale ?? PartRow.Invariant)))
+        var ids = drafts.Select(d => d.EntryId)
+            .Concat(changes.Select(c => c.EntryId))
             .Distinct().ToList();
-        if (held.Count == 0)
+        if (ids.Count == 0)
         {
-            return;
+            return setsEnd;
         }
-        var ids = held.Select(h => h.EntryId).Distinct().ToList();
-        await before.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
-        foreach (var (entry, locale) in held)
+        var beforeState = WithoutHorizon(before);
+        await beforeState.PrefetchPublishUntilAsync(ids, ct).ConfigureAwait(false);
+        var beforeDocs = await beforeState.LiveDocumentsAsync(ids, ct).ConfigureAwait(false);
+        foreach (var entry in ids)
         {
-            var end = await before.EffectivePublishUntilAsync(entry, locale == PartRow.Invariant ? null : locale, ct).ConfigureAwait(false);
+            var end = await EarliestEndAsync(beforeState, beforeDocs.GetValueOrDefault(entry) ?? [], entry, ct).ConfigureAwait(false);
             if (end is not { } at || at > publishAt)
             {
                 continue;
@@ -304,6 +317,36 @@ internal static class ChangesetPublishing
                 "Change the entry's end time so it is later than the changeset's publish time, or publish the changeset before it ends.",
                 extensions: new JsonObject { ["changeset"] = changeset.Id.ToString(), ["entry"] = entry.ToString(), ["publishUntil"] = at.ToString("O", CultureInfo.InvariantCulture) });
         }
+        return setsEnd;
+    }
+
+    /// <summary>The state's stored facts without the timeline's horizon, so an entry's live languages are all seen.</summary>
+    private static FutureState WithoutHorizon(FutureState state)
+    {
+        if (state.At is null)
+        {
+            return state;
+        }
+        var copy = state.Clone();
+        copy.At = null;
+        return copy;
+    }
+
+    /// <summary>
+    /// The earliest end over every live language of an entry in the state: a language with no end is no limit, and
+    /// null means none of its live languages ends. An entry's held draft covers its end time in every live language.
+    /// </summary>
+    private static async ValueTask<DateTimeOffset?> EarliestEndAsync(FutureState state, IReadOnlyList<DocumentKey> docs, Guid entry, CancellationToken ct)
+    {
+        DateTimeOffset? earliest = null;
+        foreach (var doc in docs)
+        {
+            if (await state.EffectivePublishUntilAsync(entry, doc.Locale, ct).ConfigureAwait(false) is { } end && (earliest is null || end < earliest))
+            {
+                earliest = end;
+            }
+        }
+        return earliest;
     }
 
     private static JsonObject OwnerJson(ActorRef owner) =>
@@ -459,9 +502,10 @@ internal static class ChangesetPublishing
             await Publisher.CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
+        var endTimesChanged = outcomes.Any(o => o.Plan.PublishUntilChanges.Any(c => c.Value is not null));
         try
         {
-            await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
+            await GuardScheduledAsync(ctx, scheduled, state, baseline, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {

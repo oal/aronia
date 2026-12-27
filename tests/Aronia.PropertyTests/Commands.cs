@@ -8,6 +8,9 @@ public abstract record Command;
 /// <summary>A patch of one field of a part (0: invariant, 1: en, 2: nb), in the shared draft (Slot null) or a changeset.</summary>
 public sealed record Set(int? Slot, int Entry, int Part, string Field, string? Value) : Command;
 
+/// <summary>Sets a linked note's required target reference to another note of the run, in the shared draft or a changeset.</summary>
+public sealed record SetTarget(int? Slot, int Entry, int Target) : Command;
+
 /// <summary>A patch of the tagline and a variant's (Part 1: en, 2: nb) heading and summary at once, as a form sent whole does.</summary>
 public sealed record SetMany(int? Slot, int Entry, int Part, string? Tagline, string? Heading, string? Summary) : Command
 {
@@ -185,6 +188,8 @@ public static class Programs
     private static readonly Gen<Command> PublishEntryUntilCommand = Gen.Select(Entry, Gen.Frequency((2, Gen.Const(600)), (2, Gen.Const(1800)), (2, Gen.Const(3000)), (1, Gen.Const(-60))),
         (e, o) => (Command)new PublishEntryUntil(e, o));
 
+    private static readonly Gen<Command> SetTargetCommand = Gen.Select(Layer, Entry, Entry, (c, e, t) => (Command)new SetTarget(c, e, t));
+
     private static readonly Gen<Command> BasedSetCommand = Gen.Select(SetCommand, Gen.Int[0, 15], (s, read) => (Command)new BasedSet((Set)s, read));
 
     /// <summary>The defaults are among the values: a changeset shows them for a part never published that it doesn't draft.</summary>
@@ -205,8 +210,9 @@ public static class Programs
         (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
-        (2, SetPublishUntilCommand),
-        (1, PublishEntryUntilCommand),
+        (3, SetPublishUntilCommand),
+        (2, PublishEntryUntilCommand),
+        (3, SetTargetCommand),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
         (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
@@ -255,10 +261,50 @@ public static class Programs
             .. ops,
         ]));
 
+    /// <summary>
+    /// Short sequences that reach the end-time rules and the worker: a real end on the target of the other note, a
+    /// conflicting later end, refused and retried takedowns (the target first at the same moment), and a change that
+    /// breaks a scheduled changeset's reference.
+    /// </summary>
+    private static readonly Gen<Command[]> UntilScenario = Gen.Frequency(
+        (3, Gen.Const((Command[])
+        [
+            new SetPublishUntil(null, 1, 0, 600),
+            new SetPublishUntil(null, 0, 0, 600),
+            new Tick(),
+            new Tick(),
+        ])),
+        (3, Gen.Const((Command[])
+        [
+            new SetPublishUntil(null, 0, 0, 600),
+            new SetPublishUntil(null, 1, 0, 600),
+            new SetPublishUntil(null, 0, 0, 1800),
+            new SetPublishUntil(null, 1, 0, 3000),
+            new PublishEntryUntil(1, 2400),
+            new Tick(),
+        ])),
+        (2, Gen.Const((Command[])
+        [
+            new Unpublish(1),
+            new Set(0, 1, 0, "tagline", "Until"),
+            new Set(0, 1, 1, "heading", "Until"),
+            new Schedule(0),
+            new Unpublish(0),
+        ])),
+        (2, Gen.Const((Command[])
+        [
+            new SetPublishUntil(null, 1, 0, 1800),
+            new SetPublishUntil(null, 0, 0, 1800),
+            new PublishEntryUntil(1, 600),
+            new PublishEntryUntil(1, 3000),
+            new Tick(),
+        ])));
+
     public static readonly Gen<Command[]> Program = Gen.Frequency(
         (6, Command.Array[1, 24]),
         (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
-        (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
+        (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
+        (3, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest])));
 
     /// <summary>
     /// A command a round runs on its own: anything but a restore, whose version is read before it runs, a write with a base
@@ -266,14 +312,16 @@ public static class Programs
     /// commands (the sequential programs cover leases; rounds run as the writer only) and the shared-draft-only notes
     /// (the sequential programs check their summaries).
     /// </summary>
-    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly
-        or SetPublishUntil or PublishEntryUntil));
+    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
 
     /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(
         (9, SetCommand),
         (2, SetManyCommand),
         (2, SectionOps(Layer, Entry)),
+        (2, SetPublishUntilCommand),
+        (1, PublishEntryUntilCommand),
+        (1, SetTargetCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),

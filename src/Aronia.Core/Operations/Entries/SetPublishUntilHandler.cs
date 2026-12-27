@@ -72,17 +72,19 @@ internal sealed class SetPublishUntilHandler : IOperationHandler<SetPublishUntil
         foreach (var locale in locales)
         {
             var stored = PartOf(loaded, locale).Part.PublishUntil;
-            if (stored == until)
+            var nextHas = stored != until;
+            var hadHas = existing.TryGetValue(locale, out var had);
+            if (hadHas != nextHas || (nextHas && had != until))
             {
-                next.Remove(locale);
+                changed.Add(locale);
             }
-            else
+            if (nextHas)
             {
                 next[locale] = until;
             }
-            if (!existing.TryGetValue(locale, out var had) || had != next.GetValueOrDefault(locale) || existing.ContainsKey(locale) != next.ContainsKey(locale))
+            else
             {
-                changed.Add(locale);
+                next.Remove(locale);
             }
         }
         var viewLocale = loaded.Type.HasVariants ? (op.Locales is { Count: > 0 } asked ? asked[0] : EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId)) : null;

@@ -68,6 +68,17 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     /// <summary>Each actor's id as lease answers name it, once seen holding one.</summary>
     private readonly Dictionary<int, string> _holders = [];
 
+    /// <summary>How many new refusals and takedowns the model predicted over the runs of this runner.</summary>
+    public Dictionary<string, long> Counts { get; } = [];
+
+    private void MergeCounts(NoteModel model)
+    {
+        foreach (var (key, value) in model.Counts)
+        {
+            Counts[key] = Counts.GetValueOrDefault(key) + value;
+        }
+    }
+
     /// <summary>The throwaway entries CreateIn made (those an abandon removed among them): the draft search check covers them.</summary>
     private readonly List<Guid> _scratch = [];
 
@@ -88,19 +99,27 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         _revisions = null;
         _tag = NewTag();
         var writer = await WriterAsync();
-        var entries = new Guid[Programs.Entries];
+        var entries = Enumerable.Range(0, Programs.Entries).Select(_ => Guid.CreateVersion7()).ToArray();
         var foreign = limitedWriter ? new HashSet<int> { Programs.Entries - 1 } : [];
         for (var e = 0; e < entries.Length; e++)
         {
             var client = foreign.Contains(e) ? host.Authoring : writer;
-            var created = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+            await SendAsync(HttpMethod.Post, "entries", new JsonObject
             {
-                ["type"] = "note", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Start" },
+                ["type"] = "linkedNote", ["id"] = entries[e].ToString(), ["locale"] = "en", ["target"] = "shared",
+                ["fields"] = new JsonObject { ["heading"] = "Start" },
             }, HttpStatusCode.Created, client);
-            entries[e] = Guid.Parse((string)created["entry"]!["id"]!);
+        }
+        for (var e = 0; e < entries.Length; e++)
+        {
+            var client = foreign.Contains(e) ? host.Authoring : writer;
+            await SendAsync(HttpMethod.Patch, $"entries/{entries[e]}", new JsonObject
+            {
+                ["target"] = "shared", ["set"] = new JsonObject { ["target"] = entries[0].ToString() },
+            }, HttpStatusCode.OK, client);
             await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK, client);
         }
-        var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i]).ToList();
+        var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i].ToString(), StringComparer.Ordinal).ToList();
         var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign, AssistantWriter = assistantWriter };
         foreach (var e in foreign)
         {
@@ -149,6 +168,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
         }
+        MergeCounts(model);
     }
 
     /// <summary>
@@ -159,19 +179,26 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     public async Task RunConcurrentAsync(IReadOnlyList<Command[]> rounds)
     {
         _revisions = null;
-        var entries = new Guid[Programs.Entries];
+        var entries = Enumerable.Range(0, Programs.Entries).Select(_ => Guid.CreateVersion7()).ToArray();
         for (var e = 0; e < entries.Length; e++)
         {
-            var created = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+            await SendAsync(HttpMethod.Post, "entries", new JsonObject
             {
-                ["type"] = "note", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Start" },
+                ["type"] = "linkedNote", ["id"] = entries[e].ToString(), ["locale"] = "en", ["target"] = "shared",
+                ["fields"] = new JsonObject { ["heading"] = "Start" },
             }, HttpStatusCode.Created);
-            entries[e] = Guid.Parse((string)created["entry"]!["id"]!);
+        }
+        for (var e = 0; e < entries.Length; e++)
+        {
+            await SendAsync(HttpMethod.Patch, $"entries/{entries[e]}", new JsonObject
+            {
+                ["target"] = "shared", ["set"] = new JsonObject { ["target"] = entries[0].ToString() },
+            }, HttpStatusCode.OK);
             await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK);
         }
         // Every model state that explains what happened so far. Two orders of a round can both match every outcome and
         // every observed value, yet differ in what isn't observed; the next rounds tell them apart.
-        List<NoteModel> models = [new NoteModel(Programs.Entries, Programs.Changesets, [.. Enumerable.Range(0, entries.Length).OrderBy(i => entries[i])])];
+        List<NoteModel> models = [new NoteModel(Programs.Entries, Programs.Changesets, [.. Enumerable.Range(0, entries.Length).OrderBy(i => entries[i].ToString(), StringComparer.Ordinal)])];
         var changesets = new Guid[Programs.Changesets];
         for (var c = 0; c < changesets.Length; c++)
         {
@@ -213,6 +240,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             host.Clock.Advance(TimeSpan.FromHours(2));
             await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
             await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+        }
+        foreach (var model in models)
+        {
+            MergeCounts(model);
         }
     }
 
@@ -300,12 +331,14 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             }
         }
 
-        // The worker publishes each due changeset in a transaction of its own, so its steps interleave with the others'.
+        // The worker takes due end times down first and publishes each due changeset in a transaction of its own, so
+        // its steps interleave with the others'.
         var steps = new List<RoundStep>();
         for (var i = 0; i < round.Length; i++)
         {
             if (round[i] is RunDue or Tick)
             {
+                steps.Add(new RoundStep(i, -2));
                 steps.AddRange(Enumerable.Range(0, Programs.Changesets).Select(t => new RoundStep(i, t)));
             }
             else
@@ -326,12 +359,21 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                     continue;
                 }
                 var candidate = model.Clone();
+                if (round.Any(c => c is RunDue or Tick))
+                {
+                    candidate.AdvanceClock(7200);
+                }
                 // A changeset published or abandoned in the round stays the round's changeset for that slot: later commands on
                 // the slot find it no longer open (the model's slot is a fresh changeset only after the round).
                 var closed = new HashSet<int>();
                 bool Step(int s)
                 {
                     var (i, tick) = steps[s];
+                    if (tick == -2)
+                    {
+                        candidate.EndTimesWork(candidate.Now);
+                        return true;
+                    }
                     if (tick >= 0)
                     {
                         candidate.TickOne();
@@ -379,15 +421,15 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         foreach (var s in order)
         {
             var (i, tick) = steps[s];
-            if (tick < 0)
+            if (tick == -1)
             {
                 continue;
             }
-            if (next.GetValueOrDefault(i) != tick)
+            if (next.GetValueOrDefault(i, -2) != tick)
             {
                 return false;
             }
-            next[i] = tick + 1;
+            next[i] = tick == -2 ? 0 : tick + 1;
         }
         return true;
     }
@@ -401,6 +443,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
         SetPublishUntil s => s.Slot,
+        SetTarget s => s.Slot,
         Unschedule u => u.Slot,
         RequestReview r => r.Slot,
         DeleteIn d => d.Slot,
@@ -447,10 +490,28 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             }
             return body;
         }
+        (HttpMethod, string, JsonObject?)? PublishUntilRequest(SetPublishUntil u)
+        {
+            var body = Target(u.Slot, new JsonObject
+            {
+                ["publishUntil"] = u.Offset is { } offset ? host.Clock.GetUtcNow().AddSeconds(offset).ToString("O") : null,
+            });
+            if (u.Part > 0)
+            {
+                body["locales"] = new JsonArray(NoteModel.PartLocales[u.Part]);
+            }
+            return (HttpMethod.Post, $"entries/{entries[u.Entry]}/publish-until", body);
+        }
         return command switch
         {
             SectionOp o => (HttpMethod.Patch, $"entries/{entries[o.Entry]}", Target(o.Slot, SectionOpBody(o))),
             SetMany s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, SetManyBody(s))),
+            SetTarget t => (HttpMethod.Patch, $"entries/{entries[t.Entry]}", Target(t.Slot, new JsonObject { ["set"] = new JsonObject { ["target"] = entries[t.Target].ToString() } })),
+            SetPublishUntil u => PublishUntilRequest(u),
+            PublishEntryUntil u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/publish", new JsonObject
+            {
+                ["publishUntil"] = host.Clock.GetUtcNow().AddSeconds(u.Offset).ToString("O"),
+            }),
             Set s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, s.Part > 0
                 ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
                 : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
@@ -488,6 +549,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Edit(o);
             case SetMany s:
                 return model.Patch(s.Slot, s.Entry, s.Values);
+            case SetTarget t:
+                return model.Patch(t.Slot, t.Entry, [(0, "target", t.Target.ToString())]);
+            case SetPublishUntil u:
+                return model.SetPublishUntil(u.Slot, u.Entry, u.Part, u.Offset);
+            case PublishEntryUntil u:
+                return model.PublishEntryWithUntil(u.Entry, u.Offset);
             case PublishEntry p:
                 return model.PublishEntry(p.Entry);
             case PublishChangeset p:
@@ -544,6 +611,14 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
         switch (command)
         {
+            case SetTarget t:
+            {
+                var body = new JsonObject { ["set"] = new JsonObject { ["target"] = entries[t.Target].ToString() } };
+                Target(t.Slot, body);
+                var reason = model.Write(m => m.Patch(t.Slot, t.Entry, [(0, "target", t.Target.ToString())]), out var leased);
+                CheckUnchanged(t, model, await ExpectAsync(HttpMethod.Patch, $"entries/{entries[t.Entry]}", body, reason, leased));
+                break;
+            }
             case Set s:
             {
                 var body = new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } };
@@ -726,8 +801,11 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 // Newest first: the oldest is the last.
                 var picked = listed[listed.Count - 1 - v.Index % listed.Count]!;
                 var read = await SendAsync(HttpMethod.Get, $"entries/{entries[v.Entry]}/versions/{picked["id"]}", null, HttpStatusCode.OK);
-                var values = NoteModel.FieldsOf(v.Part).ToDictionary(f => f, f => f == "sections" ? SectionKeys(read["fields"]![f]) : (string?)read["fields"]![f], StringComparer.Ordinal);
-                AssertFields($"version {picked["number"]} of entry {v.Entry} part {v.Part}", part.History[v.Index % listed.Count], read["fields"]!.AsObject());
+                var values = NoteModel.FieldsOf(v.Part).ToDictionary(f => f,
+                    f => f == "sections" ? SectionKeys(read["fields"]![f])
+                        : f == "target" ? TargetIndex(entries, read["fields"]![f])
+                        : (string?)read["fields"]![f], StringComparer.Ordinal);
+                AssertFields($"version {picked["number"]} of entry {v.Entry} part {v.Part}", part.History[v.Index % listed.Count], read["fields"]!.AsObject(), entries);
                 var body = new JsonObject();
                 Target(v.Slot, body);
                 var reason = model.Write(m => m.RestoreVersion(v.Slot, v.Entry, v.Part, values), out var leased);
@@ -777,7 +855,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             case Tick:
             {
                 var scheduled = Enumerable.Range(0, changesets.Length).Where(c => model.Slots[c].State == NoteModel.SlotState.Scheduled).ToList();
-                host.Clock.Advance(TimeSpan.FromHours(2));
+                host.Clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(NoteModel.LeaseLapseSeconds));
                 await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
                 await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
                 model.Tick();
@@ -1125,7 +1203,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 }
                 if (expected is not null)
                 {
-                    AssertFields($"published values of entry {e} in {locale}", expected, JsonNode.Parse(published!)!.AsObject());
+                    AssertFields($"published values of entry {e} in {locale}", expected, JsonNode.Parse(published!)!.AsObject(), entries);
                 }
 
                 for (var slot = -1; slot < changesets.Length; slot++)
@@ -1144,7 +1222,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                     }
                     var read = await SendAsync(HttpMethod.Get, path, null, HttpStatusCode.OK);
                     _revisions?.Read(e, layer is { } shown ? changesets[shown] : null, (long)read["sys"]!["revision"]!);
-                    AssertFields($"view of entry {e} in {locale} ({(layer is null ? "shared" : $"changeset {layer}")})", view, read["fields"]!.AsObject());
+                    AssertFields($"view of entry {e} in {locale} ({(layer is null ? "shared" : $"changeset {layer}")})", view, read["fields"]!.AsObject(), entries);
                 }
             }
 
@@ -1157,6 +1235,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 {
                     throw new PropertyFailure($"Entry {e} part {part} has {(stored ? "an end time" : "no end time")}; the model says it {(p.PublishUntil is not null ? "has one" : "has none")}.");
                 }
+                var failure = await QueryAsync("SELECT publish_until_failure IS NOT NULL FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
+                var failed = failure is "1" or "True" or "t";
+                if (failed != (p.PublishUntilFailure is not null))
+                {
+                    throw new PropertyFailure($"Entry {e} part {part} {(failed ? "has" : "has no")} end-time failure; the model says {(p.PublishUntilFailure is not null ? "it has" : "it has none")}.");
+                }
                 await AssertConflictsAsync($"shared draft of entry {e} part {part}", p.Shared, entries[e], NoteModel.PartLocales[part], null);
                 for (var c = 0; c < changesets.Length; c++)
                 {
@@ -1166,14 +1250,24 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
     }
 
-    private static void AssertFields(string what, IReadOnlyDictionary<string, string?> expected, JsonObject actual)
+    private static string TargetIndex(Guid[] entries, JsonNode? reference)
+    {
+        var id = (string?)reference?["id"];
+        var index = Array.FindIndex(entries, e => e.ToString() == id);
+        return index >= 0 ? index.ToString() : "0";
+    }
+
+    private static void AssertFields(string what, IReadOnlyDictionary<string, string?> expected, JsonObject actual, Guid[] entries)
     {
         foreach (var (field, value) in expected)
         {
-            var got = field == "sections" ? SectionKeys(actual[field]) : (string?)actual[field];
-            if (value != got)
+            var got = field == "sections" ? SectionKeys(actual[field])
+                : field == "target" ? TargetIndex(entries, actual[field])
+                : (string?)actual[field];
+            var wanted = field == "target" && value is not null && int.TryParse(value, out var target) ? target.ToString() : value;
+            if (wanted != got)
             {
-                throw new PropertyFailure($"The {what} has {field} = {got ?? "null"}; the model says {value ?? "null"}.");
+                throw new PropertyFailure($"The {what} has {field} = {got ?? "null"}; the model says {wanted ?? "null"}.");
             }
         }
     }

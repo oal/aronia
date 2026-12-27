@@ -527,14 +527,14 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
-        await ChangesetPublishing.CheckScheduleAsync(ctx, changeset, publishAt, state, ct).ConfigureAwait(false);
+        var endTimesChanged = await ChangesetPublishing.CheckScheduleAsync(ctx, changeset, publishAt, state, ct).ConfigureAwait(false);
         var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct, deciding: true, at: publishAt).ConfigureAwait(false);
         if (problem is not null)
         {
             throw new ProblemException(problem);
         }
         // And it mustn't break a changeset scheduled after it.
-        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct).ConfigureAwait(false);
+        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
 
         var scheduled = ChangesetRules.Touch(ctx, changeset) with
         {
