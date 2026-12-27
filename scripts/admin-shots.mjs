@@ -6569,7 +6569,60 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   }
   ok("in Norwegian and dark, with reduced motion, and on a phone on its side: axe and CSP clean");
 
-  // 5. Someone else (the local developer; an earlier flow disables Kari) has the article open: its fields show read-only, with why.
+  // 5. Two texts to decide between, at their places on the page: a changeset changed the heading, the summary and the kind,
+  // and other values were published meanwhile. Then an earlier version on the stage, as its page was.
+  const rewrite = (await asDev("POST", "changesets", { title: "Autumn rewrite" })).id;
+  await asDev("PATCH", `entries/${article}`, { changeset: rewrite, locale: "en", set: { heading: "Dress in layers this autumn", summary: "Three layers, and when to take each one off." } });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: "Layers for a hike in autumn", summary: "What to wear when the day starts with frost." } });
+  await asDev("POST", `entries/${article}/publish`, {});
+  const inIt = async () => (await asDev("GET", `entries/${article}?locale=en&changeset=${rewrite}`)).fields;
+  for (const [name, options] of [["desktop", { viewport: { width: 1440, height: 900 } }], ["small", { viewport: { width: 1024, height: 768 } }], ["phone", { device: "phone" }]]) {
+    const d = await start({ ...options });
+    await d.page.goto(`${host}/admin/entries/${article}?locale=en&changeset=${rewrite}&mode=browse`);
+    await d.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+    const decide = d.page.getByTestId("editor-decide");
+    await decide.getByText("2 to decide").waitFor({ timeout: 15_000 }).catch(() => fail(`the bar doesn't say that two fields wait to be decided (${name})`));
+    await decide.click();
+    const marker = d.surface.getByTestId("field-marker");
+    await marker.waitFor({ timeout: 15_000 }).catch(() => fail(`the first field to decide didn't open over the page (${name})`));
+    await marker.getByText("Layers for a hike in autumn").waitFor({ timeout: 5_000 });
+    await d.page.waitForTimeout(700);
+    await shoot(d.page, `decide-en-light-${name}`);
+    await check(d.page, d.errors, `a decision over the page (${name}, en, light)`, { strict: true });
+    if (name === "phone") {
+      await marker.getByRole("button", { name: "Take theirs" }).click();
+      await until("Take theirs didn't write the published heading", async () => (await inIt()).heading === "Layers for a hike in autumn");
+      await marker.getByText("What to wear when the day starts with frost.").waitFor({ timeout: 15_000 }).catch(() => fail("the next field to decide didn't follow"));
+      await marker.getByRole("button", { name: "Keep mine" }).click();
+      await marker.waitFor({ state: "detached", timeout: 15_000 });
+      if ((await inIt()).summary !== "Three layers, and when to take each one off.") fail("Keep mine changed the summary");
+      await until("the bar still asks for a decision", async () => (await decide.count()) === 0);
+    }
+    await d.context.close();
+  }
+  ok("the bar led to each field with two texts, over the page on a desktop, a small screen and a phone; Take theirs, then Keep mine");
+  const view = await asDev("GET", `changesets/${rewrite}`);
+  await asDev("POST", `changesets/${rewrite}/publish`, { contentHash: view.contentHash });
+  for (const [name, options] of [["desktop", { viewport: { width: 1440, height: 900 } }], ["phone", { device: "phone" }]]) {
+    const v = await start({ ...options });
+    await v.page.getByTestId("editor-drawer-toggle").click();
+    await v.page.getByTestId("editor-inspector-tab-history").click();
+    // The version the changeset replaced: its page is the changeset's side before.
+    await v.page.getByTestId("history-pick").filter({ hasText: "Published #" }).nth(1).click();
+    const stage = v.page.getByTestId("version-stage");
+    const old = stage.frameLocator("iframe");
+    await old.getByText("What to wear when the day starts with frost.").first().waitFor({ timeout: 30_000 }).catch(() => fail(`the earlier version's page isn't on the stage (${name})`));
+    await until("what differs isn't marked on the version's page", async () => (await v.page.getByTestId("version-note").innerText()).includes("What differs from the draft is marked."), 40);
+    await v.page.waitForTimeout(700);
+    await shoot(v.page, `version-page-en-light-${name}`);
+    await check(v.page, v.errors, `an earlier version's page (${name}, en, light)`, { strict: true });
+    await v.page.getByTestId("version-close").click();
+    await stage.waitFor({ state: "detached", timeout: 10_000 });
+    await v.context.close();
+  }
+  ok("the version a changeset replaced showed on its page, with what differs marked");
+
+  // 6. Someone else (the local developer; an earlier flow disables Kari) has the article open: its fields show read-only, with why.
   await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   const h = await start({ theme: "dark" });
   await body(h).scrollIntoViewIfNeeded();
