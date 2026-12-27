@@ -1182,8 +1182,8 @@ ignored too.
 
 **Testing it.** A test model that includes only the package and a site writes the package's manifest. Commit it beside
 the package's test model with the manifest of the latest release as the baseline; `ContentPackageReleases.Compare`
-reports changes a site's schema plan can't safely apply, and is empty for a compatible release. It deliberately leaves
-out a lowered text `maxLength`, a new format, and fewer allowed rich-text nodes or marks: a site's schema plan applies
+reports changes a site's schema plan can't safely apply, and is empty for a compatible release. It leaves out tighter
+constraints on values, such as a lowered `maxLength` or fewer allowed marks in rich text: a site's schema plan applies
 them, and published values stay until they are published again. At a release, copy the
 current manifest over the baseline after the changes are final, never earlier; for an intended break, move it by hand
 and say so in the package's release notes. Use `ContentPackageDefaults.Compare` as a backstop that a new C# instance has
