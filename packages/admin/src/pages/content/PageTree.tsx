@@ -482,16 +482,31 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
     };
   }, [panel, memory]);
   const placing = useRef(true);
-  useLayoutEffect(() => {
-    if (!panel || !shown || !placing.current || memory.inView === null) return;
-    const seen = memory.inView.find(([id]) => rowOf(treeRef.current, id));
+  const place = () => {
+    const seen = placing.current ? memory.inView?.find(([id]) => rowOf(treeRef.current, id)) : undefined;
     if (seen) keepAt(rowOf(treeRef.current, seen[0])!, seen[1]);
-    const read = store.level(from);
-    if (read && !read.loading && [...expanded].every((id) => !store.level(String(id))?.loading)) {
-      placing.current = false;
-      memory.inView = null;
-    }
+  };
+  const latestPlace = useRef(place);
+  latestPlace.current = place;
+  useLayoutEffect(() => {
+    if (panel && shown) latestPlace.current();
   });
+  const first = store.level(from);
+  const settledRows = first !== undefined && !first.loading && [...expanded].every((id) => !store.level(String(id))?.loading);
+  useEffect(() => {
+    if (!panel || !shown || !settledRows || !placing.current) return;
+    // The tree grid draws the rows it was given a few frames after they are read.
+    let left = 10;
+    let frame = requestAnimationFrame(function next() {
+      latestPlace.current();
+      if (--left > 0 && placing.current) frame = requestAnimationFrame(next);
+      else {
+        placing.current = false;
+        memory.inView = null;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panel, shown, settledRows, memory]);
   useEffect(() => {
     const stop = () => {
       placing.current = false;
