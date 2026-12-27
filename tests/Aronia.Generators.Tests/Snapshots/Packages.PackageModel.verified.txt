@@ -13,8 +13,7 @@ partial class PackageModel
         ManifestHash,
         [SurveyFormInfo, SurveyNoteInfo, SurveyTextInfo],
         [global::Sample.Model.MainSite.Definition],
-        [new global::Aronia.ObjectTypeInfo<global::Sample.Package.SurveyMeta>(SurveyMetaToFields)],
-        ["surveyForm", "surveyText"]);
+        [new global::Aronia.ObjectTypeInfo<global::Sample.Package.SurveyMeta>(SurveyMetaToFields)]);
 
     /// <summary>The generated type info and serializers for SurveyForm ("surveyForm").</summary>
     public static global::Aronia.ContentTypeInfo<global::Sample.Package.SurveyForm> SurveyFormInfo { get; } =

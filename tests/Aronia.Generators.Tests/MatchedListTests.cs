@@ -1,4 +1,5 @@
 using System.Globalization;
+using Aronia.Schema;
 using Microsoft.CodeAnalysis;
 
 namespace Aronia.Generators.Tests;
@@ -89,6 +90,133 @@ public sealed class MatchedListTests
         Assert.Equal("ARN0046", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal("[Matched] on 'Form.Text' doesn't apply: it is a text field; [Matched] is for a localized Components<T> field", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Every_invariant_item_field_the_core_reaches_in_a_matched_item_is_marked_by_the_generator()
+    {
+        var run = Run("""
+            [Entry("form"), Localized]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Matched] public Components<Input> Inputs { get; init; } = [];
+                public Components<Shared> Ordinary { get; init; } = [];
+            }
+            [Component("input")] public sealed partial record Input : IComponent
+            {
+                [Invariant] public string? Name { get; init; }
+                public string? Label { get; init; }
+                public Components<Option> Options { get; init; } = [];
+                public IReadOnlyList<Choice> Choices { get; init; } = [];
+                public Component<Node>? Root { get; init; }
+                public Components<Node> Children { get; init; } = [];
+                public Component<Shared>? SharedItem { get; init; }
+                public RichText<RichChild> Body { get; init; } = RichText<RichChild>.Empty;
+                [Invariant] public Component<Frozen>? Frozen { get; init; }
+            }
+            [Component("option")] public sealed partial record Option : IComponent
+            {
+                [Invariant] public string? Value { get; init; }
+                public string? Text { get; init; }
+            }
+            public sealed record Choice
+            {
+                [Invariant] public string? Code { get; init; }
+                public string? Text { get; init; }
+            }
+            [Component("node")] public sealed partial record Node : IComponent
+            {
+                [Invariant] public string? Code { get; init; }
+                public string? Label { get; init; }
+                public Components<Node> Children { get; init; } = [];
+            }
+            [Component("richChild")] public sealed partial record RichChild : IComponent
+            {
+                public string? Text { get; init; }
+            }
+            [Component("frozen")] public sealed partial record Frozen : IComponent
+            {
+                [Invariant] public string? Code { get; init; }
+                public string? Text { get; init; }
+            }
+            [Component("shared", Standalone = true), Localized] public sealed partial record Shared : IComponent
+            {
+                [Invariant] public string? Code { get; init; }
+                public string? Label { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        const string marker = "ManifestJson = \"\"\"\"\n";
+        var generated = run.Source("aronia.schema.g.cs");
+        var start = generated.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        var manifestJson = generated[start..generated.IndexOf("\"\"\"\";", start, StringComparison.Ordinal)];
+        var schema = ContentSchema.Parse(manifestJson);
+        var reached = new Dictionary<string, FieldSchema>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Descend(FieldSchema field, MatchedContext child)
+        {
+            if (child != MatchedContext.MatchedItem)
+            {
+                return;
+            }
+            if (field.Kind is FieldKind.Component or FieldKind.Components)
+            {
+                foreach (var key in field.Components)
+                {
+                    if (schema.FindType(key) is { } type && seen.Add("t:" + key))
+                    {
+                        WalkType(type);
+                    }
+                }
+            }
+            else if (field.Kind is FieldKind.Object or FieldKind.Objects && field.Object is { } obj && seen.Add("o:" + obj.Name))
+            {
+                WalkObject(obj);
+            }
+        }
+        void WalkType(ContentTypeSchema type)
+        {
+            foreach (var field in type.Fields)
+            {
+                reached[$"t:{type.Key}:{field.Key}"] = field;
+                Descend(field, field.ChildContext(MatchedContext.MatchedItem));
+            }
+        }
+        void WalkObject(ObjectSchema obj)
+        {
+            foreach (var field in obj.Fields)
+            {
+                reached[$"o:{obj.Name}:{field.Key}"] = field;
+                Descend(field, field.ChildContext(MatchedContext.MatchedItem));
+            }
+        }
+        var root = schema.FindType("form")!.FindField("inputs")!;
+        Descend(root, root.ChildContext(MatchedContext.Entry));
+
+        Assert.Contains("t:input:name", reached.Keys);
+        Assert.Contains("t:option:value", reached.Keys);
+        Assert.Contains("o:Choice:code", reached.Keys);
+        Assert.Contains("t:node:code", reached.Keys);
+        Assert.Contains("t:shared:code", reached.Keys);
+        Assert.DoesNotContain("t:richChild:text", reached.Keys);
+        foreach (var (id, field) in reached)
+        {
+            if (field.IsItemInvariant(MatchedContext.MatchedItem))
+            {
+                Assert.True(field.Manifest.MatchedInvariant, $"{id} is invariant in a matched item but the generator did not mark matchedInvariant");
+            }
+        }
+        var marked = schema.Types.SelectMany(t => t.Fields.Select(f => ("t:" + t.Key + ":" + f.Key, f)))
+            .Concat(schema.Objects.SelectMany(o => o.Fields.Select(f => ("o:" + o.Name + ":" + f.Key, f))))
+            .Where(p => p.Item2.Manifest.MatchedInvariant)
+            .Select(p => p.Item1)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("t:frozen:code", marked);
+        Assert.DoesNotContain("t:frozen:code", reached.Keys);
+        Assert.DoesNotContain("t:richChild:text", marked);
     }
 
     [Fact]
@@ -374,7 +502,7 @@ public sealed class MatchedListTests
         foreach (var (kind, reference) in compiled.AllReferences())
         {
             var matched = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference],
-                Site("[Matched] public Components<FormInput> Inputs { get; init; } = [];").Replace("SiteForm : IEntry", "SiteForm : IEntry", StringComparison.Ordinal));
+                Site("[Matched] public Components<FormInput> Inputs { get; init; } = [];"));
             Assert.Empty(matched.GeneratorDiagnostics);
             Assert.Empty(matched.CompileErrors);
             var ordinary = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference],

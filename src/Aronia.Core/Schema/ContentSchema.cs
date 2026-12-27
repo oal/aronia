@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Json;
@@ -549,6 +550,7 @@ public sealed class FieldSchema
     {
         MatchedContext.Entry => Kind == FieldKind.Components && Matched && Localized,
         MatchedContext.MatchedItem => Kind is FieldKind.Components or FieldKind.Objects,
+        MatchedContext.Invariant => Kind is FieldKind.Components or FieldKind.Objects,
         _ => false,
     };
 
@@ -1487,10 +1489,21 @@ public sealed class ContentSchema
         return new ContentSchema(manifest ?? throw new InvalidManifestException("The manifest is empty."), json, packageTypes, packageObjects);
     }
 
-    public static ContentSchema From(ContentModel model) =>
-        Parse(model.ManifestJson,
-            model.PackageTypeKeys.ToHashSet(StringComparer.Ordinal),
-            model.PackageObjects.Select(o => o.ClrType.Name).ToHashSet(StringComparer.Ordinal));
+    public static ContentSchema From(ContentModel model)
+    {
+        var packages = new Dictionary<Assembly, bool>();
+        bool FromPackage(Type type)
+        {
+            if (!packages.TryGetValue(type.Assembly, out var fromPackage))
+            {
+                packages[type.Assembly] = fromPackage = type.Assembly.GetCustomAttribute<ContentPackageAttribute>() is not null;
+            }
+            return fromPackage;
+        }
+        return Parse(model.ManifestJson,
+            model.Types.Where(t => FromPackage(t.ClrType)).Select(t => t.Key).ToHashSet(StringComparer.Ordinal),
+            model.PackageObjects.Where(o => FromPackage(o.ClrType)).Select(o => o.ClrType.Name).ToHashSet(StringComparer.Ordinal));
+    }
 }
 
 public sealed class InvalidManifestException(string message) : Exception(message);

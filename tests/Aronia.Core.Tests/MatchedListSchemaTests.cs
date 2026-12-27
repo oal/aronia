@@ -190,14 +190,14 @@ public sealed class MatchedListSchemaTests
 
         Assert.True(options.IsItemInvariant(MatchedContext.MatchedItem));
         Assert.Equal(MatchedContext.Invariant, options.ChildContext(MatchedContext.MatchedItem));
-        Assert.False(options.IsMatchedList(MatchedContext.Invariant));
+        Assert.True(options.IsMatchedList(MatchedContext.Invariant));
         Assert.True(option.FindField("value")!.IsItemInvariant(MatchedContext.Invariant));
 
         Assert.True(choices.IsItemInvariant(MatchedContext.MatchedItem));
         Assert.Equal(MatchedContext.Invariant, choices.ChildContext(MatchedContext.MatchedItem));
         Assert.True(choiceText.IsItemInvariant(MatchedContext.Invariant));
         Assert.True(choice.FindField("key")!.IsItemInvariant(MatchedContext.Invariant));
-        Assert.False(choices.IsMatchedList(MatchedContext.Invariant));
+        Assert.True(choices.IsMatchedList(MatchedContext.Invariant));
     }
 
     [Fact]
@@ -378,6 +378,217 @@ public sealed class MatchedListSchemaTests
         var step = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
         Assert.Equal(SchemaStepKind.AlterField, step.Kind);
         Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void A_field_replaced_inside_a_matched_item_starts_empty_for_invariance()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var input = newer["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!;
+        var fields = input["fields"]!.AsArray();
+        var fresh = (JsonObject)TypeField(newer, "input", "options").DeepClone();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "options")!);
+        fresh["key"] = "fresh";
+        fields.Add(fresh);
+        TypeField(newer, "option", "value")["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.All(plan.Steps, s => Assert.True(s.Supported));
+        var step = Assert.Single(plan.Steps, s => s.Type == "option" && s.Field == "value");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void A_plain_object_list_replaced_inside_a_matched_item_is_allowed_when_an_ordinary_list_still_holds_it()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        foreach (var manifest in new[] { older, newer })
+        {
+            var other = (JsonObject)TypeField(manifest, "input", "choices").DeepClone();
+            other["key"] = "otherChoices";
+            manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!["fields"]!.AsArray().Add(other);
+        }
+        var input = newer["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!;
+        var fields = input["fields"]!.AsArray();
+        var fresh = (JsonObject)TypeField(newer, "input", "choices").DeepClone();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "choices")!);
+        fresh["key"] = "fresh";
+        fields.Add(fresh);
+        newer["objects"]!.AsArray().Single(o => (string?)o!["name"] == "Choice")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "key")!["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.All(plan.Steps, s => Assert.True(s.Supported));
+        var step = Assert.Single(plan.Steps, s => s.Object == "Choice" && s.Field == "key");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void Renaming_the_matched_list_type_component_and_field_at_once_keeps_the_refusal()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var types = newer["types"]!.AsArray();
+        var form = types.Single(t => (string?)t!["key"] == "form")!;
+        form["key"] = "form2";
+        form["renamedFrom"] = new JsonArray("form");
+        var formFields = form["fields"]!.AsArray();
+        var inputs = (JsonObject)formFields.Single(f => (string?)f!["key"] == "inputs")!;
+        inputs["key"] = "inputs2";
+        inputs["renamedFrom"] = new JsonArray("inputs");
+        inputs["components"] = new JsonArray("input2");
+        foreach (var key in new[] { "extra", "body" })
+        {
+            formFields.Single(f => (string?)f!["key"] == key)!["components"] = new JsonArray("input2");
+        }
+        var input = types.Single(t => (string?)t!["key"] == "input")!;
+        input["key"] = "input2";
+        input["renamedFrom"] = new JsonArray("input");
+        var name = (JsonObject)TypeField(newer, "input2", "name");
+        name["key"] = "name2";
+        name["renamedFrom"] = new JsonArray("name");
+        name["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        var step = Assert.Single(plan.Steps, s => s.Type == "input2" && s.Field == "name2" && !s.Supported);
+        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
+    }
+
+    [Fact]
+    public void Replacing_one_of_two_matched_lists_keeps_the_refusal_when_the_other_stays()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        foreach (var manifest in new[] { older, newer })
+        {
+            var second = (JsonObject)FormField(manifest, "inputs").DeepClone();
+            second["key"] = "inputs2";
+            manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!["fields"]!.AsArray().Add(second);
+        }
+        var form = newer["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!;
+        var fields = form["fields"]!.AsArray();
+        var replaced = (JsonObject)FormField(newer, "inputs").DeepClone();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "inputs")!);
+        replaced["key"] = "replaced";
+        fields.Add(replaced);
+        TypeField(newer, "input", "name")["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        var step = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
+        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
+        Assert.False(step.Supported);
+    }
+
+    [Fact]
+    public void Every_site_matched_list_hint_suggests_a_change_that_plans_as_allowed()
+    {
+        static void AllSupported(SchemaPlan plan)
+        {
+            Assert.All(plan.Steps, s => Assert.True(s.Supported));
+        }
+
+        // Take [Matched] away again, or put it on a new field.
+        var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var matchedStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString())).Steps,
+            s => s.Type == "form" && s.Field == "inputs");
+        Assert.Contains("Take [Matched] away again", matchedStep.UnsupportedHint, StringComparison.Ordinal);
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(newer.ToJsonString()), ContentSchema.Parse(older.ToJsonString())));
+        var withNewMatched = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
+        var newMatched = AddFormField(withNewMatched, FormField(withNewMatched, "inputs"));
+        newMatched["key"] = "newInputs";
+        newMatched["matched"] = true;
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(withNewMatched.ToJsonString())));
+
+        // A field that becomes localized and matched in one deploy: leave it invariant, or put it on a new field.
+        var invariantField = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        FormField(invariantField, "inputs")["localized"] = false;
+        FormField(invariantField, "inputs").Remove("matched");
+        var localizedAndMatched = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var oneStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(invariantField.ToJsonString()), ContentSchema.Parse(localizedAndMatched.ToJsonString())).Steps,
+            s => s.Type == "form" && s.Field == "inputs" && !s.Supported);
+        Assert.StartsWith("Leave the field invariant, or put [Matched] on a new field", oneStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.DoesNotContain("in the next", oneStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.DoesNotContain("localized first", oneStep.UnsupportedHint, StringComparison.Ordinal);
+        var keptInvariant = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:kept");
+        FormField(keptInvariant, "inputs")["localized"] = false;
+        FormField(keptInvariant, "inputs").Remove("matched");
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(invariantField.ToJsonString()), ContentSchema.Parse(keptInvariant.ToJsonString())));
+        var newField = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
+        FormField(newField, "inputs")["localized"] = false;
+        FormField(newField, "inputs").Remove("matched");
+        var fresh = AddFormField(newField, FormField(newField, "inputs"));
+        fresh["key"] = "freshInputs";
+        fresh["localized"] = true;
+        fresh["matched"] = true;
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(invariantField.ToJsonString()), ContentSchema.Parse(newField.ToJsonString())));
+
+        // Take [Invariant] away again, or put it on a new field.
+        var withoutInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var withInvariant = ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer");
+        var invariantStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(withoutInvariant.ToJsonString()), ContentSchema.Parse(withInvariant.ToJsonString())).Steps,
+            s => s.Type == "input" && s.Field == "name");
+        Assert.StartsWith("Take [Invariant] away again, or put it on a new field", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withInvariant.ToJsonString()), ContentSchema.Parse(withoutInvariant.ToJsonString())));
+        var freshInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        freshInvariant["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!["fields"]!.AsArray().Add(new JsonObject
+        {
+            ["key"] = "fresh", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true,
+            ["localized"] = false, ["matchedInvariant"] = true, ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+        });
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withoutInvariant.ToJsonString()), ContentSchema.Parse(freshInvariant.ToJsonString())));
+    }
+
+    [Fact]
+    public void Every_package_matched_list_hint_suggests_a_change_that_plans_as_allowed()
+    {
+        static void AllSupported(SchemaPlan plan) => Assert.All(plan.Steps, s => Assert.True(s.Supported));
+
+        // Go back to the package's earlier version, or put [Matched] on a new site field.
+        var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var matched = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()),
+            ContentSchema.Parse(newer.ToJsonString(), new HashSet<string> { "form" }, null));
+        var step = Assert.Single(matched.Steps, s => s.Type == "form" && s.Field == "inputs");
+        Assert.StartsWith("Go back to the package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(newer.ToJsonString()), ContentSchema.Parse(older.ToJsonString())));
+        var withSiteField = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
+        withSiteField["types"]!.AsArray().Add(new JsonObject
+        {
+            ["key"] = "siteForm", ["name"] = "SiteForm", ["kind"] = "entry", ["localized"] = true, ["titleField"] = "title", ["route"] = null,
+            ["fields"] = new JsonArray(
+                new JsonObject { ["key"] = "title", ["kind"] = "text", ["format"] = null, ["required"] = true, ["nullable"] = false, ["localized"] = true, ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false },
+                new JsonObject { ["key"] = "inputs", ["kind"] = "components", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = true, ["matched"] = true, ["default"] = new JsonArray(), ["constraints"] = new JsonObject(), ["builtIn"] = false, ["components"] = new JsonArray("input") }),
+        });
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString(), new HashSet<string> { "form" }, null),
+            ContentSchema.Parse(withSiteField.ToJsonString(), new HashSet<string> { "form" }, null)));
+
+        // A field that becomes localized and matched in one deploy: the package hint also just says to go back.
+        var invariantPackage = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        FormField(invariantPackage, "inputs")["localized"] = false;
+        FormField(invariantPackage, "inputs").Remove("matched");
+        var localizedPackage = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var oneStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(invariantPackage.ToJsonString()),
+            ContentSchema.Parse(localizedPackage.ToJsonString(), new HashSet<string> { "form" }, null)).Steps, s => s.Type == "form" && s.Field == "inputs" && !s.Supported);
+        Assert.Contains("Go back to the package's earlier version (leaving the field invariant)", oneStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.DoesNotContain("in the next", oneStep.UnsupportedHint, StringComparison.Ordinal);
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(invariantPackage.ToJsonString()),
+            ContentSchema.Parse(invariantPackage.ToJsonString(), new HashSet<string> { "form" }, null)));
+
+        // Go back to the package's earlier version for item invariance.
+        var withoutInvariant = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var withInvariant = ManifestOf(matched: true, invariant: true, objectInvariant: false, "sha256:newer");
+        var invariantStep = Assert.Single(SchemaPlanner.Plan(ContentSchema.Parse(withoutInvariant.ToJsonString()),
+            ContentSchema.Parse(withInvariant.ToJsonString(), new HashSet<string> { "input" }, null)).Steps, s => s.Type == "input" && s.Field == "name");
+        Assert.StartsWith("Go back to the package's earlier version", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withInvariant.ToJsonString()), ContentSchema.Parse(withoutInvariant.ToJsonString())));
     }
 
     [Fact]

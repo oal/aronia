@@ -943,27 +943,14 @@ public sealed class ModelGenerator : IIncrementalGenerator
         sb.Append("        ManifestHash,\n");
         sb.Append("        [").Append(string.Join(", ", types.Select(t => names[t.FullName] + "Info"))).Append("],\n");
         var packageObjects = objects.Where(o => o.PackageAssembly is not null).ToList();
-        var packageTypeKeys = types.Where(t => t.PackageAssembly is not null).Select(t => t.Key).ToList();
-        if (packageObjects.Count == 0 && packageTypeKeys.Count == 0)
+        if (packageObjects.Count == 0)
         {
             sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
         }
         else
         {
             sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("],\n");
-            if (packageObjects.Count > 0)
-            {
-                sb.Append("        [").Append(string.Join(", ", packageObjects.Select(o => "new global::Aronia.ObjectTypeInfo<" + o.FullName + ">(" + names[o.FullName] + "ToFields)"))).Append("]");
-            }
-            else
-            {
-                sb.Append("        null");
-            }
-            if (packageTypeKeys.Count > 0)
-            {
-                sb.Append(",\n        [").Append(string.Join(", ", packageTypeKeys.Select(Literal))).Append("]");
-            }
-            sb.Append(");\n");
+            sb.Append("        [").Append(string.Join(", ", packageObjects.Select(o => "new global::Aronia.ObjectTypeInfo<" + o.FullName + ">(" + names[o.FullName] + "ToFields)"))).Append("]);\n");
         }
 
         foreach (var type in types)

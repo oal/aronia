@@ -899,8 +899,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   build never reports `ARN0047`, and a site never reports it about a type that comes from a package, since neither can
   change the other's model. Turning `[Matched]` on for a field in an applied manifest is an `unsupported` schema plan
   step, because existing languages may differ and `entries.alignList` is not built yet; the plan refuses it rather than
-  treating the lists as aligned (a field that becomes localized and matched in one deploy says that isn't possible in
-  one step yet, not that the languages differ). Turning an item field's `[Invariant]` on is refused only when matched
+  treating the lists as aligned (a field that becomes localized and matched in one deploy is refused with `unsupported`
+  and a hint to leave it invariant or put `[Matched]` on a new field). Turning an item field's `[Invariant]` on is refused only when matched
   lists in both the applied and new model reach it, directly or through nested lists: only then may its languages
   already differ. A new matched field, a component type newly allowed in a matched list, and an `[Invariant]` added to
   a component held only by ordinary lists are allowed; replacing a plain object's field with a new one that holds the
