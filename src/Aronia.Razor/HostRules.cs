@@ -11,7 +11,7 @@ namespace Aronia.Razor;
 internal readonly record struct RequestTarget(string? Locale, string? Redirect = null, bool Unknown = false, bool OffOrigin = false);
 
 /// <summary>
-/// Which page a request's host name and path mean (docs/spec/07-frontend.md#per-framework): the rules of
+/// Which page a request's host name and path mean (docs/spec/07-frontend.md#which-site-and-locale): the rules of
 /// <c>resolveOfRequest</c> and <c>redirectOfRequest</c> in <c>@aronia-cms/preview</c>, with the host's own table of origins.
 /// </summary>
 internal static class HostRules

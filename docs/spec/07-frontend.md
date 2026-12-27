@@ -114,7 +114,7 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
 **Astro's own**
 
 - Its route cache isn't used: it answers before the middleware runs, so a preview request would get the published page, and it purges only exact tags.
-- Its Node adapter gives `localhost` as the URL's host unless `security.allowedDomains` matches. The middleware then takes the `Host` header, but a probe host (an IP address or `localhost`) only when it is
+- Its Node adapter gives the host as `localhost` unless `security.allowedDomains` matches. The middleware then takes the `Host` header, but a probe host (an IP address or `localhost`) only when it is
   a configured origin of a site. The starter fills `allowedDomains` from `ARONIA_ALLOWED_HOSTS` and leaves it empty by default. Allowing every host would trust
   `X-Forwarded-Host` from anyone, and one visitor could then store another host's page in a cache.
 - **The content layer loader** reads every route once, then follows the change feed. A changed entry's page and every stored page that names the entry are resolved again,
@@ -144,11 +144,11 @@ is the locale whose origin the host is. Every URL the helpers write is then on i
 - A page whose site or locale was picked by host says `Vary: Host`. Some CDNs don't cache a response that varies on that. Set those to key on the host and ignore the header.
 - The front end must see the browser's `Host`. A proxy keeps it, or redirects aliases itself.
 - When the site can't be read at all, the page is `noindex` and `no-store`, so no cache keeps it past the outage.
-- A server route outside a page (a sitemap, `robots.txt`) gets its client from the request too, and says `Vary: Host` where its answer differs by host.
+- A server route outside a page (a sitemap, `robots.txt`) gets its client from the request too, and says `Vary: Host` where its answer differs by host. It is `no-store` where the site has no origin, since its addresses then come from the request.
 
 ## The Razor front end (M19)
 
-For .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia host, reading in process
+`Aronia.Razor` needs no Node: it renders a site with static Razor components in an Aronia host, reading in process
 ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md)). It can do nothing the Query API can't, and what a template needs that the engine lacks is added to the engine, for every API.
 
 ### Templates and component views
@@ -161,8 +161,8 @@ For .NET teams who don't want Node: `Aronia.Razor` renders a site with static Ra
 - **Names.** A Razor component is a class named after its file, so `Article.razor` would hide the model's `Article`. Templates are `{Type}Template.razor` and views `{Type}View.razor`, and
   model types don't take the names of `Aronia.Razor`'s public types.
 - **The site owns its document and layouts.** Aronia supplies the head, pictures, rich text, component lists and the preview script.
-- **Rendering is static.** An interactive part is a custom element. Blazor's interactive modes aren't blocked, and nothing promises that they work with preview.
-- **There is no raw HTML**: all text and attributes are encoded, and a link with an unsafe address is shown as its text.
+- **Rendering is static.** An interactive part is a custom element. Blazor's interactive modes aren't blocked, but may not work with preview.
+- **There is no raw HTML**: text and attributes are encoded, and an unsafe link is shown as its text.
 
 ### Reading
 
@@ -188,7 +188,7 @@ token or a group may read. There is no HTTP client for .NET.
 - **A page is rendered whole before anything is sent**, so its headers have the tags of every read, and a failure halfway is an error page.
 - **One time limit per page view** (`PageTimeout`, 10 seconds). When it has run out by the time rendering ends, the visitor gets the error page as a 503 with `Retry-After`, whoever's read
   it was, and nothing is kept. The error derives from `TimeoutException`, not `OperationCanceledException`, since Blazor ignores a cancelled component and would send half a page. The app's own reads stop only if they honour `SiteRequest.CancellationToken`.
-- **The error page reads nothing**, because reading may be what failed. When it fails too, the visitor gets a line of text. An unreachable database is a 503, another failure a 500.
+- **The error page should read nothing**, because reading may be what failed. When it fails too, the visitor gets a line of text. An unreachable database is a 503, another failure a 500.
 - **A page of the app's own** (`SitePageResult<T>`) is `no-store` unless its endpoint says otherwise. Read with a visitor's groups it is `private` all the same.
 - **A page where a template caught a failed read** is `no-store`, since it shows less than it should. A refused cursor doesn't count.
 - **`ETag`.** A page has a weak one, and a matching request gets a 304. The page is still rendered. Previews, `no-store` pages, answers that set a cookie and page endpoints have none.
@@ -223,18 +223,18 @@ A page endpoint answers at `{page}/{name}` for every page of a type: a feed, a f
 The words a template writes itself, and how it writes numbers and dates, are the site's code. Razor renders a page in the culture of the locale its path resolves to, also on the 404 and error pages and where the
 content came from a fallback locale. A page endpoint's handler runs in the host's culture, since a feed is written for machines. What machines read (`datetime`, JSON-LD, URLs) uses the invariant culture.
 
-Aronia has no dictionary of its own. Words that editors change are content: a localized singleton with a field per word.
+Words editors change are content: a localized singleton with a field per word.
 
 ### The page cache
 
-A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCache:Megabytes`, off by default). The design is in [its plan](../plans/razor-page-cache.md).
+A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCache:Megabytes`, off by default; [design](../plans/razor-page-cache.md)).
 
 - **It keeps what `Cache-Control` lets any shared cache keep**, for that long and at most an hour. It has no rule about content. Before turning it on, check that no template shows one visitor
   something of their own without saying `private`.
 - It keeps only pages of entries, on the site's configured origin. It leaves out search results, because the index follows a publish later than the purge.
 - **One render at a time per page.** Requests that arrive meanwhile wait, for at most two renders and two seconds. They are given only what the cache kept, never the other request's answer, which may be one visitor's own.
 - **A publish drops the pages that read what changed**, on every host, by the event log. A host that can't read the log stops answering from its cache after a minute.
-- Bounded by size and by eight variants a path. The address without a query is never the variant to go. Campaign parameters get the page without them.
+- It is bounded by size and by eight variants a path, of which the address without a query always stays. Campaign parameters are ignored.
 
 ### Where it runs
 
@@ -242,7 +242,7 @@ In the host that serves the admin, or in a [site-only host](02-architecture.md#s
 [one each](02-architecture.md#one-process-two-host-names-m19) is recommended ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). On a shared one the CMS's own addresses can't be pages
 ([03](03-content-model.md#reserved-addresses-m19)). Pages take images from `/__aronia`, so they never need the CMS's host name.
 
-Not included: Blazor's interactive modes, form and membership features, static export, and a .NET client over HTTP.
+Not included: form and membership features, static export, and a .NET client over HTTP.
 
 ## Cache limits
 
@@ -250,10 +250,11 @@ A page that shows something no publish purges, such as a poll's numbers, needs a
 
 - **The shortest limit on the page wins**, whoever sets it and in any order. A limit never lengthens the site's own.
 - It cuts `s-maxage`, `max-age` and the stale periods, so no shared cache that counts `Age` serves the page older than the limit. `private` and `no-store` win.
+- **A header for CDNs alone** (`CDN-Cache-Control`, `Surrogate-Control`) is the app's to keep in step, also with `private`: Aronia doesn't look at one, and a CDN may prefer it.
 - It holds for whatever the request answers, a redirect or a 404 too.
 - Zero, less than a second and negative values mean `no-store`, so a computed limit (`nextEvent - now`) needs no check.
-- After the headers are sent it is too late: development throws, elsewhere it is logged.
-- Aronia's page caches send an `Age` with a limited page, so a CDN in front counts the time it was kept here. A CDN that ignores `Age` can keep a page for twice the limit.
+- After the headers are sent, development throws and other environments log it.
+- Aronia's page caches send an `Age` with a limited page, so a CDN in front counts the time it was kept here. One that ignores `Age` can keep a page for twice the limit.
 - A prerendered page is a file, so a limit can't work there. The Astro build warns.
 
 ## Members-only content
@@ -343,7 +344,7 @@ sent before, so packages and admins of different versions work together. The cod
 
 **Slots.** One browser can preview two layers at once, and cookies are per site, not per frame. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
 
-- The last slot used is also in a cookie that scripts can read. It is only for a load that nothing could name (a redirect's target, a history entry), and is read only for a load into a frame. A tab of its own gets the site as published, unless its address names a slot.
+- The last slot used is also in a cookie that scripts can read. It is only for a load that nothing could name (a redirect's target, a history entry), and is read only for a load into a frame, or where the browser doesn't say. A tab of its own gets the site as published, unless its address names a slot.
 - A link without a slot gets a random one, so that preview is that tab's only. Leaving clears one slot.
 - At most sixteen slots are kept, so the cookies stay well under the 8 KB that proxies allow for headers.
 - On a site with a host per locale the link names the form's locale beside the slot, since the pane frames one origin. In a preview it wins over the host.
@@ -440,7 +441,7 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 - **Internal links are references**: in the reference index, resolved to the current URL when read, and unbroken by moves. `url` is ignored on input.
 - **Renderers leave out what the validator would refuse today** (an unsafe link, a wrong heading level), since older content may hold it. A link's text stays.
 - A document nests at most 20 levels and has at most 50 000 nodes by default.
-- All renderers give the same markup, checked by `tests/fixtures/richtext`.
+- All renderers give the same markup (`tests/fixtures/richtext`).
 
 **Markdown** is for agents and imports. It is a subset of GFM that maps onto the schema, parsed by `@aronia-cms/richtext` and by the core. The cases in `tests/fixtures/richtext/markdown` define it.
 
@@ -463,7 +464,7 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 - **An asset stub has everything an image needs**: `url`, size as displayed, media type, `alt` and focal point. The URL changes with the file, so it is immutable.
 - **What the policy allows needs no signature**: a named preset, or a width bucket in AVIF, WebP or JPEG, never larger than the file. A static build can then write `srcset`. Anything else is signed on the server ([10](10-platform.md#media)). Nothing in a browser signs, so no image waits for hydration.
-- **Presets are declared in code** with size, fit and formats. An unknown name is a compile error, or an exception in Razor.
+- **Presets are declared in code.** An unknown name is a compile error, or an exception in Razor.
 - A `srcset` names the width that each file really has.
 - **A share image** is JPEG or PNG, since not every reader of Open Graph tags takes AVIF or WebP. The public must be able to reach its address: `Aronia:Media:BaseUrl`, else the site's origin, where a headless site's proxy sends `/api/query/v1/assets` to the CMS.
 
@@ -500,7 +501,7 @@ The front ends' part of the [statistics module](10-platform.md#statistics). Its 
 - **A page never waits for statistics.** Counts go to the CMS in batches, and a batch that fails is dropped.
 - **Left out:** previews, prefetches, known bots among the browser's counts, refused pages, redirects and gone answers.
 
-A CDN that caches pages hides the bots it answers. A site with no server can't collect.
+A CDN that caches pages hides the bots it answers. A site with no server counts nothing.
 
 ## Structured data
 
@@ -510,7 +511,7 @@ check it against, and the types they use change faster than a model should.
 - The graph has the `WebSite`, the `WebPage`, its breadcrumbs, the site's `organization` when given, and the template's own nodes. `tests/fixtures/jsonld/cases.json` defines it.
 - **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, and its properties win.
 - **Empty values are left out** at any depth, so optional fields need no conditions.
-- Only what the page shows belongs in it. A date that readers see comes from the content's own field, not from `sys`.
+- Only what the page shows belongs in it, so a date comes from the content's own field, not from `sys`.
 - No graph without an absolute URL. It carries no stega marks, and no value can end its script.
 
 ## SEO and i18n helpers

@@ -253,7 +253,7 @@ As built (M6-A):
   sits in front of it keeps that header (nginx: `proxy_set_header Host $host;`; Caddy and most platforms keep it by
   default), or redirects the aliases to their origins itself before the request reaches the front end. A proxy that
   sends its upstream's name instead makes every request an unknown host: a 404 on an indexable site
-  ([07](07-frontend.md#seo-and-i18n-helpers)). Health checks may ask the pod's IP address or `localhost`: those hosts
+  ([07](07-frontend.md#which-site-and-locale)). Health checks may ask the pod's IP address or `localhost`: those hosts
   get the default locale's page (`noindex`, `Cache-Control: no-store`), so a probe on `/` passes.
 
 ### Documents in deliveries (M18-B)
