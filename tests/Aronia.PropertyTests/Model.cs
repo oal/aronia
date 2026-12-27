@@ -897,11 +897,20 @@ public sealed class NoteModel
         Entries[entry].DeletedIn.Contains(slot) || Entries[entry].RestoredIn.Contains(slot) || Entries[entry].UnpublishedIn.Contains(slot)
         || Entries[entry].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot));
 
-    /// <summary>Validates publishing a changeset now, over this model: the first problem in entry id order, or null.</summary>
-    public string? ValidateChangeset(int slot)
+    /// <summary>
+    /// Validates publishing a changeset at <paramref name="at"/> (now when omitted), over this model: the first problem in
+    /// entry id order, or null. With <paramref name="timeline"/> the validation is the scheduled simulation at its
+    /// <paramref name="at"/>: end times at or before it have ended their content there, so they aren't live for the checks.
+    /// </summary>
+    public string? ValidateChangeset(int slot, int? at = null, bool timeline = false)
     {
+        var publishAt = at ?? Now;
         var trial = Clone();
         trial.ApplyChangeset(slot);
+        if (timeline)
+        {
+            trial.EndTimesAt(publishAt);
+        }
         if (Enumerable.Range(0, Entries.Length).Any(e => Entries[e].UnpublishedIn.Contains(slot) && Entries[e].Parts.Any(p => p.PublishUntilIn.ContainsKey(slot))))
         {
             Counts["changesetUnpublishAndUntil"] = Counts.GetValueOrDefault("changesetUnpublishAndUntil") + 1;
@@ -929,11 +938,20 @@ public sealed class NoteModel
             }
             foreach (var part in Enumerable.Range(0, 3))
             {
-                if (Entries[entry].Parts[part].PublishUntilIn.TryGetValue(slot, out var until) && until is { } at
-                    && trial.EndSetProblem(entry, part, at) is { } timed)
+                if (Entries[entry].Parts[part].PublishUntilIn.TryGetValue(slot, out var until) && until is { } untilAt
+                    && trial.EndSetProblem(entry, part, untilAt) is { } timed)
                 {
                     AddCount(timed);
                     return timed;
+                }
+            }
+            // A passed time can't go live again: publishing now is refused with publishUntilPassed, as the publisher refuses it.
+            for (var part = 1; part < 3; part++)
+            {
+                if (trial.LiveIn(entry, part) && trial.EffectiveEnd(entry, part) is { } end && end <= publishAt)
+                {
+                    AddCount("publishUntilPassed");
+                    return "publishUntilPassed";
                 }
             }
             if (trial.PublishUntilConflictProblem(entry) is { } conflict)
@@ -1282,7 +1300,7 @@ public sealed class NoteModel
         EndDueAt(due);
         foreach (var slot in slots)
         {
-            if (ValidateChangeset(slot) is null)
+            if (ValidateChangeset(slot, moment) is null)
             {
                 ApplyChangeset(slot);
             }
@@ -1317,8 +1335,8 @@ public sealed class NoteModel
         {
             with.EndTimesAt(Slots[slot].DueTime);
             without.EndTimesAt(Slots[slot].DueTime);
-            var problem = with.ValidateChangeset(slot);
-            var before = without.ValidateChangeset(slot);
+            var problem = with.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true);
+            var before = without.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true);
             if (problem is not null && before is null)
             {
                 return "breaksScheduled";
@@ -1375,7 +1393,13 @@ public sealed class NoteModel
             return Limited;
         }
         var until = offset is { } o ? Now + o : (int?)null;
-        if (Validate(Entries[entry], Entries[entry].Deleted, SharedPending(entry), p => View(entry, p, null)) is { } invalid)
+        // entries.publish with nothing to publish and no time to set answers unchanged without validating again.
+        var pending = SharedPending(entry);
+        if (pending.Count == 0 && until is null)
+        {
+            return null;
+        }
+        if (Validate(Entries[entry], Entries[entry].Deleted, pending, p => View(entry, p, null)) is { } invalid)
         {
             return invalid;
         }
@@ -1421,6 +1445,15 @@ public sealed class NoteModel
         if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
         {
             return endSet;
+        }
+        // A passed end time can't go live again by a publish at now, even when only another part's time is being set.
+        for (var livePart = 1; livePart < 3; livePart++)
+        {
+            if (after.LiveIn(entry, livePart) && after.EffectiveEnd(entry, livePart) is { } end && end <= Now)
+            {
+                AddCount("publishUntilPassed");
+                return "publishUntilPassed";
+            }
         }
         if (after.PublishUntilConflictProblem(entry) is { } conflict)
         {
@@ -1527,6 +1560,7 @@ public sealed class NoteModel
             "publishUntilConflict" => "rule8PublishUntilConflict",
             "breaksScheduled" => "breaksScheduled",
             "requiredRefNotLive" => "requiredRefNotLive",
+            "publishUntilPassed" => "publishUntilPassed",
             _ => null,
         };
         if (label is not null)
@@ -1749,7 +1783,7 @@ public sealed class NoteModel
         foreach (var earlier in ScheduledInOrder())
         {
             future.EndTimesAt(future.Slots[earlier].DueTime);
-            if (future.ValidateChangeset(earlier) is null)
+            if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
             {
                 future.ApplyChangeset(earlier);
             }
@@ -1766,7 +1800,7 @@ public sealed class NoteModel
                 }
             }
         }
-        if (future.ValidateChangeset(slot) is { } problem)
+        if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
         {
             return problem;
         }
@@ -1791,14 +1825,14 @@ public sealed class NoteModel
             foreach (var e in earlier)
             {
                 before.EndTimesAt(Slots[e].DueTime);
-                if (before.ValidateChangeset(e) is null)
+                if (before.ValidateChangeset(e, Slots[e].DueTime, timeline: true) is null)
                 {
                     before.ApplyChangeset(e);
                 }
             }
             var withIt = before.Clone();
             withIt.EndTimesAt(Slots[slot].DueTime);
-            if (withIt.ValidateChangeset(slot) is null)
+            if (withIt.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true) is null)
             {
                 withIt.ApplyChangeset(slot);
             }
@@ -1828,7 +1862,7 @@ public sealed class NoteModel
         {
             return false;
         }
-        if (ValidateChangeset(slot) is null)
+        if (ValidateChangeset(slot, Slots[slot].DueTime, timeline: false) is null)
         {
             ApplyChangeset(slot);
         }
