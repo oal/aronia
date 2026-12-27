@@ -561,6 +561,37 @@ public sealed class PlanExportFaultTests
         Assert.Equal("Edited", (string?)(await GetAsync(to, asset))["fields"]!["alt"]);
     }
 
+    [Fact]
+    public async Task An_edit_to_an_image_whose_create_step_is_the_only_writer_goes_into_that_step()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + $"  - create: image\n    id: {asset}\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot }}\n"
+            + Article("art", """{ $asset: "@files/dot.png" }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal("Dot", (string?)(await GetAsync(cli, asset))["fields"]!["alt"]);
+        await EditAsync(cli, asset, "alt=Edited");
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var image = steps.Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("Edited", (string?)image["fields"]!["alt"]);
+        var article = steps.Single(s => (string?)s["create"] == "article");
+        Assert.False(article["fields"]!["hero"]!.AsObject().ContainsKey("alt"), article.ToJsonString());
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Edited", (string?)(await GetAsync(to, asset))["fields"]!["alt"]);
+    }
+
     // #853: a set step about an image comes after the step that makes it, even when the plan moved the maker.
     [Theory]
     [InlineData("clear")]
