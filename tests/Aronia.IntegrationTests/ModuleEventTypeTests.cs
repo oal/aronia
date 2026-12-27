@@ -113,7 +113,7 @@ public sealed class ModuleEventTypeTests
     private static readonly AsyncLocal<bool> WithoutModule = new();
 
     private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null,
-        AroniaPostgres? server = null) =>
+        AroniaPostgres? server = null, bool defaultModuleHandler = true) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>()
@@ -124,7 +124,10 @@ public sealed class ModuleEventTypeTests
             }
             cms.Services.AddSingleton<ModuleEventProbe>();
             cms.Services.AddSingleton<IAroniaEndpoints, TestModuleEmitEndpoint>();
-            cms.AddEventHandler<ModuleEventHandler>();
+            if (defaultModuleHandler)
+            {
+                cms.AddEventHandler<ModuleEventHandler>();
+            }
             configure?.Invoke(cms);
         }, configuration: configuration, server: server);
 
@@ -539,7 +542,7 @@ public sealed class ModuleEventTypeTests
     [Fact]
     public async Task A_handler_that_emits_its_own_module_event_runs_once()
     {
-        await using var host = await StartAsync(configure: cms =>
+        await using var host = await StartAsync(defaultModuleHandler: false, configure: cms =>
         {
             cms.Services.AddSingleton<ModuleEmitterProbe>();
             cms.AddEventHandler<EmittingModuleEventHandler>();
