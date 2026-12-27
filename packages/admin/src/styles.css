@@ -3355,6 +3355,10 @@ table.list tbody tr:hover td {
   width: 14px;
   height: 14px;
 }
+/* Cut from the start where there is no room: how many are left is at the end. */
+.bar[data-size="narrow"] .review-open > span {
+  direction: rtl;
+}
 /* The narrowest phones: with modes and a main action, the name has the first row. */
 .bar[data-size="narrow"]:has(.bar-modes button):has(.bar-action > .button) {
   grid-template-areas: "panel name name" "panel layer layer" "modes modes action";
