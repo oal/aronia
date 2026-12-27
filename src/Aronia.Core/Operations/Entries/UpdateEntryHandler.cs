@@ -76,8 +76,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             yield break;
         }
         var keys = set.Select(p => p.Key.Split('.', '[')[0]).Distinct(StringComparer.Ordinal).ToList();
-        var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-        if (keys.Any(localized.Contains))
+        var localized = type.Fields.Where(f => f.Localized).ToList();
+        if (keys.Any(key => localized.Any(f => f.GoesBy(key))))
         {
             yield break;
         }
