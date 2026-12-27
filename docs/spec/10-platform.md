@@ -107,18 +107,35 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   module type's name follows the webhook event rule in one place (`EventPatterns`): lower-case letters, optionally
   followed by a dot and letters, such as `form.submitted`, without digits, capitals, wildcards or extra dots. The part
   before the dot must not be one of the core's own event areas, taken from `EventTypes`, so `entry.somethingNew` is
-  refused and `entry.*` keeps matching only entry events. The host's `EventCatalog` service is made from the core's types
-  and the registered ones; `events.types`, webhook matching and event-handler matching read it. The host doesn't start
-  when a name is registered twice, is one of the core's, is invalid or uses a core area, or lacks a label. An operation
-  emits a registered type with `OperationContext.Emit`; a module's endpoint, job or handler emits one with
-  `EventCatalog.AppendAsync` or `EventCatalog.Record`, in the transaction it writes in. Those methods refuse an
-  unregistered type clearly; `IStorageSession.Events.AppendAsync` itself doesn't check, so a module doesn't call it
-  directly. The event stores the registered retention class, so `retention.prune` removes a `draft`-class module event
-  after 90 days as it does the core's, on both storages. Patterns such as `form.*` match module types and `*` includes
-  them. A stored webhook may name a type whose module is no longer installed: it stays as it is, no module emits that
-  type any more, and the admin shows the type's name. A host without the module still consumes events of its types from
-  the log, and a site-only host registers the types without writing, so neither a site-only host nor a rolling deploy
-  stops consumers or loses events.
+  refused and `entry.*` keeps matching only entry events. The error also says that a newer Aronia may have taken the
+  area, and that stored webhooks need the new name after a rename. The host's `EventCatalog` service is made from the
+  core's types and the registered ones; `events.types`, the webhook save checks and emission checks read it. Event
+  handlers match by `EventFilters` without reading the catalog. The host doesn't start when a name is registered twice,
+  is one of the core's, is invalid or uses a core area, or lacks a label. An operation emits a registered type with
+  `OperationContext.Emit`; a module's endpoint, job or handler emits one with `EventCatalog.AppendAsync` or
+  `EventCatalog.Record`, in the transaction it writes in. Those methods refuse an unregistered type clearly;
+  `IStorageSession.Events.AppendAsync` itself doesn't check, so a module doesn't call it directly. The event stores
+  the registered retention class, so `retention.prune` removes a `draft`-class module event after 90 days as it does the
+  core's, on both storages. Patterns such as `form.*` match module types and `*` includes them. A stored webhook may
+  name a type whose module is no longer installed: it stays as it is, no module emits that type any more, and the
+  admin shows the type's name. A host without the module still consumes events of its types from the log, and a
+  site-only host registers the types without writing, so neither a site-only host nor a rolling deploy stops consumers
+  or loses events.
+- **Payload names the core reads.** The core's readers take a payload member only when it has the expected JSON kind;
+  any other kind is absent. The names with a meaning to the core are `site` (string), `type` (string, a content type
+  key), `locale` (string), `locales` (array of strings), `entries` (array of objects with `type` and `entry`, both
+  strings with `entry` a UUID) and `moved` (array of UUID strings); webhook and event-handler filters use `site`,
+  `type`, `locale`, `locales` and `entries`, while the feeds and moves use `entries` and `moved`. A module that wants
+  filters by site, content type or language sets `site`, `type` and `locale` or `locales` as strings (never another
+  kind); `entries` and `moved` are the core's own shapes. The search and vector indexers go by the core's event types
+  alone and ignore a module's events; the page cache follows cache tags only. The admin, audit and history reads pass
+  a payload through as JSON.
+- **Actors for module events.** `EventCatalog.AppendAsync` and `Record` take the actor the event names. A handler uses
+  `Actor.ForCode(handlerName, access)` (in `context.Session`'s transaction), so the handler's loop skips the event it
+  caused; a job uses `Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor))` (in the session it
+  writes in), keeping the handler that queued it as origin, so that handler's loop skips it too. An endpoint uses the
+  request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
+  it emits feed itself.
 - **Read surfaces built on the log:**
   - entry history (`GET /entries/{id}/events`);
   - audit (`GET /events`);
@@ -1086,6 +1103,21 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
   `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
+
+A module's handler or job emits its registered event in the transaction it writes in, naming itself so the handler's
+own loop guard skips it:
+
+```csharp
+// In an event handler, in context.Session's transaction:
+await catalog.AppendAsync(context.Session, FormEvents.Submitted, null, null,
+    Actor.ForCode(context.Definition.Name, access), payload, FormJsonContext.Default.Submitted,
+    context.Clock.GetUtcNow(), cancellationToken: ct);
+
+// In a job, in the session it writes in, keeping the handler that queued it as origin:
+await catalog.AppendAsync(session, FormEvents.Submitted, null, null,
+    Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor)), payload, FormJsonContext.Default.Submitted,
+    context.Clock.GetUtcNow(), cancellationToken: ct);
+```
 
 ## EF Core beside Aronia
 

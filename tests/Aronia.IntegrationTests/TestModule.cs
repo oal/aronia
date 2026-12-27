@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Events;
@@ -26,6 +27,9 @@ public sealed record Echo : IOperation<EchoResult>
 
     /// <summary>Emits one of the test module's event types: <c>submitted</c>, <c>draft</c> or <c>unregistered</c> (which fails).</summary>
     public string? Emit { get; init; }
+
+    /// <summary>A raw payload for the emitted event (for tests of consumers with reserved names of any kind).</summary>
+    public JsonObject? Payload { get; init; }
 
     /// <summary>Fails after emitting (the operation rolls back, so the event isn't written).</summary>
     public bool? FailAfterEmit { get; init; }
@@ -69,7 +73,14 @@ internal sealed class EchoHandler : IOperationHandler<Echo, EchoResult>
                 "unregistered" => TestModuleEvents.Unregistered,
                 _ => throw Fail.Usage(UsageReason.BadInput, $"'{emit}' isn't one of submitted, draft or unregistered."),
             };
-            ctx.Emit(type, null, new TestModuleEventPayload(op.Message), TestModuleJsonContext.Default.TestModuleEventPayload);
+            if (op.Payload is { } raw)
+            {
+                ctx.Emit(type, null, raw, Aronia.Json.AroniaJson.Context.JsonObject);
+            }
+            else
+            {
+                ctx.Emit(type, null, new TestModuleEventPayload(op.Message), TestModuleJsonContext.Default.TestModuleEventPayload);
+            }
             if (op.FailAfterEmit == true)
             {
                 throw Fail.Usage(UsageReason.BadInput, "Failing after emitting, as asked.");
@@ -249,4 +260,5 @@ public static partial class TestModuleOperations;
 [JsonSerializable(typeof(OnlyPeople))]
 [JsonSerializable(typeof(ReadSubmissions))]
 [JsonSerializable(typeof(TestModuleEventPayload))]
+[JsonSerializable(typeof(JsonObject))]
 public sealed partial class TestModuleJsonContext : JsonSerializerContext;

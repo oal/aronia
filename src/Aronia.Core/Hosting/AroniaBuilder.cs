@@ -130,8 +130,9 @@ public sealed class AroniaBuilder
     private readonly List<Events.ModuleEventType> _eventTypes = [];
 
     /// <summary>
-    /// Registers a module's event types (docs/spec/10-platform.md#modules): its name, retention class, labels in English
-    /// and Norwegian, and whether it carries a document. The first version takes types without a document only.
+    /// Registers a module's event types (docs/spec/10-platform.md#modules): each has a name, a retention class, and
+    /// labels in English and Norwegian. A name follows the webhook event rule and uses no core area; module types carry
+    /// no document and are not entry events yet.
     /// </summary>
     public AroniaBuilder AddEventTypes(params Events.ModuleEventType[] eventTypes)
     {

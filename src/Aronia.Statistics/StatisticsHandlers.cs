@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Aronia.Events;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Problems;
@@ -105,7 +106,8 @@ internal sealed class GetEntryStatisticsHandler(StatisticsReads reads) : IOperat
 
     /// <summary>Whether a publish changed one of these locales' pages: what they share does too.</summary>
     private static bool Publishes(PublicationEventRow published, List<string> locales) =>
-        (published.Payload["parts"] as JsonArray ?? []).Any(p => (string?)p?["locale"] is not { Length: > 0 } locale || locales.Contains(locale));
+        EventPayloads.Items(published.Payload["parts"]).OfType<JsonObject>()
+            .Any(p => EventPayloads.Text(p["locale"]) is not { Length: > 0 } locale || locales.Contains(locale));
 }
 
 internal sealed class GetPageStatisticsHandler(StatisticsReads reads) : IOperationHandler<GetPageStatistics, PageStatistics>

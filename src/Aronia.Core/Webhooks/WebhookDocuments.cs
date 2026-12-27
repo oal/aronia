@@ -130,40 +130,40 @@ public static class WebhookDocuments
         var p = e.Payload;
         if (p.ContainsKey("locale"))
         {
-            if (p["locale"] is JsonValue l && l.GetValueKind() == JsonValueKind.String)
+            if (EventPayloads.Text(p["locale"]) is { } locale)
             {
-                locales.Add(l.GetValue<string>());
+                locales.Add(locale);
             }
             else
             {
                 all = true;
             }
         }
-        foreach (var part in p["parts"] as JsonArray ?? [])
+        foreach (var part in EventPayloads.Items(p["parts"]))
         {
             var locale = part is JsonObject o ? o["locale"] : part;
-            if (locale is JsonValue v && v.GetValueKind() == JsonValueKind.String)
+            if (EventPayloads.Text(locale) is { } named)
             {
-                locales.Add(v.GetValue<string>());
+                locales.Add(named);
             }
             else
             {
                 all = true;
             }
         }
-        foreach (var route in (p["routes"] as JsonArray ?? []).OfType<JsonObject>())
+        foreach (var route in EventPayloads.Items(p["routes"]).OfType<JsonObject>())
         {
-            if (route["locale"] is JsonValue v && v.GetValueKind() == JsonValueKind.String)
+            if (EventPayloads.Text(route["locale"]) is { } routeLocale)
             {
-                locales.Add(v.GetValue<string>());
+                locales.Add(routeLocale);
             }
         }
-        if (all && p["locales"] is JsonArray live && e.Type == "entry.published")
+        if (all && e.Type == "entry.published")
         {
             // An invariant part published: the entry changed in every locale it is live in.
-            foreach (var v in live.OfType<JsonValue>().Where(v => v.GetValueKind() == JsonValueKind.String))
+            foreach (var live in EventPayloads.Texts(p["locales"]))
             {
-                locales.Add(v.GetValue<string>());
+                locales.Add(live);
             }
             all = false;
         }
@@ -172,8 +172,7 @@ public static class WebhookDocuments
     }
 
     /// <summary>The entry an entry event is about: the event's, or the one its payload names.</summary>
-    internal static Guid? EntryOf(EventRecord e) =>
-        e.EntryId ?? (e.Payload["entry"] is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null);
+    internal static Guid? EntryOf(EventRecord e) => e.EntryId ?? EventPayloads.Id(e.Payload["entry"]);
 
     /// <summary>
     /// What a reader may not see: the fields (and computed values) whose <c>[RequiresPermission]</c> it doesn't hold, on types, component types and
@@ -523,9 +522,9 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         foreach (var logged in candidates)
         {
             var p = logged.Event.Payload;
-            if (p["type"] is JsonValue tv && tv.GetValueKind() == JsonValueKind.String)
+            if (EventPayloads.Text(p["type"]) is { } type)
             {
-                described[WebhookDocuments.EntryOf(logged.Event)!.Value] = (tv.GetValue<string>(), p["site"] is JsonValue sv && sv.GetValueKind() == JsonValueKind.String ? sv.GetValue<string>() : null);
+                described[WebhookDocuments.EntryOf(logged.Event)!.Value] = (type, EventPayloads.Text(p["site"]));
             }
         }
         var items = new List<Item>();

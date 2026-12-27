@@ -15,8 +15,11 @@ namespace Aronia.Search;
 /// by the indexer's interval. It keeps the draft documents' search documents too (every layer's, for entries.search), from
 /// the same events (a draft write names its entry), so authoring search trails draft writes the same way.
 /// </summary>
-public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock, Hosting.SchemaFollower? follower = null)
+public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock, Hosting.SchemaFollower? follower = null,
+    EventCatalog? eventCatalog = null)
 {
+    private readonly EventCatalog _eventCatalog = eventCatalog ?? EventCatalog.Core;
+
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search";
 
@@ -61,6 +64,11 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
                 var layers = new HashSet<Guid>();
                 foreach (var logged in batch.Events)
                 {
+                    // The index holds content, not a module's events: only the core's types name entries to index.
+                    if (!_eventCatalog.IsCoreEvent(logged.Event.Type))
+                    {
+                        continue;
+                    }
                     if (logged.Event.EntryId is { } id)
                     {
                         ids.Add(id);
@@ -70,16 +78,16 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
                     {
                         layers.Add(layer);
                     }
-                    foreach (var entry in logged.Event.Payload["entries"] is JsonArray entries ? entries.OfType<JsonObject>() : [])
+                    foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
                     {
-                        if (Guid.TryParse((string?)entry["entry"], out var named))
+                        if (EventPayloads.Id(entry["entry"]) is { } named)
                         {
                             ids.Add(named);
                         }
                     }
-                    foreach (var below in logged.Event.Payload["moved"] is JsonArray descendants ? descendants : [])
+                    foreach (var below in EventPayloads.Items(logged.Event.Payload["moved"]))
                     {
-                        if (Guid.TryParse((string?)below, out var descendant))
+                        if (EventPayloads.Id(below) is { } descendant)
                         {
                             moved.Add(descendant);
                         }

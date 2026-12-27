@@ -4,12 +4,15 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.Events;
 using Aronia.Hosting;
 using Aronia.Jobs;
 using Aronia.Operations;
+using Aronia.Search;
+using Aronia.Search.Vector;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -23,15 +26,44 @@ public sealed class ModuleEventProbe
     public ConcurrentQueue<LoggedEvent> Events { get; } = new();
 }
 
-/// <summary>Handles every event of the test module's area.</summary>
+/// <summary>Handles every event of the test module's area, with every reserved filter present.</summary>
 public sealed class ModuleEventHandler(ModuleEventProbe probe) : IEventHandler
 {
-    public static EventHandlerDefinition Definition => new("test.moduleEvents", ["testmodule.*"]) { MaxAttempts = 1 };
+    public static EventHandlerDefinition Definition => new("test.moduleEvents", ["testmodule.*"])
+    {
+        Sites = ["main"], Types = ["article"], Locales = ["en"], MaxAttempts = 1,
+    };
 
     public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
     {
         probe.Events.Enqueue(e);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>What a handler that emits a module event saw.</summary>
+public sealed class ModuleEmitterProbe
+{
+    public ConcurrentQueue<LoggedEvent> Events { get; } = new();
+}
+
+/// <summary>A handler on the test module's area that emits a test module event of its own.</summary>
+public sealed class EmittingModuleEventHandler(ModuleEmitterProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.moduleEmitter", ["testmodule.*"]) { MaxAttempts = 1 };
+
+    public async Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        probe.Events.Enqueue(e);
+        if (EventPayloads.Text(e.Event.Payload["message"]) != "start")
+        {
+            return;
+        }
+        var catalog = context.Services.GetRequiredService<EventCatalog>();
+        var access = context.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        await catalog.AppendAsync(context.Session, TestModuleEvents.Submitted, null, null, Actor.ForCode(Definition.Name, access),
+            new TestModuleEventPayload("emitted-by-handler"), TestModuleJsonContext.Default.TestModuleEventPayload,
+            context.Clock.GetUtcNow(), cancellationToken: cancellationToken);
     }
 }
 
@@ -50,11 +82,12 @@ public sealed class TestModuleEmitEndpoint : IAroniaEndpoints
             var storage = services.GetRequiredService<IStorage>();
             var catalog = services.GetRequiredService<EventCatalog>();
             var clock = services.GetRequiredService<TimeProvider>();
+            var access = services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
             var now = clock.GetUtcNow();
             await using var session = await storage.BeginAsync(http.RequestAborted);
             await session.Operations.InsertIdempotencyAsync(
                 new IdempotencyRow(RowActor, message, "testModule.emitEndpoint", "endpoint", null, now, now.AddHours(1)), http.RequestAborted);
-            await catalog.AppendAsync(session, TestModuleEvents.Submitted, null, null, Actor.System, new TestModuleEventPayload(message),
+            await catalog.AppendAsync(session, TestModuleEvents.Submitted, null, null, Actor.ForCode("testmodule.endpoint", access), new TestModuleEventPayload(message),
                 TestModuleJsonContext.Default.TestModuleEventPayload, now, cancellationToken: http.RequestAborted);
             if (fail)
             {
@@ -79,7 +112,8 @@ public sealed class ModuleEventTypeTests
     /// <summary>When true, the host's configure leaves the module's event types out, as a rolling deploy would.</summary>
     private static readonly AsyncLocal<bool> WithoutModule = new();
 
-    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null) =>
+    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null,
+        AroniaPostgres? server = null) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>()
@@ -92,7 +126,7 @@ public sealed class ModuleEventTypeTests
             cms.Services.AddSingleton<IAroniaEndpoints, TestModuleEmitEndpoint>();
             cms.AddEventHandler<ModuleEventHandler>();
             configure?.Invoke(cms);
-        }, configuration: configuration);
+        }, configuration: configuration, server: server);
 
     private static async Task<AroniaTestHost> RestartWithoutModuleAsync(AroniaTestHost host)
     {
@@ -124,8 +158,8 @@ public sealed class ModuleEventTypeTests
         return [.. items.Select(i => (JsonObject)i!)];
     }
 
-    /// <summary>A stored webhook with <c>include: document</c> and <c>events: ["*"]</c>, which the API refuses.</summary>
-    private static async Task<string> CreateStoredDocumentWebhookAsync(AroniaTestHost host, string name)
+    /// <summary>A stored webhook with <c>include: document</c> and the given event pattern (default <c>*</c>), which the API refuses.</summary>
+    private static async Task<string> CreateStoredDocumentWebhookAsync(AroniaTestHost host, string name, string pattern = "*")
     {
         var body = new JsonObject
         {
@@ -139,10 +173,42 @@ public sealed class ModuleEventTypeTests
         await using (var session = await storage.BeginAsync(Ct))
         {
             var row = await session.Platform.GetWebhookAsync(Guid.Parse(id), Ct) ?? throw new InvalidOperationException("The webhook wasn't stored.");
-            await session.Platform.UpdateWebhookAsync(row with { Events = ["*"], Where = null, Select = null, Visibility = null }, Ct);
+            await session.Platform.UpdateWebhookAsync(row with { Events = [pattern], Where = null, Select = null, Visibility = null }, Ct);
             await session.CommitAsync(Ct);
         }
         return id;
+    }
+
+    /// <summary>Each reserved payload name holding a number, an object, arrays (including wrong kinds in them), null and a nested array.</summary>
+    private static IEnumerable<JsonObject> MalformedPayloads()
+    {
+        var names = new[] { "site", "type", "locale", "locales", "entries", "moved" };
+        Func<JsonNode?>[] values =
+        [
+            () => JsonValue.Create(5),
+            () => new JsonObject { ["code"] = "en" },
+            () => new JsonArray(JsonValue.Create(5)),
+            () => new JsonArray(new JsonObject { ["code"] = "en" }),
+            () => new JsonArray(new JsonObject { ["type"] = 5 }),
+            () => new JsonArray(new JsonObject { ["entry"] = 5 }),
+            () => null,
+            () => new JsonArray(new JsonArray(JsonValue.Create(5))),
+        ];
+        foreach (var name in names)
+        {
+            foreach (var value in values)
+            {
+                yield return new JsonObject { [name] = value() };
+            }
+        }
+    }
+
+    private static async Task EmitMalformedAsync(AroniaTestHost host)
+    {
+        foreach (var payload in MalformedPayloads())
+        {
+            await host.ExecuteAsync(new Echo { Message = "malformed", Emit = "submitted", Payload = payload });
+        }
     }
 
     [Fact]
@@ -235,6 +301,8 @@ public sealed class ModuleEventTypeTests
         Assert.Contains("entry.somethingNew", coreArea.Message, StringComparison.Ordinal);
         Assert.Contains("core area 'entry'", coreArea.Message, StringComparison.Ordinal);
         Assert.Contains("isn't one of Aronia's core event areas", coreArea.Message, StringComparison.Ordinal);
+        Assert.Contains("newer Aronia", coreArea.Message, StringComparison.Ordinal);
+        Assert.Contains("stored webhooks", coreArea.Message, StringComparison.Ordinal);
 
         foreach (var (en, nb) in new[] { ("", "Etikett"), (" ", "Etikett"), ("Label", ""), ("Label", "  ") })
         {
@@ -386,6 +454,106 @@ public sealed class ModuleEventTypeTests
             Assert.Contains("isn't registered", refused.Message, StringComparison.Ordinal);
             Assert.Equal(0, await Database.CountEventsAsync(withoutModule, "testmodule.submitted"));
         }
+    }
+
+    [Fact]
+    public async Task Consumers_move_past_malformed_module_payloads_and_handle_the_next_event()
+    {
+        await using var host = await StartAsync();
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var moduleWebhook = await CreateWebhookAsync(host, "malformed-modules", "testmodule.*");
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            var row = await session.Platform.GetWebhookAsync(Guid.Parse(moduleWebhook), Ct);
+            await session.Platform.UpdateWebhookAsync(row! with { Sites = ["main"], Types = ["article"], Locales = ["en"] }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        var docsWebhook = await CreateStoredDocumentWebhookAsync(host, "malformed-docs", "testmodule.*");
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        var payloads = MalformedPayloads().ToList();
+        await EmitMalformedAsync(host);
+        await host.ExecuteAsync(new Echo { Message = "ordinary-after-malformed", Emit = "submitted" });
+        var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("after-malformed", "After malformed payloads", site: "main"));
+        await host.WaitForEventsAsync(Ct);
+
+        // The webhook dispatcher and document reading.
+        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        Assert.True(await dispatcher.RunAsync(Ct) > 0);
+        Assert.Equal(0, await dispatcher.RunAsync(Ct));
+        var deliveries = await DeliveriesAsync(host, moduleWebhook);
+        Assert.Equal(payloads.Count + 1, deliveries.Count(d => (string?)d["type"] == "testmodule.submitted"));
+        Assert.Single(deliveries, d => (string?)d["type"] == "testmodule.submitted" && (string?)d["payload"]!["data"]!["payload"]!["message"] == "ordinary-after-malformed");
+        Assert.Empty(await DeliveriesAsync(host, docsWebhook));
+
+        // The event handlers, with every reserved filter present.
+        var probe = host.Services.GetRequiredService<ModuleEventProbe>();
+        Assert.True(await host.RunEventHandlersAsync(cancellationToken: Ct) > 0);
+        Assert.Equal(payloads.Count + 1, probe.Events.Count);
+        Assert.Contains(probe.Events, e => EventPayloads.Text(e.Event.Payload["message"]) == "ordinary-after-malformed");
+        Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+
+        // The search indexer, which only goes by the core's types.
+        var search = host.Services.GetRequiredService<SearchIndexer>();
+        Assert.True(await search.RunAsync(Ct) > 0);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(entry)));
+        Assert.Equal(0, await search.RunAsync(Ct));
+
+        // The sync feed and the change feed.
+        var sync = (await host.Authoring.GetJson("sync/changes?limit=500")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(sync["items"]!.AsArray(), i => (string?)i!["entry"] == entry);
+        var syncAfter = (await host.Authoring.GetJson("sync/changes?since=" + Uri.EscapeDataString((string)sync["next"]!))).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(syncAfter["items"]!.AsArray());
+        var feed = (await host.Query.GetJson("feed?site=main&limit=500")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(feed["items"]!.AsArray(), i => (string?)i!["id"] == entry);
+        var feedAfter = (await host.Query.GetJson("feed?site=main&since=" + Uri.EscapeDataString((string)feed["next"]!))).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(feedAfter["items"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task The_vector_indexer_moves_past_malformed_module_payloads_and_indexes_the_next_entry()
+    {
+        var provider = new ConceptEmbeddings(32);
+        await using var host = await StartAsync(server: await AroniaPostgres.GetVectorAsync(), configure: cms =>
+        {
+            cms.AddVectorSearch(o =>
+            {
+                o.Model = "module-payloads";
+                o.Dimensions = 32;
+                o.ChunkCharacters = 1500;
+                o.ChunkOverlap = 20;
+                o.MaxRequestsPerMinute = 0;
+                o.Candidates = 200;
+            });
+            cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+        });
+        await EmitMalformedAsync(host);
+        var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("after-vector", "After vector malformed payloads", site: "main"));
+        await host.WaitForEventsAsync(Ct);
+        var indexer = host.Services.GetRequiredService<VectorIndexer>();
+        Assert.True(await indexer.RunAsync(Ct) > 0);
+        Assert.Equal(0, await indexer.RunAsync(Ct));
+        Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1", Guid.Parse(entry)) > 0);
+    }
+
+    [Fact]
+    public async Task A_handler_that_emits_its_own_module_event_runs_once()
+    {
+        await using var host = await StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<ModuleEmitterProbe>();
+            cms.AddEventHandler<EmittingModuleEventHandler>();
+        });
+        await host.ExecuteAsync(new Echo { Message = "start", Emit = "submitted" });
+        await host.WaitForEventsAsync(Ct);
+        Assert.True(await host.RunEventHandlersAsync(cancellationToken: Ct) > 0);
+        var handled = Assert.Single(host.Services.GetRequiredService<ModuleEmitterProbe>().Events);
+        Assert.Equal("start", EventPayloads.Text(handled.Event.Payload["message"]));
+        Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        var logged = await host.Services.GetRequiredService<IStorage>().EventLog.ReadAsync(EventCursor.Start, 10_000, Ct);
+        var emitted = Assert.Single(logged, e => e.Event.Type == "testmodule.submitted" && EventPayloads.Text(e.Event.Payload["message"]) == "emitted-by-handler").Event;
+        Assert.Equal(Actor.CodePrefix + EmittingModuleEventHandler.Definition.Name, emitted.Actor.Id);
+        Assert.Equal(ActorKind.System, emitted.Actor.Kind);
     }
 
     [Fact]

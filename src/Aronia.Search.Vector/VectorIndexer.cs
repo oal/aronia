@@ -28,8 +28,10 @@ namespace Aronia.Search.Vector;
 /// </summary>
 public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
     IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
-    Hosting.EnvironmentState? environment = null, Hosting.SchemaFollower? follower = null)
+    Hosting.EnvironmentState? environment = null, Hosting.SchemaFollower? follower = null, EventCatalog? eventCatalog = null)
 {
+    private readonly EventCatalog _eventCatalog = eventCatalog ?? EventCatalog.Core;
+
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search.vector";
 
@@ -88,13 +90,18 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
                 var ids = new HashSet<Guid>();
                 foreach (var logged in batch.Events)
                 {
+                    // The index holds content, not a module's events: only the core's types name entries to index.
+                    if (!_eventCatalog.IsCoreEvent(logged.Event.Type))
+                    {
+                        continue;
+                    }
                     if (logged.Event.EntryId is { } id)
                     {
                         ids.Add(id);
                     }
-                    foreach (var entry in logged.Event.Payload["entries"] is JsonArray entries ? entries.OfType<JsonObject>() : [])
+                    foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
                     {
-                        if (Guid.TryParse((string?)entry["entry"], out var named))
+                        if (EventPayloads.Id(entry["entry"]) is { } named)
                         {
                             ids.Add(named);
                         }

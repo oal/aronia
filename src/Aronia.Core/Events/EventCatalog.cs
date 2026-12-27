@@ -114,6 +114,7 @@ public sealed class EventCatalog
     private static readonly HashSet<string> CoreAreas = [.. EventTypes.All.Select(t => t.Name.Split('.')[0])];
 
     private readonly Dictionary<string, EventTypeDescription> _byName;
+    private readonly HashSet<string> _coreNames = new(StringComparer.Ordinal);
 
     public EventCatalog(IEnumerable<ModuleEventType>? moduleTypes = null)
     {
@@ -126,6 +127,7 @@ public sealed class EventCatalog
                 : throw new InvalidOperationException($"The event type {type.Name} has no row in EventCatalog.");
             all.Add(description);
             byName.Add(description.Name, description);
+            _coreNames.Add(description.Name);
         }
         foreach (var registered in moduleTypes ?? [])
         {
@@ -150,7 +152,7 @@ public sealed class EventCatalog
             var area = name.Split('.')[0];
             if (CoreAreas.Contains(area))
             {
-                throw new InvalidOperationException($"Aronia: the event type '{name}' uses the core area '{area}'. A module event type's name starts with a part that isn't one of Aronia's core event areas, such as form.submitted.");
+                throw new InvalidOperationException($"Aronia: the event type '{name}' uses the core area '{area}'. A module event type's name starts with a part that isn't one of Aronia's core event areas, such as form.submitted. A newer Aronia may have taken the area, and stored webhooks need the new name after a rename.");
             }
             if (registered.Label is null || string.IsNullOrWhiteSpace(registered.Label.En) || string.IsNullOrWhiteSpace(registered.Label.Nb))
             {
@@ -175,6 +177,9 @@ public sealed class EventCatalog
 
     /// <summary>Whether this host knows the event type.</summary>
     public bool Knows(string type) => _byName.ContainsKey(type);
+
+    /// <summary>Whether the event type is one of Aronia's core types, not a module's.</summary>
+    public bool IsCoreEvent(string type) => _coreNames.Contains(type);
 
     /// <summary>The description of an event type this host knows, or null.</summary>
     public EventTypeDescription? Find(string type) => _byName.TryGetValue(type, out var description) ? description : null;
@@ -206,6 +211,11 @@ public sealed class EventCatalog
     /// The record of a registered event type that a module's endpoint, job or handler emits in the transaction it writes in,
     /// with the module's own source-generated JSON type info for the payload (native AOT).
     /// </summary>
+    /// <param name="actor">
+    /// The actor the event names: <see cref="Actor.ForCode(string, Access.AccessOptions, string?)"/> with the handler's name
+    /// for a handler, and with <see cref="Actor.OriginOf(Operations.ActorRef?)"/> of <c>Run.Actor</c> for a job, so an
+    /// event a handler or its job emits doesn't feed that handler's own loop.
+    /// </param>
     public EventRecord Record<TPayload>(EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload, JsonTypeInfo<TPayload> payloadInfo,
         DateTimeOffset at, IReadOnlyList<string>? cacheTags = null)
     {
@@ -218,7 +228,9 @@ public sealed class EventCatalog
 
     /// <summary>
     /// Appends a registered event type's record in <paramref name="session"/>'s transaction: the method a module's endpoint,
-    /// job or handler uses, in the transaction it writes in.
+    /// job or handler uses, in the transaction it writes in. A handler passes <c>Actor.ForCode(handlerName, access)</c>; a
+    /// job passes <c>Actor.ForCode(context.Run.Job, access, Actor.OriginOf(context.Run.Actor))</c>, so events it emits
+    /// don't feed the handler's own loop.
     /// </summary>
     public async ValueTask AppendAsync<TPayload>(IStorageSession session, EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload,
         JsonTypeInfo<TPayload> payloadInfo, DateTimeOffset at, IReadOnlyList<string>? cacheTags = null, CancellationToken cancellationToken = default)
