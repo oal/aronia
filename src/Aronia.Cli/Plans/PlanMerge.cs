@@ -326,9 +326,22 @@ internal static class PlanMerge
             }
             if (before is not null)
             {
-                if (before.TryGetPropertyValue("locale", out var plannedLocale))
+                var planned = before.TryGetPropertyValue("locale", out var plannedLocale) ? PlanWriters.Text(plannedLocale) : null;
+                if (planned is not null)
                 {
-                    step["locale"] = plannedLocale?.DeepClone();
+                    step["locale"] = plannedLocale!.DeepClone();
+                }
+                if (hasVariants)
+                {
+                    var hostLocales = entry.Steps.Select(s => PlanWriters.Text(s["locale"])).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (!hostLocales.Contains(planWriters.LocaleOf(planned)))
+                    {
+                        var chosen = PlanWriters.Text(create["locale"]) ?? hostLocales.FirstOrDefault();
+                        if (chosen is not null)
+                        {
+                            step["locale"] = chosen;
+                        }
+                    }
                 }
             }
             else if (create["locale"] is { } hostLocale)

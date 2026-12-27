@@ -629,6 +629,131 @@ public sealed class PlanExportFaultTests
         Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
     }
 
+    private sealed class ThreeLocaleModel : IContentModel
+    {
+        private const string Hash = "sha256:threelocales0000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            manifest["sites"]!.AsArray().OfType<JsonObject>().Single(site => (string?)site["id"] == "docs")["locales"] = new JsonArray("en", "nb", "de");
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task A_create_step_without_locale_exports_in_a_locale_the_entry_has()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        const string Head = "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n";
+        const string Fields = "slug: one, heading: {0}, publishedOn: 2026-01-02, author: {{ $key: kari }}";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Head + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: nb\n    fields: { "
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, Fields, "Norsk") + " }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var id = Id("one");
+        Assert.Equal("[\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        await File.WriteAllTextAsync(plan, Plan(
+            Head + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    fields: { "
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, Fields, "English") + " }\n"), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var create = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "article");
+        Assert.Equal("nb", (string?)create["locale"]);
+        Assert.Equal("Norsk", (string?)create["fields"]!["heading"]);
+        var sourceFields = (await GetAsync(cli, id, "nb"))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal("[\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("[\"nb\"]", (await GetAsync(to, id))["sys"]!["locales"]!.ToJsonString());
+        Assert.Equal(sourceFields, (await GetAsync(to, id, "nb"))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_create_step_whose_locale_is_gone_exports_in_one_it_has_with_existing_set_steps()
+    {
+        await using var source = await SampleHost.StartAsync<ThreeLocaleModel>();
+        await using var target = await SampleHost.StartAsync<ThreeLocaleModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        const string Head = "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Head + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: nb\n    fields: { slug: one, heading: Norsk, publishedOn: 2026-01-02, author: { $key: kari }, summary: NB }\n"
+            + "  - set: { $key: one }\n    locale: de\n    fields: { slug: eins, heading: Deutsch, summary: DE }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var id = Id("one");
+        Assert.Equal("[\"de\",\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        await File.WriteAllTextAsync(plan, Plan(
+            Head + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: en\n    fields: { slug: one, heading: English, publishedOn: 2026-01-02, author: { $key: kari }, summary: EN }\n"
+            + "  - set: { $key: one }\n    locale: nb\n    fields: { slug: one, heading: Old NB, summary: Old NB }\n"
+            + "  - set: { $key: one }\n    locale: de\n    fields: { slug: eins, heading: Old DE, summary: Old DE }\n"), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var create = steps.Single(s => (string?)s["create"] == "article");
+        Assert.Equal("nb", (string?)create["locale"]);
+        Assert.DoesNotContain(steps, s => s["set"] is not null && (string?)s["locale"] == "en");
+        var sourceFields = new Dictionary<string, string>
+        {
+            ["nb"] = (await GetAsync(cli, id, "nb"))["fields"]!.ToJsonString(),
+            ["de"] = (await GetAsync(cli, id, "de"))["fields"]!.ToJsonString(),
+        };
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal("[\"de\",\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("[\"de\",\"nb\"]", (await GetAsync(to, id))["sys"]!["locales"]!.ToJsonString());
+        foreach (var locale in new[] { "nb", "de" })
+        {
+            Assert.Equal(sourceFields[locale], (await GetAsync(to, id, locale))["fields"]!.ToJsonString());
+        }
+    }
+
+    [Fact]
+    public async Task A_page_create_step_without_locale_exports_in_a_locale_the_page_has()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: one\n    site: main\n    locale: nb\n    fields: { slug: one, heading: Norsk }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var id = Id("one");
+        Assert.Equal("[\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        await File.WriteAllTextAsync(plan, Plan(
+            "  - create: landingPage\n    key: one\n    site: main\n    fields: { slug: one, heading: English }\n"), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var create = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "landingPage");
+        Assert.Equal("nb", (string?)create["locale"]);
+        Assert.Equal("Norsk", (string?)create["fields"]!["heading"]);
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal("[\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("[\"nb\"]", (await GetAsync(to, id))["sys"]!["locales"]!.ToJsonString());
+        Assert.Equal((await GetAsync(cli, id, "nb"))["fields"]!.ToJsonString(), (await GetAsync(to, id, "nb"))["fields"]!.ToJsonString());
+    }
+
     // #856: an unchanged export leaves the plan byte for byte.
     [Fact]
     public async Task Visibility_on_a_set_step_stays_on_that_step()

@@ -693,7 +693,8 @@ publish: true
 - **As built (since v1): `aronia export --into <plan>`** writes the entries into an existing plan written with keys (a
   seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it; the same selection options apply, and
   without them everything is exported. Each exported entry's steps are written again from what it is now, in the
-  plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again;
+  plan's style: its create step keeps the plan's key (its `locale` while the entry has a variant in it, else the first
+  locale the entry has; and its `publishedAt`, unless `--published-at` writes it again;
   its `after` and `before` while the page is still right after or before that one; a parent named by its `path` while
   the path still leads to the page's parent, resolved as applying resolves it, in the step's site and locale; a path
   that leads nowhere or to an unpublished page isn't the same place, and the parent is written by its key or id),
