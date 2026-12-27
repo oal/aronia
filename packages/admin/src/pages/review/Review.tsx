@@ -287,6 +287,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   const [removing, setRemoving] = useState<Held | null>(null);
+  const [takingOut, setTakingOut] = useState<Held | null>(null);
   const touched = view.sites ?? [];
   const previewable = pagesOn && published === null && rows.length > 0 && (touched.length === 0 || touched.some(hasPreview)) ? entriesWithPages(loaded.entries) : null;
 
@@ -377,6 +378,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           onDialog={setDialog}
           removing={removing}
           onRemoving={setRemoving}
+          takingOut={takingOut}
+          onTakingOut={setTakingOut}
           onFix={() => panel.show("today", PROBLEMS_ID)}
           onEdit={edits && row !== null ? () => toEditor(editorSearch) : null}
           narrow={phone}
@@ -430,6 +433,11 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
                 {offers.removeEntry && row?.held ? (
                   <Button size="sm" variant="quiet" onPress={() => setRemoving(row.held)} aria-label={t("csEntries.removeNamed", { title: row.name })} data-testid="review-remove">
                     {t("csEntries.remove")}
+                  </Button>
+                ) : null}
+                {offers.takeOut && row?.held ? (
+                  <Button size="sm" variant="quiet" onPress={() => setTakingOut(row.held)} aria-label={t("takeOut.actionNamed", { title: row.name })} data-testid="review-take-out">
+                    {t("takeOut.action")}
                   </Button>
                 ) : null}
               </div>

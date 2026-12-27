@@ -2233,6 +2233,19 @@ a.row-title:hover {
 .dialog-body > :is(p, .field, .schedule-fields) + :is(.field, .schedule-fields, .schedule-when, .publish-facts) {
   margin-top: var(--space-3);
 }
+.take-out-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+.take-out-steps > [aria-current="step"] {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+.take-out-steps ~ :is(p, .notice) {
+  margin-top: var(--space-3);
+}
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;
@@ -4556,11 +4569,6 @@ a.tab:focus-visible {
 .leave-copy {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-sm);
-}
-@media (max-width: 760px) {
-  .history-compare-pick {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* ---------- Rich-text editor (TipTap on ProseMirror) ----------

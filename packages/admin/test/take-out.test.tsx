@@ -1,0 +1,284 @@
+// One entry out of a scheduled changeset: what the dialog says beforehand, the three calls it makes, and what it says and
+// offers when one of them fails. The host keeps the changeset's state, as the core would.
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
+
+beforeEach(() => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1440, height: 900 }));
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.useRealTimers();
+});
+
+const BASE = "/api/authoring/v1";
+const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51";
+const E1 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e61";
+const E2 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e62";
+const E3 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e63";
+const IN_A_DAY = new Date(Date.now() + 24 * 3_600_000).toISOString();
+
+const manifest: Json = {
+  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", fields: [{ key: "heading", kind: "text", label: "Heading", required: true, localized: true }] }],
+};
+const operations = ["access.mine", "changesets.get", "changesets.diff", "changesets.validate", "changesets.requestReview", "changesets.schedule", "changesets.unschedule", "changesets.removeEntry", "entries.get", "entries.whereUsed", "schema.get", "sites.list"];
+const ola = { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" };
+
+interface World {
+  state: string;
+  publishAt: string | null;
+  version: number;
+  approved: boolean;
+  entries: { id: string; title: string; created: boolean; revision: number }[];
+  /** The entries whose drafts refer to the one asked about. */
+  usedBy: string[];
+  /** The parent of each entry. */
+  parents: { [id: string]: string };
+  leased: boolean;
+}
+
+const world = (extra: Partial<World> = {}): World => ({
+  state: "scheduled",
+  publishAt: IN_A_DAY,
+  version: 4,
+  approved: false,
+  entries: [
+    { id: E1, title: "Planning a spring garden", created: false, revision: 3 },
+    { id: E2, title: "Bulbs for autumn", created: true, revision: 1 },
+    { id: E3, title: "Opening hours", created: false, revision: 2 },
+  ],
+  usedBy: [],
+  parents: {},
+  leased: false,
+  ...extra,
+});
+
+function viewOf(w: World): { [key: string]: Json } {
+  const review: Json = { requested: null, approvals: [], rejected: null, approved: w.approved, approvalStale: false, approvalPath: `/admin/changesets/${CS}`, history: [], authors: [] };
+  return {
+    id: CS, title: "Spring campaign", description: null, kind: "named", state: w.state, owner: ola, publishAt: w.publishAt, version: w.version,
+    contentHash: `sha256:${w.entries.map((e) => `${e.id.slice(-2)}@${e.revision}`).join("+")}`,
+    createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, failure: null,
+    entries: w.entries.map((e) => ({ id: e.id, type: "article", title: e.title, created: e.created, parts: [{ locale: "en", revision: e.revision, changedFields: ["heading"], conflicts: [] }], changes: e.created ? [{ kind: "create", locale: null }] : [] })),
+    conflicts: 0, sites: [], warnings: [], review,
+  };
+}
+
+const refused = (status: number, reason: string, detail: string): Answer => ({ status, body: { type: "about:blank", title: "Refused", status, code: "refused", reason, detail, hint: null } });
+
+/** A host whose changeset the calls change. `more` answers first, with the step that is asked for. */
+function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Answer | undefined, access: { [key: string]: Json } = {}) {
+  return fakeHost((call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const dry = url.searchParams.get("dryRun") === "true";
+    const cs = `${BASE}/changesets/${CS}`;
+    const step = path === `${cs}/unschedule` ? "unschedule" : path === `${cs}/schedule` ? "schedule" : path === cs ? "get" : /\/entries\/[^/]+\/remove$/.test(path) ? "remove" : "";
+    const answer = more?.(step, dry, call);
+    if (answer) return answer;
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...access }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (step === "get") return { status: 200, body: viewOf(w) };
+    if (path === `${cs}/diff`) {
+      const view = viewOf(w);
+      return { status: 200, body: { changeset: CS, contentHash: view["contentHash"]!, state: w.state, review: view["review"]!, total: w.entries.length, next: null, entries: w.entries.map((e) => ({ entry: e.id, type: "article", title: e.title, created: e.created, visibility: null, parts: [{ locale: "en", changes: [{ path: "heading", before: null, after: "New", component: null }], conflicts: [] }], changes: [] })) } };
+    }
+    if (path === `${cs}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "h" } };
+    if (path.endsWith("/references")) return { status: 200, body: { items: w.usedBy.map((id) => ({ from: { id, type: "article", sys: { title: null, url: null } }, locale: "en", path: "body", published: false })), next: null } };
+    const entry = /\/entries\/([^/]+)$/.exec(path)?.[1];
+    if (entry && call.method === "GET") return { status: 200, body: { id: entry, type: "article", locale: "en", sys: { title: null, url: null, parent: w.parents[entry] ?? null }, fields: {} } };
+    if (step === "unschedule") {
+      if (w.state !== "scheduled") return refused(409, "changesetNotOpen", "Only a scheduled or failed changeset can be unscheduled.");
+      if (!dry) Object.assign(w, { state: w.approved ? "approved" : "open", publishAt: null, version: w.version + 1 });
+      return { status: 200, body: viewOf(w) };
+    }
+    if (step === "remove") {
+      if (w.state === "scheduled") return refused(409, "changesetNotOpen", "It is scheduled.");
+      const id = /entries\/([^/]+)\/remove/.exec(path)![1];
+      const left = { ...w, entries: w.entries.filter((e) => e.id !== id) };
+      if (!dry) Object.assign(w, { entries: left.entries, state: "open", approved: false, version: w.version + 1 });
+      return { status: 200, body: { ...viewOf(left), warnings: w.leased ? [{ code: "leasedBy", path: null, message: "Nora is editing it." }] : [] } };
+    }
+    if (step === "schedule") {
+      const body = call.body as { publishAt: string; contentHash: string };
+      if (body.contentHash !== viewOf(w)["contentHash"]) return refused(409, "contentChanged", "The content changed.");
+      if (!dry) Object.assign(w, { state: "scheduled", publishAt: body.publishAt, version: w.version + 1 });
+      return { status: 200, headers: { "aronia-confirm-token": "ct" }, body: { changeset: viewOf(w), warnings: [] } };
+    }
+    return undefined;
+  });
+}
+
+type Host = ReturnType<typeof hostOf>;
+const writes = (host: Host) => host.calls.filter((c) => /\/(unschedule|schedule|remove)(\?|$)/.test(c.path) && !c.path.includes("dryRun=true")).map((c) => /\/(unschedule|schedule|remove)(\?|$)/.exec(c.path)![1]);
+
+async function open(host: Host, title = "Planning a spring garden") {
+  renderAt(`/changesets/${CS}`, host);
+  const rail = await screen.findByTestId("compare-rail");
+  fireEvent.click(within(rail).getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!);
+  fireEvent.click(await screen.findByRole("button", { name: `Take ${title} out of the schedule` }));
+  return screen.findByTestId("take-out-dialog");
+}
+async function start(host: Host, title?: string) {
+  const dialog = await open(host, title);
+  fireEvent.click(await within(dialog).findByTestId("take-out-confirm"));
+  return dialog;
+}
+
+describe("taking an entry out of a scheduled changeset", () => {
+  it("says what will happen, then unschedules, removes and schedules the rest for the same time", async () => {
+    const w = world();
+    const host = hostOf(w);
+    const dialog = await open(host);
+    const steps = await within(dialog).findByTestId("take-out-steps");
+    expect(steps.textContent).toContain("comes off its schedule");
+    expect(steps.textContent).toContain("Planning a spring garden in this changeset are discarded (Heading in English)");
+    expect(within(dialog).getByTestId("take-out-approval").textContent).toContain("must be approved again");
+    expect(writes(host)).toEqual([]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+    expect(w).toMatchObject({ state: "scheduled", publishAt: IN_A_DAY });
+    expect(w.entries.map((e) => e.id)).toEqual([E2, E3]);
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("Planning a spring garden is out.");
+  });
+
+  it("offers it only for a scheduled changeset, to a person who may do all three", async () => {
+    for (const host of [hostOf(world({ state: "open", publishAt: null })), hostOf(world(), undefined, { operations: operations.filter((o) => o !== "changesets.removeEntry") })]) {
+      renderAt(`/changesets/${CS}`, host);
+      await screen.findByTestId("review-edit");
+      expect(screen.queryByTestId("review-take-out")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it.each([
+    ["the only entry", world({ entries: world().entries.slice(0, 1) }), undefined, "only entry"],
+    ["one about to be published", world({ publishAt: new Date(Date.now() + 60_000).toISOString() }), undefined, "isn't time"],
+    ["a created entry others refer to", world({ usedBy: [E3] }), "Bulbs for autumn", "referred to there by Opening hours"],
+    ["a created entry with a page under it", world({ entries: [...world().entries.slice(0, 2), { id: E3, title: "Tulips", created: true, revision: 1 }], parents: { [E3]: E2 } }), "Bulbs for autumn", "with Tulips placed under it"],
+  ])("says beforehand that it can't take out %s", async (_, w, title, words) => {
+    const host = hostOf(w);
+    const dialog = await open(host, title);
+    expect((await within(dialog).findByTestId("take-out-blocked")).textContent).toContain(words);
+    expect(within(dialog).queryByTestId("take-out-confirm")).toBeNull();
+    expect(writes(host)).toEqual([]);
+  });
+
+  it("says beforehand that someone else unscheduled it, or that the core refuses", async () => {
+    const w = world();
+    const host = hostOf(w);
+    renderAt(`/changesets/${CS}`, host);
+    const button = await screen.findByTestId("review-take-out");
+    Object.assign(w, { state: "open", publishAt: null, version: 5 });
+    fireEvent.click(button);
+    expect((await screen.findByTestId("take-out-blocked")).textContent).toContain("isn't scheduled any more");
+    cleanup();
+    const refusing = hostOf(world(), (step, dry) => (step === "unschedule" && dry ? refused(422, "breaksScheduled", "Summer relies on it.") : undefined));
+    const dialog = await open(refusing);
+    expect((await within(dialog).findByTestId("take-out-blocked")).textContent).toContain("can't be taken off");
+    expect(dialog.textContent).toContain("Nothing was changed.");
+  });
+
+  it("says that the changeset is off its schedule when approval is needed, and leads to asking for it", async () => {
+    const w = world({ approved: true });
+    const host = hostOf(w, (step) => (step === "schedule" ? refused(403, "approvalRequired", "It needs an approval.") : undefined));
+    const dialog = await open(host);
+    expect((await within(dialog).findByTestId("take-out-approval")).textContent).toContain("Its approval no longer holds");
+    fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
+    const stopped = await within(dialog).findByTestId("take-out-stopped");
+    expect(stopped.textContent).toContain("Stopped before the rest was scheduled");
+    expect(stopped.textContent).toContain("won't be published. Planning a spring garden is out of it.");
+    expect(within(dialog).getByRole("heading", { name: "Spring campaign is not scheduled now" })).toBeTruthy();
+    expect(within(dialog).queryByTestId("take-out-back")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    // Escape doesn't close it: the changeset is loose.
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByTestId("take-out-dialog")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("take-out-ask"));
+    expect(await screen.findByTestId("request-review")).toBeTruthy();
+    // The review behind shows it open.
+    expect(w.state).toBe("open");
+    expect(screen.queryByTestId("review-says")?.textContent ?? "").not.toContain("Publishes");
+  });
+
+  it("goes on from the removal that failed, or schedules it again as it was", async () => {
+    let fails = true;
+    const w = world();
+    const host = hostOf(w, (step, dry) => (step === "remove" && !dry && fails ? problem(500, "internal", "internal", "Not now.", "Try again.") : undefined));
+    let dialog = await start(host);
+    expect((await within(dialog).findByTestId("take-out-stopped")).textContent).toContain("is still in it");
+    fails = false;
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(w).toMatchObject({ state: "scheduled", publishAt: IN_A_DAY });
+    expect(w.entries).toHaveLength(2);
+    expect(writes(host)).toEqual(["unschedule", "remove", "remove", "schedule"]);
+    cleanup();
+
+    fails = true;
+    const w2 = world();
+    const again = hostOf(w2, (step, dry) => (step === "remove" && !dry ? problem(500, "internal", "internal", "Not now.", "Try again.") : undefined));
+    dialog = await start(again);
+    fireEvent.click(await within(dialog).findByTestId("take-out-back"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(w2).toMatchObject({ state: "scheduled", publishAt: IN_A_DAY });
+    expect(w2.entries).toHaveLength(3);
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("with the same entries");
+  });
+
+  it("removes and schedules nothing that someone changed meanwhile", async () => {
+    const w = world();
+    const host = hostOf(w, (step, dry) => {
+      if (step === "unschedule" && !dry) w.entries[0]!.revision++;
+      return undefined;
+    });
+    const dialog = await start(host);
+    expect((await within(dialog).findByTestId("take-out-stopped")).textContent).toContain("still in it");
+    expect(dialog.textContent).toContain("Someone changed the changeset meanwhile");
+    expect(writes(host)).toEqual(["unschedule"]);
+    expect(within(dialog).queryByTestId("take-out-back")).toBeNull();
+    expect(within(dialog).queryByTestId("take-out-go-on")).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("take-out-leave"));
+    expect(await screen.findByText("The changeset is not scheduled")).toBeTruthy();
+  });
+
+  it("asks before it discards what someone is writing in the entry", async () => {
+    const w = world({ leased: true });
+    const host = hostOf(w);
+    const dialog = await start(host);
+    await within(dialog).findByText("Nora is editing it.");
+    expect(writes(host)).toEqual(["unschedule"]);
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(w.entries).toHaveLength(2);
+  });
+
+  it("takes a lost answer for done when the changeset says so", async () => {
+    const w = world();
+    const host = hostOf(w, (step, dry, call) => {
+      if (step !== "schedule" || dry) return undefined;
+      Object.assign(w, { state: "scheduled", publishAt: (call.body as { publishAt: string }).publishAt, version: 9 });
+      return problem(503, "internal", "internal", "No answer.", "Try again.");
+    });
+    await start(host);
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("is out.");
+  });
+
+  it("leads to another time when the time passed meanwhile", async () => {
+    const w = world({ publishAt: new Date(Date.now() + 10 * 60_000).toISOString() });
+    const now = Date.now();
+    const spy = vi.spyOn(Date, "now");
+    const host = hostOf(w, (step) => {
+      if (step !== "schedule") return undefined;
+      spy.mockReturnValue(now + 11 * 60_000);
+      return refused(400, "badInput", "'publishAt' must be in the future.");
+    });
+    const dialog = await start(host);
+    fireEvent.click(await within(dialog).findByTestId("take-out-time"));
+    spy.mockRestore();
+    expect(await screen.findByTestId("schedule-dialog")).toBeTruthy();
+  });
+});

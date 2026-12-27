@@ -6,7 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Separator } from "react-aria-components";
 import { describeProblem } from "../../api.js";
-import { useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
+import { mayRun, useAccess, useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
@@ -17,6 +17,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { changesetTitle, type ChangesetOffers, type ReviewMain, type ReviewStep } from "../../model/review.js";
 import { AbandonDialog, EditDetailsDialog, RequestReviewDialog, ScheduleDialog } from "../changeset/ChangesetActions.js";
 import { AddEntryDialog, RemoveEntryDialog, type Held } from "../changeset/ChangesetEntries.js";
+import { TakeOutDialog } from "../changeset/TakeOutDialog.js";
 import type { useChangesetDecision } from "../changeset/decision.js";
 import { PublishChangesetDialog } from "../changeset/PublishChangeset.js";
 import { browserZone, formatInZone } from "../changeset/zones.js";
@@ -43,6 +44,9 @@ export interface ReviewActionsProps {
   onDialog: (dialog: ReviewDialog) => void;
   removing: Held | null;
   onRemoving: (entry: Held | null) => void;
+  /** The entry to take out of the scheduled changeset. */
+  takingOut: Held | null;
+  onTakingOut: (entry: Held | null) => void;
   /** Goes to what stops it, in the panel. */
   onFix: () => void;
   /** Opens the selected entry in the editor; null for none. */
@@ -61,18 +65,19 @@ interface Item {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
+  const access = useAccess();
   const client = useQueryClient();
   const navigate = useNavigate();
   const hasPreview = useHasPreview();
   const { changeset: workingIn, setChangeset } = useWorkingIn();
   const { setDone, setProblem } = decision;
-  const said = (words: string) => {
+  const said = (words: string, about?: string) => {
     setProblem(null);
-    setDone(words);
+    setDone(words, about);
   };
   const close = () => onDialog(null);
 
@@ -171,6 +176,18 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
       <AbandonDialog view={view} isOpen={dialog === "abandon"} onClose={close} />
       <AddEntryDialog view={view} isOpen={dialog === "addEntry"} onClose={close} />
       <RemoveEntryDialog view={view} entry={removing} onClose={() => onRemoving(null)} onRemoveInstead={onRemoving} />
+      <TakeOutDialog
+        view={view}
+        entry={takingOut}
+        onClose={() => onTakingOut(null)}
+        onDone={said}
+        onLeft={() => {
+          setDone(null);
+          setProblem({ title: t("takeOut.left.title"), message: t("takeOut.left.text"), hint: null, reason: null, code: "", stepUp: null, pages: [] });
+        }}
+        onNext={onDialog}
+        mayRequestReview={mayRun(access.data, "changesets.requestReview")}
+      />
     </>
   );
 }
