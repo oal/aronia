@@ -29,7 +29,7 @@ const refusal = (reason: string, title: string, detail: string, errors: Json = [
 
 interface Options {
   /** The opened entry's dry run. */
-  opened?: "approval" | "nothing" | "refused";
+  opened?: "approval" | "nothing" | "refused" | "needs";
   /** Someone holds an edit lease on it. */
   leased?: boolean;
   /** Moving the second entry fails. */
@@ -49,7 +49,7 @@ function publishHost({ opened, leased, fails }: Options = {}): Handler {
       const status = url.searchParams.get("status") === "draft" ? "unpublished" : "changed";
       const items = rows
         .filter((r) => r.status === status && (url.searchParams.get("editedBy") !== "me" || r.mine))
-        .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [] }));
+        .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [], hasDraftChanges: true }));
       return { status: 200, body: { items, next: null } };
     }
     const entry = /^\/entries\/([^/]+)\/publish$/.exec(path)?.[1];
@@ -58,6 +58,8 @@ function publishHost({ opened, leased, fails }: Options = {}): Handler {
       if (first && opened === "approval") return refusal("approvalRequired", "Approval required", "Publishing on this site needs an approved changeset.");
       if (first && opened === "refused")
         return refusal("validationFailed", "The entry can't be published", "One field needs a value.", [{ pointer: "/fields/place", code: "required", message: "Place is required.", entry, locale: "en" }]);
+      if (first && opened === "needs")
+        return refusal("requiredRefNotLive", "The entry can't be published", "Its speaker isn't live.", [{ pointer: "/fields/speaker", code: "requiredRefNotLive", message: "The speaker isn't live in 'en'.", target: INGRID }]);
       const nothing = first && opened === "nothing";
       return {
         status: 200,
@@ -142,6 +144,12 @@ export const NothingToPublish: Story = { parameters: { fakeHost: publishHost({ o
 
 /** A problem, linked to its field: the entry comes unticked, and the others can still go. */
 export const Refused: Story = { parameters: { fakeHost: publishHost({ opened: "refused" }) } };
+
+/** It needs an author who isn't on the site: offered by name. */
+export const NeedsAnother: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) } };
+
+/** Both ticked, they go out together. */
+export const TickedBoth: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) }, play: () => press("publish-tick-with") };
 
 /** Where the person may not publish directly, asking for approval is the main action. */
 export const NeedsApproval: Story = { parameters: { fakeHost: publishHost({ opened: "approval" }) } };

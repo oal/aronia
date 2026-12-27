@@ -804,6 +804,12 @@ function Editor({
     openAtField(focusField);
   }, [focusField, channel, target.entry, openAtField]);
 
+  // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
+  const onFollow = (to: URL) => {
+    const locale = to.searchParams.get("locale");
+    if (focusField !== null && to.searchParams.get("field") === focusField && to.pathname.endsWith(`/entries/${target.entry}`) && (locale === null || locale === target.locale)) openAtField(focusField);
+  };
+
   // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
   const focusFromPreview = useLatest((focus: FocusRequest) => {
     const search = (locale: string | null) => ({ ...(locale ? { locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), field: focus.path });
@@ -1267,6 +1273,7 @@ function Editor({
           title={title}
           site={sys.site}
           onReleased={onReleased}
+          onFollow={onFollow}
         />
       ) : null}
       {leaving}

@@ -629,10 +629,10 @@ describe("publishing from the editor", () => {
     });
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     fireEvent.click(await screen.findByTestId("editor-publish"));
-    const problems = await screen.findByTestId("publish-problems");
-    const link = await within(problems).findByRole("link", { name: "Ada Lovelace" });
+    const needs = await screen.findByTestId("publish-needs");
+    const link = await within(needs).findByRole("link", { name: "Ada Lovelace" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${E3}`);
-    expect(problems.textContent).toContain("Publish that first");
+    expect(needs.textContent).toContain("on the site first");
   });
 
   it("says in the page's words that an address belongs to the CMS", async () => {
@@ -744,6 +744,8 @@ describe("publishing from the editor", () => {
       if (path === `${BASE}/changesets` && call.method === "POST") return { status: 201, body: { ...(view("open") as { [key: string]: Json }), entries: [] } };
       if (path === `${BASE}/changesets/${CS}/entries`) return { status: 200, body: view("open") };
       if (path === `${BASE}/changesets/${CS}/request-review`) return problem(409, "conflict", "changesetEmpty", "There is nothing to review.", "Try again.");
+      // Read when the dialog closes: the request didn't go through.
+      if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("open") };
       return undefined;
     });
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
@@ -768,16 +770,19 @@ describe("publishing from the editor", () => {
         dryRuns++;
         return { status: 200, body: { entry: E1, published: { parts: [{ locale: "en" }], routes: [] }, changes: [], warnings: [] }, headers: { "aronia-confirm-token": `tok-${dryRuns}` } };
       }
-      if (call.confirmToken === "tok-1") return problem(409, "conflict", "badConfirmToken", "It changed since the dry run.", "Run the dry run again.");
+      // Changed between the check right before publishing (the second dry run) and the publish.
+      if (call.confirmToken === "tok-2") return problem(409, "conflict", "badConfirmToken", "It changed since the dry run.", "Run the dry run again.");
       return { status: 200, body: { entry: E1, published: { parts: [{ locale: "en" }], routes: [] }, changes: [], warnings: [] } };
     });
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     fireEvent.click(await screen.findByTestId("editor-publish"));
     const dialog = await screen.findByTestId("publish-entry");
     fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
-    await waitFor(() => expect(dryRuns).toBe(2));
-    fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
-    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${E1}/publish` && !isDry(c)).map((c) => c.confirmToken)).toEqual(["tok-1", "tok-2"]));
+    await waitFor(() => expect(dryRuns).toBe(3));
+    await within(dialog).findByTestId("publish-rechecked");
+    await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(false));
+    fireEvent.click(within(dialog).getByTestId("publish-confirm"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${E1}/publish` && !isDry(c)).map((c) => c.confirmToken)).toEqual(["tok-2", "tok-4"]));
   });
 
   it("in a changeset, publishes the changeset", async () => {

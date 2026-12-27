@@ -3147,6 +3147,7 @@ export interface EntriesFindResult {
       locale: string | null;
       status: "unpublished" | "published" | "changed";
     })[];
+    hasDraftChanges?: boolean;
     lastEdit?: {
       at: string;
       by: {
@@ -4026,6 +4027,7 @@ export interface EntriesSearchResult {
         locale: string | null;
         status: "unpublished" | "published" | "changed";
       })[];
+      hasDraftChanges?: boolean;
       lastEdit?: {
         at: string;
         by: {
@@ -4666,6 +4668,7 @@ export interface EntriesWhereUsedResult {
         locale: string | null;
         status: "unpublished" | "published" | "changed";
       })[];
+      hasDraftChanges?: boolean;
       lastEdit?: {
         at: string;
         by: {
@@ -5368,6 +5371,7 @@ export interface RedirectsCheckResult {
           locale: string | null;
           status: "unpublished" | "published" | "changed";
         })[];
+        hasDraftChanges?: boolean;
         lastEdit?: {
           at: string;
           by: {
@@ -5447,6 +5451,7 @@ export interface RedirectsCheckResult {
           locale: string | null;
           status: "unpublished" | "published" | "changed";
         })[];
+        hasDraftChanges?: boolean;
         lastEdit?: {
           at: string;
           by: {
@@ -5539,6 +5544,7 @@ export interface RedirectsListResult {
         locale: string | null;
         status: "unpublished" | "published" | "changed";
       })[];
+      hasDraftChanges?: boolean;
       lastEdit?: {
         at: string;
         by: {

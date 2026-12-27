@@ -1,6 +1,8 @@
 // The unpublished edits the publish dialog lists under the entry it was opened from (docs/spec/13-admin.md#publishing):
 // entries.find in the shared draft, newest first, a page at a time. An edit is a live entry with draft changes
-// (`changed`) or one that isn't live (`draft`); the operation takes one status, so two lists are read and merged.
+// (`changed`) or one that isn't live (`draft`); the operation takes one status, so two lists are read and merged. An entry
+// whose shared draft moved into a changeset is still one that isn't live: `hasDraftChanges` says the draft holds nothing.
+// The entries of no site (authors, files) aren't in a site's list, so their types are read beside it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 
@@ -8,24 +10,41 @@ export type Edit = AuthoringResult<"entries.find">["items"][number];
 
 /** How many rows a list shows at first, and adds with Show more. */
 export const ROWS = 5;
+/** How many are read at first, and in each read after it. */
 const PAGE = 20;
-/** How many reads one Show more may take when most of what it reads is listed elsewhere. */
-const READS = 4;
+const NEXT_PAGE = 100;
+/** How many reads one Show more may take when most of what it reads is listed elsewhere (others' edits, among the person's own). */
+const READS = 6;
 
 export interface EditsScope {
+  /** Null for every site and none. */
   site: string | null;
+  /** With a site: the types whose entries may belong to no site, which are listed too. */
+  unsited: readonly string[];
   /** `me`, or null for everyone's. */
   editedBy: "me" | null;
+}
+
+interface List {
+  status: "changed" | "draft";
+  /** Reads the entries of no site. */
+  unsited: boolean;
+  items: Edit[];
+  cursor: string | null;
+  done: boolean;
 }
 
 export class EditsPager {
   readonly #api: AuthoringClient;
   readonly #scope: EditsScope;
-  readonly #lists = (["changed", "draft"] as const).map((status) => ({ status, items: [] as Edit[], cursor: null as string | null, done: false }));
+  readonly #lists: List[];
 
   constructor(api: AuthoringClient, scope: EditsScope) {
     this.#api = api;
     this.#scope = scope;
+    this.#lists = (scope.site !== null && scope.unsited.length > 0 ? [false, true] : [false]).flatMap((unsited) =>
+      (["changed", "draft"] as const).map((status): List => ({ status, unsited, items: [], cursor: null, done: false })),
+    );
   }
 
   /** The next entries `keep` lets through, newest first, and whether there may be more. */
@@ -48,17 +67,17 @@ export class EditsPager {
     return { items, more: this.#lists.some((l) => l.items.length > 0 || !l.done) };
   }
 
-  async #read(list: { status: string; items: Edit[]; cursor: string | null; done: boolean }): Promise<void> {
-    const { site, editedBy } = this.#scope;
+  async #read(list: List): Promise<void> {
+    const { site, unsited, editedBy } = this.#scope;
     const page = await this.#api.call("entries.find", {
       status: list.status,
       sort: "-updatedAt",
-      limit: PAGE,
-      ...(site ? { site } : {}),
+      limit: list.cursor ? NEXT_PAGE : PAGE,
+      ...(list.unsited ? { type: [...unsited] } : site ? { site } : {}),
       ...(editedBy ? { editedBy } : {}),
       ...(list.cursor ? { cursor: list.cursor } : {}),
     });
-    list.items.push(...page.items);
+    list.items.push(...page.items.filter((edit) => edit.hasDraftChanges && (!list.unsited || edit.site === null)));
     list.cursor = page.next ?? null;
     list.done = list.cursor === null;
   }
@@ -92,14 +111,15 @@ export function useEdits(api: AuthoringClient, on: boolean, scope: EditsScope, k
       });
   }, []);
   const { site, editedBy } = scope;
+  const unsited = scope.unsited.join();
   useEffect(() => {
     if (!on) return;
     setState({ items: [], more: false, loading: true, error: null });
-    pager.current = new EditsPager(api, { site, editedBy });
+    pager.current = new EditsPager(api, { site, unsited: unsited === "" ? [] : unsited.split(","), editedBy });
     read();
     return () => {
       pager.current = null;
     };
-  }, [api, on, site, editedBy, read]);
+  }, [api, on, site, unsited, editedBy, read]);
   return { ...state, showMore: read };
 }

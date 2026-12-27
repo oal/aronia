@@ -4249,6 +4249,40 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await e.context.close();
   ok("two pages were published together with Ctrl+Enter, past one with a problem; a page live as it is says so");
 
+  // A page under one that isn't published names it, and both are ticked at once. A page whose draft goes to a changeset
+  // while the dialog is open stops the publish, and isn't listed afterwards. A problem's link leads to its field.
+  const section = await page("workshops", "Workshops", "Learn with the gardeners.");
+  const lesson = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: section, locale: "en", target: "shared", fields: { slug: "grafting", heading: "Grafting apple trees", summary: "One evening in March.", body: md("One evening in March.") } })).entry.id;
+  const leaving = await page("frost-map", "The frost map", "Where the cold settles.");
+  const g = await open();
+  const pair = await openDialog(g.page, lesson);
+  const needs = rowOf(pair, lesson).getByTestId("publish-needs");
+  await needs.filter({ hasText: "Workshops" }).waitFor({ timeout: 15_000 });
+  await check(g.page, g.errors, "publish dialog, a page that needs another");
+  await shoot(g.page, "publish-needs-en-light-desktop");
+  await needs.getByTestId("publish-tick-with").click();
+  await pair.locator(`[data-entry="${section}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await tick(pair, leaving, "ready");
+  const elsewhere = (await asOla("POST", "changesets", { title: "Frost" })).id;
+  await asOla("POST", `changesets/${elsewhere}/entries`, { entry: leaving, move: true });
+  await pair.getByRole("button", { name: "Publish 3 pages", exact: true }).click();
+  await pair.getByTestId("publish-changed").filter({ hasText: "The frost map" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the draft that moved away didn't stop the publish: ${await pair.innerText().catch(() => "")}`));
+  if ((await states(section, lesson, leaving)).join() !== "unpublished,unpublished,unpublished") fail(`something went live past the draft that moved away: ${await states(section, lesson, leaving)}`);
+  await check(g.page, g.errors, "publish dialog, a page changed since it was ticked");
+  await shoot(g.page, "publish-changed-en-light-desktop");
+  await pair.getByRole("button", { name: "Publish 2 pages", exact: true }).click();
+  await g.page.getByTestId("toast").filter({ hasText: "2 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the page and its parent weren't published: ${await pair.innerText().catch(() => "")}`));
+  if ((await states(section, lesson)).join() !== "published,published") fail(`the page and its parent are ${await states(section, lesson)}`);
+  const linked = await openDialog(g.page, taken);
+  await linked.getByTestId("publish-mine").or(linked.getByTestId("publish-others")).first().waitFor({ timeout: 15_000 });
+  if ((await rowOf(linked, leaving).count()) > 0) fail("a page whose draft moved to a changeset is still listed");
+  await rowOf(linked, taken).getByTestId("publish-problems").getByRole("link").first().click({ timeout: 15_000 });
+  await linked.waitFor({ state: "hidden", timeout: 10_000 });
+  await until("the problem's link didn't put the focus in a field of the form", () => g.page.evaluate(() => document.activeElement?.matches("input, textarea, [contenteditable=true]") === true && document.activeElement.closest("[role=dialog]") === null));
+  await g.context.close();
+  await asDev("POST", `changesets/${elsewhere}/abandon`, {});
+  ok("a page went out with the parent it needs, a draft that moved away stopped the publish, and a problem's link led to its field");
+
   const later = await page("winter-hours", "Winter hours", "Open ten to three.");
   const f = await open({ lang: "nb", theme: "dark", device: "phone" });
   const small = await openDialog(f.page, later);

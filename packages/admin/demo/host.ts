@@ -333,6 +333,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       statuses: view.sys.locales.map((l) => ({ locale: l, status: statusOf(layer, l) })),
       lastEdit: { at: view.sys.updatedAt, by: ingrid },
       leases: [],
+      hasDraftChanges: view.sys.status !== "published",
     };
   };
 

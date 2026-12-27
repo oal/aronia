@@ -1135,6 +1135,9 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   the layer has it: `sha256`, `name`, `mediaType`, `size`, `width`, `height`, `focalPoint`; `null` without a file), so
   a media library needs no read per asset, and a deleted tree page's row `unplacedChildren` (how many pages that aren't
   published name it as their parent, which it hides; counted for the page's deleted rows in one statement).
+  `hasDraftChanges` is true when a draft of the entry in the layer changes a field. It is false for an entry that isn't
+  live and has nothing drafted there: its shared draft moved into a changeset (`changesets.addEntry` with `move`) or was
+  discarded, which leaves an empty one, or it was unpublished as it was. `status` alone can't tell these from a draft.
 - **Shared drafts in a changeset's view** (*M15-A*). A changeset's view of an entry it holds no draft of is the
   published one, so an entry that was never published (its invariant part has no published version, now or before)
   has nothing there. Its row is read from its shared draft instead, marked `layer: "shared"`: its title, file

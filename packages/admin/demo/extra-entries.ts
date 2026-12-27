@@ -293,6 +293,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       updatedAt: entry.updatedAt,
       lastEdit: { at: entry.updatedAt, by: entry.by },
       leases: [],
+      hasDraftChanges: statusOf(entry, layer, locale) !== "published",
       ...(blob ? { asset: blobField(blob) } : {}),
       ...(entry.deleted ? { deleted: true } : {}),
     };

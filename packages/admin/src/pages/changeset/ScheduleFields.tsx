@@ -20,6 +20,8 @@ export interface ScheduleTime {
   /** The instant they name (null while they name none). */
   instant: Date | null;
   iso: string | null;
+  /** Whether it has passed by now. */
+  passed: () => boolean;
 }
 
 function defaultInstant(now: number): number {
@@ -42,7 +44,7 @@ export function useScheduleTime(): ScheduleTime {
     [own],
   );
   const instant = zonedInstant(date, time, zone);
-  return { own, zone, date, time, setZone, setDate, setTime, start, instant, iso: instant ? instant.toISOString() : null };
+  return { own, zone, date, time, setZone, setDate, setTime, start, instant, iso: instant ? instant.toISOString() : null, passed: () => instant !== null && instant.getTime() <= Date.now() };
 }
 
 export function ScheduleFields({ when }: { when: ScheduleTime }) {

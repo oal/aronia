@@ -15,7 +15,7 @@ export function useReleasedToast(): { message: ToastMessage | null; say: (releas
   const say = (released: Released) => {
     const id = ++messages.current;
     if (released.kind === "published") {
-      setMessage({ id, text: t(released.pages ? "publish.toast.pages" : "publish.toast.entries", { count: released.entries.length }) });
+      setMessage({ id, text: released.live === 0 ? t("publish.toast.none") : t(released.pages ? "publish.toast.pages" : "publish.toast.entries", { count: released.live }) });
       return;
     }
     const { changeset } = released;
@@ -24,7 +24,7 @@ export function useReleasedToast(): { message: ToastMessage | null; say: (releas
         ? t("publish.toast.asked", { title: changeset.title })
         : released.kind === "scheduled"
           ? t("publish.toast.scheduled", { title: changeset.title, when: released.when })
-          : t("publish.toast.moved", { title: changeset.title });
+          : t(released.unsure ? "publish.toast.unsure" : "publish.toast.moved", { title: changeset.title });
     const open = () => {
       close();
       void navigate({ to: "/changesets/$id", params: { id: changeset.id }, search: {} });

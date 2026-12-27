@@ -889,14 +889,23 @@ changeset…**, the changeset's publish dialog.
 
 - **The lists** (`editor/publish/edits.ts`) come from `entries.find` in the shared draft, newest first: `changed` (live with
   draft changes) and `draft` (not live), merged, with `editedBy: me` for the person's own. Five rows show, and five more
-  with each Show more. On a host with one site the entries of no site (authors, files) are in them. With several sites the
-  lists hold the entry's own site, and `entries.find` leaves out the entries of no site. Without the right to make a
-  changeset the dialog is about the opened entry alone.
+  with each Show more, in each list for itself. An entry whose shared draft holds nothing (`hasDraftChanges` is false,
+  [06](06-api.md#finding-entries)) is left out: its edits moved into a changeset, or it was unpublished as it was. The lists
+  hold the entry's own site and the entries of no site (authors, files), whose types `access.mine` lists (`unsited`).
+  Without the right to make a changeset the dialog is about the opened entry alone.
 - **The dry runs** (`editor/publish/checks.ts`) run for the opened entry, once what the form holds is written, and for an
   entry when it is ticked, three at a time. An entry that is the same as on the site says so, and that there is nothing to
-  publish. A `requiredRefNotLive` error names the entry that must publish first (its `target`, [06](06-api.md#errors)) with
-  a link, also when that entry is ticked: each dry run is for one entry. `approvalRequired`, or `missingPermission` for an
+  publish. One that gets no answer is tried again from its row. `approvalRequired`, or `missingPermission` for an
   entry the core's rights say the person may write, makes asking for approval the main action for all that is ticked.
+- **An entry that needs another.** When a dry run's only problems are that another entry isn't live (`requiredRefNotLive`,
+  `parentNotLive`), its row names and links that entry (the error's `target`, or the one the problem's `fix` publishes) and offers
+  **Tick both**. With both ticked they go along together, to publish, schedule or ask for approval, and the changeset's
+  publish judges them. Unticking the one unticks the other.
+- **Right before anything goes out**, what is typed is saved, and it stops while something isn't (a failed save, a refused
+  or conflicting value), with **Try again**. Then each ticked entry's dry run is asked again. If one isn't what was shown,
+  or is gone, nothing moves: the dialog names it and shows it as it is now. Where there is no dry run to show (an approval is
+  needed, or another entry is), the draft's revision says whether it changed.
+- **A link in the dialog**, to a problem's field for one, closes it, and the field gets the focus.
 - **The steps** (`editor/publish/sharedMove.ts`): make the changeset, look for others' edit leases with a dry run of each
   move, move each entry with a dry run right before it, then publish, schedule or request the review. Every write carries an
   idempotency key, kept while the same call is tried again. Leases are shown once, with **Move it and publish** (or
@@ -904,10 +913,12 @@ changeset…**, the changeset's publish dialog.
 - **A step that fails** keeps what was made. The dialog names the entry it stopped at, links the changeset and says what is
   in it, and **Try again** goes on from that step. If publishing the changeset needs an approval that the single publishes
   didn't, the dialog asks for it there. Closed after something moved, the editor opens the entry in the changeset, and a
-  toast says that it isn't published or waiting for approval yet.
+  toast says that it isn't published or waiting for approval yet. When the answer to the last step is lost, the changeset is
+  read before anything is said about it. If it can't be read either, the dialog says that the step may have gone through.
 - **Asking** takes a title ("Publish {title}", or "Publish {title} and 2 more", editable) and a message for the reviewer.
-  **Scheduling** has the changeset's fields ([Changesets](#changesets)).
-- **After it**, a toast (`editor/publish/released.ts`) says that the page is published, or which changeset is waiting for
+  **Scheduling** has the changeset's fields ([Changesets](#changesets)), and a time that has passed is refused before
+  anything moves.
+- **After it**, a toast (`editor/publish/released.ts`) says how many pages went live, as the publish answered, or which changeset is waiting for
   approval or goes live when, with **Open the changeset**. An opened entry that moved stays open, in that changeset, and the
   tab works in it.
 - **Words.** The button counts what is ticked: "Publish this page", "Publish 3 pages", and "entry" and "entries" where one of

@@ -39,6 +39,10 @@ interface Row {
   status: "changed" | "unpublished";
   by: typeof ola;
   minutes: number;
+  /** Null: an entry of no site. */
+  site?: string | null;
+  /** Its shared draft moved into someone's changeset. */
+  movedAway?: boolean;
 }
 const rows: Row[] = [
   { id: HERE, type: "article", title: "Planning a spring garden", status: "changed", by: ola, minutes: 1 },
@@ -48,7 +52,7 @@ const rows: Row[] = [
 ];
 const summary = (row: Row): Json => {
   const at = new Date(Date.parse("2026-11-29T10:00:00Z") - row.minutes * 60_000).toISOString();
-  return { id: row.id, type: row.type, locale: row.type === "article" ? "en" : null, title: row.title, status: row.status, site: "main", url: null, locales: [], parent: null, updatedAt: at, lastEdit: { at, by: row.by }, leases: [] };
+  return { id: row.id, type: row.type, locale: row.type === "article" ? "en" : null, title: row.title, status: row.status, site: row.site === undefined ? "main" : row.site, hasDraftChanges: !row.movedAway, url: null, locales: [], parent: null, updatedAt: at, lastEdit: { at, by: row.by }, leases: [] };
 };
 
 interface Options {
@@ -62,10 +66,14 @@ interface Options {
   refused?: { [entry: string]: Answer };
   same?: string[];
   leased?: string[];
+  /** The draft's revision, by entry. */
+  revision?: (entry: string) => number;
+  /** What publishing the changeset puts live (all that moved into it). */
+  live?: string[];
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], leased = [] }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], leased = [], revision = () => 3, live }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
@@ -76,7 +84,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     const row = listed.find((r) => r.id === entry)!;
     return {
       id: entry, type: row.type, locale: row.type === "article" ? "en" : null,
-      sys: { site: "main", version: null, revision: 3, status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+      sys: { site: "main", version: null, revision: revision(entry), status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
       fields: row.type === "article" ? { slug: "a", heading: row.title, summary: "New" } : { name: row.title },
     };
   };
@@ -90,7 +98,8 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (path === "/entries" && call.method === "GET") {
       const q = urlOf(call).searchParams;
       const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
-      const found = listed.filter((r) => r.status === status && (q.get("editedBy") !== "me" || r.by === ola)).sort((a, b) => a.minutes - b.minutes);
+      const types = q.getAll("type");
+      const found = listed.filter((r) => r.status === status && (types.length === 0 || types.includes(r.type)) && (!q.has("site") || q.get("site") === (r.site === undefined ? "main" : r.site)) && (q.get("editedBy") !== "me" || r.by === ola)).sort((a, b) => a.minutes - b.minutes);
       const from = Number(q.get("cursor") ?? 0);
       const limit = Number(q.get("limit") ?? 20);
       return { status: 200, body: { items: found.slice(from, from + limit).map(summary), next: from + limit < found.length ? String(from + limit) : null } };
@@ -116,7 +125,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     }
     if (path === `/changesets/${CS}/publish`) {
       if (!isDry(call)) changeset.state = "published";
-      return { status: 200, body: { changeset: view(), entries: [], dryRun: isDry(call), warnings: [] }, ...token(call, "together") };
+      return { status: 200, body: { changeset: view(), entries: (live ?? changeset.entries).map((entry) => ({ entry, type: "article", published: [{ locale: "en", version: "v2", number: 2 }], unpublished: [], lifecycle: "update", routes: [] })), dryRun: isDry(call), warnings: [] }, ...token(call, "together") };
     }
     if (path === `/changesets/${CS}/abandon`) return { status: 200, body: { ...(view() as object), state: "abandoned" } as Json, ...token(call, "abandon") };
     if (path === `/changesets/${CS}`) return { status: 200, body: view() };
@@ -466,5 +475,238 @@ describe("scheduling", () => {
     const dialog = await open(host({ access: { operations: without("changesets.schedule") } }));
     await ready(dialog, HERE);
     expect(within(dialog).queryByTestId("publish-schedule")).toBeNull();
+  });
+});
+
+describe("what goes out is what was shown", () => {
+  const changedDry = (): Answer => ({ status: 200, headers: { "aronia-confirm-token": "new" }, body: { entry: null, changes: [{ path: "summary", before: "Old", after: "Newer" }], warnings: [], published: { version: "v2", number: 2, routes: [], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] } } });
+  const nothing = (): Answer => ({ status: 200, body: { entry: null, changes: [], warnings: [{ code: "nothingToPublish", path: null, message: "Nothing.", count: null, entries: null }], published: null } });
+  /** From its second dry run on, an entry answers otherwise. */
+  const later = (entry: string, answer: () => Answer) => {
+    let runs = 0;
+    return (call: Call) => (pathOf(call) === `/entries/${entry}/publish` && isDry(call) && ++runs > 1 ? answer() : undefined);
+  };
+
+  it("stops before anything moves when a draft went away after its tick, and says which", async () => {
+    const fake = host({ first: later(MINE, nothing) });
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    await press(dialog, "Publish 2 pages");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you ticked it, so nothing has gone out.");
+    expect(writes(fake)).toEqual([]);
+    expect((await box(dialog, "Pruning roses")).checked).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+    await press(dialog, "Publish this page");
+    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+  });
+
+  it.each([1, 2])("stops when an edit was saved after the tick, and goes on with what is shown then (%i ticked)", async (count) => {
+    const fake = host({ first: later(HERE, changedDry) });
+    const dialog = await open(fake);
+    if (count === 2) await tickTwo(dialog);
+    const label = count === 2 ? "Publish 2 pages" : "Publish this page";
+    await press(dialog, label);
+    await within(dialog).findByTestId("publish-changed");
+    expect(writes(fake)).toEqual([]);
+    await press(dialog, label);
+    await screen.findByTestId("toast");
+  });
+
+  it("where an approval is needed, sees by the draft's revision that it changed", async () => {
+    let revision = 3;
+    const needs = problem(403, "refused", "approvalRequired", "Publishing this needs an approval.", "Ask for one.");
+    const fake = host({ refused: { [HERE]: needs }, revision: () => revision });
+    const dialog = await open(fake);
+    await waitFor(() => expect(row(dialog, HERE).dataset["state"]).toBe("approval"));
+    revision = 4;
+    await press(dialog, "Ask for approval");
+    await within(dialog).findByTestId("publish-changed");
+    expect(writes(fake)).toEqual([]);
+  });
+
+  it("counts what went live, as the core answers", async () => {
+    const dialog = await open(host({ live: [MINE] }));
+    await tickTwo(dialog);
+    await press(dialog, "Publish 2 pages");
+    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+  });
+});
+
+describe("text that isn't saved", () => {
+  it("stops everything, stays in the form, and goes out once it is saved", async () => {
+    let broken = true;
+    const fake = host({ first: (call) => (call.method === "PATCH" ? (broken ? problem(500, "internal", "internal", "It broke.", "Try again.") : { status: 200, body: { entry: { id: HERE, type: "article", locale: "en", sys: { site: "main", version: null, revision: 4, status: "changed", title: "Typed", url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { slug: "a", heading: "Typed", summary: "New" } }, draft: { revision: 4, changedFields: ["heading"], conflicts: [] }, warnings: [] } }) : undefined) });
+    renderAt(`/admin/entries/${HERE}?locale=en`, fake);
+    const heading = await screen.findByRole<HTMLInputElement>("textbox", { name: /Heading/ });
+    fireEvent.change(heading, { target: { value: "Typed" } });
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    expect((await within(dialog).findByTestId("publish-unsaved")).textContent).toContain("Something you typed here isn't saved");
+    expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
+    expect(published(fake, HERE, true)).toHaveLength(0);
+    expect(await axeViolations()).toEqual([]);
+    // Nor past it with another entry.
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await ready(dialog, MINE);
+    fireEvent.click(await box(dialog, "Typed"));
+    expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
+    expect(writes(fake)).toEqual([]);
+    expect(heading.value).toBe("Typed");
+    broken = false;
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    fireEvent.click(within(dialog).getByTestId("publish-again"));
+    await ready(dialog, HERE);
+    fireEvent.click(await box(dialog, "Typed"));
+    await press(dialog, "Publish this page");
+    await screen.findByTestId("toast");
+  });
+});
+
+describe("what isn't in the shared draft, and what belongs to no site", () => {
+  it("leaves out an entry whose draft moved into a changeset", async () => {
+    const dialog = await open(host({ rows: rows.map((r) => (r.id === MINE ? { ...r, movedAway: true } : r)) }));
+    await within(dialog).findByText("Ingrid Berg");
+    expect(within(dialog).queryByText("Pruning roses")).toBeNull();
+  });
+
+  it("with several sites, lists the site's entries and those of no site", async () => {
+    const listed: Row[] = [...rows.map((r) => (r.id === AUTHOR ? { ...r, site: null } : r)), { id: id(9), type: "article", title: "In the help centre", status: "changed", by: ola, minutes: 2, site: "docs" }];
+    const sites = ["main", "docs"].map((site) => ({ id: site, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false }));
+    const fake = host({
+      rows: listed,
+      access: { sites: [{ site: "main", types: [] }, { site: "docs", types: [] }], unsited: [{ type: "author", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true }] },
+      first: (call) => (pathOf(call) === "/sites" ? { status: 200, body: { items: sites } } : undefined),
+    });
+    const dialog = await open(fake);
+    await within(dialog).findByText("Ingrid Berg");
+    await within(dialog).findByText("Pruning roses");
+    expect(within(dialog).queryByText("In the help centre")).toBeNull();
+  });
+
+  it("shows others' edits past hundreds of the person's own", async () => {
+    const many = [rows[0]!, ...Array.from({ length: 400 }, (_, i): Row => ({ id: id(300 + i), type: "article", title: `Bed ${i + 1}`, status: "changed", by: ola, minutes: 10 + i })), { ...rows[3]!, minutes: 9000 }];
+    const dialog = await open(host({ rows: many }));
+    expect(within(await within(dialog).findByTestId("publish-others")).getByText("Edited by others")).toBeTruthy();
+    expect(await within(dialog).findByText("Seeds to sow in March")).toBeTruthy();
+  });
+});
+
+describe("an entry that needs another", () => {
+  const needsAuthor = problem(422, "validation", "requiredRefNotLive", "The entry can't be published.", "Publish the author first.", { errors: [{ pointer: "/fields/author", code: "requiredRefNotLive", message: "The author isn't live.", target: AUTHOR }] });
+  const needsParent = problem(422, "validation", "parentNotLive", "The entry can't be published.", "Publish the parent first.", { errors: [{ pointer: "/sys/parent", code: "parentNotLive", message: "The parent isn't live." }], fix: { operation: "entries.publish", input: { entry: AUTHOR } } });
+
+  it.each([["a reference", needsAuthor], ["its parent", needsParent]])("names it (%s), ticks both, and they go out through one changeset", async (_, refused) => {
+    const fake = host({ refused: { [HERE]: refused } });
+    const dialog = await open(fake);
+    const notice = await within(dialog).findByTestId("publish-needs");
+    await waitFor(() => expect(notice.textContent).toContain("Needs the author Ingrid Berg on the site first, or together with this."));
+    const here = await box(dialog, "Planning a spring garden");
+    expect([here.checked, here.disabled]).toEqual([false, true]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(notice).getByRole("button", { name: "Tick both" }));
+    await ready(dialog, AUTHOR);
+    expect([here.checked, here.disabled]).toEqual([true, false]);
+    await press(dialog, "Publish 2 entries");
+    expect((await screen.findByTestId("toast")).textContent).toContain("2 ");
+    expect(fake.changeset.entries.toSorted()).toEqual([HERE, AUTHOR].toSorted());
+  });
+
+  it("schedules and asks for approval of both too, and goes unticked with what it needs", async () => {
+    const fake = host({ refused: { [HERE]: needsAuthor } });
+    const dialog = await open(fake);
+    fireEvent.click(await within(dialog).findByTestId("publish-tick-with"));
+    await ready(dialog, AUTHOR);
+    fireEvent.click(await box(dialog, "Ingrid Berg"));
+    expect((await box(dialog, "Planning a spring garden")).checked).toBe(false);
+    fireEvent.click(within(dialog).getByTestId("publish-tick-with"));
+    await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-ask").disabled).toBe(false));
+    fireEvent.click(within(dialog).getByTestId("publish-ask"));
+    fireEvent.click(await button(dialog, "Back"));
+    fireEvent.click(within(dialog).getByTestId("publish-schedule"));
+    fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
+    await screen.findByTestId("toast");
+    expect([fake.changeset.state, fake.changeset.entries.length]).toEqual(["scheduled", 2]);
+  });
+
+  it("brings one that no list shows, and lets go of both when it has nothing to publish", async () => {
+    const fake = host({ rows: rows.map((r) => (r.id === AUTHOR ? { ...r, movedAway: true } : r)), refused: { [HERE]: needsAuthor }, same: [AUTHOR] });
+    const dialog = await open(fake);
+    fireEvent.click(await within(dialog).findByTestId("publish-tick-with"));
+    await waitFor(() => expect(row(dialog, AUTHOR).dataset["state"]).toBe("nothing"));
+    expect((await box(dialog, "Planning a spring garden")).checked).toBe(false);
+  });
+});
+
+describe("links and answers", () => {
+  it("a problem's link closes the dialog and focuses the field, a second time too", async () => {
+    const fake = host({ refused: { [HERE]: refusal(HERE) } });
+    let dialog = await open(fake);
+    for (let i = 0; i < 2; i++) {
+      const problems = await within(dialog).findByTestId("publish-problems");
+      fireEvent.click(await within(problems).findByRole("link"));
+      await waitFor(() => expect(screen.queryByTestId("publish-entry")).toBeNull());
+      await waitFor(() => expect(document.activeElement?.closest("[data-path]")?.getAttribute("data-path")).toBe("heading"), { timeout: 3000 });
+      fireEvent.click(screen.getByTestId("editor-publish"));
+      dialog = await screen.findByTestId("publish-entry");
+    }
+  });
+
+  it("a dry run that gets no answer is tried again, with the entry still ticked", async () => {
+    let left = 1;
+    const fake = host({ first: (call) => (pathOf(call) === `/entries/${HERE}/publish` && left-- > 0 ? problem(503, "unavailable", "entriesBusy", "Busy.", "Try again.") : undefined) });
+    const dialog = await open(fake);
+    const failed = await within(dialog).findByTestId("publish-check-failed");
+    const here = await box(dialog, "Planning a spring garden");
+    expect([here.checked, here.disabled]).toEqual([true, false]);
+    fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    await press(dialog, "Publish this page");
+    await screen.findByTestId("toast");
+  });
+
+  it("reads the changeset when the answer to its publish is lost, and says it is published", async () => {
+    const fake = host({
+      first: (call) => {
+        if (pathOf(call) !== `/changesets/${CS}/publish` || isDry(call)) return undefined;
+        fake.changeset.state = "published";
+        return problem(502, "unavailable", "badGateway", "No answer.", "Try again.");
+      },
+    });
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    await press(dialog, "Publish 2 pages");
+    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+  });
+
+  it("doesn't say it isn't published while the changeset can't be read, and reads it again on closing", async () => {
+    let down = false;
+    const fake = host({
+      first: (call) => {
+        const lost = problem(502, "unavailable", "badGateway", "No answer.", "Try again.");
+        if (pathOf(call) === `/changesets/${CS}/publish` && !isDry(call)) {
+          fake.changeset.state = "published";
+          down = true;
+          return lost;
+        }
+        return down && pathOf(call) === `/changesets/${CS}` ? lost : undefined;
+      },
+    });
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    await press(dialog, "Publish 2 pages");
+    expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("so it may have gone through");
+    down = false;
+    fireEvent.click(await button(dialog, "Cancel"));
+    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+  });
+
+  it("refuses a time that has passed before anything moves", async () => {
+    const fake = host();
+    const dialog = await open(fake);
+    await ready(dialog, HERE);
+    fireEvent.click(within(dialog).getByTestId("publish-schedule"));
+    fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2020-03-02" } });
+    expect((await within(dialog).findByTestId("publish-schedule-passed")).textContent).toContain("That time has passed. Pick a later one.");
+    expect(within(dialog).getByTestId<HTMLButtonElement>("publish-schedule-confirm").disabled).toBe(true);
+    expect(writes(fake)).toEqual([]);
   });
 });

@@ -9085,6 +9085,11 @@ select.input.native-select {
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
+/* A notice's button is as wide as its words. */
+.publish-row .notice > .button {
+  justify-self: start;
+  margin-top: var(--space-1);
+}
 /* Under the title, past the tick. */
 .publish-row > :not(.checkbox) {
   margin-left: calc(18px + var(--space-2));

@@ -276,6 +276,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       created.set(id, record);
       return { status: 201, body: viewOf(id) };
     }
+    const liveOf = (cid: string): Json[] => (moved.get(cid) ?? []).map(({ row, created: isNew }) => ({ entry: row.id, type: row.type, published: [{ locale: row.locale, version: `v-${row.id}`, number: 2 }], unpublished: [], lifecycle: isNew ? "create" : "update", routes: [] }));
     const [, id = "", action = ""] = url.pathname.slice(BASE.length + 1).split("/");
     if (id === "") {
       const state = url.searchParams.get("awaitingMyReview") ? "in_review" : url.searchParams.get("state");
@@ -335,7 +336,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
         const genuine = await base(call);
         if (genuine !== undefined) return genuine;
       }
-      return ok(viewOf(id), token);
+      return ok(isCreated && action === "publish" ? ({ changeset: viewOf(id), entries: liveOf(id), dryRun: true, warnings: [] } as Json) : viewOf(id), token);
     }
     const comment = typeof body["comment"] === "string" && body["comment"].length > 0 ? body["comment"] : null;
     const plan = base !== null && action === "publish" ? bodyOf(await base(call)) : null;
@@ -348,7 +349,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
     if (plan !== null) return { status: 200, body: { ...plan, changeset: viewOf(id) } as Json };
     const view = viewOf(id);
     if (isCreated && action === "publish") for (const { row } of moved.get(id) ?? []) shared.published(row.id);
-    if (isCreated && action === "publish") return { status: 200, body: { changeset: view, entries: [], dryRun: false, warnings: [] } as Json };
+    if (isCreated && action === "publish") return { status: 200, body: { changeset: view, entries: liveOf(id), dryRun: false, warnings: [] } as Json };
     if (isCreated && action === "request-review") return { status: 200, body: view as Json };
     return ok(view as Json);
   };
@@ -676,6 +677,7 @@ export function libraryWorld(): Handler {
         updatedAt: row.updatedAt,
         lastEdit: { at: row.updatedAt, by: row.by ?? people.ola },
         leases: [],
+        hasDraftChanges: true,
       }))
       .filter((row) => !mine || ((row["lastEdit"] as Body)["by"] as Body)["id"] === people.ola.id)
       .sort((a, b) => String(b["updatedAt"]).localeCompare(String(a["updatedAt"])));

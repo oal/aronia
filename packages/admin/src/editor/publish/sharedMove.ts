@@ -4,7 +4,8 @@
 // scheduled or sent for review. Every write carries an idempotency key, the same one when the same call is tried again.
 // A step that fails keeps what the earlier ones made, so running it again goes on from there. It holds no rule: each
 // step is the core's to refuse.
-import type { AuthoringCallOptions, AuthoringClient } from "@aronia-cms/client/authoring";
+import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
+import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
 
 /** What happens to the changeset once every entry is in it. */
@@ -30,6 +31,11 @@ export type Lapse = "signIn" | "removed";
 export function lapseOf(warnings: readonly { readonly code: string }[]): Lapse | null {
   if (warnings.some((w) => w.code === "providerRemoved")) return "removed";
   return warnings.some((w) => w.code === "providerRolesLapse") ? "signIn" : null;
+}
+
+/** A failure that says nothing about the call: no answer arrived, or one that says to try again. The call may have gone through. */
+export function mayPass(error: unknown): boolean {
+  return !isAroniaError(error) || error.status >= 500 || error.status === 429;
 }
 
 /** How many dry runs are on their way at once. */
@@ -81,6 +87,11 @@ export class SharedMove {
   readonly moved = new Set<string>();
   /** The step that failed last, and the entry it was about. */
   failed: { step: StepName; entry: string | null } | null = null;
+  /** The entries that went live, as the publish answered. */
+  live: readonly string[] = [];
+  /** The last step got no answer, and the changeset couldn't be read either: it may have gone through. */
+  unsure = false;
+  #goal: Goal | null = null;
   #version = 0;
   #stoppedAtLeases = false;
 
@@ -102,7 +113,36 @@ export class SharedMove {
     }
     this.#stoppedAtLeases = false;
     for (const entry of waiting) await this.#step("move", entry, () => this.#move(changeset, entry));
-    return this.#step(goal.kind, null, () => this.#finish(changeset, goal));
+    this.#goal = goal;
+    return this.#step(goal.kind, null, async () => {
+      try {
+        const outcome = await this.#finish(changeset, goal);
+        this.unsure = false;
+        return outcome;
+      } catch (error) {
+        // The answer may be what got lost: the changeset says whether it went through.
+        if (mayPass(error) && (await this.wentThrough())) return { kind: "done" };
+        throw error;
+      }
+    });
+  }
+
+  /** Whether the changeset is already where the last step was to bring it, as it is now. */
+  async wentThrough(): Promise<boolean> {
+    if (this.changeset === null || this.#goal === null) return false;
+    try {
+      const view = await this.#api.call("changesets.get", { changeset: this.changeset.id });
+      this.unsure = false;
+      return reached(view, this.#goal);
+    } catch {
+      this.unsure = true;
+      return false;
+    }
+  }
+
+  /** What the last step was for. */
+  get goal(): Goal | null {
+    return this.#goal;
   }
 
   /** The changeset made for people who then stopped at the lease warning is empty, so it goes again. */
@@ -151,14 +191,15 @@ export class SharedMove {
     }
     // Read as it is now. Done already, when the answer to the last try is what got lost.
     const view = await this.#api.call("changesets.get", { changeset });
+    if (reached(view, goal)) return { kind: "done" };
     if (goal.kind === "publish") {
-      if (view.state === "published") return { kind: "done" };
       const input = { changeset, contentHash: view.contentHash };
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.publish", input, options);
-      await this.#write("changesets.publish", input, (await dryRun(send)).token, send);
+      const { result, token } = await dryRun(send);
+      this.live = liveIn(result);
+      this.live = liveIn(await this.#write("changesets.publish", input, token, send));
       return { kind: "done" };
     }
-    if (view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(goal.at)) return { kind: "done" };
     const input = { changeset, publishAt: goal.at, contentHash: view.contentHash };
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
     const { result, token } = await dryRun(send);
@@ -185,6 +226,18 @@ export class SharedMove {
       throw error;
     }
   }
+}
+
+/** Whether a changeset is where a goal brings it. */
+function reached(view: AuthoringResult<"changesets.get">, goal: Goal): boolean {
+  if (goal.kind === "publish") return view.state === "published";
+  if (goal.kind === "review") return view.state === "in_review";
+  return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(goal.at);
+}
+
+/** The entries a changeset's publish gives a new version on the site. */
+function liveIn(result: AuthoringResult<"changesets.publish">): string[] {
+  return result.entries.filter((e) => e.published.length > 0).map((e) => e.entry);
 }
 
 /** A call's dry run: what it answers, and the confirm token for the real one. */
