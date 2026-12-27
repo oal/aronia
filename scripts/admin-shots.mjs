@@ -6192,8 +6192,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await shoot(a.page, "formatted-text-en-light-desktop");
   await check(a.page, a.errors, "formatted text over the page (en, light)", { strict: true });
   // Its tools are in the strip over the bar, under the popover and never behind it.
-  const [strip, over] = [await a.page.getByTestId("text-tools").getByRole("toolbar").boundingBox(), await a.surface.boundingBox()];
-  if (strip === null || over === null || over.y + over.height > strip.y) fail(`the field over the page reaches the strip of tools: ${JSON.stringify([over, strip])}`);
+  const [strip, popover] = [await a.page.getByTestId("text-tools").getByRole("toolbar").boundingBox(), await a.surface.boundingBox()];
+  if (strip === null || popover === null || popover.y + popover.height > strip.y) fail(`the field over the page reaches the strip of tools: ${JSON.stringify([popover, strip])}`);
   // One Escape closes only the open menu (the / and @ menus), not the field and not with its question: in a real
   // browser the menu's marker is gone before the surface's handler runs unless it reads it on the way down.
   for (const typed of [" /", " @"]) {
