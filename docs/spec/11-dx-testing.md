@@ -369,7 +369,7 @@ Each finding has a severity and a `fix` command.
 
 As built (M5-B): `aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
 from it, and for each environment (or the one named): reachability (`GET /api/query/v1/health`, which also shows the
-Query API serves public reads), sign-in, the server's version against the CLI's, the schema (pending steps, retired
+Query API serves public reads), sign-in, the server's version against the CLI's (the whole semantic version, ignoring build metadata; a difference is a warning that says which side is older, with a fix that fits how the CLI runs, or says to update the host when the host is older; an unreadable version is `info`), the schema (pending steps, retired
 fields, and whether a loopback host runs the manifest here), each event consumer's lag (`system.status`: a warning at
 1,000 events or an event older than five minutes), whether the host runs the worker role, the skill (current, stale or
 edited), and where each site is previewed (`sites.list`'s `preview`; `info` for a site without one). Since M10-B the `restored` finding reads `system.status`: `ok` when the

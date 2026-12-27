@@ -115,8 +115,9 @@ Aronia enforces every rule in the domain core.
   `aronia login --token` is never replaced. Nothing here widens the local developer's reach: its tokens still sign in
   only in development ([09](09-security.md#identity)). `aronia doctor` names a stored token the host doesn't know.
   Every command reads
-  `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose major.minor version differs
-  from the CLI's gets a warning (operations still bind, from the server's catalog, cached per host and catalog hash).
+  `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose version differs from the CLI's gets a warning
+  that says which is older (a semantic version comparison, build metadata ignored; an unreadable version gets no warning and never
+  fails the command; operations still bind, from the server's catalog, cached per host and catalog hash).
   One sign-in runs at a time (the stdio MCP handles requests concurrently), so one agent token is minted, and it is
   minted with a client of its own: the person's token never goes out on the agent's requests. The config folder is
   created readable by the user only (mode 0700).

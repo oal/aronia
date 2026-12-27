@@ -29,6 +29,19 @@ internal static class Invocation
     /// <summary>A problem's or finding's <c>fix</c>: <c>{ "command": "… arguments" }</c>.</summary>
     public static JsonObject Fix(string arguments) => CliProblem.Command(Command(arguments));
 
+    /// <summary>
+    /// The command that updates this CLI to a version, fitting how it was started: the project's local tool
+    /// (<c>dotnet aronia</c>), a global tool (<c>aronia</c>) or the npm package (<c>npx aronia-cms</c>). Null for a
+    /// custom <c>ARONIA_COMMAND</c>, whose install is unknown.
+    /// </summary>
+    public static string? UpdateCommand(string version) => Prefix switch
+    {
+        "dotnet aronia" => $"dotnet tool update --local aronia.cli --version {version}",
+        Plain => $"dotnet tool update -g Aronia.Cli --version {version}",
+        "npx aronia-cms" => $"npm install --save-exact aronia-cms@{version}",
+        _ => null,
+    };
+
     /// <summary>Makes <see cref="Prefix"/> the given run's, for the rest of the run.</summary>
     internal static void Use(CliContext context) => Current.Value = Detect(context.GetEnvironmentVariable, context.ProcessPath);
 

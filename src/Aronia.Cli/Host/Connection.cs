@@ -364,13 +364,14 @@ internal sealed class Connection : IDisposable
         }
     }
 
-    /// <summary>A warning when the server's major.minor version differs from the CLI's (the catalog is read live, so calls still bind).</summary>
-    public static string? VersionWarning(string serverVersion)
-    {
-        static string MajorMinor(string v) => string.Join('.', v.Split('-', '+')[0].Split('.').Take(2));
-        return MajorMinor(serverVersion) == MajorMinor(CliOutput.Version) ? null
-            : $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: operations bind from the server's catalog, but update one of them to match ({Invocation.Prefix} doctor).";
-    }
+    /// <summary>A warning when the server's semantic version differs from the CLI's, build metadata aside (the catalog is read live, so calls still bind).</summary>
+    public static string? VersionWarning(string serverVersion) =>
+        VersionComparison.Compare(serverVersion, CliOutput.Version) switch
+        {
+            null or 0 => null,
+            < 0 => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: the host is older, so update the host to match this CLI. Operations still bind from the server's catalog.",
+            _ => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: this CLI is older, so update it to match the host ({Invocation.Prefix} doctor shows how). Operations still bind from the server's catalog.",
+        };
 
     /// <summary>
     /// The catalog (<c>GET /operations</c>), cached in the user's config folder per host and catalog hash. A cached copy
