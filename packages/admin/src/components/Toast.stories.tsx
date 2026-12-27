@@ -13,3 +13,6 @@ type Story = StoryObj<typeof meta>;
 
 export const WithUndo: Story = {};
 export const Plain: Story = { args: { message: { id: 2, text: "It is back on the list." } } };
+
+/** After the publish dialog: where the work went. On a phone the action goes under the words. */
+export const WentElsewhere: Story = { args: { message: { id: 3, text: "“Publish Garden talk in April and 2 more” goes live Monday 2 December 2030 at 09:00 CET. You find it under Changesets.", action: { label: "Open the changeset", run: () => undefined } } } };

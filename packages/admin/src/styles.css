@@ -10428,6 +10428,21 @@ table.list tbody tr:hover th {
 .toast-text {
   min-width: 0;
 }
+/* On a phone the action goes under the words, which keep the width beside Close. */
+@media (max-width: 599px) {
+  .toast {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    width: 100%;
+  }
+  .toast > .button:last-child {
+    grid-area: 1 / 2;
+  }
+  .toast > .button:not(:last-child) {
+    justify-self: start;
+  }
+}
 
 .stats-period {
   min-width: 164px;

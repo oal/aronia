@@ -4272,6 +4272,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await f.page.setViewportSize({ width: 320, height: 640 });
   const sideways = await f.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (sideways > 1) fail(`the entry scrolls sideways at 320 px with the toast (${sideways}px)`);
+  await shoot(f.page, "scheduled-nb-dark-320");
   await f.context.close();
   await asDev("POST", `changesets/${laterCs}/unschedule`, {});
   await asDev("POST", `changesets/${laterCs}/abandon`, {});
