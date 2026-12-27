@@ -60,10 +60,13 @@ are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
 - **The spec changes only when an invariant, an intended behaviour or a decision does.** Write the rule and, where it isn't obvious, the reason. Leave out how
   the code does it, what a phase built, "as built" notes, test names and measurements. When you change a section that has those, take them out.
 - **What users see** (a feature, an option, a command) is documented on the website, in the `aronia-website` repository's `seed/docs`.
-- **A trap for the next agent** goes into the area's `AGENTS.md`: what to do, in a line or two. This file takes only what holds everywhere, and a test keeps it
-  under 16 KB.
+- **A trap for the next agent** goes into the area's `AGENTS.md`: what to do, in a line or two. This file takes only what holds everywhere.
 - **History, progress and measurements** go in the pull request and the commit message. A plan's file in `docs/plans` is deleted when its work is done, after
   what still holds has moved to the spec or an ADR.
+
+`AgentNotesTests` holds every file to a size: 16 kB here, 8 for an area's notes, 10 for an ADR, 15 for a plan, and a limit of its own for each file that was larger. A
+file at its limit gets shorter before it gets longer: cut the stale and the obvious from the section you are in. **Never raise a limit or add one to get a change
+through**; that is the maintainer's decision. Lower it when a file shrinks. Don't start new kinds of documents either: no reports, summaries, research or progress files.
 
 ## Rules written more than once
 
