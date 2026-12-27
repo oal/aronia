@@ -932,13 +932,11 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   compares the list its patch was applied to, including a changeset write that forks a language only in the shared
   drafts, not the defaults the changeset shows before the write. A carry that would use a key twice in another
   language's part is refused whole with `validation`/`fieldInvalid`, naming the language and the key.
-  - **Lists sent without keys.** A matched list sent whole with keyless items reuses stored keys by position and warns
-    `matchedListKeys` at the field's pointer when it has the same length, the same type at every position, any named key
-    matches the stored position, and no stored key it would reuse is named elsewhere in the same write, outside a part
-    another path in the patch replaces; otherwise named keys stay, the others get new keys, and it warns
-    `matchedListKeys` when an existing item goes away, its key is nowhere in the field after the write, while keeping
-    every existing item and only adding is a plain addition without a warning. The same rule applies at every nested
-    matched list: a list inside an item is compared with the list the item with the same key, or the same position when
+  - **Lists sent without keys.** Items of a matched list sent whole without keys take the stored keys by position when
+    the list has the same length and the same type at every position, each named key is the stored one there, and the
+    write names none of the keys to take elsewhere. The write then warns `matchedListKeys` at the field's pointer.
+    Otherwise named keys stay and the other items get new ones, with the same warning when an item is gone from the
+    field afterwards. The same rule applies at every nested matched list: a list inside an item is compared with the list the item with the same key, or the same position when
     the outer list was paired so, held before, wherever in the field that item stood. A single component or plain
     object without a key keeps the stored key when its type is the same. Lists that aren't matched keep the rule of
     reusing keys by position without a warning. Stored lists always have unique keys.

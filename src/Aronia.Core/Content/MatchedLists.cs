@@ -59,12 +59,12 @@ public static class MatchedLists
     /// </summary>
     internal static void SettleKeys(ContentSchema schema, FieldSchema field, MatchedContext context, JsonNode? previous, JsonNode? next, string pointer,
         List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null, JsonNode? wholePrevious = null,
-        JsonNode? wholeNext = null) =>
+        Func<JsonNode?>? wholeNext = null) =>
         SettleKeys(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previous, next, pointer, inheritUnmatched);
 
     internal static void SettleItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? previousItem, JsonObject nextItem,
         string pointer, List<WriteWarning> warnings, HashSet<string> used, bool inheritUnmatched = true, FieldSchema? rootField = null,
-        JsonNode? wholePrevious = null, JsonNode? wholeNext = null) =>
+        JsonNode? wholePrevious = null, Func<JsonNode?>? wholeNext = null) =>
         SettleItem(new KeyContext(schema, warnings, used, rootField, wholePrevious, wholeNext), field, context, previousItem, nextItem, pointer,
             inheritUnmatched);
 
@@ -227,7 +227,7 @@ public static class MatchedLists
     }
 
     private sealed class KeyContext(ContentSchema schema, List<WriteWarning> warnings, HashSet<string> used, FieldSchema? rootField, JsonNode? wholePrevious,
-        JsonNode? wholeNext)
+        Func<JsonNode?>? wholeNext)
     {
         private Dictionary<string, JsonObject>? _previous;
         private HashSet<string>? _fieldKeys;
@@ -247,14 +247,17 @@ public static class MatchedLists
 
         public bool InField(string key)
         {
-            if (rootField is null || wholeNext is null) return false;
             _fieldKeys ??= FieldKeys();
             return _fieldKeys.Contains(key);
         }
 
         private HashSet<string> FieldKeys()
         {
-            var holder = new JsonObject { [rootField!.Key] = wholeNext!.DeepClone() };
+            if (rootField is null || wholeNext?.Invoke() is not { } whole)
+            {
+                return [];
+            }
+            var holder = new JsonObject { [rootField.Key] = whole.DeepClone() };
             return ComponentKeys.Collect(Schema, new OneField(rootField), holder);
         }
     }

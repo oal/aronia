@@ -474,13 +474,13 @@ public sealed class MatchedListsTests
             FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"), Option("q", "v2", "Q moved"))));
         var warnings = new List<WriteWarning>();
         MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, moved, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
-            rootField: Inputs, wholePrevious: old, wholeNext: moved);
+            rootField: Inputs, wholePrevious: old, wholeNext: () => moved);
         Assert.DoesNotContain(warnings, w => w.Code == "matchedListKeys");
 
         var partly = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
             FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"))));
         MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, partly, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
-            rootField: Inputs, wholePrevious: old, wholeNext: partly);
+            rootField: Inputs, wholePrevious: old, wholeNext: () => partly);
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
     }
 

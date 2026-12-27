@@ -181,9 +181,10 @@ public static partial class Drafts
                 if (replaced.Count > 0)
                 {
                     value = value.DeepClone();
+                    var places = new ItemPositions();
                     foreach (var inner in replaced)
                     {
-                        Prune(value, change.Segments, inner.Segments);
+                        Prune(value, change.Segments, inner.Segments, places);
                     }
                 }
                 var wrapper = change.Segments[^1].Key is not null ? new JsonArray(value) : null;
@@ -206,7 +207,7 @@ public static partial class Drafts
                 var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous);
                 var rootField = type.FindField(change.Segments[0].Field!);
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
-                var wholeNext = rootField is null ? null : WholeNext(rootField);
+                Func<JsonNode?>? wholeNext = rootField is null ? null : () => WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
                 if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
                 {
@@ -221,6 +222,7 @@ public static partial class Drafts
                 }
             }
 
+            // The field as it stands after the write. Asked for only when a list without keys loses an item, since it copies the field.
             JsonNode? WholeNext(FieldSchema rootField)
             {
                 if (wholeNexts.TryGetValue(rootField.Key, out var known))
@@ -322,7 +324,7 @@ public static partial class Drafts
         path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
 
     /// <summary>Removes from the value at <paramref name="outerSegments"/> the part that <paramref name="innerSegments"/> replaces.</summary>
-    private static void Prune(JsonNode root, IReadOnlyList<PathSegment> outerSegments, IReadOnlyList<PathSegment> innerSegments)
+    private static void Prune(JsonNode root, IReadOnlyList<PathSegment> outerSegments, IReadOnlyList<PathSegment> innerSegments, ItemPositions positions)
     {
         var at = outerSegments.Count;
         JsonNode? current = root;
@@ -341,22 +343,15 @@ public static partial class Drafts
                 {
                     return;
                 }
-                var index = -1;
-                for (var j = 0; j < list.Count; j++)
-                {
-                    if (ItemPositions.KeyOf(list[j]) == key)
-                    {
-                        index = j;
-                        break;
-                    }
-                }
+                var index = positions.Find(list, key);
                 if (index < 0)
                 {
                     return;
                 }
                 if (last)
                 {
-                    list.RemoveAt(index);
+                    // Emptied, not removed: the positions of the others hold.
+                    positions.Replace(list, index, null);
                     return;
                 }
                 var item = list[index];
