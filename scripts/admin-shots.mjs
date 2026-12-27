@@ -8165,7 +8165,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   if ((await resolve("/old-size-chart")).kind === "redirect") fail("the redirect works before it is published");
   await trace.getByRole("button", { name: "Publish the redirect from /old-size-chart" }).click();
   const dialog = a.page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Publish", exact: true }).and(a.page.locator(":enabled")).click({ timeout: 15_000 });
+  await dialog.getByTestId("publish-confirm").and(a.page.locator(":enabled")).click({ timeout: 15_000 });
   await a.page.locator('[data-testid="address-trace"][data-outcome="page"]').waitFor({ timeout: 15_000 });
   const answer = await resolve("/old-size-chart");
   if (answer.kind !== "redirect" || !answer.location.endsWith("/which-size")) fail(`the site answers ${JSON.stringify(answer)} at /old-size-chart`);
