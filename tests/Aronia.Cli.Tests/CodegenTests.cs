@@ -11,6 +11,7 @@ public sealed partial class CodegenTests
     {
         { "Sample", "samples/Example.Model/aronia.schema.json" },
         { "TestModel", "tests/Aronia.TestModel/aronia.schema.json" },
+        { "PackageModel", "tests/Aronia.PackageModel/aronia.schema.json" },
     };
 
     private static string Generate(string relativePath)
@@ -103,6 +104,17 @@ public sealed partial class CodegenTests
         Assert.Equal(
             TypeScriptGenerator.Generate(ManifestLoader.Parse(namespaced, "namespaced")),
             TypeScriptGenerator.Generate(ManifestLoader.Parse(global, "global")));
+    }
+
+    [Fact]
+    public void Generated_TypeScript_carries_the_package_types_and_the_sites_component()
+    {
+        var code = Generate("tests/Aronia.PackageModel/aronia.schema.json");
+        Assert.Contains("export type SurveyForm = Aronia.Entry<\"surveyForm\", SurveyFormFields, Locale>;", code, StringComparison.Ordinal);
+        Assert.Contains("export type SurveyText = Aronia.Component<\"surveyText\", SurveyTextFields>;", code, StringComparison.Ordinal);
+        Assert.Contains("export type SurveyNote = Aronia.Component<\"surveyNote\", SurveyNoteFields>;", code, StringComparison.Ordinal);
+        Assert.Contains("export interface SurveyFormFields", code, StringComparison.Ordinal);
+        Assert.Contains("inputs: (SurveyNote | SurveyText)[];", code, StringComparison.Ordinal);
     }
 
     [GeneratedRegex(@"\b(any|unknown)\b")]

@@ -123,7 +123,7 @@ internal static class Diagnostics
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor JsonField = new(
-        "ARN0023", "JsonElement field", "The field '{0}' is a JsonElement: an escape hatch with no schema, validation or typed front-end shape. Prefer a plain record.",
+        "ARN0023", "JsonElement field", "The field '{0}'{1} is a JsonElement: an escape hatch with no schema, validation or typed front-end shape. Prefer a plain record.",
         Model, DiagnosticSeverity.Warning, true);
 
     public static readonly DiagnosticDescriptor InvalidEnum = new(
@@ -161,6 +161,18 @@ internal static class Diagnostics
 
     public static readonly DiagnosticDescriptor InvalidStartingContent = new(
         "ARN0042", "Invalid starting content", "The starting content of '{0}' is invalid: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor InvalidContentModelInclude = new(
+        "ARN0043", "Invalid content model include", "[ContentModel(Include = typeof({0}))] doesn't work: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor ContentPackageError = new(
+        "ARN0044", "Content package error", "'{0}' in assembly '{1}': {2}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor DefaultAttributeMisuse = new(
+        "ARN0045", "Default attribute doesn't fit the field", "[Default] doesn't fit the field '{0}': {1}",
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor MissingHandler = new(

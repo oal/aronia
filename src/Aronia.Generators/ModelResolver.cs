@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
@@ -20,6 +21,22 @@ internal sealed record ResolvedModel(IReadOnlyList<TypeModel> Types, IReadOnlyLi
 internal static class ModelResolver
 {
     private const string EntryInterface = "global::Aronia.IEntry";
+
+    private static Diagnostic Error(string? package, string? owner, Location? location, DiagnosticDescriptor descriptor, params object[] args)
+    {
+        var diagnostic = Diagnostic.Create(descriptor, location, args);
+        if (package is null)
+        {
+            return diagnostic;
+        }
+        var message = $"{diagnostic.GetMessage(CultureInfo.InvariantCulture)} ({descriptor.Id})";
+        if (descriptor.DefaultSeverity == DiagnosticSeverity.Error)
+        {
+            return Diagnostic.Create(Diagnostics.ContentPackageError, location, owner ?? "?", package, message);
+        }
+        return Diagnostic.Create(Diagnostics.ContentPackageError, location, descriptor.DefaultSeverity, additionalLocations: null,
+            properties: null, owner ?? "?", package, message);
+    }
 
     public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns)
     {
@@ -45,9 +62,9 @@ internal static class ModelResolver
             .ToList();
         var candidates = declared.Concat(included).ToList();
 
-        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics) }, candidates, diagnostics)).ToList();
+        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics, t.PackageAssembly, t.Name) }, candidates, diagnostics)).ToList();
         var resolvedObjects = objects.Values
-            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics) })
+            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics, o.PackageAssembly, o.Name) })
             .OrderBy(o => o.Name, StringComparer.Ordinal)
             .ToList();
 
@@ -55,7 +72,7 @@ internal static class ModelResolver
         {
             foreach (var obj in group)
             {
-                diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidObject, obj.Location?.ToLocation(), obj.Name,
+                diagnostics.Add(Error(obj.PackageAssembly, obj.Name, obj.Location?.ToLocation(), Diagnostics.InvalidObject, obj.Name,
                     "another plain object type has the same name; generated front-end types are named after it"));
             }
         }
@@ -67,7 +84,7 @@ internal static class ModelResolver
         {
             foreach (var e in group)
             {
-                diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidEnum, e.Location?.ToLocation(), e.Name,
+                diagnostics.Add(Error(e.PackageAssembly, e.Name, e.Location?.ToLocation(), Diagnostics.InvalidEnum, e.Name,
                     "another enum type in the model has the same name; generated front-end types are named after it"));
             }
         }
@@ -95,13 +112,15 @@ internal static class ModelResolver
     /// </summary>
     private static List<InterfaceModel> Interfaces(List<TypeModel> types, List<ObjectModel> objects, List<Diagnostic> diagnostics)
     {
-        var symbols = new Dictionary<string, (string Kind, FieldModel Field)>(StringComparer.Ordinal);
-        foreach (var field in types.SelectMany(t => t.Fields).Concat(objects.SelectMany(o => o.Fields)).Where(f => f.Interface is not null))
+        var symbols = new Dictionary<string, (string Kind, FieldModel Field, string Owner, string? Package)>(StringComparer.Ordinal);
+        var owners = types.SelectMany(t => t.Fields.Select(f => (Field: f, Owner: t.Name, Package: t.PackageAssembly)))
+            .Concat(objects.SelectMany(o => o.Fields.Select(f => (Field: f, Owner: o.Name, Package: o.PackageAssembly))));
+        foreach (var (field, owner, package) in owners.Where(o => o.Field.Interface is not null))
         {
             var symbol = InterfaceSymbol(field)!;
             if (!symbols.ContainsKey(symbol))
             {
-                symbols[symbol] = (field.Kind is "component" or "components" ? "component" : "entry", field);
+                symbols[symbol] = (field.Kind is "component" or "components" ? "component" : "entry", field, owner, package);
             }
         }
         var result = new List<InterfaceModel>();
@@ -111,7 +130,8 @@ internal static class ModelResolver
             {
                 foreach (var entry in group)
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.NameCollision, entry.Value.Field.Location?.ToLocation(), group.Key,
+                    var field = entry.Value.Field;
+                    diagnostics.Add(Error(entry.Value.Package, entry.Value.Owner, field.Location?.ToLocation(), Diagnostics.NameCollision, group.Key,
                         $"two interfaces are named '{group.Key}' ({string.Join(", ", group.Select(g => Short(g.Key)))}); generated GraphQL and front-end types are named after them"));
                 }
                 continue;
@@ -179,10 +199,10 @@ internal static class ModelResolver
     /// </summary>
     private static void CheckRoute(TypeModel type, List<TypeModel> types, List<Diagnostic> diagnostics)
     {
-        void Report(string message) => diagnostics.Add(Diagnostic.Create(Diagnostics.UnsupportedRoutePattern, type.Location?.ToLocation(), type.Name, message));
+        void Report(string message) => diagnostics.Add(Error(type.PackageAssembly, type.Name, type.Location?.ToLocation(), Diagnostics.UnsupportedRoutePattern, type.Name, message));
         if (!type.IsTreePage && (type.HasChildRule || type.HasParentRule || type.Leaf))
         {
-            diagnostics.Add(Diagnostic.Create(Diagnostics.CollectionWithTreeRules, type.Location?.ToLocation(), type.Name,
+            diagnostics.Add(Error(type.PackageAssembly, type.Name, type.Location?.ToLocation(), Diagnostics.CollectionWithTreeRules, type.Name,
                 type.HasChildRule ? "[ChildTypes<…>]" : type.HasParentRule ? "[ParentTypes<…>]" : "[LeafPage]"));
         }
         foreach (var token in type.RouteTokens)
@@ -217,6 +237,17 @@ internal static class ModelResolver
         }
     }
 
+    internal static IReadOnlyList<Diagnostic> RetiredDiagnostics(IReadOnlyList<TypeModel> types)
+    {
+        var diagnostics = new List<Diagnostic>();
+        var list = types.ToList();
+        foreach (var type in list.Where(t => !t.Retired))
+        {
+            CheckRetired(type, list, diagnostics);
+        }
+        return diagnostics;
+    }
+
     /// <summary>
     /// Retired fields and types that new content of the type can't do without (ARN0040): nobody can set the field or create an entry of
     /// the type, so what needs it can't be published, or created for a singleton's key. A retired type gets no new content, so it
@@ -231,11 +262,11 @@ internal static class ModelResolver
         {
             if (holder?.Fields.FirstOrDefault(f => f.Key == key) is { Retired: true } field)
             {
-                diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredNeeded, field.Location?.ToLocation(), field.PropertyName, "set it", need));
+                diagnostics.Add(Error(holder.PackageAssembly, holder.Name, field.Location?.ToLocation(), Diagnostics.RetiredNeeded, field.PropertyName, "set it", need));
             }
         }
         void ReportType(TypeModel retired, string need) =>
-            diagnostics.Add(Diagnostic.Create(Diagnostics.RetiredNeeded, retired.Location?.ToLocation(), retired.Name, "create one", need));
+            diagnostics.Add(Error(retired.PackageAssembly, retired.Name, retired.Location?.ToLocation(), Diagnostics.RetiredNeeded, retired.Name, "create one", need));
         // The types a reference can point to when every one of them is retired, so it can't point to anything new; else none.
         List<TypeModel> AllRetired(TypeModel holder, string key)
         {
@@ -287,10 +318,11 @@ internal static class ModelResolver
         }
     }
 
-    private static EquatableArray<FieldModel> ResolveFields(EquatableArray<FieldModel> fields, List<TypeModel> candidates, List<Diagnostic> diagnostics) =>
-        fields.Select(f => Resolve(f, candidates, diagnostics)).ToEquatableArray();
+    private static EquatableArray<FieldModel> ResolveFields(EquatableArray<FieldModel> fields, List<TypeModel> candidates, List<Diagnostic> diagnostics,
+        string? packageAssembly, string? owner) =>
+        fields.Select(f => Resolve(f, candidates, diagnostics, packageAssembly, owner)).ToEquatableArray();
 
-    private static FieldModel Resolve(FieldModel field, List<TypeModel> candidates, List<Diagnostic> diagnostics)
+    private static FieldModel Resolve(FieldModel field, List<TypeModel> candidates, List<Diagnostic> diagnostics, string? packageAssembly, string? owner)
     {
         if (field.BuiltIn)
         {
@@ -308,7 +340,7 @@ internal static class ModelResolver
                 var component = candidates.FirstOrDefault(c => c.Kind == "component" && c.FullName == symbol);
                 if (component is not null)
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidReferenceTarget, field.Location?.ToLocation(), field.PropertyName,
+                    diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.InvalidReferenceTarget, field.PropertyName,
                         $"'{component.Name}' is a component type; put it in a Component<T> or Components<T> field (standalone components are referenced from there)"));
                     return field;
                 }
@@ -319,7 +351,7 @@ internal static class ModelResolver
                     .ToList();
                 if (keys.Count == 0)
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidReferenceTarget, field.Location?.ToLocation(), field.PropertyName,
+                    diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.InvalidReferenceTarget, field.PropertyName,
                         $"no {(field.Kind == "asset" ? "asset" : "content")} type in the model is or implements '{Short(symbol)}'"));
                 }
                 // Declared with an interface (not a type, and not IEntry, which is any entry): the manifest names it.
@@ -338,7 +370,7 @@ internal static class ModelResolver
                         var type = candidates.FirstOrDefault(c => c.Kind == "component" && c.FullName == symbol);
                         if (type is null || !type.Implements.Contains(field.TypeArgument ?? "global::Aronia.IComponent"))
                         {
-                            diagnostics.Add(Diagnostic.Create(Diagnostics.EmptyComponentUnion, field.Location?.ToLocation(), field.PropertyName,
+                            diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.EmptyComponentUnion, field.PropertyName,
                                 $"[AllowComponents] names '{Short(symbol)}', which isn't a component type assignable to '{Short(field.TypeArgument ?? "global::Aronia.IComponent")}'"));
                             continue;
                         }
@@ -351,7 +383,7 @@ internal static class ModelResolver
                 }
                 if (allowed.Count == 0)
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.EmptyComponentUnion, field.Location?.ToLocation(), field.PropertyName,
+                    diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.EmptyComponentUnion, field.PropertyName,
                         $"no component type implements '{Short(field.TypeArgument)}'"));
                 }
                 // Components<ISection> (not an explicit set, nor IComponent itself): the manifest names the interface.

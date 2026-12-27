@@ -21,12 +21,19 @@ public sealed class VisibilityTests
         """;
 
     // Assembly attributes come before the namespace.
-    private static GeneratorHarness.Run Run(string declarations)
+    private static GeneratorHarness.Run Run(string declarations) => RunWith(declarations, allowCompileErrors: false);
+
+    private static GeneratorHarness.Run RunAllowingCompileErrors(string declarations) => RunWith(declarations, allowCompileErrors: true);
+
+    private static GeneratorHarness.Run RunWith(string declarations, bool allowCompileErrors)
     {
         var lines = declarations.Split('\n');
         var assembly = string.Join('\n', lines.Where(l => l.TrimStart().StartsWith("[assembly:", StringComparison.Ordinal)));
         var rest = string.Join('\n', lines.Where(l => !l.TrimStart().StartsWith("[assembly:", StringComparison.Ordinal)));
-        return GeneratorHarness.RunGenerator(new ModelGenerator(), Usings + "\n" + assembly + "\n" + Header + "\n" + rest);
+        var source = Usings + "\n" + assembly + "\n" + Header + "\n" + rest;
+        return allowCompileErrors
+            ? GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), source)
+            : GeneratorHarness.RunGenerator(new ModelGenerator(), source);
     }
 
     [Fact]
@@ -146,7 +153,7 @@ public sealed class VisibilityTests
     [InlineData("[Computed, Visibility(\"signedIn\")] public partial string? Line { get; } private int ComputeLine() => 1;", "'private string? ComputeLine()'")]
     public void A_computed_value_with_a_visibility_is_partial(string members, string message)
     {
-        var run = Run($$"""
+        var run = RunAllowingCompileErrors($$"""
             [Entry("note")]
             public sealed partial record Note : IEntry
             {

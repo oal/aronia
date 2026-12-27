@@ -516,7 +516,7 @@ public sealed class ModelGeneratorTests
             public sealed partial class SampleModel : IContentModel;
             {{declaration}}
             """;
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        var run = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), source);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
     }
 
@@ -751,7 +751,7 @@ public sealed class CompleteModelGeneratorTests
         [Site("docs", "en", "nb")] public sealed partial class DocsSite : ISite;
         """;
 
-    private static GeneratorHarness.Run Run(string declarations) => GeneratorHarness.RunGenerator(new ModelGenerator(), Header + "\n" + declarations);
+    private static GeneratorHarness.Run Run(string declarations) => GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), Header + "\n" + declarations);
 
     [Theory]
     // ARN0001: lists hold primitives, never null items.
@@ -874,6 +874,7 @@ public sealed class CompleteModelGeneratorTests
         ["MultiLine"] = ("ARN0030", "[Computed, MultiLine] public string? N => null;"),
         ["Format"] = ("ARN0030", "[Computed, Format(\"email\")] public string? N => null;"),
         ["Stega"] = ("ARN0033", "[Computed, Stega(false)] public string? N => null;"),
+        ["Default"] = ("ARN0025", "[Computed, Default(true)] public bool N => false;"),
     };
 
     public static IEnumerable<object?[]> ComputedAttributeCases() =>

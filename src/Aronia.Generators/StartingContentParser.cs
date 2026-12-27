@@ -28,7 +28,7 @@ internal static class StartingContentParser
     private const int MaxDepth = 16;
 
     public static ParsedStartingContent Parse(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<FieldModel> computed,
-        List<DiagnosticInfo> diagnostics)
+        List<DiagnosticInfo> diagnostics, bool metadata = false)
     {
         var members = type.GetMembers("StartingContent");
         var statics = members.Where(m => m.IsStatic).ToList();
@@ -65,7 +65,11 @@ internal static class StartingContentParser
             return new ParsedStartingContent(null, LocationInfo.From(memberLocation), default);
         }
         var settingsLocation = LocationInfo.From(property.Locations.FirstOrDefault() ?? memberLocation);
-        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var syntax = metadata ? null : ModelParser.SyntaxIn<PropertyDeclarationSyntax>(compilation, property.DeclaringSyntaxReferences);
+        if (syntax is not null && !compilation.SyntaxTrees.Contains(syntax.SyntaxTree))
+        {
+            syntax = null;
+        }
         var expression = syntax?.Initializer?.Value ?? syntax?.ExpressionBody?.Expression;
         if (expression is null)
         {
@@ -74,7 +78,13 @@ internal static class StartingContentParser
                 $"the starting content of '{type.Name}' must be initialized with StartingContent.For<{type.Name}>()"));
             return new ParsedStartingContent(null, settingsLocation, default);
         }
-        var model = compilation.GetSemanticModel(expression.SyntaxTree);
+        var model = ModelParser.SemanticModelOf(compilation, expression);
+        if (model is null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, property.Locations.FirstOrDefault() ?? memberLocation, type.Name,
+                $"the starting content of '{type.Name}' can't be read from another compilation"));
+            return new ParsedStartingContent(null, settingsLocation, default);
+        }
         var steps = new List<(string Name, InvocationExpressionSyntax Invocation)>();
         var current = expression;
         var sawFor = false;

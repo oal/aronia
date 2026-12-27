@@ -626,3 +626,69 @@ public static class Visibility
     /// <summary>On a field: no reader on the Query API (a preview's included); the field is for authoring only.</summary>
     public const string Nobody = "nobody";
 }
+
+/// <summary>
+/// On the class that implements <see cref="IContentModel"/>: the package assemblies whose content types the model
+/// includes (<c>[ContentModel(Include = typeof(IFormInput))]</c>), one attribute for each package's type. A package
+/// assembly is one that declares <see cref="ContentPackageAttribute"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ContentModelAttribute : Attribute
+{
+    public ContentModelAttribute()
+    {
+    }
+
+    public ContentModelAttribute(Type include) => Include = include;
+
+    /// <summary>Any public type of the package's assembly: its assembly is read for content types from its metadata.</summary>
+    public Type? Include { get; set; }
+}
+
+/// <summary>
+/// On a package assembly (<c>[assembly: ContentPackage("form")]</c>): it brings content types to sites that name it,
+/// and declares the prefix its type keys start with (<c>form</c> or a key such as <c>formEmailInput</c>). The package's
+/// own build checks what a compiled assembly can express and writes no manifest.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, Inherited = false)]
+public sealed class ContentPackageAttribute(string prefix) : Attribute
+{
+    /// <summary>The prefix its type keys start with, a key itself or followed by an uppercase letter.</summary>
+    public string Prefix { get; } = prefix;
+}
+
+/// <summary>
+/// A default value other than the one a compiled assembly can read from an initializer (empty, zero, <c>false</c> or
+/// the enum member whose value is 0), such as <c>[Default(true)]</c>. The generator reads it for a package's types and
+/// a site's own. A package's initializer must agree with it. A list takes its items as several values or an array.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class DefaultAttribute : Attribute
+{
+    public DefaultAttribute(bool value) => Value = value;
+
+    public DefaultAttribute(int value) => Value = value;
+
+    public DefaultAttribute(long value) => Value = value;
+
+    public DefaultAttribute(double value) => Value = value;
+
+    public DefaultAttribute(string value) => Value = value;
+
+    public DefaultAttribute(object value) => Value = value;
+
+    public DefaultAttribute(params string[] values) => Value = values;
+
+    public DefaultAttribute(params int[] values) => Value = values;
+
+    public DefaultAttribute(params long[] values) => Value = values;
+
+    public DefaultAttribute(params double[] values) => Value = values;
+
+    public DefaultAttribute(params bool[] values) => Value = values;
+
+    public DefaultAttribute(params object[] values) => Value = values;
+
+    /// <summary>The default as declared: a scalar constant, or an array of them for a list.</summary>
+    public object Value { get; }
+}

@@ -72,25 +72,61 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (l, _) => l.OrderBy(x => x.Path, StringComparer.Ordinal).ToEquatableArray());
 
-        context.RegisterSourceOutput(types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups), static (spc, input) =>
+        // The packages are read in their own incremental step, keyed on the Include markers and the metadata references;
+        // its output holds equatable models, never a Compilation or a symbol.
+        var packageIncludes = allMarkers
+            .Select(static (markers, _) => markers.Count == 1 ? markers[0].Includes : default)
+            .WithTrackingName("PackageIncludes");
+        var packages = packageIncludes.Combine(context.MetadataReferencesProvider.Collect())
+            .Select(static (input, _) =>
+            {
+                var diagnostics = new List<DiagnosticInfo>();
+                var packageTypes = input.Left.Count == 0
+                    ? default(EquatableArray<TypeModel>)
+                    : ModelParser.ReadIncludedPackages(input.Left.Items, input.Right, diagnostics);
+                return new PackageReadResult(packageTypes, diagnostics.ToEquatableArray());
+            })
+            .WithTrackingName("Packages");
+        var sourcePackage = context.CompilationProvider
+            .Select(static (compilation, _) => ModelParser.ReadPackage(compilation.Assembly, metadata: false))
+            .WithTrackingName("SourcePackage");
+        var sourcePackageChecks = context.CompilationProvider
+            .Combine(sourcePackage)
+            .Select(static (input, _) => input.Right is null ? default(EquatableArray<DiagnosticInfo>) : ModelParser.CheckPackageAssembly(input.Left))
+            .WithTrackingName("SourcePackageChecks");
+
+        var emitInput = types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(packages).Combine(sourcePackage).Combine(sourcePackageChecks)
+            .WithTrackingName("EmitInput");
+        context.RegisterSourceOutput(emitInput, static (spc, input) =>
         {
-            var (((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels) = input;
-            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels);
+            var ((((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), packageModels), sourcePackageModel), packageCheckModels) = input;
+            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, packageModels, sourcePackageModel, packageCheckModels);
         });
     }
 
     private static void Emit(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<TypeModel> builtIns, EquatableArray<SiteModel> sites, EquatableArray<ModelMarker> markers,
-        EquatableArray<LabelFile> labelFiles, GroupsModel groups)
+        EquatableArray<LabelFile> labelFiles, GroupsModel groups, PackageReadResult packages, PackageInfo? sourcePackage, EquatableArray<DiagnosticInfo> sourcePackageChecks)
     {
-        var resolved = ModelResolver.Resolve(declared.Items, builtIns.Items);
+        if (sourcePackage is not null)
+        {
+            EmitPackage(context, declared, sites, sourcePackage, sourcePackageChecks);
+            return;
+        }
+        var declaredAll = declared;
+        if (packages.Types.Count > 0)
+        {
+            declaredAll = declared.Concat(packages.Types).ToEquatableArray();
+        }
+        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics));
+        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items);
         var types = resolved.Types;
         var hasErrors = false;
-        foreach (var diagnostic in ModelParser.CheckVisibility(declared, groups))
+        foreach (var diagnostic in ModelParser.CheckVisibility(declaredAll, groups))
         {
             context.ReportDiagnostic(diagnostic);
             hasErrors = true;
         }
-        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
+        foreach (var diagnostic in includeDiagnostics.Concat(declaredAll.SelectMany(t => t.Diagnostics)).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
@@ -113,7 +149,15 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             foreach (var type in group)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+                if (type.PackageAssembly is { } package)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, type.Location?.ToLocation(), type.Name, package,
+                        $"The key '{group.Key}' is used by more than one content type ({Diagnostics.DuplicateKey.Id})"));
+                }
+                else
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+                }
             }
             hasErrors = true;
         }
@@ -181,14 +225,53 @@ public sealed class ModelGenerator : IIncrementalGenerator
         var graphql = Aronia.GraphQL.Sdl.SdlWriter.Write(manifest);
         foreach (var error in graphql.Errors)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.NameCollision,
-                (CollisionLocation(error, orderedTypes, resolved.Objects, resolved.Enums) ?? marker.Location)?.ToLocation(), error.Name, error.Message));
+            var collision = Collision(error, orderedTypes, resolved.Objects, resolved.Enums);
+            var location = (collision.Location ?? marker.Location)?.ToLocation();
+            if (collision.PackageAssembly is { } package)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, location, collision.OwnerName, package,
+                    $"{error.Message} ({Diagnostics.NameCollision.Id})"));
+            }
+            else
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.NameCollision, location, error.Name, error.Message));
+            }
         }
         if (graphql.Errors.Count == 0)
         {
             context.AddSource("aronia.graphql.g.cs", EmitGraphQL(marker, graphql.Sdl));
         }
         context.AddSource($"{marker.ClassName}.Model.g.cs", EmitModel(marker, orderedTypes, orderedSites, resolved.Objects, resolved.Enums));
+    }
+
+    /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
+    private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites,
+        PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks)
+    {
+        if (!ModelParser.IsValidPackagePrefix(package.Prefix))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, package.PrefixLocation?.ToLocation(), "[assembly: ContentPackage]", package.AssemblyName,
+                $"its prefix '{package.Prefix}' isn't a valid key (start with a lowercase letter, then letters and digits)"));
+        }
+        var seen = new HashSet<DiagnosticInfo>();
+        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(packageChecks))
+        {
+            if (seen.Add(diagnostic))
+            {
+                context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            }
+        }
+        foreach (var diagnostic in ModelResolver.RetiredDiagnostics(declared.Items))
+        {
+            context.ReportDiagnostic(diagnostic);
+        }
+        foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            foreach (var type in group)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+            }
+        }
     }
 
     /// <summary>Builds the manifest text and its hash. The hash covers the manifest rendered without the hash property.</summary>
@@ -646,6 +729,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Add("attrs", new JObject().Add("schemaVersion", JNumber.From(1)))
             .Add("content", new JArray([])),
         "emptyList" => new JArray([]),
+        "list" => new JArray(value.Items.Select(item => (JNode)DefaultJson(item, objects))),
         "object" when objects.TryGetValue(value.Text!, out var obj) => ObjectDefault(obj, objects),
         _ => JNull.Instance,
     };
@@ -686,34 +770,62 @@ public sealed class ModelGenerator : IIncrementalGenerator
         return sb.ToString();
     }
 
-    /// <summary>Where a GraphQL name collision is reported: on what took the name second (a type, a field, an object or an enum).</summary>
-    private static LocationInfo? CollisionLocation(Aronia.GraphQL.Sdl.SdlError error, IReadOnlyList<TypeModel> types, IEnumerable<ObjectModel> objects, IEnumerable<EnumModel> enums)
+    private sealed record CollisionInfo(LocationInfo? Location, string OwnerName, string? PackageAssembly);
+
+    /// <summary>Where a GraphQL name collision is reported (on what took the name second), and its type and package.</summary>
+    private static CollisionInfo Collision(Aronia.GraphQL.Sdl.SdlError error, IReadOnlyList<TypeModel> types, IEnumerable<ObjectModel> objects, IEnumerable<EnumModel> enums)
     {
         switch (error.OwnerKind)
         {
             case "type":
-                return types.FirstOrDefault(t => t.Key == error.Owner)?.Location;
+            {
+                var type = types.FirstOrDefault(t => t.Key == error.Owner);
+                return new CollisionInfo(type?.Location, type?.Name ?? error.Owner, type?.PackageAssembly);
+            }
             case "field":
             {
                 var dot = error.Owner.LastIndexOf('.');
-                var (owner, key) = (error.Owner.Substring(0, dot), error.Owner.Substring(dot + 1));
-                var fields = types.FirstOrDefault(t => t.Key == owner)?.Fields ?? objects.FirstOrDefault(o => o.Name == owner)?.Fields;
-                return fields?.FirstOrDefault(f => f.Key == key)?.Location ?? types.FirstOrDefault(t => t.Key == owner)?.Location ?? objects.FirstOrDefault(o => o.Name == owner)?.Location;
+                var (owner, key) = dot < 0 ? (error.Owner, "") : (error.Owner.Substring(0, dot), error.Owner.Substring(dot + 1));
+                var type = types.FirstOrDefault(t => t.Key == owner);
+                if (type is not null)
+                {
+                    var field = type.Fields.FirstOrDefault(f => f.Key == key);
+                    return new CollisionInfo(field?.Location ?? type.Location, type.Name, type.PackageAssembly);
+                }
+                var obj = objects.FirstOrDefault(o => o.Name == owner);
+                if (obj is not null)
+                {
+                    var field = obj.Fields.FirstOrDefault(f => f.Key == key);
+                    return new CollisionInfo(field?.Location ?? obj.Location, obj.Name, obj.PackageAssembly);
+                }
+                return new CollisionInfo(null, owner, null);
             }
             case "object":
-                return objects.FirstOrDefault(o => o.Name == error.Owner)?.Location;
+            {
+                var obj = objects.FirstOrDefault(o => o.Name == error.Owner);
+                return new CollisionInfo(obj?.Location, obj?.Name ?? error.Owner, obj?.PackageAssembly);
+            }
             case "enum":
-                return enums.FirstOrDefault(e => e.Name == error.Owner)?.Location;
+            {
+                var e = enums.FirstOrDefault(e => e.Name == error.Owner);
+                return new CollisionInfo(e?.Location, e?.Name ?? error.Owner, e?.PackageAssembly);
+            }
             case "member":
             {
                 var dot = error.Owner.LastIndexOf('.');
-                var owner = enums.FirstOrDefault(e => e.Name == error.Owner.Substring(0, dot));
-                return owner?.Members.FirstOrDefault(m => m.Key == error.Owner.Substring(dot + 1))?.Location ?? owner?.Location;
+                var e = dot < 0 ? null : enums.FirstOrDefault(e => e.Name == error.Owner.Substring(0, dot));
+                var member = dot < 0 ? null : e?.Members.FirstOrDefault(m => m.Key == error.Owner.Substring(dot + 1));
+                return new CollisionInfo(member?.Location ?? e?.Location, e?.Name ?? error.Owner, e?.PackageAssembly);
             }
             case "interface":
-                return types.SelectMany(t => t.Fields).FirstOrDefault(f => f.Interface is { } i && (i == error.Owner || i.EndsWith("." + error.Owner, StringComparison.Ordinal)))?.Location;
+            {
+                var owner = types.FirstOrDefault(t => t.Fields.Any(f => f.Interface is { } i && (i == error.Owner || i.EndsWith("." + error.Owner, StringComparison.Ordinal))));
+                return owner is null
+                    ? new CollisionInfo(null, error.Owner, null)
+                    : new CollisionInfo(owner.Fields.FirstOrDefault(f => f.Interface is { } i && (i == error.Owner || i.EndsWith("." + error.Owner, StringComparison.Ordinal)))?.Location ?? owner.Location, owner.Name, owner.PackageAssembly);
+            }
             default:
-                return null;
+                return new CollisionInfo(null, error.Owner, null);
         }
     }
 
@@ -814,7 +926,16 @@ public sealed class ModelGenerator : IIncrementalGenerator
         sb.Append("        ManifestJson,\n");
         sb.Append("        ManifestHash,\n");
         sb.Append("        [").Append(string.Join(", ", types.Select(t => names[t.FullName] + "Info"))).Append("],\n");
-        sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
+        var packageObjects = objects.Where(o => o.PackageAssembly is not null).ToList();
+        if (packageObjects.Count == 0)
+        {
+            sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
+        }
+        else
+        {
+            sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("],\n");
+            sb.Append("        [").Append(string.Join(", ", packageObjects.Select(o => "new global::Aronia.ObjectTypeInfo<" + o.FullName + ">(" + names[o.FullName] + "ToFields)"))).Append("]);\n");
+        }
 
         foreach (var type in types)
         {
@@ -991,7 +1112,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
             switch (field.Accessor)
             {
                 case "list":
-                    return $"{Json}.ToList<{field.ItemType}>(fields, {key}, {ItemReader(field)})";
+                    var listRead = $"{Json}.ToList<{field.ItemType}>(fields, {key}, {ItemReader(field)})";
+                    return field.Default.Kind == "list" && field.Default.Items.Count > 0
+                        ? $"fields.ContainsKey({key}) ? {listRead} : {ListDefaultCode(field)}"
+                        : listRead;
                 case "enum":
                     read = $"{Json}.ToEnum(fields, {key}, {names[field.EnumName!]}FromKey)";
                     break;
@@ -1141,9 +1265,38 @@ public sealed class ModelGenerator : IIncrementalGenerator
             "decimal" => field.Default.Text + "m",
             "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == field.Default.Text).Name)}",
             "emptyList" => "[]",
+            "list" => ListDefaultCode(field),
             "object" => $"new {field.Default.Text}()",
             _ => throw new InvalidOperationException(field.Default.Kind),
         };
+
+        private string ListDefaultCode(FieldModel field)
+        {
+            if (field.Default.Items.Count == 0)
+            {
+                return "[]";
+            }
+            var itemType = field.ItemType ?? "object";
+            var items = field.Default.Items.Select(item => ItemDefaultCode(field, item));
+            return "new " + itemType + "[] { " + string.Join(", ", items) + " }";
+        }
+
+        private string ItemDefaultCode(FieldModel field, FieldDefault item)
+        {
+            var accessor = field.ItemAccessor;
+            return item.Kind switch
+            {
+                "string" when accessor == "slug" => $"new global::Aronia.Slug({Literal(item.Text!)})",
+                "string" => Literal(item.Text!),
+                "bool" => item.Text!,
+                "number" when accessor == "int64" => item.Text + "L",
+                "number" when accessor == "double" => item.Text!.Contains('.') || item.Text.Contains('E') ? item.Text + "d" : item.Text + ".0",
+                "number" => item.Text!,
+                "decimal" => item.Text + "m",
+                "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == item.Text).Name)}",
+                _ => throw new InvalidOperationException(item.Kind),
+            };
+        }
     }
 
     /// <summary>A type's C# name without its namespace or <c>@</c>: <c>global::Sample.Model.Article</c> and <c>global::Article</c> are both <c>Article</c>.</summary>
