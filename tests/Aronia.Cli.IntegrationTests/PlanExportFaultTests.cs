@@ -2438,4 +2438,36 @@ public sealed class PlanExportFaultTests
         AssertSameFiles(before, await SnapshotAsync(folder), full ? "unchanged full export" : "unchanged partial export");
         await NothingChangesAsync(cli, plan);
     }
+
+    // A key is a name, even when its text looks like the image's id.
+    [Theory]
+    [InlineData("reference")]
+    [InlineData("step")]
+    public async Task A_key_whose_text_is_an_images_id_does_not_name_the_image(string shape)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var other = DocsArticle("other", "en", "null");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + (shape == "step" ? other.Replace("key: other", $"key: \"{asset}\"", StringComparison.Ordinal)
+                : other.Replace("key: other", $"key: other\n    id: {Id(asset)}", StringComparison.Ordinal))
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + (shape == "step" ? "" : DocsArticle("two", "en", $"null, related: {{ $key: \"{asset}\" }}"))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image");
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+    }
 }

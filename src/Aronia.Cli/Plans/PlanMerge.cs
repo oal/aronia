@@ -162,39 +162,46 @@ internal static class PlanMerge
 
         // Every entry or asset a node's references resolve to: a plain id in any spelling, { id }, { $key }
         // (including an asset's key, "asset:<hash>"), or a $asset value.
+        // The text of a $key, and a step's own key, are names: they never count as an id, even when they look like one.
         async Task<HashSet<string>> ReferencesInAsync(JsonNode? node)
         {
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var current in Walk(node))
+            var pending = new Stack<JsonNode?>([node]);
+            while (pending.TryPop(out var current))
             {
-                if (current is JsonObject asset && asset.ContainsKey("$asset"))
+                switch (current)
                 {
-                    foreach (var id in await images.IdsOfAsync(asset).ConfigureAwait(false))
-                    {
+                    case JsonObject o:
+                        if (o.ContainsKey("$asset"))
+                        {
+                            ids.UnionWith(await images.IdsOfAsync(o).ConfigureAwait(false));
+                        }
+                        else if ((IsText(o["$key"]) || IsText(o["id"])) && Target(o) is { } reference)
+                        {
+                            ids.Add(reference);
+                        }
+                        var isStep = o.ContainsKey("create") || o.ContainsKey("set");
+                        foreach (var (name, child) in o)
+                        {
+                            if (name is not ("$asset" or "$key") && !(isStep && ReferenceEquals(o, node) && name == "key"))
+                            {
+                                pending.Push(child);
+                            }
+                        }
+                        break;
+                    case JsonArray array:
+                        foreach (var child in array)
+                        {
+                            pending.Push(child);
+                        }
+                        break;
+                    case JsonValue scalar when IsText(scalar) && Target(scalar) is { } id:
                         ids.Add(id);
-                    }
-                }
-                else if (current is JsonObject keyed && keyed["$key"] is JsonValue key && key.GetValueKind() == JsonValueKind.String)
-                {
-                    if (Target(keyed) is { } resolved)
-                    {
-                        ids.Add(resolved);
-                    }
-                }
-                else if (current is JsonObject identified && !identified.ContainsKey("$key")
-                    && identified["id"] is JsonValue idValue && idValue.GetValueKind() == JsonValueKind.String)
-                {
-                    if (Target(identified) is { } resolved)
-                    {
-                        ids.Add(resolved);
-                    }
-                }
-                else if (current is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String && Target(scalar) is { } resolved)
-                {
-                    ids.Add(resolved);
+                        break;
                 }
             }
             return ids;
+            static bool IsText(JsonNode? value) => value is JsonValue v && v.GetValueKind() == JsonValueKind.String;
         }
 
         var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
@@ -1040,7 +1047,7 @@ internal static class PlanMerge
                 // A step that takes an entry away names it, but not for a use of it.
                 foreach (var (name, value) in step)
                 {
-                    if (name is "set" or "delete" or "unpublish")
+                    if (name is "set" or "delete" or "unpublish" or "key")
                     {
                         continue;
                     }
