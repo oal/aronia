@@ -1,7 +1,13 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:a771762d9c92fd2c2baabc5b1545b3d09a66ee4c2ee62e1d816b57dcb7410f64",
+  "hash": "sha256:a1fdebe5d7183fc0c71c3950429d0a79679f339088bde91e3132eaa753422ef5",
   "sites": [
+    {
+      "id": "docs",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    },
     {
       "id": "main",
       "locales": ["en"],
@@ -17,6 +23,7 @@
       "localized": false,
       "titleField": "name",
       "route": null,
+      "allowedSites": ["main"],
       "fields": [
         {
           "key": "name",
@@ -228,5 +235,21 @@
       "types": ["surveyNote", "surveyText"],
       "fields": []
     }
-  ]
+  ],
+  "labels": {
+    "en": {
+      "surveyForm": "Survey",
+      "surveyForm.inputs": "Inputs",
+      "surveyForm.name": "Name",
+      "surveyText": "Text input",
+      "surveyText.prompt": "Prompt"
+    },
+    "nb": {
+      "surveyForm": "Sp\u00f8rreskjema",
+      "surveyForm.inputs": "Inndata",
+      "surveyForm.name": "Navn",
+      "surveyText": "Tekstfelt",
+      "surveyText.prompt": "Sp\u00f8rsm\u00e5l"
+    }
+  }
 }

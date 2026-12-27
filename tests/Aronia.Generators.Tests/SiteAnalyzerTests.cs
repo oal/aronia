@@ -210,4 +210,104 @@ public sealed class SiteAnalyzerTests
     [InlineData("\"Author\", \"Boss\", \"Boss\", \"Boss\"", "it goes more than 3 references deep; read the entry with a query of its own")]
     public async Task Refuses_an_include_that_names_none(string path, string why) =>
         Assert.Equal([$"ARN0035 Error [Include({path})] on 'TArticle' doesn't work: {why}"], await RunAsync(true, Template($"[Include({path})]") + All));
+
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_a_package_type_out_of_the_model_when_the_model_excepts_it(bool modelApart)
+    {
+        const string packageSource = """
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Shop.Package;
+            [Component("formEmail", Standalone = true)]
+            public sealed record EmailInput : IComponent
+            {
+                public string Value { get; init; } = "";
+            }
+            """;
+        const string modelSource = """
+            using Aronia;
+            using Shop.Package;
+            namespace Shop;
+            [ContentModel(Include = typeof(EmailInput), Except = [typeof(EmailInput)])]
+            public sealed partial class SiteModel : IContentModel
+            {
+                public static ContentModel Model => throw new System.NotSupportedException();
+            }
+            [Page("home")] public sealed record Home : IPage<Home>;
+            """;
+        const string siteSource = """
+            using Aronia.Razor;
+            using Shop;
+            public sealed class HomePage : PageTemplate<Home>;
+            """;
+        var token = TestContext.Current.CancellationToken;
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        List<MetadataReference> refs = [.. GeneratorHarness.References, MetadataReference.CreateFromFile(typeof(Aronia.Reading.IncludeAttribute).Assembly.Location)];
+
+        var razor = CSharpCompilation.Create("Aronia.Razor", [CSharpSyntaxTree.ParseText(Razor, Options, cancellationToken: token)], refs, options);
+        using var razorDll = new MemoryStream();
+        Assert.Empty(razor.Emit(razorDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(razorDll.ToArray()));
+        var package = CSharpCompilation.Create("Shop.Package", [CSharpSyntaxTree.ParseText(packageSource, Options, cancellationToken: token)], refs, options);
+        using var packageDll = new MemoryStream();
+        Assert.Empty(package.Emit(packageDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(packageDll.ToArray()));
+
+        IEnumerable<SyntaxTree> trees;
+        if (modelApart)
+        {
+            var model = CSharpCompilation.Create("Shop.Model", [CSharpSyntaxTree.ParseText(modelSource, Options, cancellationToken: token)], refs, options);
+            using var modelDll = new MemoryStream();
+            Assert.Empty(model.Emit(modelDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+            refs.Add(MetadataReference.CreateFromImage(modelDll.ToArray()));
+            trees = [CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)];
+        }
+        else
+        {
+            trees = [CSharpSyntaxTree.ParseText(modelSource, Options, cancellationToken: token), CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)];
+        }
+        var site = CSharpCompilation.Create("Shop.Site", trees, refs, options);
+        Assert.DoesNotContain(site.GetDiagnostics(token), d => d.Severity == DiagnosticSeverity.Error);
+        var found = await site.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+        Assert.DoesNotContain(found, d => d.Id == "ARN0034");
+
+        if (!modelApart)
+        {
+            var included = CSharpCompilation.Create("Shop.Included",
+                [CSharpSyntaxTree.ParseText(modelSource.Replace(", Except = [typeof(EmailInput)]", "", StringComparison.Ordinal), Options, cancellationToken: token),
+                 CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)], refs, options);
+            Assert.DoesNotContain(included.GetDiagnostics(token), d => d.Severity == DiagnosticSeverity.Error);
+            var includedFound = await included.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+            Assert.Contains(includedFound, d => d.Id == "ARN0034" && d.GetMessage(null).Contains("'EmailInput'", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Reports_a_type_from_a_live_compilation_reference_without_throwing()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        List<MetadataReference> refs = [.. GeneratorHarness.References, MetadataReference.CreateFromFile(typeof(Aronia.Reading.IncludeAttribute).Assembly.Location)];
+        var razor = CSharpCompilation.Create("Aronia.Razor", [CSharpSyntaxTree.ParseText(Razor, Options, cancellationToken: token)], refs, options);
+        using var razorDll = new MemoryStream();
+        Assert.Empty(razor.Emit(razorDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(razorDll.ToArray()));
+
+        var model = CSharpCompilation.Create("Shop.Model", [CSharpSyntaxTree.ParseText(Model, Options, cancellationToken: token)], refs, options);
+        refs.Add(model.ToMetadataReference());
+
+        const string siteSource = """
+            using Aronia.Razor;
+            using Shop;
+            public sealed class ArticlePage : PageTemplate<Article>;
+            """;
+        var site = CSharpCompilation.Create("Shop.Site", [CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)], refs, options);
+        Assert.Empty(site.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var found = await site.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+        Assert.DoesNotContain(found, d => d.Id == "AD0001");
+        Assert.Contains(found, d => d.Id == "ARN0034" && d.GetMessage(null).Contains("'Landing'", StringComparison.Ordinal));
+    }
 }
