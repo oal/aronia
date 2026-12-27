@@ -7,6 +7,9 @@ import { StoryRouter } from "../../testing/StoryRouter.js";
 import { DiscardDialog } from "./Discard.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { HistoryPanel } from "./History.js";
+import { useEarlier } from "./versions/useEarlier.js";
+import type { EditorSession, EditorTarget } from "./session.js";
+import type { FormModel, TypeDef } from "../model/form.js";
 import { LeaveDialog, UnfinishedDialog } from "./leave.js";
 
 const BASE = "/api/authoring/v1";
@@ -58,11 +61,16 @@ function dialogHost(): Handler {
           next: null,
         },
       };
-    if (path === `${BASE}/entries/${SAMPLE_ID}/diff`) return { status: 200, body: { entry: SAMPLE_ID, type: "sample", from: "published", to: "draft", parts: [{ locale: null, before: true, after: true, changes }] } };
+    if (path.endsWith("/restore")) return { status: 200, headers: { "aronia-confirm-token": "ct_3" }, body: { changes, unchanged: false, sideEffects: [], warnings: [] } };
     if (path === `${BASE}/entries/${SAMPLE_ID}/events`)
       return { status: 200, body: { items: [{ id: "e1", type: "entry.published", changeset: null, actor: people.nora, at: ago(60 * 24 * 6), payload: {} }], next: null } };
     return undefined;
   };
+}
+
+function HistoryOf({ target, session, model, type }: { target: EditorTarget; session: EditorSession; model: FormModel; type: TypeDef }) {
+  const earlier = useEarlier({ session, target, type, model, title: "Garden talk in April", mayBringBack: true });
+  return <HistoryPanel target={target} entryType="sample" model={model} session={session} earlier={earlier} onChoose={earlier.choose} />;
 }
 
 type Which = "discard" | "history" | "checkpoint" | "leave" | "unfinished";
@@ -81,7 +89,7 @@ function Dialog({ which }: { which: Which }) {
             <UnfinishedDialog isOpen={open} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
           ) : which === "history" ? (
             <div className="editor-drawer-panel" data-testid="history">
-              <HistoryPanel target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
+              <HistoryOf target={target} session={session} model={model} type={type} />
             </div>
           ) : (
             <CheckpointDialog isOpen={open} onOpenChange={setOpen} session={session} onDone={() => setOpen(false)} />
@@ -94,7 +102,7 @@ function Dialog({ which }: { which: Which }) {
 
 /**
  * The entry editor's dialogs, each over an open form: Discard the draft (what goes, and the version kept), the drawer's History
- * (versions and checkpoints, compare and restore), Save a version, and leaving with typing that didn't arrive.
+ * (versions and saved drafts; pressed, one shows what differs from the draft), Save a version, and leaving with typing that didn't arrive.
  * Publishing has stories of its own (PublishEntry.stories.tsx).
  */
 const meta = {

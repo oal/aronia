@@ -1,7 +1,7 @@
 // An earlier version on the stage (docs/spec/13-admin.md#saving): its page with what differs from the draft marked, where
 // one can be shown (versionPage.ts), else the differences as text; which version it is, whose and from when; and in the bar
 // Bring back and the way back to the draft. Drawn over the entry's own page, which stays loaded under it. Holds no rule.
-import { useEffect, useMemo, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { throughAgent, useAdminClient } from "../../app.js";
 import { BarSlot } from "../../components/frame.js";
@@ -15,6 +15,7 @@ import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
 import { EntryChanges } from "../../pages/changeset/EntryChanges.js";
 import { CompareFrame, type FrameStatus } from "../../pages/compare/CompareFrame.js";
+import type { CompareSide } from "../../pages/compare/scroll.js";
 import { ChangeSteps, ViewControl } from "../../pages/review/ReviewBar.js";
 import { useLetterKeys } from "../../pages/review/steps.js";
 import { changeTargets, useOutlines } from "../../pages/review/targets.js";
@@ -79,6 +80,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
     setWalked(false);
     setStatus(null);
   }, [version.id, page?.path, round]);
+  const onStatus = useCallback((_side: CompareSide, next: FrameStatus | null) => setStatus((now) => (now?.ready === next?.ready && now?.compares === next?.compares ? now : next)), []);
   const channel = useMemo(() => new PreviewChannel(), []);
 
   const current = steps.current?.key ?? null;
@@ -153,7 +155,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
                       if (!own) setWalked(!samePath(path, page.path));
                     }}
                     onFocus={nothing}
-                    onStatus={(_side, next) => setStatus(next)}
+                    onStatus={onStatus}
                   />
                 </div>
               </div>

@@ -105,6 +105,8 @@ export interface BarMenuItem {
 /** The main action: what a press does now, or that there is nothing to do. */
 export type MainAction =
   | { kind: "publish"; label: string; /** What a phone has room for. */ short: string; icon: IconName; disabled?: boolean }
+  /** Two texts to choose between, in this many fields: the press goes to the first. */
+  | { kind: "decide"; count: number }
   /** Something stops it: how much, and the press goes to it. */
   | { kind: "fix"; count: number }
   | { kind: "nothing" };
@@ -164,6 +166,10 @@ export function EntryActions({
             {t("bar.nothing.short")}
           </span>
         </span>
+      ) : main.kind === "decide" ? (
+        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-decide">
+          {t("bar.decide", { count: main.count })}
+        </Button>
       ) : main.kind === "fix" ? (
         <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
           {t("bar.fix", { count: main.count })}

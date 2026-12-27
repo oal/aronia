@@ -41,6 +41,8 @@ export interface OpenField {
   region: { path: string; locale: string; rect: RegionRect | null };
   /** It took the place of another one (no entrance). */
   switched?: boolean;
+  /** Opened to decide between two texts, from the bar: a page without its region leaves it to the form. */
+  decide?: boolean;
 }
 
 /** What the page around a surface asks of it. */
@@ -51,6 +53,8 @@ export interface SurfaceControl {
   mayLeave: () => boolean;
   /** Whether something typed isn't finished, for a question that is asked elsewhere. */
   unfinished: () => boolean;
+  /** Puts the keyboard in the field. */
+  focus: () => void;
 }
 
 export interface FieldSurfaceProps {
@@ -184,7 +188,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
     else if (changed) ask("changes");
     else close();
   };
-  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished }));
+  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished, focus: () => root.current !== null && void focusField(root.current) }));
   // The menu's marker is gone by the time the event bubbles (the menu closed in the meantime), so read it on the way
   // down, as WriteDocument does.
   const menuEscape = useRef<Element | null>(null);

@@ -1,0 +1,287 @@
+// An earlier version on the stage and two texts to decide between (docs/spec/13-admin.md#saving), against a small host that
+// keeps a draft: a version's page or its text, bringing back all of it or one field, Undo, a draft that changed meanwhile;
+// and a conflict opened at its field over the page, or in the drawer where the page doesn't show it, one after the other.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { RouterProvider } from "@tanstack/react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PREVIEW_SUPPORT } from "../src/editor/preview/support.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { memoryRouter } from "../src/router.js";
+import { accessOf, axeViolations, fakeHost, openDrawer, servicesFor, sizeWindow, type Call, type Json } from "./harness.js";
+
+const BASE = "/api/authoring/v1";
+const ORIGIN = "https://preview.example.com";
+const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
+const CS = "0195f3b0-0000-7000-8000-00000000c501";
+type Fields = { [field: string]: Json };
+const url = (call: Call) => new URL(call.path, "https://cms.example.com");
+const pathOf = (call: Call) => url(call).pathname;
+const text = (key: string, label: string, more: { [key: string]: Json } = {}): Json => ({ key, kind: "text", label, localized: true, ...more });
+const manifest: Json = {
+  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", route: { pattern: "/{slug}" }, fields: [text("heading", "Heading", { required: true }), text("summary", "Summary", { nullable: true }), text("intro", "Intro", { nullable: true })] }],
+  objects: [],
+  enums: [],
+  labels: {},
+};
+const kari = { kind: "user", id: "kari@example.com", client: null, name: "Kari Nordmann" };
+const version = (id: string, number: number, more: { [key: string]: Json } = {}): Json => ({ id, number, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: kari, createdAt: `2026-11-0${number}T08:00:00Z`, parents: [], current: false, ...more });
+const OLD: Fields = { heading: "Old heading", summary: "Old summary", intro: "An intro" };
+const refused = (status: number, code: string, reason: string) => ({ status, body: { type: "about:blank", title: "No", status, code, reason, detail: "The host said no.", errors: [] } as Json });
+
+class Cms {
+  fields: Fields = { heading: "New heading", summary: "New summary", intro: "An intro" };
+  revision = 3;
+  markers: Json[] = [];
+  /** Another person's save lands just before the next restore. */
+  before: (() => void) | null = null;
+  restores: { fields: string[] | null; dry: boolean; base: number }[] = [];
+  operations = ["access.mine", "entries.get", "entries.update", "entries.versions", "entries.getVersion", "entries.restoreVersion", "entries.diff", "entries.events", "drafts.lease", "drafts.resolveConflicts", "preview.createToken", "schema.get", "sites.list", "changesets.compare"];
+  entry(): Json {
+    return { id: ID, type: "article", locale: "en", sys: { site: "main", version: null, revision: this.revision, status: "changed", title: this.fields["heading"] ?? null, url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [], conflicts: this.markers }, fields: { ...this.fields } };
+  }
+  save(more: Fields) {
+    this.fields = { ...this.fields, ...more };
+    this.revision++;
+  }
+  fake = fakeHost((call) => {
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: this.operations }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === "/api/query/v1/sites/main/resolve")
+      return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
+    if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      this.save((call.body as { set?: Fields }).set ?? {});
+      return { status: 200, body: { entry: this.entry(), warnings: [] } };
+    }
+    if (path === `${BASE}/entries/${ID}`) return { status: 200, body: this.entry() };
+    if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: { items: [version("v-4", 4, { kind: "checkpoint", reason: "autosave" }), version("v-3", 3, { changeset: CS, current: true }), version("v-2", 2)], next: null } };
+    if (path === `${BASE}/entries/${ID}/versions/v-9`) return { status: 200, body: { entry: ID, type: "article", version: version("v-9", 9), parent: null, fields: {} } };
+    if (path.endsWith("/restore")) {
+      const dry = url(call).searchParams.get("dryRun") === "true";
+      const body = call.body as { fields?: string[]; baseRevision: number };
+      this.restores.push({ fields: body.fields ?? null, dry, base: body.baseRevision });
+      if (body.baseRevision !== this.revision) return refused(409, "conflict", "revisionMismatch");
+      const changes = Object.keys(OLD).filter((f) => (body.fields ?? Object.keys(OLD)).includes(f) && OLD[f] !== this.fields[f]).map((f) => ({ path: f, before: this.fields[f] ?? null, after: OLD[f]! }));
+      if (!dry) {
+        if (call.confirmToken !== "ct") return refused(409, "conflict", "badConfirmToken");
+        this.save(Object.fromEntries(changes.map((c) => [c.path, c.after])));
+      }
+      return { status: 200, headers: dry ? { "aronia-confirm-token": "ct" } : {}, body: { entry: this.entry(), changes, unchanged: changes.length === 0, sideEffects: [], warnings: [] } };
+    }
+    if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "draft", to: "v-2", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "summary", before: this.fields["summary"] ?? null, after: "Old summary" }] }] } };
+    if (path === `${BASE}/changesets/${CS}/compare`)
+      return { status: 200, body: { changeset: CS, state: "published", entries: [{ entry: ID, type: "article", title: "Old heading", kind: "changed", parts: [{ locale: "en", before: "v-2", after: "v-3", current: "v-3" }], pages: [{ site: "main", locale: "en", path: "/news/hello", key: null, previousPath: null }], changedAgain: null, beforeMissing: false }], total: 1, next: null, publishedAt: "2026-11-03T08:00:00Z", publishedBy: kari, visibility: "current" } };
+    if (path === `${BASE}/entries/${ID}/conflicts`) {
+      const { resolutions } = call.body as { resolutions: { field: string; take: string }[] };
+      for (const { field, take } of resolutions) {
+        const marker = this.markers.find((m) => (m as { field: string }).field === field) as { theirs: Json } | undefined;
+        if (take === "theirs" && marker) this.fields = { ...this.fields, [field]: marker.theirs };
+        this.markers = this.markers.filter((m) => m !== marker);
+      }
+      this.revision++;
+      return { status: 200, body: { entry: this.entry(), warnings: [] } };
+    }
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
+    if (path.endsWith("/events") || path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
+    if (path === `${BASE}/preview-tokens`) return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: `arp_${JSON.stringify(call.body).length}` } };
+    return undefined;
+  });
+  tokens() {
+    return this.fake.calls.filter((c) => pathOf(c) === `${BASE}/preview-tokens`).map((c) => c.body);
+  }
+}
+
+beforeEach(() => sizeWindow(1440));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
+  PREVIEW_SUPPORT.clear();
+});
+
+const FEATURES = ["fields", "open", "browse", "edit", "patch", "blocks", "compare"];
+
+/** Speaks as the site in a frame. */
+function siteIn(iframe: HTMLIFrameElement) {
+  const post = vi.fn<(data: { type: string; [key: string]: unknown }, origin: string) => void>();
+  const win = { postMessage: post };
+  Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => win });
+  const say = (data: { type: string; [key: string]: unknown }) =>
+    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window })));
+  return { say, sent: (type: string) => post.mock.calls.map(([m]) => m).filter((m) => m.type === type) };
+}
+
+async function open(cms: Cms, search = "", features: string[] | null = FEATURES) {
+  const router = memoryRouter(`/admin/entries/${ID}?locale=en${search}`);
+  render(
+    <FakeAdmin services={servicesFor(cms.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` })} queries={testQueryClient()}>
+      <RouterProvider router={router} />
+    </FakeAdmin>,
+  );
+  const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+  const site = siteIn(iframe);
+  await screen.findByTestId("editor-drawer-toggle");
+  if (features) site.say({ type: "aronia:ready", path: "/news/hello", features });
+  return { router, iframe, ...site };
+}
+
+async function pick(index: number) {
+  await openDrawer("history");
+  await waitFor(() => expect(screen.getAllByTestId("history-pick")).toHaveLength(3));
+  fireEvent.click(screen.getAllByTestId("history-pick")[index]!);
+  return screen.findByTestId("version-stage");
+}
+
+describe("an earlier version on the stage", () => {
+  it("shows its page as the changeset that replaced it had it before, marks what differs, and goes back to the draft", async () => {
+    const cms = new Cms();
+    const { iframe } = await open(cms);
+    const stage = await pick(2);
+    const frame = await within(stage).findByTestId<HTMLIFrameElement>("preview-frame");
+    expect(cms.tokens().at(-1)).toMatchObject({ versions: { changeset: CS, side: "before" } });
+    const site = siteIn(frame);
+    site.say({ type: "aronia:ready", path: "/news/hello", features: FEATURES });
+    await waitFor(() => expect(JSON.stringify(site.sent("aronia:outline").at(-1))).toContain("summary"));
+    expect(screen.getByTestId("version-note").textContent).toContain("Kari Nordmann");
+    expect(screen.queryByTestId("editor-mode")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(screen.getByTestId("version-close"));
+    expect(screen.queryByTestId("version-stage")).toBeNull();
+    // The entry's own page was never drawn again.
+    expect(screen.getByTestId("preview-frame")).toBe(iframe);
+    expect(screen.getByTestId("editor-mode")).toBeTruthy();
+    expect(cms.restores.every((r) => r.dry)).toBe(true);
+  });
+
+  it("shows what is published now by the published token, and a saved draft as text", async () => {
+    const cms = new Cms();
+    await open(cms);
+    const stage = await pick(1);
+    await within(stage).findByTestId("preview-frame");
+    expect(cms.tokens().at(-1)).toMatchObject({ published: true });
+    fireEvent.click(screen.getAllByTestId("history-pick")[0]!);
+    expect(await screen.findByTestId("version-text")).toBeTruthy();
+    expect(screen.getByTestId("version-note").textContent).toContain("A saved draft has no page to show");
+  });
+
+  it("loads no second frame for an older overlay, which would show the wrong page", async () => {
+    const cms = new Cms();
+    await open(cms, "", ["fields"]);
+    const stage = await pick(2);
+    await waitFor(() => expect(screen.getByTestId("version-note").textContent).toContain("too old to show two versions"));
+    expect(within(stage).queryByTestId("preview-frame")).toBeNull();
+  });
+
+  it("brings back all of it after saving what was typed, and Undo keeps what was changed since", async () => {
+    const cms = new Cms();
+    await open(cms, "&mode=edit");
+    await openDrawer("fields");
+    const intro = screen.getByRole("textbox", { name: /^Intro/ });
+    fireEvent.change(intro, { target: { value: "Typed just now" } });
+    await pick(2);
+    const back = await screen.findByTestId<HTMLButtonElement>("version-bring-back");
+    await waitFor(() => expect(cms.fields["intro"]).toBe("Typed just now"));
+    await waitFor(() => expect(back.disabled).toBe(false));
+    fireEvent.click(back);
+    await waitFor(() => expect(cms.fields).toEqual(OLD));
+    const toast = await screen.findByTestId("toast");
+    expect(screen.queryByTestId("version-stage")).toBeNull();
+    // Changed again before Undo: that stays, the rest goes back.
+    await openDrawer("fields");
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    expect(heading).toHaveProperty("value", "Old heading");
+    fireEvent.change(heading, { target: { value: "A third heading" } });
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(cms.fields).toEqual({ heading: "A third heading", summary: "New summary", intro: "Typed just now" }));
+  });
+
+  it("brings back one field, and leaves the rest and the version on the stage", async () => {
+    const cms = new Cms();
+    await open(cms);
+    await pick(2);
+    fireEvent.click(await screen.findByRole("button", { name: "Bring back Summary" }));
+    await waitFor(() => expect(cms.fields).toMatchObject({ heading: "New heading", summary: "Old summary" }));
+    expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: ["summary"], dry: false, base: 3 }]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Bring back Summary" })).toBeNull());
+    expect(screen.getByTestId("version-stage")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(cms.fields["summary"]).toBe("New summary"));
+  });
+
+  it("writes nothing when someone saved meanwhile, says so, and shows what differs now", async () => {
+    const cms = new Cms();
+    await open(cms);
+    await pick(2);
+    const back = await screen.findByTestId<HTMLButtonElement>("version-bring-back");
+    await waitFor(() => expect(back.disabled).toBe(false));
+    act(() => cms.save({ summary: "Kari's summary" }));
+    fireEvent.click(back);
+    expect(await screen.findByTestId("version-moved")).toBeTruthy();
+    expect(cms.fields["summary"]).toBe("Kari's summary");
+    await waitFor(() => expect(cms.restores.at(-1)).toMatchObject({ dry: true, base: 4 }));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("version-bring-back").disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("version-bring-back"));
+    await waitFor(() => expect(cms.fields["summary"]).toBe("Old summary"));
+  });
+
+  it("only shows the version to someone who may not restore", async () => {
+    const cms = new Cms();
+    cms.operations = cms.operations.filter((o) => o !== "entries.restoreVersion");
+    await open(cms);
+    await pick(2);
+    expect((await screen.findByTestId("history-differs")).textContent).toContain("Summary");
+    expect(screen.queryByTestId("version-bring-back")).toBeNull();
+    expect(screen.queryByTestId("history-bring-back")).toBeNull();
+    expect(cms.restores).toEqual([]);
+  });
+});
+
+const marker = (field: string, theirs: string, mine: string): Json => ({ field, base: null, published: "v-9", theirs, mine, at: "2026-11-29T08:00:00Z", locale: "en" });
+const rect = { x: 100, y: 100, width: 200, height: 40 };
+
+describe("two texts to decide between", () => {
+  it("leads from Browse to the first at its field over the page, then to the next, and leaves the last open", async () => {
+    const cms = new Cms();
+    cms.markers = [marker("summary", "Kari's summary", "New summary"), marker("heading", "Kari's heading", "New heading")];
+    const { say, sent } = await open(cms);
+    fireEvent.click(await screen.findByRole("button", { name: "2 to decide" }));
+    await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "heading", locale: "en" } }));
+    say({ type: "aronia:region", path: "heading", rect });
+    const surface = await screen.findByTestId("field-surface");
+    expect(await within(surface).findByText("Kari Nordmann published another version of this")).toBeTruthy();
+    expect(within(surface).getByText("Kari's heading")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(surface).getByRole("button", { name: "Take theirs" }));
+    await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "summary" } }));
+    say({ type: "aronia:region", path: "summary", rect });
+    expect(screen.getByRole("button", { name: "1 to decide" })).toBeTruthy();
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Summary" })).getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(screen.queryByTestId("editor-decide")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Summary" })).toBeTruthy();
+    expect(cms.fields).toMatchObject({ heading: "Kari's heading", summary: "New summary" });
+  });
+
+  it("opens in the drawer where the page has no region of it", async () => {
+    const cms = new Cms();
+    cms.markers = [marker("summary", "Kari's summary", "New summary")];
+    const { say, sent } = await open(cms);
+    fireEvent.click(await screen.findByTestId("editor-decide"));
+    await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "summary" } }));
+    say({ type: "aronia:region", path: "summary", rect: null });
+    await waitFor(() => expect(screen.queryByTestId("field-surface")).toBeNull());
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(false);
+    expect(within(screen.getByTestId("editor-drawer")).getByTestId("field-marker")).toBeTruthy();
+  });
+
+  it("opens the field a review names over the page, once the page is there", async () => {
+    const cms = new Cms();
+    cms.markers = [marker("summary", "Kari's summary", "New summary")];
+    const { say, sent } = await open(cms, "&mode=edit&field=summary", null);
+    expect(sent("aronia:opened")).toEqual([]);
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
+    say({ type: "aronia:ready", path: "/news/hello", features: FEATURES });
+    await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "summary" } }));
+  });
+});

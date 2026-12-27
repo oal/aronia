@@ -1018,12 +1018,12 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   const conflictA = a.page.locator('[data-path="heading"] [data-testid="field-conflict"]');
   await conflictA.waitFor({ timeout: 15_000 });
   await conflictA.getByText("A guide to winter pruning, revised").waitFor({ timeout: 5_000 });
-  await conflictA.getByRole("button", { name: "Keep yours" }).click();
+  await conflictA.getByRole("button", { name: "Keep mine" }).click();
   await a.page.locator('[data-path="summary"] textarea').focus();
   await saved(a.page, "the kept heading");
-  if ((await read(article)).heading !== "Winter pruning, a guide") fail("Keep yours didn't write A's heading");
+  if ((await read(article)).heading !== "Winter pruning, a guide") fail("Keep mine didn't write A's heading");
   await b.context.close();
-  ok("two browsers changing one field: the second showed both values, and Keep yours wrote it");
+  ok("two browsers changing one field: the second showed both values, and Keep mine wrote it");
 
   // 7. A conflict with Kari's change (the screenshot): she rewrites the summary; Ola, not having seen it, does too.
   await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
@@ -1693,7 +1693,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   ok("Discard listed what would be lost, honoured the confirmation, and the form re-read the draft");
 
   // 6. A conflict marker: Ola's changeset changes the summary; Kari publishes another summary meanwhile. The changeset's
-  // form shows base, published and this draft on the field; Take the published resolves it.
+  // form shows base, published and this draft on the field; Take theirs resolves it.
   const markerSet = (await asOla("POST", "changesets", { title: "Summary rewrite" })).id;
   await asOla("PATCH", `entries/${article}`, { changeset: markerSet, locale: "en", set: { summary: "The changeset's summary." } });
   await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's published summary." } });
@@ -1709,14 +1709,14 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const markerShot = join(out, "marker-en-light-desktop.png");
   await m.page.locator('[data-path="summary"]').screenshot({ path: markerShot });
   written.push(markerShot);
-  await marker.getByRole("button", { name: "Take the published" }).click();
+  await marker.getByRole("button", { name: "Take theirs" }).click();
   await marker.waitFor({ state: "detached", timeout: 15_000 });
   await until("the resolved summary isn't the published one", async () => (await read(article, "en", markerSet)).summary === "Kari's published summary.");
   const conflicts = (await asDev("GET", `entries/${article}?locale=en&changeset=${markerSet}`)).sys.conflicts ?? [];
   if (conflicts.length !== 0) fail(`the marker is still there: ${JSON.stringify(conflicts)}`);
   await m.context.close();
   await asOla("POST", `changesets/${markerSet}/abandon`, {});
-  ok("a conflict marker showed base, published and this draft on its field, and Take the published resolved it");
+  ok("a conflict marker showed base, published and this draft on its field, and Take theirs resolved it");
 
   // 7. Working in a changeset from the bar: the switch open, a new changeset, the frame; the editor follows it.
   const w = await open();

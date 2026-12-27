@@ -8,7 +8,8 @@ import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
-import type { ReviewRow } from "./entries.js";
+import { isObject } from "../../model/diff.js";
+import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
 type Problem = NonNullable<Validation["problem"]>;
@@ -21,12 +22,19 @@ export function isStopped(conflicts: number, validation: Validation | undefined)
   return conflicts > 0 || (validation !== undefined && !validation.valid);
 }
 
+/** Where a part's first conflict is decided: its field, in Edit, over the entry's page where the page shows it. */
+export function conflictSearch(changeset: string, part: HeldEntry["parts"][number]): { changeset: string; locale?: string; mode: "edit"; field?: string } {
+  const first = part.conflicts.find(isObject);
+  const field = first?.["field"];
+  return { changeset, ...(part.locale ? { locale: part.locale } : {}), mode: "edit", ...(typeof field === "string" ? { field } : {}) };
+}
+
 export function ReviewProblems({ changeset, rows, conflicts, result, error, pending }: { changeset: string; rows: readonly ReviewRow[]; conflicts: number; result: Validation | undefined; error: Error | null; pending: boolean }) {
   const { t } = useI18n();
   const nameOf = (id: string) => rows.find((r) => r.id === id)?.name ?? id;
   const inConflict = rows.flatMap((row) => {
     const parts = (row.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
-    return parts.length > 0 ? [{ row, count: parts.reduce((n, p) => n + p.conflicts.length, 0), locale: parts[0]!.locale }] : [];
+    return parts.length > 0 ? [{ row, count: parts.reduce((n, p) => n + p.conflicts.length, 0), search: conflictSearch(changeset, parts[0]!) }] : [];
   });
   const listed = result?.problems ?? [];
   const total = result?.problemCount ?? listed.length;
@@ -42,9 +50,9 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
         <Notice tone="warning" role="alert" testId="changeset-conflicts" title={t("csEntries.conflictsTitle", { count: conflicts })}>
           <p>{t("csEntries.conflictsText")}</p>
           <ul className="problem-list">
-            {inConflict.map(({ row, count, locale }) => (
+            {inConflict.map(({ row, count, search }) => (
               <li key={row.id}>
-                <Link to="/entries/$id" params={{ id: row.id }} search={{ changeset, ...(locale ? { locale } : {}) }} className="text-link" data-testid="problem-conflict">
+                <Link to="/entries/$id" params={{ id: row.id }} search={search} className="text-link" data-testid="problem-conflict">
                   {row.name}
                 </Link>
                 {count > 1 ? ` (${count})` : null}

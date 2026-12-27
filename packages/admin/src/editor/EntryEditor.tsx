@@ -26,6 +26,7 @@ import { useEntryCheck, type FoundProblem } from "./check.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { takeCreated } from "./created.js";
+import { decisionsOf } from "./decisions.js";
 import { DiscardDialog } from "./Discard.js";
 import { EntryActions, Holders, SaveIndicator, type BarMenuItem, type MainAction } from "./EditorBar.js";
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
@@ -190,6 +191,9 @@ interface ShownEntry {
   /** The locale the address names: for an entry without locales, the one it was opened from (a page in the preview). */
   locale: string | null;
 }
+
+/** How long a field to decide waits for the page to say whether it can show it. */
+const DECIDE_WAIT_MS = 4000;
 
 /** The language Translate last showed beside the form, for this tab. */
 const TRANSLATION_KEY = "aronia:translation";
@@ -561,10 +565,26 @@ function Editor({
     return region !== null && region.rect !== undefined && !fieldsBeside && region.entry === target.entry && region.path === focusField ? region : null;
   });
   const arrivedRef = useRef(arrived);
+  // A field that waits for a decision, on its way to being opened: over the page once the page can say where it is.
+  const [deciding, setDeciding] = useState<string | null>(null);
+  // The one the person was led to: the next follows once it is decided.
+  const led = useRef<string | null>(null);
+  const decisions = decisionsOf(session, type);
+  const decisionKey = decisions.join("\n");
+  /** Goes to a field that waits for a decision, in Edit: Browse opens no field. */
+  const decide = useLatest((path: string) => {
+    if (!mayLeaveField()) return;
+    led.current = path;
+    setDeciding(path);
+    if (mode === "browse" && modes.includes("edit"))
+      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
+  });
   useEffect(() => {
     if (!focusField) return;
     channel.highlight({ entry: target.entry, path: focusField });
-    if (arrivedRef.current === null) openAtField(focusField);
+    if (arrivedRef.current !== null) return;
+    if (decisions.includes(focusField)) decide(focusField);
+    else openAtField(focusField);
   }, [focusField, channel, target.entry, openAtField]);
   useEffect(() => {
     if (arrived === null || ownStage === null) return;
@@ -574,6 +594,43 @@ function Editor({
     if (overPage && nameable(arrived.path)) openOver(arrived);
     else openAtField(arrived.path);
   }, [arriving, arrived, ownStage, overPage]);
+  const [pageReady, setPageReady] = useState(0);
+  const openDecision = useLatest((path: string, now: boolean): boolean => {
+    if (!overPage || fieldsBeside || !nameable(path)) goToField(path);
+    else if (channel.has("open")) setOpenField((before) => ({ path, region: { path, locale: target.locale ?? usesLocale ?? "", rect: null }, switched: before !== null, decide: true }));
+    else if (now) goToField(path);
+    else return false;
+    return true;
+  });
+  useEffect(() => {
+    if (deciding === null || ownStage === null || mode === "browse" || frame.pending) return;
+    if (openDecision(deciding, false)) {
+      setDeciding(null);
+      return;
+    }
+    // A page that says nothing (an older one, or none that answers): the field opens among all the others.
+    const timer = setTimeout(() => {
+      openDecision(deciding, true);
+      setDeciding(null);
+    }, DECIDE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [deciding, ownStage, mode, frame.pending, pageReady, openDecision]);
+  // Decided: the next one opens. After the last the field stays open, so the text can still be changed.
+  const onDecided = useLatest(() => {
+    const was = led.current;
+    if (was === null || decisions.includes(was)) return;
+    led.current = null;
+    if (readOnly) return;
+    if (decisions[0] !== undefined) return decide(decisions[0]);
+    announce(t("decide.done"));
+    // The button pressed went with the choice: the keyboard goes on in the field.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      if (surface.current !== null) surface.current.focus();
+      else revealPath(was);
+    });
+  });
+  useEffect(() => onDecided(), [decisionKey, onDecided]);
   /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
   const goToField = (path: string) => {
     if (!mayLeaveField()) return;
@@ -621,6 +678,7 @@ function Editor({
     // The one open: a press on its own region changes nothing.
     if (field !== null && here && focus.path === field.region.path) return;
     if (!mayLeaveField()) return;
+    led.current = null;
     setElsewhere(own ? null : focus);
     awaitSecondPress(channel.element, focus.rect ?? null);
     if (!here) {
@@ -641,12 +699,15 @@ function Editor({
       // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
       if (!fieldDrawer && mayLeaveField()) setOpenField((open) => (open?.region.path === region.path ? null : open));
     }
+    // A field to decide that the page doesn't show: it opens among all the others.
+    else if (field.decide === true && region.rect === null && field.region.rect === null) goToField(field.path);
     // The region moved: only that, of the field open now (it may have closed since this was drawn).
     else setOpenField((open) => (open?.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
   });
   // The page showed, or loaded again: the site renders what is saved, so text that isn't (refused, on its way) is drawn on
   // it again, and the draft is read again, so what is typed there is based on what the page shows.
   const onShown = useLatest((walked: boolean) => {
+    setPageReady((n) => n + 1);
     if (walked) {
       // Over what isn't finished in it the open field stays: going to the page's entry asks about it.
       if (surface.current?.unfinished() !== true) setOpenField(null);
@@ -662,6 +723,7 @@ function Editor({
   });
   /** The field closed: the page has the focus again, where nothing else took it. */
   const closeField = useCallback(() => {
+    led.current = null;
     setOpenField(null);
     requestAnimationFrame(() => {
       const at = document.activeElement;
@@ -800,14 +862,16 @@ function Editor({
   if (drawer.open && tab === "history" && !historyMade) setHistoryMade(true);
   const panel = (id: DrawerTab) => ({ className: "editor-drawer-panel", role: "tabpanel", id: tabIds(DRAWER_TABS, id).panel, "aria-labelledby": tabIds(DRAWER_TABS, id).tab, hidden: frame.pending || tab !== id });
 
-  // The main action: what stops the entry from publishing first, then publishing, and nothing where nothing is new. A
+  // The main action: what stops the entry from publishing first (two texts to choose between, then the rest), then publishing, and nothing where nothing is new. A
   // check's problems count until the draft is saved again.
-  const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...session.conflictList().map((c) => c.path), ...session.markers.map((m) => m.field)];
+  const waits = session.heldAt().map((h) => pathOf(h.change));
   const toFix = waits.length + (checkCurrent ? problems.length : 0);
   const nothing =
     target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
   const main: MainAction | null =
-    toFix > 0 && !readOnly
+    decisions.length > 0 && !readOnly
+      ? { kind: "decide", count: decisions.length }
+      : toFix > 0 && !readOnly
       ? { kind: "fix", count: toFix }
       : publishAction === null
         ? null
@@ -822,7 +886,8 @@ function Editor({
             };
   const onMain = () => leaveField(goMain);
   const goMain = () => {
-    if (main?.kind === "publish") {
+    if (main?.kind === "decide") decide(decisions[0]!);
+    else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
     } else if (waits[0] !== undefined) goToField(waits[0]);

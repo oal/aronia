@@ -17,6 +17,7 @@ import { entriesWithPages } from "../../editor/preview/changesetPage.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { PreviewChannel, samePath, type FocusRequest, type ScrollPosition } from "../../editor/preview/link.js";
 import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
+import type { EditorSearch } from "../../editor/search.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { defaultCompareView, listEntryChanges } from "../../model/changes.js";
 import type { FormModel } from "../../model/form.js";
@@ -39,7 +40,7 @@ import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
 import { ReviewFrames } from "./ReviewFrames.js";
 import { ReviewHistory } from "./ReviewHistory.js";
 import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
-import { isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
+import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
 import { useLetterKeys, useSteps } from "./steps.js";
 import { changeTargets, useOutlines } from "./targets.js";
 
@@ -291,19 +292,19 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const gone = row?.compared?.kind === "deleted";
   const edits = !published && offers.workIn;
   const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}) };
-  const toEditor = (to: { changeset?: string; locale?: string }) => {
+  const toEditor = (to: EditorSearch) => {
     void (async () => {
       await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(shows ? { view: search.view ?? shows } : {}), ...(current ? { change: current } : {}) }, replace: true });
       await navigate({ to: "/entries/$id", params: { id: selected }, search: to });
     })();
   };
-  const leaving = (to: { changeset?: string; locale?: string }) => (event: MouseEvent) => {
+  const leaving = (to: EditorSearch) => (event: MouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     toEditor(to);
   };
   const conflicts = (row?.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
-  const conflictSearch = { changeset: id, ...(conflicts[0]?.locale ? { locale: conflicts[0].locale } : {}) };
+  const toConflict = conflicts[0] ? conflictSearch(id, conflicts[0]) : null;
 
   const builtIn = builtInLabel(t);
   const entryChanges = (level: 3 | 4) =>
@@ -400,8 +401,8 @@ export function Review({ view, published, loaded, complete, fetching, error, val
               {againNote ? <p className="review-note">{againNote}</p> : null}
               {pagesOn ? <ReviewPages title={row?.name ?? ""} pages={pages.pages} withoutPage={pages.withoutPage} current={pages.chosen?.key ?? null} onPage={onPage} /> : null}
               <div className="review-entry-actions">
-                {conflicts.length > 0 ? (
-                  <Link to="/entries/$id" params={{ id: selected }} search={conflictSearch} onClick={leaving(conflictSearch)} className="text-link review-conflict" data-testid="entry-conflict">
+                {toConflict !== null ? (
+                  <Link to="/entries/$id" params={{ id: selected }} search={toConflict} onClick={leaving(toConflict)} className="text-link review-conflict" data-testid="entry-conflict">
                     {t("csEntries.conflicts", { count: conflicts.reduce((n, p) => n + p.conflicts.length, 0) })}
                   </Link>
                 ) : null}

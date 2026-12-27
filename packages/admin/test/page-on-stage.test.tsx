@@ -457,7 +457,7 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     cms.theirs(ID, "Kari's heading");
     type(iframe, "Kari's heading", "Kari's better heading");
     await waitFor(() => expect(cms.heading(ID)).toBe("Kari's better heading"));
-    expect(screen.queryByRole("button", { name: "Keep yours" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
   });
 
   it("reads the draft again on the interval and as the page loads, and never writes over a colleague's save unseen", async () => {
@@ -476,7 +476,7 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     fromSite(iframe, edit("input", "Mine"));
     expect(sent(iframe, "aronia:patch").every((p) => p.value !== "Fourth")).toBe(true);
     fromSite(iframe, edit("commit", "Mine"));
-    expect(await screen.findByRole("button", { name: "Keep yours", hidden: true })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Keep mine", hidden: true })).toBeTruthy();
     expect(cms.heading(ID)).toBe("Fourth");
   });
 
