@@ -26,6 +26,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _layers = new(StringComparer.Ordinal);
     private readonly List<Dictionary<string, long>> _revisions = [];
+    private readonly Dictionary<string, DateTimeOffset> _draftUpdated = new(StringComparer.Ordinal);
     private HttpClient? _other;
     private HttpClient? _limited;
     private string? _changeset;
@@ -46,6 +47,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
                 [$"Aronia:Access:Grants:{LimitedWriter}:Roles:0"] = "editor",
                 [$"Aronia:Access:Grants:{LimitedWriter}:Locales:0"] = "en",
                 ["Aronia:Leases:Blocking"] = blocking ? "true" : "false",
+                ["Aronia:Leases:Lifetime"] = "1.00:00:00",
             });
     }
 
@@ -55,15 +57,28 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         var id = await SetupAsync(model);
         _revisions.Clear();
         _revisions.Add(await CheckViewsAsync(id, model, commandCount: 0));
+        _draftUpdated.Clear();
+        _draftUpdated["shared:de"] = host.Clock.GetUtcNow();
         for (var step = 0; step < program.Count; step++)
         {
             var command = program[step];
             try
             {
+                host.Clock.Advance(TimeSpan.FromMinutes(11));
+                var now = host.Clock.GetUtcNow();
                 var outcome = command is LeaseCommand lease
                     ? await SendLeaseAsync(step, id, lease, model)
                     : await SendWriteAsync(step, id, command, model);
                 await CheckCommandAsync(step, id, command, outcome, model);
+                if (command is not LeaseCommand && outcome.Reason is null && !outcome.Unchanged)
+                {
+                    await CheckAutosaveAsync(step, id, command, outcome, model);
+                    _draftUpdated[(command.Changeset ? "changeset:" : "shared:") + MatchedModel.LocaleCode(command.Locale)] = now;
+                    foreach (var locale in outcome.OtherLocales)
+                    {
+                        _draftUpdated[(command.Changeset ? "changeset:" : "shared:") + locale] = now;
+                    }
+                }
                 _counts[command.Kind] = _counts.GetValueOrDefault(command.Kind) + 1;
                 _kinds[command.Kind] = _kinds.GetValueOrDefault(command.Kind) + 1;
                 var reason = outcome.Reason ?? "ok";
@@ -108,7 +123,53 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             1 => await OtherAsync(),
             _ => await LimitedAsync(),
         };
-        var (status, json, text) = await SendAsync(client, HttpMethod.Patch, path, body);
+        if (command is AddLocaleCommand)
+        {
+            var (addedStatus, addedJson, addedText) = await SendAsync(client, HttpMethod.Post, $"entries/{id}/locales", new JsonObject
+            {
+                ["locale"] = MatchedModel.LocaleCode(MatchedModel.Fr), ["target"] = "shared",
+            });
+            if (outcome.Reason is not null)
+            {
+                if (addedStatus != StatusOf(outcome.Reason) || (string?)addedJson?["reason"] != outcome.Reason)
+                {
+                    throw new PropertyFailure($"Step {step} ({command}): answered {(int)addedStatus} {(string?)addedJson?["reason"]}; the model says {outcome.Reason}: {addedText}");
+                }
+                return outcome;
+            }
+            if ((int)addedStatus != 201)
+            {
+                throw new PropertyFailure($"Step {step} ({command}): answered {(int)addedStatus}; the model says it succeeds: {addedText}");
+            }
+            return outcome;
+        }
+        long replaceRevision = 0;
+        if (command is ReplacePartCommand)
+        {
+            if (_revisions.Count > 0 && _revisions[^1].TryGetValue("shared:fr", out var known))
+            {
+                replaceRevision = known;
+            }
+            else
+            {
+                var (readStatus, readJson, readText) = await SendAsync(client, HttpMethod.Get, $"entries/{id}?locale=fr", null);
+                if ((int)readStatus != 200 || readJson?["sys"]?["revision"] is not { } currentRevision)
+                {
+                    throw new PropertyFailure($"Step {step} ({command}): reading the new language's revision answered {(int)readStatus}: {readText}");
+                }
+                replaceRevision = (long)currentRevision;
+            }
+            body = new JsonObject
+            {
+                ["fields"] = new JsonObject { ["title"] = "Formular" },
+                ["baseRevision"] = replaceRevision,
+                ["target"] = "shared",
+            };
+            path = $"entries/{id}/parts/fr";
+        }
+        var (status, json, text) = command is ReplacePartCommand
+            ? await SendAsync(client, HttpMethod.Put, path, body)
+            : await SendAsync(client, HttpMethod.Patch, path, body);
         if (outcome.Reason is not null)
         {
             if (status != StatusOf(outcome.Reason) || (string?)json?["reason"] != outcome.Reason)
@@ -215,15 +276,15 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         await using var session = await storage.BeginAsync(CancellationToken.None);
         foreach (var entry in lost)
         {
-            Guid layer = entry.Changeset ? Guid.Parse(_changeset!) : Guid.Empty;
+            Guid? layer = entry.Changeset ? Guid.Parse(_changeset!) : null;
             var locale = MatchedModel.LocaleCode(entry.Locale);
-            var versions = await session.Content.ListVersionsAsync(Guid.Parse(id), locale, "checkpoint", layer, null, 500, CancellationToken.None);
+            var versions = await session.Content.ListVersionsAsync(Guid.Parse(id), locale, null, layer, null, 500, CancellationToken.None);
             IReadOnlyList<VersionRow> full = versions.Count == 0 ? [] : await session.Content.GetVersionsAsync([.. versions.Select(v => v.Id)], CancellationToken.None);
             foreach (var text in entry.Texts)
             {
                 if (!full.Any(v => ContainsString(v.Data, text)))
                 {
-                    throw new PropertyFailure($"Step {step}: the lost '{locale}' {(entry.Changeset ? "changeset" : "shared")} text '{text}' isn't in any checkpoint ({full.Count} checkpoints).");
+                    throw new PropertyFailure($"Step {step}: the lost '{locale}' {(entry.Changeset ? "changeset" : "shared")} text '{text}' isn't in any version ({full.Count} versions).");
                 }
             }
         }
@@ -435,9 +496,13 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private async Task<Dictionary<string, long>> CheckViewsAsync(string id, MatchedModel model, int commandCount)
     {
         var revisions = new Dictionary<string, long>(StringComparer.Ordinal);
-        var sharedKeys = new List<string?>[3];
-        for (var locale = 0; locale < 3; locale++)
+        var sharedKeys = new List<(int Locale, List<string?> Keys)>();
+        for (var locale = 0; locale < MatchedModel.LocaleCodes.Length; locale++)
         {
+            if (!model.SharedExists(locale))
+            {
+                continue;
+            }
             var url = $"entries/{id}?locale={MatchedModel.LocaleCode(locale)}";
             var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, url, null);
             if ((int)status != 200)
@@ -447,12 +512,13 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             revisions["shared:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
             var expected = model.SharedView(locale);
             CheckFields(json!, expected, $"shared {MatchedModel.LocaleCode(locale)}");
-            sharedKeys[locale] = [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+            sharedKeys.Add((locale, [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
         }
-        if (!sharedKeys[0].SequenceEqual(sharedKeys[1]) || !sharedKeys[0].SequenceEqual(sharedKeys[2]))
+        if (sharedKeys.Count > 1 && sharedKeys.Any(k => !k.Keys.SequenceEqual(sharedKeys[0].Keys)))
         {
-            throw new PropertyFailure($"shared languages differ in item keys: en [{string.Join(", ", sharedKeys[0])}], nb [{string.Join(", ", sharedKeys[1])}], de [{string.Join(", ", sharedKeys[2])}].");
+            throw new PropertyFailure($"shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
         }
+        var changesetKeys = new List<(int Locale, List<string?> Keys)>();
         foreach (var locale in new[] { MatchedModel.En, MatchedModel.De })
         {
             var expected = model.View(true, locale);
@@ -468,22 +534,75 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             }
             revisions["changeset:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
             CheckFields(json!, expected, $"changeset {MatchedModel.LocaleCode(locale)}");
+            if (locale != MatchedModel.De)
+            {
+                changesetKeys.Add((locale, [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
+            }
+        }
+        if (changesetKeys.Count > 1 && changesetKeys.Any(k => !k.Keys.SequenceEqual(changesetKeys[0].Keys)))
+        {
+            throw new PropertyFailure($"changeset languages differ in item keys: {string.Join(", ", changesetKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
         }
         return revisions;
     }
 
-    private static void CheckFields(JsonNode entry, FieldsModel expected, string where)
+    private async Task CheckAutosaveAsync(int step, string id, MatchedCommand command, MatchedOutcome outcome, MatchedModel model)
+    {
+        var keys = new List<string> { (command.Changeset ? "changeset:" : "shared:") + MatchedModel.LocaleCode(command.Locale) };
+        keys.AddRange(outcome.OtherLocales.Select(l => (command.Changeset ? "changeset:" : "shared:") + l));
+        var storage = host.Services.GetRequiredService<IStorage>();
+        foreach (var key in keys)
+        {
+            if (!_draftUpdated.TryGetValue(key, out var expectedTime) || !model.PendingBefore.Contains(key))
+            {
+                continue;
+            }
+            var changeset = key.StartsWith("changeset:", StringComparison.Ordinal);
+            var locale = key[(key.IndexOf(':') + 1)..];
+            await using var session = await storage.BeginAsync(CancellationToken.None);
+            var latest = await session.Content.GetLatestCheckpointAsync(Guid.Parse(id), locale, changeset ? Guid.Parse(_changeset!) : null, CancellationToken.None);
+            if (latest is null)
+            {
+                throw new PropertyFailure($"Step {step}: no checkpoint was written for '{key}' before the write.");
+            }
+            if (latest.CreatedAt != expectedTime)
+            {
+                throw new PropertyFailure($"Step {step}: the latest checkpoint for '{key}' is at {latest.CreatedAt:O}; the draft was last written at {expectedTime:O}.");
+            }
+            if (!model.BeforeViews.TryGetValue(key, out var before))
+            {
+                throw new PropertyFailure($"Step {step}: the model has no before view for '{key}'.");
+            }
+            CheckFields(new JsonObject { ["fields"] = latest.Data.DeepClone() }, before, $"step {step} checkpoint {key}", ignoreSys: true);
+        }
+    }
+
+    private static void CheckFields(JsonNode entry, FieldsModel expected, string where, bool ignoreSys = false)
     {
         if ((string?)entry["fields"]!["summary"] != expected.Summary)
         {
             throw new PropertyFailure($"{where} summary is {(string?)entry["fields"]!["summary"] ?? "null"}; the model says {expected.Summary ?? "null"}.");
         }
         var expectedFields = MatchedModel.FieldsJson(expected);
-        if (MatchedModel.Canon(entry["fields"]!["inputs"]) != MatchedModel.Canon(expectedFields["inputs"]))
+        var actual = entry["fields"]!["inputs"]!;
+        var model = expectedFields["inputs"]!;
+        if (ignoreSys)
+        {
+            actual = WithoutSys(actual)!;
+            model = WithoutSys(model)!;
+        }
+        if (MatchedModel.Canon(actual) != MatchedModel.Canon(model))
         {
             throw new PropertyFailure($"{where} inputs differ from the model.\nactual: {entry["fields"]!["inputs"]!.ToJsonString()}\nmodel:  {expectedFields["inputs"]!.ToJsonString()}");
         }
     }
+
+    private static JsonNode? WithoutSys(JsonNode? node) => node switch
+    {
+        JsonObject obj => new JsonObject(obj.Where(p => p.Key != "sys").Select(p => KeyValuePair.Create(p.Key, WithoutSys(p.Value)))),
+        JsonArray array => new JsonArray([.. array.Select(WithoutSys)]),
+        _ => node?.DeepClone(),
+    };
 
     private async Task<HttpClient> OtherAsync() =>
         _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherWriter, "Kari", ["content:read", "content:write"], CancellationToken.None));
@@ -508,13 +627,13 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         "badPath" or "badInput" or "unknownField" => HttpStatusCode.BadRequest,
         "component" => HttpStatusCode.NotFound,
         "fieldInvalid" => HttpStatusCode.UnprocessableEntity,
-        "fieldConflict" => HttpStatusCode.Conflict,
+        "fieldConflict" or "variantExists" => HttpStatusCode.Conflict,
         _ => HttpStatusCode.Forbidden,
     };
 
     public void AssertCoverage(int iterations)
     {
-        if (iterations < 100)
+        if (iterations < 300)
         {
             return;
         }
@@ -525,7 +644,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             "set-ChoiceValue", "set-ChoiceValue-unset", "set-ChoiceText", "set-ChoiceText-unset",
             "insert-input", "remove-input", "move-input", "insert-option", "move-option", "remove-option",
             "insert-choice", "move-choice", "remove-choice", "set-whole", "set-extra", "clear-extra",
-            "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease",
+            "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease", "add-locale", "replace-part",
         ];
         var missing = kinds.Where(k => !_kinds.ContainsKey(k)).ToList();
         if (missing.Count > 0)
@@ -561,7 +680,7 @@ internal sealed class ThreeLocaleModel : IContentModel
     public static void Use()
     {
         var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
-        ((JsonObject)manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de");
+        ((JsonObject)manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de", "fr");
         var types = manifest["types"]!.AsArray().Select(t => t!.DeepClone()).OrderBy(t => (string)t["key"]!, StringComparer.Ordinal).ToArray();
         manifest["types"] = new JsonArray(types);
         var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));

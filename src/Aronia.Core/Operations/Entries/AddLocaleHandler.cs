@@ -58,10 +58,15 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             start[key] = type.FindField(key)?.UpgradeValue(value?.DeepClone()) ?? value?.DeepClone();
         }
+        IReadOnlyList<ChangeRow>? changesetChanges = null;
+        if (type.HasMatchedList && target.Changeset is { } sourceChangeset)
+        {
+            changesetChanges = [.. (await ctx.Content.GetChangesAsync(sourceChangeset.Id, ct).ConfigureAwait(false)).Where(c => c.EntryId == loaded.Entry.Id)];
+        }
         // A new language without from gets the items of the default language (or the first language it has) with empty
         // texts; with from it is a copy, below.
         if (type.HasMatchedList && op.From is null &&
-            MatchedWrites.SourceLocale(ctx, loaded, type, locale) is { } sourceLocale && loaded.Variant(sourceLocale) is { } sourcePart)
+            MatchedWrites.SourceLocale(ctx, loaded, type, target, changesetChanges, locale) is { } sourceLocale && loaded.Variant(sourceLocale) is { } sourcePart)
         {
             var sourceFields = sourcePart.CurrentFields;
             foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
@@ -92,16 +97,11 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         var outcome = await EntryWrites.PatchAsync(ctx, loaded, beforeNew, op.Fields, null, rights, ct, stored).ConfigureAwait(false);
 
         // What the new language carries to the entry's other languages, when its values change matched items.
-        IReadOnlyList<ChangeRow>? changesetChanges = null;
         var carryPlan = MatchedWrites.CarryPlan.None;
         if (type.HasMatchedList)
         {
-            if (target.Changeset is { } carryingChangeset)
-            {
-                changesetChanges = [.. (await ctx.Content.GetChangesAsync(carryingChangeset.Id, ct).ConfigureAwait(false)).Where(c => c.EntryId == loaded.Entry.Id)];
-            }
             var touched = op.Fields?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal);
-            carryPlan = await MatchedWrites.PlanAsync(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched, ct).ConfigureAwait(false);
+            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched, ct);
         }
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);

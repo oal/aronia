@@ -171,8 +171,22 @@ public static partial class Drafts
             // components have, place by place, so applying the same input twice changes nothing.
             var whole = changes.Where(c => c.Segments.Count == 1).Select(c => c.Segments[0].Field!).ToHashSet(StringComparer.Ordinal);
             var previous = whole.Count == 0 ? [] : ComponentKeys.ByPointer(normalizer.Schema, type, snapshot, whole);
+            if (type is ContentTypeSchema content)
+            {
+                foreach (var change in changes.Where(c => c.Segments.Count == 1 && c.Value is JsonArray))
+                {
+                    if (change.Schema is { } matched && matched.IsMatchedList(MatchedContext.Entry) && matched.Key == change.Segments[0].Field)
+                    {
+                        MatchedLists.PrepareKeys(matched, snapshot[matched.Key] as JsonArray, (JsonArray)change.Value!, "/fields/" + matched.Key, normalizer.Notes);
+                    }
+                }
+            }
             foreach (var change in changes.Where(c => c.Segments.Count == 1))
             {
+                if (change.Schema is { } matched && matched.IsMatchedList(MatchedContext.Entry))
+                {
+                    continue;
+                }
                 Walk(change, (set, values) => ComponentKeys.Inherit(normalizer.Schema, set, values, previous, used));
             }
             var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);

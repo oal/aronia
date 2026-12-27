@@ -66,6 +66,8 @@ internal static class MatchedListPrograms
                 (key, items) => (MatchedCommand)new SetFixed(actor, changeset, locale, b, key, [.. items]))),
             10 => baseAgo.SelectMany(b => Gen.Select(Key, Text, Text, (key, text, code) =>
                 (MatchedCommand)new ChangeType(actor, changeset, locale, b, key, text, code))),
+            11 => Gen.Const<MatchedCommand>(new AddLocaleCommand(0, false, MatchedModel.Fr, 0)),
+            12 => Gen.Const<MatchedCommand>(new ReplacePartCommand(0, false, MatchedModel.Fr, 0)),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -79,6 +81,52 @@ internal static class MatchedListPrograms
             (Actor: a, Changeset: changeset, Locale: allowLimited && a == 2 ? MatchedModel.En : changeset ? MatchedModel.En : locale))
             .SelectMany(t => Gen.Frequency((4, Gen.Const(true)), (1, Gen.Const(false)))
                 .Select(take => (MatchedCommand)new LeaseCommand(t.Actor, t.Changeset, t.Locale, 0, take)));
+    }
+
+    /// <summary>One program that reaches every command kind on purpose, so coverage does not depend on a random draw.</summary>
+    public static MatchedCommand[] Coverage()
+    {
+        var commands = new List<MatchedCommand>();
+        foreach (var target in Enum.GetValues<PathTarget>())
+        {
+            var sub = target is PathTarget.OptionValue or PathTarget.OptionText ? "o1"
+                : target is PathTarget.ChoiceValue or PathTarget.ChoiceText ? "c1" : "b";
+            commands.Add(new PathWrite(0, false, MatchedModel.En, 0, target, "a", sub, "Cover", false));
+            commands.Add(new PathWrite(0, false, MatchedModel.En, 0, target, "a", sub, null, true));
+        }
+        commands.Add(new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "C1", false));
+        commands.Add(new PathWrite(1, false, MatchedModel.En, 1, PathTarget.Summary, "a", null, "C2", false));
+        commands.Add(new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Label, "missing", null, "x", false));
+        commands.Add(new InsertInput(0, false, MatchedModel.En, 0, "a", "dup", "dup"));
+        commands.Add(new RemoveInput(0, false, MatchedModel.En, 0, "missing"));
+        commands.Add(new InsertInput(0, false, MatchedModel.En, 0, "covnew", "Cov", "cov"));
+        commands.Add(new RemoveInput(0, false, MatchedModel.En, 0, "covnew"));
+        commands.Add(new MoveInput(0, false, MatchedModel.En, 0, "a", null));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", false, "insert", "o2", "v2", "T2", null));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", false, "move", "o2", null, null, "o1"));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", false, "remove", "o2", null, null, null));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", true, "insert", "c2", "v2", "T2", null));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", true, "move", "c2", null, null, "c1"));
+        commands.Add(new NestedOp(0, false, MatchedModel.En, 0, "a", true, "remove", "c2", null, null, null));
+        commands.Add(new SetWhole(0, false, MatchedModel.En, 0, [new WholeItem("a", "A", "n"), new WholeItem("a", "B", "n")]));
+        commands.Add(new SetWhole(0, false, MatchedModel.En, 0, [new WholeItem("a", "A", "n")]));
+        commands.Add(new InsertInput(0, false, MatchedModel.En, 0, "cov2", "Cov", "cov2"));
+        commands.Add(new SetExtra(0, false, MatchedModel.En, 0, "cov2", "N", "C", false));
+        commands.Add(new SetExtra(0, false, MatchedModel.En, 0, "cov2", null, null, true));
+        commands.Add(new SetDetail(0, false, MatchedModel.En, 0, "cov2", "V", "T", false));
+        commands.Add(new SetDetail(0, false, MatchedModel.En, 0, "cov2", null, null, true));
+        commands.Add(new SetFixed(0, false, MatchedModel.En, 0, "cov2", [new ChoiceModel("fc", "fv", "ft")]));
+        commands.Add(new ChangeType(0, false, MatchedModel.En, 0, "cov2", "T", "C"));
+        commands.Add(new LeaseCommand(0, false, MatchedModel.En, 0, true));
+        commands.Add(new PathWrite(1, false, MatchedModel.En, 0, PathTarget.Label, "a", null, "Leased", false));
+        commands.Add(new LeaseCommand(0, false, MatchedModel.En, 0, false));
+        commands.Add(new LeaseCommand(0, false, MatchedModel.De, 0, true));
+        commands.Add(new PathWrite(1, false, MatchedModel.De, 0, PathTarget.Label, "a", null, "Leased de", false));
+        commands.Add(new LeaseCommand(0, false, MatchedModel.De, 0, false));
+        commands.Add(new InsertInput(2, false, MatchedModel.En, 0, "covlim", "L", "l"));
+        commands.Add(new AddLocaleCommand(0, false, MatchedModel.Fr, 0));
+        commands.Add(new ReplacePartCommand(0, false, MatchedModel.Fr, 0));
+        return [.. commands];
     }
 
     public static Gen<MatchedCommand[]> ProgramFor(bool allowLimited)
@@ -96,8 +144,10 @@ internal static class MatchedListPrograms
                 (2, Gen.Const(7)),
                 (2, Gen.Const(8)),
                 (1, Gen.Const(9)),
-                (1, Gen.Const(10))).SelectMany(kind => Kind(kind, t)));
+                (1, Gen.Const(10)),
+                (1, Gen.Const(11)),
+                (1, Gen.Const(12))).SelectMany(kind => Kind(kind, t)));
         var command = Gen.Frequency((12, write), (2, Lease(allowLimited)));
-        return command.Array[1, 10];
+        return command.Array[1, 12];
     }
 }

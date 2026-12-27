@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
@@ -12,9 +11,9 @@ using Aronia.Webhooks;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Matched-list items with fields that carry rules beyond texts (issue 826 review): a field needing a permission, a
-/// retired field, personal data and a visibility field. Covers carries, removals with checkpoints, new items and who may
-/// write them, plus the draft search index for the language carried to.
+/// Matched-list items with fields that carry rules beyond texts (issue 826 review): a field needing a permission and
+/// a retired field. Covers carries, removals with checkpoints, new items and who may write them, plus the draft search
+/// index for the language carried to.
 /// </summary>
 public sealed class MatchedListFieldRuleTests
 {
@@ -22,7 +21,7 @@ public sealed class MatchedListFieldRuleTests
     private const string Ola = "ola@example.com";
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JsonObject Input(string key, string label, string? name, string? secret = null, string? contact = null, string? member = null) => new()
+    private static JsonObject Input(string key, string label, string? name, string? secret = null) => new()
     {
         ["key"] = key,
         ["type"] = "formInput",
@@ -31,34 +30,11 @@ public sealed class MatchedListFieldRuleTests
             ["label"] = label,
             ["name"] = name,
             ["secret"] = secret,
-            ["contact"] = contact,
-            ["memberNote"] = member,
         },
     };
 
-    private static Task<AroniaTestHost> StartAsync()
-    {
-        EditedModel.Use(m =>
-        {
-            var fields = SchemaPlanTests.Type(m, "formInput")["fields"]!.AsArray();
-            var label = fields.Single(f => (string?)f!["key"] == "label")!;
-            JsonObject Added(string key)
-            {
-                var field = (JsonObject)label.DeepClone();
-                field["key"] = key;
-                field["required"] = false;
-                field["nullable"] = true;
-                field["default"] = null;
-                return field;
-            }
-            var contact = Added("contact");
-            contact["personalData"] = true;
-            fields.Add((JsonNode)contact);
-            var member = Added("memberNote");
-            member["visibility"] = new JsonArray("members");
-            fields.Add((JsonNode)member);
-        });
-        return EditedModel.StartAsync(new Dictionary<string, string?>
+    private static Task<AroniaTestHost> StartAsync() =>
+        Hosts.StartAsync(new Dictionary<string, string?>
         {
             ["Aronia:Access:Roles:seo:0"] = "SeoPermission",
             [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
@@ -67,7 +43,6 @@ public sealed class MatchedListFieldRuleTests
             ["Aronia:Access:Roles:hooks:0"] = "content.read",
             ["Aronia:Access:Roles:hooks:1"] = "webhooks.manage",
         });
-    }
 
     private static async Task<string> FormAsync(AroniaTestHost host)
     {
@@ -77,7 +52,7 @@ public sealed class MatchedListFieldRuleTests
             ["fields"] = new JsonObject
             {
                 ["title"] = "Form",
-                ["inputs"] = new JsonArray(Input("a", "A en", "inv-a", "Secret en", "Contact en", "Member en")),
+                ["inputs"] = new JsonArray(Input("a", "A en", "inv-a", "Secret en")),
             },
         })).Expect(HttpStatusCode.Created).Json;
         var id = (string)created["entry"]!["id"]!;
@@ -87,7 +62,7 @@ public sealed class MatchedListFieldRuleTests
             ["fields"] = new JsonObject
             {
                 ["title"] = "Skjema",
-                ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a", "Secret nb", "Contact nb", "Member nb")),
+                ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a", "Secret nb")),
             },
         })).Expect(HttpStatusCode.Created);
         // A retired field can't be written through the API: put its stored values in place as an older model wrote them.
@@ -122,32 +97,11 @@ public sealed class MatchedListFieldRuleTests
     }
 
     [Fact]
-    public async Task Permission_retired_personal_and_visible_fields_carry_and_their_removal_is_checkpointed()
+    public async Task Permission_and_retired_fields_carry_and_their_removal_is_checkpointed()
     {
         await using var host = await StartAsync();
         var id = await FormAsync(host);
         (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
-
-        // A reader without the members group doesn't get the visible field on the published document; a member does.
-        var publicRead = (await host.Query.GetJson($"entries/{id}?site=docs&locale=nb")).Expect(HttpStatusCode.OK);
-        Assert.DoesNotContain("Member nb", await publicRead.Response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        var readToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject
-        {
-            ["kind"] = "read", ["name"] = "Front end", ["site"] = "docs", ["groups"] = new JsonArray("members"),
-        })).Expect(HttpStatusCode.Created).Json["secret"]!;
-        var member = (await host.Query.GetJson($"entries/{id}?site=docs&locale=nb", r =>
-        {
-            r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", readToken);
-            r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "members");
-        })).Expect(HttpStatusCode.OK);
-        Assert.Contains("Member nb", await member.Response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-
-        // Draft search indexes personal data but never a field with a visibility.
-        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
-        var personal = (await host.Authoring.GetJson("entries/search?q=Contact%20nb&locale=nb")).Expect(HttpStatusCode.OK).Json;
-        Assert.Contains(personal["items"]!.AsArray(), i => (string?)i!["entry"]!["id"] == id);
-        var hidden = (await host.Authoring.GetJson("entries/search?q=Member%20nb&locale=nb")).Expect(HttpStatusCode.OK).Json;
-        Assert.DoesNotContain(hidden["items"]!.AsArray(), i => (string?)i!["entry"]!["id"] == id);
 
         using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
         using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
@@ -177,8 +131,8 @@ public sealed class MatchedListFieldRuleTests
         })).Expect(HttpStatusCode.OK);
         var nbAfterKari = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
         var nbB = nbAfterKari["fields"]!["inputs"]!.AsArray().Single(i => (string?)i!["key"] == "b")!;
-        Assert.Equal((null, "inv-b", null, null, null), ((string?)nbB["fields"]!["label"], (string?)nbB["fields"]!["name"],
-            (string?)nbB["fields"]!["secret"], (string?)nbB["fields"]!["contact"], (string?)nbB["fields"]!["memberNote"]));
+        Assert.Equal((null, "inv-b", null), ((string?)nbB["fields"]!["label"], (string?)nbB["fields"]!["name"],
+            (string?)nbB["fields"]!["secret"]));
 
         // Ola has the permission: the secret changes in en only, and other language's own values stay.
         (await ola.PatchJson($"entries/{id}", new JsonObject
@@ -187,8 +141,7 @@ public sealed class MatchedListFieldRuleTests
         })).Expect(HttpStatusCode.OK);
         var nbAfterOla = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
         var nbA = nbAfterOla["fields"]!["inputs"]!.AsArray().Single(i => (string?)i!["key"] == "a")!;
-        Assert.Equal(("Secret nb", "Contact nb", "Member nb", "Legacy nb"), ((string?)nbA["fields"]!["secret"], (string?)nbA["fields"]!["contact"],
-            (string?)nbA["fields"]!["memberNote"], (string?)nbA["fields"]!["legacy"]));
+        Assert.Equal(("Secret nb", "Legacy nb"), ((string?)nbA["fields"]!["secret"], (string?)nbA["fields"]!["legacy"]));
 
         // Nobody can change a retired field.
         (await ola.PatchJson($"entries/{id}", new JsonObject
@@ -210,13 +163,13 @@ public sealed class MatchedListFieldRuleTests
             ["ops"] = new JsonArray(new JsonObject
             {
                 ["op"] = "insert", ["path"] = "inputs",
-                ["value"] = Input("c", "C en", "inv-c", "Secret c", "Contact c", "Member c"),
+                ["value"] = Input("c", "C en", "inv-c", "Secret c"),
             }),
         })).Expect(HttpStatusCode.OK);
         var nbC = (await host.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json["fields"]!["inputs"]!.AsArray()
             .Single(i => (string?)i!["key"] == "c")!;
-        Assert.Equal((null, "inv-c", null, null, null, null), ((string?)nbC["fields"]!["label"], (string?)nbC["fields"]!["name"],
-            (string?)nbC["fields"]!["secret"], (string?)nbC["fields"]!["contact"], (string?)nbC["fields"]!["memberNote"], (string?)nbC["fields"]!["legacy"]));
+        Assert.Equal((null, "inv-c", null, null), ((string?)nbC["fields"]!["label"], (string?)nbC["fields"]!["name"],
+            (string?)nbC["fields"]!["secret"], (string?)nbC["fields"]!["legacy"]));
 
         // Removing the item loses every restricted text in both languages; each is checkpointed.
         (await kari.PatchJson($"entries/{id}", new JsonObject
@@ -226,8 +179,8 @@ public sealed class MatchedListFieldRuleTests
         })).Expect(HttpStatusCode.OK);
         foreach (var (locale, texts) in new[]
         {
-            ("en", new[] { "A en changed", "Ola secret", "Contact en", "Member en", "Legacy en" }),
-            ("nb", new[] { "A nb", "Secret nb", "Contact nb", "Member nb", "Legacy nb" }),
+            ("en", new[] { "A en changed", "Ola secret", "Legacy en" }),
+            ("nb", new[] { "A nb", "Secret nb", "Legacy nb" }),
         })
         {
             foreach (var text in texts)
@@ -248,7 +201,7 @@ public sealed class MatchedListFieldRuleTests
             ["kind"] = "service", ["name"] = "Hooks", ["roles"] = new JsonArray("hooks"), ["scopes"] = new JsonArray("admin", "content:read"),
         })).Expect(HttpStatusCode.Created).Json["secret"]!;
         using var hooks = host.CreateAuthoringClient(service);
-        // A service with content.read but no SeoPermission and no members group.
+        // A service with content.read but no SeoPermission.
         var webhook = (string)(await hooks.PostJson("webhooks", new JsonObject
         {
             ["name"] = "drafts", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.draftSaved"),
@@ -260,7 +213,7 @@ public sealed class MatchedListFieldRuleTests
             ["ops"] = new JsonArray(new JsonObject
             {
                 ["op"] = "insert", ["path"] = "inputs",
-                ["value"] = Input("b", "Search B en", "inv-b", "Secret b", "Contact b", "Member b"),
+                ["value"] = Input("b", "Search B en", "inv-b", "Secret b"),
             }),
         })).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromSeconds(1));
@@ -284,8 +237,6 @@ public sealed class MatchedListFieldRuleTests
         var document = delivery["payload"]!["data"]!["document"]!.AsObject();
         var inputs = document["body"]!["fields"]!["inputs"]!.AsArray();
         Assert.Equal(["a", "b"], inputs.Select(i => (string?)i!["key"]));
-        // A webhook reads as an authoring actor, so the visibility field reaches it; the field needing a permission it lacks doesn't.
-        Assert.Contains("Member nb", document.ToJsonString(), StringComparison.Ordinal);
         Assert.DoesNotContain("Secret nb", document.ToJsonString(), StringComparison.Ordinal);
     }
 

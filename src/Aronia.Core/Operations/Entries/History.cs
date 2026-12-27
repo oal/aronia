@@ -99,7 +99,7 @@ internal static class Checkpoints
             return;
         }
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (latest is not null && StoredJson.Same(latest.Data, Snapshot(part)))
+        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part)))
         {
             return;
         }
@@ -111,6 +111,9 @@ internal static class Checkpoints
     private static JsonObject Snapshot(global::Aronia.Schema.PartSchema schema, JsonObject raw) =>
         schema.Carry(schema.Upgrade(raw), raw);
 
+    private static JsonObject Stored(OperationContext ctx, PartState part, VersionRow version) =>
+        ctx.Schema.History.Rekey(part.Schema.Type, version.Data, version.SchemaHash);
+
     /// <summary>
     /// Saves a checkpoint before a matched list removes or replaces content in one language, whatever the autosave
     /// interval: the draft as it stood becomes a checkpoint with reason <see cref="CheckpointReasons.Autosave"/>, unless
@@ -118,17 +121,17 @@ internal static class Checkpoints
     /// </summary>
     public static async ValueTask RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null)
     {
-        if (part.Draft is null && part.Published is null)
+        if (part.Draft is not { } draft)
         {
             return;
         }
-        var data = before is null ? Snapshot(part) : Snapshot(part.Schema, before);
+        var data = before is null ? Snapshot(part) : part.Schema.Carry(part.Schema.Upgrade(before), part.RawCurrent);
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-        if (latest is not null && StoredJson.Same(latest.Data, data))
+        if (latest is not null && StoredJson.Same(Stored(ctx, part, latest), data))
         {
             return;
         }
-        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : part.Draft?.ParentId ?? parentId, ctx.Actor.ToRef(), ctx.Now, ct, data).ConfigureAwait(false);
+        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct, data).ConfigureAwait(false);
     }
 
     /// <summary>

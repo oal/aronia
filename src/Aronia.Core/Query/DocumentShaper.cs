@@ -585,86 +585,29 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             fields.Clear();
             return;
         }
-        HideFields((IFieldSet)type, fields, selection, returned: true);
-    }
-
-    /// <summary>Hides fields with a visibility the reader isn't admitted to, in an entry and in the components and plain objects below it.</summary>
-    private void HideFields(IFieldSet set, JsonObject fields, Selection? selection, bool returned)
-    {
-        foreach (var field in set.DocumentFields())
+        foreach (var field in type.DocumentFields)
         {
-            var fieldReturned = returned && Returned(selection, field);
-            if (field.Visibility is not null)
-            {
-                if (field.Admits(scope.Reader))
-                {
-                    if (fields.ContainsKey(field.Key) && fieldReturned)
-                    {
-                        Restricted = true;
-                    }
-                }
-                else
-                {
-                    fields.Remove(field.Key);
-                    foreach (var other in field.ReadKeys)
-                    {
-                        if (set.FindField(other) is null)
-                        {
-                            fields.Remove(other);
-                        }
-                    }
-                    continue;
-                }
-            }
-            if (!fields.TryGetPropertyValue(field.Key, out var value) || value is null)
+            if (field.Visibility is null)
             {
                 continue;
             }
-            FieldSelection? chosen = null;
-            selection?.Fields.TryGetValue(field.Key, out chosen);
-            var nested = chosen?.Nested;
-            switch (field.Kind)
+            if (field.Admits(scope.Reader))
             {
-                case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
-                    HideFields(objectType, obj, nested, fieldReturned);
-                    break;
-                case FieldKind.Objects when value is JsonArray list && field.Object is { } itemType:
-                    foreach (var item in list.OfType<JsonObject>())
-                    {
-                        if (item["fields"] is JsonObject itemFields)
-                        {
-                            HideFields(itemType, itemFields, nested, fieldReturned);
-                        }
-                    }
-                    break;
-                case FieldKind.Component when value is JsonObject component:
-                    HideComponent(component, nested, fieldReturned);
-                    break;
-                case FieldKind.Components when value is JsonArray components:
-                    foreach (var component in components.OfType<JsonObject>())
-                    {
-                        HideComponent(component, nested, fieldReturned);
-                    }
-                    break;
-                case FieldKind.RichText when value is JsonObject doc:
-                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
-                    {
-                        HideComponent(attrs, nested, fieldReturned);
-                    }
-                    break;
+                if (fields.ContainsKey(field.Key) && Returned(selection, field))
+                {
+                    Restricted = true;
+                }
+                continue;
+            }
+            fields.Remove(field.Key);
+            foreach (var other in field.ReadKeys)
+            {
+                if (type.FindField(other) is null)
+                {
+                    fields.Remove(other);
+                }
             }
         }
-    }
-
-    private void HideComponent(JsonObject component, Selection? selection, bool returned)
-    {
-        if ((string?)(component["componentType"] ?? component["type"]) is not { } typeKey
-            || Schema.FindType(typeKey) is not { } type
-            || component["fields"] is not JsonObject fields)
-        {
-            return;
-        }
-        HideFields(type, fields, selection?.ForComponent(typeKey), returned);
     }
 
     /// <summary>Referenced documents through the request's cache (shared by a batch's sub-queries): only the ids not loaded yet (or not whole, for those in <paramref name="whole"/>) go to storage.</summary>

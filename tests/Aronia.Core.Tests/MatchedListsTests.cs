@@ -324,8 +324,8 @@ public sealed class MatchedListsTests
         var carriedExtra = Nested(Item(carried.List, "a")!, "extra")!.AsObject();
         Assert.Equal("Tekst nb", (string?)carriedExtra["fields"]!["title"]);
         Assert.Equal("new-code", (string?)carriedExtra["fields"]!["code"]);
-        // The other language keeps its own key for the single component; it is paired by type.
-        Assert.Equal("nb-key", (string?)carriedExtra["key"]);
+        // A single component's key follows the writer's; the language keeps its own texts.
+        Assert.Equal("e1", (string?)carriedExtra["key"]);
         Assert.False(carried.OtherLostTexts);
 
         // Changing its type gives the other language the new type with invariant values and defaults, and reports the old text.
@@ -457,6 +457,75 @@ public sealed class MatchedListsTests
         Assert.Equal("A nb", (string?)duplicate.List[0]!["fields"]!["label"]);
         Assert.Equal("new", (string?)duplicate.List[0]!["fields"]!["name"]);
         Assert.Single(duplicate.Warnings);
+    }
+
+    [Fact]
+    public void An_added_item_keeps_the_other_languages_texts_when_same_key_and_type_is_already_there()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n"));
+        var after = List(FieldSet("a", "input", "A en", "n"), FieldSet("b", "input", "B en", "new-b"));
+        var other = List(FieldSet("a", "input", "A nb", "n"), FieldSet("b", "input", "B nb", "old-b"));
+        var result = Carry(before, after, other);
+        var b = Item(result.List, "b")!;
+        Assert.Equal("B nb", (string?)FieldsOf(b)["label"]);
+        Assert.Equal("new-b", (string?)FieldsOf(b)["name"]);
+        Assert.False(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void Moving_a_nested_item_to_another_parent_keeps_its_texts_in_the_other_language()
+    {
+        var before = List(
+            FieldSet("a", "input", "A en", "n", options: new JsonArray(Option("o1", "v1", "Text en"))),
+            FieldSet("b", "input", "B en", "n"));
+        var after = List(
+            FieldSet("a", "input", "A en", "n"),
+            FieldSet("b", "input", "B en", "n", options: new JsonArray(Option("o1", "v2", "Text en moved"))));
+        var other = List(
+            FieldSet("a", "input", "A nb", "n", options: new JsonArray(Option("o1", "v1", "Text nb"))),
+            FieldSet("b", "input", "B nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.Empty(FieldsOf(Item(result.List, "a")!)["options"]!.AsArray());
+        var moved = Assert.Single(FieldsOf(Item(result.List, "b")!)["options"]!.AsArray())!;
+        Assert.Equal(("v2", "Text nb"), ((string?)moved["fields"]!["value"], (string?)moved["fields"]!["text"]));
+        Assert.False(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void A_shared_item_at_the_writer_replacing_an_embedded_one_counts_the_lost_texts()
+    {
+        var before = List(new JsonObject { ["key"] = "a", ["type"] = "input", ["ref"] = "ref-a" });
+        var after = List(new JsonObject { ["key"] = "a", ["type"] = "input", ["ref"] = "ref-a" });
+        var other = List(FieldSet("a", "input", "A nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.True(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void PrepareKeys_reuses_positional_keys_or_keeps_explicit_keys_and_warns_only_when_items_are_gone()
+    {
+        var old = new JsonArray(FieldSet("a", "input", "A", "n"), FieldSet("b", "input", "B", "n"));
+        var positional = new JsonArray(
+            new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "n" } },
+            new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
+        var warnings = new List<WriteWarning>();
+        MatchedLists.PrepareKeys(Inputs, old, positional, "/fields/inputs", warnings);
+        Assert.Equal(["a", "b"], positional.Select(i => (string?)i!["key"]));
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+
+        var addition = new JsonArray(FieldSet("a", "input", "A", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
+        warnings.Clear();
+        MatchedLists.PrepareKeys(Inputs, new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings);
+        Assert.Equal("a", (string?)addition[0]!["key"]);
+        Assert.Null(addition[1]!["key"]);
+        Assert.Empty(warnings);
+
+        var replaced = new JsonArray(FieldSet("x", "input", "X", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "Y", ["name"] = "n" } });
+        warnings.Clear();
+        MatchedLists.PrepareKeys(Inputs, old, replaced, "/fields/inputs", warnings);
+        Assert.Equal("x", (string?)replaced[0]!["key"]);
+        Assert.Null(replaced[1]!["key"]);
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
     }
 
     [Fact]

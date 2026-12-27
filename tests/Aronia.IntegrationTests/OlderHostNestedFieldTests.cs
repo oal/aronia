@@ -72,6 +72,9 @@ public sealed class OlderHostNestedFieldTests
         var token = Extra(manifest, "token");
         token["matchedInvariant"] = true;
         Fields(manifest, "formInput").Add((JsonNode)token);
+        var audit = (JsonObject)Field(manifest, "form", "summary").DeepClone();
+        audit["key"] = "audit";
+        Fields(manifest, "form").Add((JsonNode)audit);
         Fields(manifest, "hero").Add((JsonNode)Extra(manifest, "campaign", "SeoPermission"));
         ObjectFields(manifest, "Card").Add((JsonNode)Extra(manifest, "badge", "SeoPermission"));
     }
@@ -414,6 +417,36 @@ public sealed class OlderHostNestedFieldTests
         nb = (await newer.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
         item = nb["fields"]!["inputs"]![0]!;
         Assert.Equal(("Tok en", null, null), ((string?)item["fields"]!["token"], (string?)item["fields"]!["hint"], (string?)item["fields"]!["label"]));
+    }
+
+    [Fact]
+    public async Task A_writer_checkpoint_keeps_top_level_fields_only_the_newer_model_knows()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var hosts = await StartAsync();
+        var (_, host, newer) = hosts;
+        var created = (await newer.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject
+            {
+                ["title"] = "Form",
+                ["audit"] = "Audit value",
+                ["inputs"] = new JsonArray(JsonNode.Parse("""{ "key": "a", "type": "formInput", "fields": { "label": "A en", "name": "inv-a" } }""")),
+            },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }),
+        })).Expect(HttpStatusCode.OK);
+
+        var storage = host.Services.GetRequiredService<Storage.IStorage>();
+        await using var session = await storage.BeginAsync(Ct);
+        var versions = await session.Content.ListVersionsAsync(Guid.Parse(id), "en", "checkpoint", Guid.Empty, null, 50, Ct);
+        var full = versions.Count == 0 ? [] : await session.Content.GetVersionsAsync([.. versions.Select(v => v.Id)], Ct);
+        Assert.Contains(full, v => v.Data["audit"] is JsonValue value && value.GetValue<string>() == "Audit value");
     }
 
     [Fact]

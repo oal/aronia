@@ -741,6 +741,282 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Rule_15_whole_lists_sent_without_keys_reuse_positional_keys_or_keep_explicit_ones_from_api()
+    {
+        await using var host = await Hosts.StartAsync();
+        async Task<JsonObject> WholeAsync(string id, bool dry, JsonObject body)
+        {
+            var path = $"entries/{id}" + (dry ? "?dryRun=true" : "");
+            return (await host.Authoring.PatchJson(path, body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        }
+        static JsonObject Keyless(string label, string name) => new()
+        {
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = name },
+        };
+
+        // Same length and types: keys are reused by position, the other language keeps its texts, and both dry and real warn.
+        var first = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b"));
+        var firstId = (string)first["id"]!;
+        var positional = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs"] = new JsonArray(Keyless("A en new", "inv-a"), Keyless("B en new", "inv-b")) },
+        };
+        var dry = await WholeAsync(firstId, true, positional);
+        Assert.Contains(dry["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        var written = await WholeAsync(firstId, false, positional);
+        Assert.Contains(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        Assert.Empty(written["otherLocales"]!.AsArray());
+        var en = await EntryAsync(host, firstId, "en");
+        Assert.Equal(["a", "b"], Keys(en));
+        Assert.Equal(("A en new", "B en new"), ((string?)Fields(InputAt(en, "a"))["label"], (string?)Fields(InputAt(en, "b"))["label"]));
+        var nb = await EntryAsync(host, firstId, "nb");
+        Assert.Equal(["a", "b"], Keys(nb));
+        Assert.Equal(("A nb", "B nb"), ((string?)Fields(InputAt(nb, "a"))["label"], (string?)Fields(InputAt(nb, "b"))["label"]));
+
+        // Shorter and keyless: the keyless item gets a new key, existing a and b go away and warn.
+        var second = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b"));
+        var secondId = (string)second["id"]!;
+        var replaced = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs"] = new JsonArray(Keyless("B en replacement", "inv-x")) },
+        };
+        var replacedDry = await WholeAsync(secondId, true, replaced);
+        Assert.Contains(replacedDry["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        var replacedWritten = await WholeAsync(secondId, false, replaced);
+        Assert.Contains(replacedWritten["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        en = await EntryAsync(host, secondId, "en");
+        var newKey = Assert.Single(Keys(en))!;
+        Assert.DoesNotContain(newKey, new[] { "a", "b" });
+        nb = await EntryAsync(host, secondId, "nb");
+        Assert.Equal([newKey], Keys(nb));
+        Assert.Equal((null, "inv-x"), ((string?)Fields(InputAt(nb, newKey))["label"], (string?)Fields(InputAt(nb, newKey))["name"]));
+
+        // Keeping every existing item and adding a keyless one is a plain addition, without a warning.
+        var third = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"));
+        var thirdId = (string)third["id"]!;
+        var addition = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs"] = new JsonArray(Input("a", "A en", "inv-a"), Keyless("B en", "inv-b")) },
+        };
+        var addedDry = await WholeAsync(thirdId, true, addition);
+        Assert.DoesNotContain(addedDry["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        var addedWritten = await WholeAsync(thirdId, false, addition);
+        Assert.DoesNotContain(addedWritten["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        en = await EntryAsync(host, thirdId, "en");
+        var addedKey = Keys(en)[1]!;
+        Assert.Equal("a", Keys(en)[0]);
+        Assert.NotEqual("a", addedKey);
+        nb = await EntryAsync(host, thirdId, "nb");
+        Assert.Equal(["a", addedKey], Keys(nb));
+        Assert.Equal("A nb", (string?)Fields(InputAt(nb, "a"))["label"]);
+        Assert.Equal((null, "inv-b"), ((string?)Fields(InputAt(nb, addedKey))["label"], (string?)Fields(InputAt(nb, addedKey))["name"]));
+
+        // Explicit keys are kept; a keyless item next to one gets a new key, and a gone item warns.
+        var fourth = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b"));
+        var fourthId = (string)fourth["id"]!;
+        var mixed = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs"] = new JsonArray(Input("x", "X en", "inv-x"), Keyless("Y en", "inv-y")) },
+        };
+        var mixedWritten = await WholeAsync(fourthId, false, mixed);
+        Assert.Contains(mixedWritten["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        var keys = Keys(await EntryAsync(host, fourthId, "en"));
+        Assert.Equal("x", keys[0]);
+        Assert.DoesNotContain(keys[1], new[] { "a", "b", "x" });
+    }
+
+    [Fact]
+    public async Task Rule_10_a_new_language_skips_the_language_the_changeset_takes_down()
+    {
+        EditedModel.Use(m => ((JsonObject)m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de"));
+        await using var host = await EditedModel.StartAsync();
+        var setup = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"));
+        var id = (string)setup["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Down en");
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject { ["changeset"] = changeset, ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var addedB = (await PatchAsync(host, id, "nb", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B nb", "inv-b") }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(addedB["otherLocales"]!.AsArray());
+
+        var addedDe = await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de", ["changeset"] = changeset, ["fields"] = new JsonObject { ["title"] = "Formular" },
+        });
+        addedDe.Expect(HttpStatusCode.Created);
+        var de = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal(["a", "b"], Keys(de));
+        Assert.Equal((null, "inv-a"), ((string?)Fields(InputAt(de, "a"))["label"], (string?)Fields(InputAt(de, "a"))["name"]));
+        Assert.Equal((null, "inv-b"), ((string?)Fields(InputAt(de, "b"))["label"], (string?)Fields(InputAt(de, "b"))["name"]));
+    }
+
+    [Fact]
+    public async Task Rule_10_replacePart_creating_a_language_keeps_the_items_the_new_language_starts_with()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        var read = await EntryAsync(host, id, "en");
+        var revision = (long)read["sys"]!["revision"]!;
+        var body = new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Skjema" },
+            ["baseRevision"] = revision,
+            ["target"] = "shared",
+        };
+        var dry = (await host.Authoring.PutJson($"entries/{id}/parts/nb?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+        _ = dry;
+        (await host.Authoring.PutJson($"entries/{id}/parts/nb", body)).Expect(HttpStatusCode.OK);
+        var en = await EntryAsync(host, id, "en");
+        Assert.Equal(["a"], Keys(en));
+        Assert.Equal("A en", (string?)Fields(InputAt(en, "a"))["label"]);
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal("Skjema", (string?)nb["fields"]!["title"]);
+        Assert.Equal(["a"], Keys(nb));
+        Assert.Equal((null, "inv-a"), ((string?)Fields(InputAt(nb, "a"))["label"], (string?)Fields(InputAt(nb, "a"))["name"]));
+    }
+
+    [Fact]
+    public async Task Rule_4_an_added_or_moved_nested_item_keeps_the_other_languages_texts()
+    {
+        await using var host = await Hosts.StartAsync();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        async Task<bool> CheckpointHasAsync(string id, string locale, string text)
+        {
+            await using var session = await storage.BeginAsync(Ct);
+            var versions = await session.Content.ListVersionsAsync(Guid.Parse(id), locale, "checkpoint", Guid.Empty, null, 200, Ct);
+            var full = versions.Count == 0 ? [] : await session.Content.GetVersionsAsync([.. versions.Select(v => v.Id)], Ct);
+            return full.Any(v => v.Data.ToJsonString().Contains(text, StringComparison.Ordinal));
+        }
+
+        // An item added at the writer whose key and type already exist in the other language keeps its texts there.
+        var first = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"));
+        var firstId = (string)first["id"]!;
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var draft = (await session.Content.GetSharedDraftsAsync(Guid.Parse(firstId), Ct)).Single(d => d.Locale == "nb");
+            var data = (JsonObject)draft.Data.DeepClone();
+            var item = (JsonObject)data["inputs"]![0]!.DeepClone();
+            item["key"] = "b";
+            item["fields"]!["label"] = "B nb";
+            item["fields"]!["name"] = "inv-b";
+            data["inputs"]!.AsArray().Add((JsonNode)item);
+            await session.Content.SaveDraftAsync(draft with { Data = data }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        (await PatchAsync(host, firstId, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK);
+        var nb = await EntryAsync(host, firstId, "nb");
+        Assert.Equal(["a", "b"], Keys(nb));
+        Assert.Equal(("B nb", "inv-b"), ((string?)Fields(InputAt(nb, "b"))["label"], (string?)Fields(InputAt(nb, "b"))["name"]));
+        Assert.False(await CheckpointHasAsync(firstId, "nb", "B nb"));
+
+        // Moving a nested item to another parent in one write keeps its text in the other language.
+        var movedId = await CreateFormAsync(host,
+            Input("a", "A en", "inv-a", options: new JsonArray(Option("o1", "v1", "Option en"))),
+            Input("b", "B en", "inv-b"));
+        (await AddLocaleAsync(host, movedId, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(
+                Input("a", "A nb", "inv-a", options: new JsonArray(Option("o1", "v1", "Option nb"))),
+                Input("b", "B nb", "inv-b")),
+        })).Expect(HttpStatusCode.Created);
+        (await PatchAsync(host, movedId, "en", new JsonObject
+        {
+            ["inputs"] = new JsonArray(
+                Input("a", "A en", "inv-a"),
+                Input("b", "B en", "inv-b", options: new JsonArray(Option("o1", "v2", "Option en moved")))),
+        })).Expect(HttpStatusCode.OK);
+        nb = await EntryAsync(host, movedId, "nb");
+        Assert.Empty(Fields(InputAt(nb, "a"))["options"]!.AsArray());
+        var moved = Assert.Single(Fields(InputAt(nb, "b"))["options"]!.AsArray())!;
+        Assert.Equal(("v2", "Option nb"), ((string?)moved["fields"]!["value"], (string?)moved["fields"]!["text"]));
+        Assert.False(await CheckpointHasAsync(movedId, "nb", "Option nb"));
+    }
+
+    [Fact]
+    public async Task Rule_11_a_single_component_replaced_by_the_same_type_carries_its_key()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormAsync(host, Input("a", "A en", "inv-a", extra: Extra("x", "Note en", "code-1")));
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a", extra: Extra("x", "Note nb", "code-1"))),
+        })).Expect(HttpStatusCode.Created);
+        (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:a].extra"] = Extra("y", "Note en, edited", "code-2"),
+        })).Expect(HttpStatusCode.OK);
+        var nb = await EntryAsync(host, id, "nb");
+        var extra = Fields(InputAt(nb, "a"))["extra"]!.AsObject();
+        Assert.Equal("y", (string?)extra["key"]);
+        Assert.Equal(("Note nb", "code-2"), ((string?)extra["fields"]!["note"], (string?)extra["fields"]!["code"]));
+    }
+
+    [Fact]
+    public async Task Rule_6_a_removal_checkpoint_uses_the_drafts_author_and_time_and_skips_a_published_language_without_a_draft()
+    {
+        const string Kari = "kari@example.com";
+        const string Ola = "ola@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+        });
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        var setup = await FormWithBothLanguagesAsync(host, Input("a", "A en", "inv-a"));
+        var id = (string)setup["id"]!;
+        var start = host.Clock.GetUtcNow();
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        var kariTime = host.Clock.GetUtcNow();
+        (await kari.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs[k:a].label"] = "Kari text" },
+        })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        (await ola.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs"] = new JsonArray() },
+        })).Expect(HttpStatusCode.OK);
+        var enCheckpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=en&kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        JsonObject? removed = null;
+        foreach (var checkpoint in enCheckpoints.OfType<JsonObject>())
+        {
+            var read = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}")).Expect(HttpStatusCode.OK).Json;
+            if (Inputs(read).OfType<JsonObject>().Any(i => (string?)Fields(i)["label"] == "Kari text"))
+            {
+                removed = checkpoint;
+                break;
+            }
+        }
+        Assert.NotNull(removed);
+        Assert.Equal(Kari, (string?)removed!["actor"]!["id"]);
+        Assert.Equal(kariTime, DateTimeOffset.Parse((string)removed["createdAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+
+        // A published language with no draft has no checkpoint to write: its published version holds the texts.
+        var publishedId = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        (await host.Authoring.PostJson($"entries/{publishedId}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{publishedId}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs"] = new JsonArray() },
+        })).Expect(HttpStatusCode.OK);
+        var none = (await host.Authoring.GetJson($"entries/{publishedId}/versions?locale=en&kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Empty(none);
+        var published = (await host.Authoring.GetJson($"entries/{publishedId}/versions?locale=en&kind=published")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.NotEmpty(published);
+    }
+
+    [Fact]
     public async Task Rule_7_a_limited_grant_refusal_names_every_language_it_may_not_change()
     {
         const string Limited = "limited@example.com";

@@ -727,10 +727,13 @@ comes due.
     **autosave history** is time-bucketed: the first write to a draft in a new bucket of
     `Aronia:History:AutosaveInterval` (default 10 minutes; zero turns it off) first copies the draft as it stood, with
     the actor and time of its last write, so every bucket a draft was written in keeps its final state (the current
-    state is the draft itself). It copies nothing when the latest checkpoint's contents already equal the draft, or when the
-    draft changes nothing; contents are compared, not timestamps. Schema actions don't autosave. Before a matched-list
-    carry removes or replaces texts in a language, the language's contents before the removal are written as a checkpoint
-    whatever the autosave interval, with reason `autosave`, unless the latest checkpoint already holds those contents. A review
+    state is the draft itself). It copies nothing when the latest checkpoint is at or after the draft's last write and holds the
+    same contents, or when the draft changes nothing. Schema actions don't autosave. Before a matched-list carry removes
+    or replaces texts in a language, the language's contents before the removal are written as a checkpoint whatever the
+    autosave interval, with reason `autosave`, the draft's author and time, unless the latest checkpoint already holds
+    those contents; a published language with no draft has no checkpoint to write because its published version holds
+    the texts. On a host on an older model the writer's checkpoint keeps top-level fields only the newer model knows,
+    from the draft's raw values. A review
     request (`changesets.requestReview`, M8-B2) writes a checkpoint with reason `review` of each of the changeset's
     drafts through the same function.
   - Checkpoints and published versions share one number sequence per part, so numbers never repeat. A checkpoint's
@@ -913,9 +916,11 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   package's earlier version.
 - **Matched lists on write.** One pure function in the core carries the difference between a language's matched list
   before and after a write into another language's list. It applies added items (same key, type, shared component
-  reference and invariant values; every other field its default), removed items, reorders, changed invariant values,
-  and the same changes inside nested matched lists, single components and plain objects, including a single component
-  or plain object set, cleared or changed in type. A single component or plain object missing in another language stays
+  reference and invariant values; when the other language's list before the write already holds an item with the same
+  key and type, anywhere in that field, nested lists included, the new item takes that item's texts and invariant values
+  follow the writer; every other field its default), removed items, moves within and between lists of matched items,
+  reorders, changed invariant values, and the same changes inside nested matched lists, single components and plain
+  objects, including a single component or plain object set, cleared or changed in type. A single component or plain object missing in another language stays
   missing when the write changes its fields without setting or clearing it; setting it gives it the writer's shape with
   every per-language field at its default and invariant values copied. A write that changes no item and no invariant
   value, such as editing one language's texts, carries nothing; it still reports texts lost in that language and any
@@ -928,6 +933,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   and `entries.addLocale` with `from` report no other language changed. A new language without `from` starts each
   matched list from the entry's default language, or the first language it has when the default is missing, keeping
   each item's key, type, shared component reference and invariant values and putting every other field at its default.
+  Its source skips languages the layer's changeset takes down, by the same rule carrying uses.
   A write into an entry with only one language asks for no other language. A write compares the list its patch was
   applied to, including a changeset write that forks a language only in the shared drafts, not the defaults the
   changeset shows before the write.
@@ -935,6 +941,12 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     in either language pair items by position and type when the lists have the same length and the same types at each
     position. When they cannot be paired, items the writer has no prior copy of are new and the other language's old
     items are replaced. The result warns `matchedListKeys` at the field's pointer, even when the entry has no other language to carry to.
+    A matched list sent whole with items without keys gets its keys before the carry compares it: when the list has the
+    same length, the same type at every position, and every item that names a key names the item stored at that
+    position, it reuses the stored keys by position and warns `matchedListKeys`; otherwise items with a key keep it, the
+    others get new keys, and it warns `matchedListKeys` when an existing item goes away. Keeping every existing item and
+    only adding is a plain addition, without a warning. Lists that aren't matched keep the rule of reusing keys by
+    position without a warning.
   - **Layers and revisions.** In the shared draft layer, the carried change goes to the shared drafts of the entry's
     other languages. In a changeset, another language that is live comes into the changeset forked from its published
     version; one the changeset unpublishes or deletes is skipped, and one that exists only in the shared drafts is
@@ -948,9 +960,10 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     field in place. A stale edit of another language based on a revision before the carry is refused with
     `conflict`/`fieldConflict` naming the field.
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
-    in it. Before that happens, the core writes a checkpoint of each language whose texts in the removed or replaced
-    value are lost, whether the write language or the other language, even when both writes fall in the same autosave
-    interval. The checkpoint's reason is `autosave`, so the texts stay in the history for `entries.restoreVersion`.
+    in it, unless an added or moved item takes them by its key and type as above. Before that happens, the core writes
+    a checkpoint of each language whose texts in the removed or replaced value are lost, whether the write language or
+    the other language, even when both writes fall in the same autosave interval. The checkpoint's reason is `autosave`,
+    with the draft's author and time, so the texts stay in the history for `entries.restoreVersion`.
   - **Leases and grants.** A lease on another language warns `leasedBy` or, with blocking leases, refuses the whole
     write with `draftLeased`. A grant limited to some languages may edit texts in a covered language; a change that
     alters another language outside the grant is refused whole with `missingPermission` before any part is saved, and

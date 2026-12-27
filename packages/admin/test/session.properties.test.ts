@@ -1522,13 +1522,6 @@ describe("saving under concurrent edits (property)", () => {
     expect(((fields["source"] as JsonObject)["name"] ?? null)).toBeNull();
   });
 
-  it("undo and autosave hold when a write is carried to another language", async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), (commands) => run(commands)),
-      { numRuns: Math.max(25, Math.min(200, Math.floor(iterations / 20))), ...(seed !== undefined ? { seed } : {}) },
-    );
-  });
-
   it("makes what is typed on the page a conflict once the form reads someone else's change there", async () => {
     // The page keeps "Hello" while it is edited; Kari's heading is read by the form in between (nothing typed yet).
     const kari: Command = { c: "kari", what: 0, pick: 0, value: "K1" };

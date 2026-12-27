@@ -19,6 +19,7 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
     {
         await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
         var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        await runner.RunAsync(MatchedListPrograms.Coverage());
         await MatchedListPrograms.ProgramFor(allowLimited: true).SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
@@ -34,6 +35,7 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
     {
         await using var host = await MatchedListRunner.StartHostAsync(blocking: true);
         var runner = new MatchedListRunner(host, blockingLeases: true, limitedActor: true);
+        await runner.RunAsync(MatchedListPrograms.Coverage());
         await MatchedListPrograms.ProgramFor(allowLimited: true).SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),

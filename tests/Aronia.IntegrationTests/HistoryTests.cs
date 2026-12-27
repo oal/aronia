@@ -89,6 +89,41 @@ public sealed class HistoryTests
     }
 
     [Fact]
+    public async Task Autosave_keeps_a_later_state_that_matches_an_older_checkpoint()
+    {
+        const string Ola = "ola@example.com";
+        const string Kari = "kari@example.com";
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:editor:0"] = "content.read",
+            ["Aronia:Access:Roles:editor:1"] = "content.write",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
+        });
+        using var ola = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, "Ola", ["content:read", "content:write"], Ct));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read", "content:write"], Ct));
+        var id = await Entries.CreateAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var start = host.Clock.GetUtcNow();
+        (await ola.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "A" } })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        var kariTime = host.Clock.GetUtcNow();
+        (await kari.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "B" } })).Expect(HttpStatusCode.OK);
+        (await kari.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "A" } })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        (await ola.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "C" } })).Expect(HttpStatusCode.OK);
+
+        var checkpoints = await HistoryAsync(host, id, "?kind=checkpoint");
+        Assert.Equal(2, checkpoints.Count);
+        var kariState = checkpoints[0]!;
+        Assert.Equal("A", (string?)(await host.Authoring.GetJson($"entries/{id}/versions/{kariState["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
+        Assert.Equal(Kari, (string?)kariState["actor"]!["id"]);
+        Assert.Equal(kariTime, DateTimeOffset.Parse((string)kariState["createdAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+        var older = checkpoints[1]!;
+        Assert.Equal(Ola, (string?)older["actor"]!["id"]);
+        Assert.Equal(start, DateTimeOffset.Parse((string)older["createdAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
     public async Task A_part_keeps_its_newest_number_and_an_autosave_never_repeats_a_save()
     {
         await using var host = await Hosts.StartAsync();

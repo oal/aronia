@@ -91,13 +91,15 @@ internal sealed class InputModel
 
 internal sealed class FieldsModel
 {
+    public string? Title { get; set; }
+
     public string? Summary { get; set; }
 
     public List<InputModel> Inputs { get; set; } = [];
 
     public FieldsModel Clone()
     {
-        var copy = new FieldsModel { Summary = Summary };
+        var copy = new FieldsModel { Title = Title, Summary = Summary };
         copy.Inputs = [.. Inputs.Select(i => i.Clone())];
         return copy;
     }
@@ -181,6 +183,16 @@ internal sealed record LeaseCommand(int Actor, bool Changeset, int Locale, int B
     public override string Kind => Take ? "lease" : "release-lease";
 }
 
+internal sealed record AddLocaleCommand(int Actor, bool Changeset, int Locale, int BaseAgo) : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "add-locale";
+}
+
+internal sealed record ReplacePartCommand(int Actor, bool Changeset, int Locale, int BaseAgo) : MatchedCommand(Actor, Changeset, Locale, BaseAgo)
+{
+    public override string Kind => "replace-part";
+}
+
 internal sealed record LostTexts(bool Changeset, int Locale, List<string> Texts);
 
 internal sealed class MatchedOutcome
@@ -202,26 +214,28 @@ internal sealed class MatchedOutcome
 
 internal sealed class MatchedModel
 {
-    public static readonly string[] LocaleCodes = ["en", "nb", "de"];
-    public const int En = 0, Nb = 1, De = 2;
+    public static readonly string[] LocaleCodes = ["en", "nb", "de", "fr"];
+    public const int En = 0, Nb = 1, De = 2, Fr = 3;
     public const int TakenDownChangesetLocale = Nb;
 
     public FieldsModel[] Published { get; }
 
-    public FieldsModel?[] Shared { get; } = new FieldsModel?[3];
+    public FieldsModel?[] Shared { get; } = new FieldsModel?[4];
 
-    public FieldsModel?[] Changeset { get; } = new FieldsModel?[3];
+    public FieldsModel?[] Changeset { get; } = new FieldsModel?[4];
 
     private readonly Dictionary<(bool Changeset, int Locale), Dictionary<string, int>> _stamps = [];
     private readonly Dictionary<(bool Changeset, int Locale), int> _leases = [];
+    private readonly HashSet<(bool Changeset, int Locale)> _drafts = [(false, De)];
+    private readonly bool[] _published = [true, true, false, false];
     private readonly List<Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)>> _history = [];
     private int _tick;
 
     public MatchedModel()
     {
-        Published = [Initial(En), Initial(Nb), new FieldsModel()];
+        Published = [Initial(En), Initial(Nb), new FieldsModel(), new FieldsModel()];
         Shared[De] = Initial(De);
-        foreach (var locale in new[] { En, Nb, De })
+        foreach (var locale in new[] { En, Nb, De, Fr })
         {
             _stamps[(false, locale)] = [];
         }
@@ -235,6 +249,7 @@ internal sealed class MatchedModel
         var suffix = LocaleCodes[locale];
         return new FieldsModel
         {
+            Title = locale == En ? "Form" : locale == Nb ? "Skjema" : locale == De ? "Formular" : null,
             Summary = $"Start {suffix}",
             Inputs =
             [
@@ -249,6 +264,8 @@ internal sealed class MatchedModel
             ],
         };
     }
+
+    public bool SharedExists(int locale) => Shared[locale] is not null || Published[locale].Inputs.Count > 0;
 
     public FieldsModel SharedView(int locale) => (Shared[locale] ?? Published[locale]).Clone();
 
@@ -293,9 +310,12 @@ internal sealed class MatchedModel
     private static Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)> SnapshotOf(MatchedModel model, Func<bool, int, FieldsModel?> view, Func<bool, int, Dictionary<string, int>> stamps)
     {
         var result = new Dictionary<string, (FieldsModel, Dictionary<string, int>)>(StringComparer.Ordinal);
-        for (var locale = 0; locale < 3; locale++)
+        for (var locale = 0; locale < 4; locale++)
         {
-            result["shared:" + LocaleCodes[locale]] = (model.SharedView(locale), new Dictionary<string, int>(stamps(false, locale), StringComparer.Ordinal));
+            if (model.SharedExists(locale))
+            {
+                result["shared:" + LocaleCodes[locale]] = (model.SharedView(locale), new Dictionary<string, int>(stamps(false, locale), StringComparer.Ordinal));
+            }
         }
         result["changeset:en"] = (model.View(true, En)!, new Dictionary<string, int>(stamps(true, En), StringComparer.Ordinal));
         if (model.Changeset[De] is not null)
@@ -307,9 +327,43 @@ internal sealed class MatchedModel
 
     private Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)> Snapshot() => SnapshotOf(this, View, (changeset, locale) => _stamps.TryGetValue((changeset, locale), out var s) ? s : []);
 
+    public IReadOnlyDictionary<string, FieldsModel> BeforeViews { get; private set; } = new Dictionary<string, FieldsModel>();
+
+    public HashSet<string> PendingBefore { get; private set; } = [];
+
+    private bool Pending(bool changeset, int locale)
+    {
+        if (!_drafts.Contains((changeset, locale)))
+        {
+            return false;
+        }
+        if (!_published[locale])
+        {
+            return true;
+        }
+        var view = changeset ? Changeset[locale] ?? Published[locale] : SharedView(locale);
+        return !SameView(view, Published[locale]);
+    }
+
+    private static bool SameView(FieldsModel a, FieldsModel b) => a.Title == b.Title && a.Summary == b.Summary && SameInputs(a.Inputs, b.Inputs);
+
+    private void UpdateDraft(bool changeset, int locale, FieldsModel after)
+    {
+        if (changeset || !_published[locale] || !SameView(after, Published[locale]))
+        {
+            _drafts.Add((changeset, locale));
+        }
+        else
+        {
+            _drafts.Remove((changeset, locale));
+        }
+    }
+
     /// <summary>Runs a command. The model predicts its reason, whether it changed nothing, the other languages it changed, warnings and lost texts.</summary>
     public MatchedOutcome Execute(MatchedCommand command, bool blockingLeases, bool limitedActor)
     {
+        BeforeViews = Snapshot().ToDictionary(p => p.Key, p => p.Value.Fields, StringComparer.Ordinal);
+        PendingBefore = [.. _drafts.Where(d => Pending(d.Changeset, d.Locale)).Select(d => (d.Changeset ? "changeset:" : "shared:") + LocaleCodes[d.Locale])];
         var outcome = Run(command, blockingLeases, limitedActor);
         _tick++;
         _history.Add(Snapshot());
@@ -331,9 +385,34 @@ internal sealed class MatchedModel
             return outcome;
         }
 
-        var writerBefore = WriterView(command.Changeset, command.Locale);
-        var writerAfter = writerBefore.Clone();
-        var reason = Apply(writerAfter, command);
+        FieldsModel? source;
+        if (command is AddLocaleCommand)
+        {
+            if (Shared[Fr] is not null)
+            {
+                outcome.Reason = "variantExists";
+                return outcome;
+            }
+            source = SharedView(En);
+            Shared[Fr] = new FieldsModel { Title = null, Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
+            _drafts.Add((false, Fr));
+            outcome.Unchanged = false;
+            return outcome;
+        }
+        if (command is ReplacePartCommand && Shared[Fr] is null)
+        {
+            source = SharedView(En);
+            Shared[Fr] = new FieldsModel { Title = "Formular", Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
+            _drafts.Add((false, Fr));
+            outcome.Unchanged = false;
+            return outcome;
+        }
+
+        var replaceExisting = command is ReplacePartCommand;
+        var writerHadDraft = Pending(command.Changeset, command.Locale);
+        var writerBefore = replaceExisting ? SharedView(Fr) : WriterView(command.Changeset, command.Locale);
+        var writerAfter = replaceExisting ? new FieldsModel { Title = "Formular", Summary = null, Inputs = [] } : writerBefore.Clone();
+        var reason = replaceExisting ? null : Apply(writerAfter, command);
         if (reason is not null)
         {
             outcome.Reason = reason;
@@ -360,6 +439,10 @@ internal sealed class MatchedModel
         }
         else
         {
+            if (writerBefore.Title != writerAfter.Title)
+            {
+                changedFields.Add("title");
+            }
             if (writerBefore.Summary != writerAfter.Summary)
             {
                 changedFields.Add("summary");
@@ -433,25 +516,33 @@ internal sealed class MatchedModel
         outcome.LeasedBy = (writerLeased ? 1 : 0) + carriedLeased;
 
         // Writer's lost texts, then stamp and store its view.
-        var writerLost = LostTexts(writerBefore.Inputs, writerAfter.Inputs);
+        var writerLost = LostTexts(writerBefore, writerAfter);
+        if (writerHadDraft)
+        {
+            writerLost = [.. writerLost.Union(ChangedTexts(writerBefore, writerAfter))];
+        }
         if (writerLost.Count > 0)
         {
             outcome.Lost.Add(new LostTexts(command.Changeset, command.Locale, writerLost));
         }
         Store(command.Changeset, command.Locale, writerAfter);
+        UpdateDraft(command.Changeset, command.Locale, writerAfter);
         var stamp = _tick + 1;
         foreach (var field in changedFields)
         {
             Stamps(command.Changeset, command.Locale)[field] = stamp;
         }
 
-        foreach (var (locale, _, after, lost) in carried)
+        foreach (var (locale, before, after, lost) in carried)
         {
+            var hadDraft = Pending(command.Changeset, locale);
             Store(command.Changeset, locale, after);
+            UpdateDraft(command.Changeset, locale, after);
             Stamps(command.Changeset, locale)["inputs"] = stamp;
-            if (lost.Count > 0)
+            var allLost = hadDraft ? [.. lost.Union(ChangedTexts(before, after))] : lost;
+            if (allLost.Count > 0)
             {
-                outcome.Lost.Add(new LostTexts(command.Changeset, locale, lost));
+                outcome.Lost.Add(new LostTexts(command.Changeset, locale, allLost));
             }
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
@@ -482,7 +573,7 @@ internal sealed class MatchedModel
         }
         if (!changeset)
         {
-            return [.. Enumerable.Range(0, 3).Where(l => l != writer).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
+            return [.. Enumerable.Range(0, LocaleCodes.Length).Where(l => l != writer && SharedExists(l)).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal)];
         }
         var list = new List<int>();
         if (writer != En)
@@ -705,7 +796,10 @@ internal sealed class MatchedModel
                 {
                     return "unknownField";
                 }
-                if (fixedList.Items.Select(i => i.Key).Distinct(StringComparer.Ordinal).Count() != fixedList.Items.Count)
+                var newKeys = fixedList.Items.Select(i => i.Key).ToList();
+                var own = input.Fixed.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+                var others = AllKeys(fields).Where(k => !own.Contains(k)).ToHashSet(StringComparer.Ordinal);
+                if (newKeys.Count != newKeys.Distinct(StringComparer.Ordinal).Count() || newKeys.Any(others.Contains))
                 {
                     return "fieldInvalid";
                 }
@@ -846,16 +940,38 @@ internal sealed class MatchedModel
     {
         var prior = beforeW.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var theirs = other.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var otherInputs = other.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var otherOptions = other.SelectMany(i => i.Options).GroupBy(o => o.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var otherChoices = other.SelectMany(i => i.Choices).GroupBy(c => c.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var afterKeys = afterW.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        var removedItems = beforeW.Where(i => afterKeys.Contains(i.Key) == false).Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        var removedItems = beforeW.Where(i => !afterKeys.Contains(i.Key)).Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
         var result = new List<InputModel>();
         foreach (var item in afterW)
         {
             var old = prior.GetValueOrDefault(item.Key);
             var their = theirs.GetValueOrDefault(item.Key);
-            if (old is null || old.Type != item.Type || their is null || their.Type != item.Type)
+            if (old is null || old.Type != item.Type)
             {
-                result.Add(NewFrom(item));
+                if (otherInputs.TryGetValue(item.Key, out var found) && found.Type == item.Type)
+                {
+                    result.Add(ReuseInput(found, item, otherOptions, otherChoices));
+                }
+                else
+                {
+                    result.Add(NewFrom(item));
+                }
+                continue;
+            }
+            if (their is null || their.Type != item.Type)
+            {
+                if (otherInputs.TryGetValue(item.Key, out var elsewhere) && elsewhere.Type == item.Type)
+                {
+                    result.Add(ReuseInput(elsewhere, item, otherOptions, otherChoices));
+                }
+                else
+                {
+                    result.Add(NewFrom(item));
+                }
                 continue;
             }
             var carried = their.Clone();
@@ -863,8 +979,8 @@ internal sealed class MatchedModel
             {
                 carried.Name = item.Name;
             }
-            carried.Options = CarryOptions(old.Options, item.Options, their.Options);
-            carried.Choices = CarryChoices(old.Choices, item.Choices, their.Choices);
+            carried.Options = CarryOptions(old.Options, item.Options, their.Options, otherOptions);
+            carried.Choices = CarryChoices(old.Choices, item.Choices, their.Choices, otherChoices);
             if (item.Type == "formInput")
             {
                 if (!SameFixed(old.Fixed, item.Fixed))
@@ -895,6 +1011,60 @@ internal sealed class MatchedModel
         return result;
     }
 
+    private static InputModel ReuseInput(InputModel other, InputModel writer, Dictionary<string, OptionModel> otherOptions, Dictionary<string, ChoiceModel> otherChoices)
+    {
+        var copy = other.Clone();
+        copy.Type = writer.Type;
+        copy.Name = writer.Name;
+        copy.NoteCode = writer.NoteCode;
+        copy.Fixed = [.. writer.Fixed.Select(c => c with { })];
+        copy.Options = ReuseOptions(other.Options, writer.Options, otherOptions);
+        copy.Choices = ReuseChoices(other.Choices, writer.Choices, otherChoices);
+        return copy;
+    }
+
+    private static List<OptionModel> ReuseOptions(List<OptionModel> existing, List<OptionModel> writer, Dictionary<string, OptionModel> all)
+    {
+        var mine = existing.ToDictionary(o => o.Key, o => o, StringComparer.Ordinal);
+        var result = new List<OptionModel>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in writer)
+        {
+            keys.Add(option.Key);
+            if (mine.TryGetValue(option.Key, out var old))
+            {
+                result.Add(new OptionModel(option.Key, option.Value, old.Text));
+            }
+            else
+            {
+                result.Add(new OptionModel(option.Key, option.Value, all.TryGetValue(option.Key, out var found) ? found.Text : null));
+            }
+        }
+        result.AddRange(existing.Where(o => !keys.Contains(o.Key)).Select(o => o with { }));
+        return result;
+    }
+
+    private static List<ChoiceModel> ReuseChoices(List<ChoiceModel> existing, List<ChoiceModel> writer, Dictionary<string, ChoiceModel> all)
+    {
+        var mine = existing.ToDictionary(c => c.Key, c => c, StringComparer.Ordinal);
+        var result = new List<ChoiceModel>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var choice in writer)
+        {
+            keys.Add(choice.Key);
+            if (mine.TryGetValue(choice.Key, out var old))
+            {
+                result.Add(new ChoiceModel(choice.Key, choice.Value, old.Text));
+            }
+            else
+            {
+                result.Add(new ChoiceModel(choice.Key, choice.Value, all.TryGetValue(choice.Key, out var found) ? found.Text : null));
+            }
+        }
+        result.AddRange(existing.Where(c => !keys.Contains(c.Key)).Select(c => c with { }));
+        return result;
+    }
+
     private static InputModel NewFrom(InputModel item)
     {
         var copy = new InputModel
@@ -914,7 +1084,7 @@ internal sealed class MatchedModel
         return copy;
     }
 
-    private static List<OptionModel> CarryOptions(List<OptionModel> before, List<OptionModel> writer, List<OptionModel> theirs)
+    private static List<OptionModel> CarryOptions(List<OptionModel> before, List<OptionModel> writer, List<OptionModel> theirs, Dictionary<string, OptionModel> otherOptions)
     {
         var mineByKey = theirs.ToDictionary(o => o.Key, o => o, StringComparer.Ordinal);
         var beforeByKey = before.ToDictionary(o => o.Key, o => o, StringComparer.Ordinal);
@@ -928,6 +1098,10 @@ internal sealed class MatchedModel
                 var value = beforeByKey.TryGetValue(option.Key, out var old) && old.Value != option.Value ? option.Value : mine.Value;
                 result.Add(new OptionModel(option.Key, value, mine.Text));
             }
+            else if (otherOptions.TryGetValue(option.Key, out var found))
+            {
+                result.Add(new OptionModel(option.Key, option.Value, found.Text));
+            }
             else
             {
                 result.Add(new OptionModel(option.Key, option.Value, null));
@@ -938,7 +1112,7 @@ internal sealed class MatchedModel
         return result;
     }
 
-    private static List<ChoiceModel> CarryChoices(List<ChoiceModel> before, List<ChoiceModel> writer, List<ChoiceModel> theirs)
+    private static List<ChoiceModel> CarryChoices(List<ChoiceModel> before, List<ChoiceModel> writer, List<ChoiceModel> theirs, Dictionary<string, ChoiceModel> otherChoices)
     {
         var mineByKey = theirs.ToDictionary(c => c.Key, c => c, StringComparer.Ordinal);
         var beforeByKey = before.ToDictionary(c => c.Key, c => c, StringComparer.Ordinal);
@@ -951,6 +1125,10 @@ internal sealed class MatchedModel
             {
                 var value = beforeByKey.TryGetValue(choice.Key, out var old) && old.Value != choice.Value ? choice.Value : mine.Value;
                 result.Add(new ChoiceModel(choice.Key, value, mine.Text));
+            }
+            else if (otherChoices.TryGetValue(choice.Key, out var found))
+            {
+                result.Add(new ChoiceModel(choice.Key, choice.Value, found.Text));
             }
             else
             {
@@ -1005,6 +1183,8 @@ internal sealed class MatchedModel
         return new ExtraModel(afterW.Key, other.Note, beforeW.Code != afterW.Code ? afterW.Code : other.Code);
     }
 
+    private static List<string> LostTexts(FieldsModel before, FieldsModel after) => LostTexts(before.Inputs, after.Inputs);
+
     private static List<string> LostTexts(List<InputModel> before, List<InputModel> after)
     {
         var lost = new List<string>();
@@ -1033,7 +1213,23 @@ internal sealed class MatchedModel
                 lost.Add(text);
             }
         }
-        return [.. lost.Distinct(StringComparer.Ordinal)];
+        var remaining = after.SelectMany(i => i.Texts()).ToHashSet(StringComparer.Ordinal);
+        return [.. lost.Distinct().Where(t => !remaining.Contains(t))];
+    }
+
+    private static List<string> ChangedTexts(FieldsModel before, FieldsModel after)
+    {
+        var remaining = after.Inputs.SelectMany(i => i.Texts()).ToHashSet(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(after.Summary))
+        {
+            remaining.Add(after.Summary);
+        }
+        var lost = before.Inputs.SelectMany(i => i.Texts()).ToList();
+        if (!string.IsNullOrEmpty(before.Summary))
+        {
+            lost.Add(before.Summary!);
+        }
+        return [.. lost.Where(t => !remaining.Contains(t)).Distinct(StringComparer.Ordinal)];
     }
 
     private static bool SameInputs(List<InputModel> a, List<InputModel> b) =>

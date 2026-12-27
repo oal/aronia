@@ -39,34 +39,22 @@ internal static class MatchedWrites
     /// that exists only in the shared drafts). Reads nothing more than <paramref name="loaded"/> and the entry's changes
     /// the caller already has. <paramref name="changes"/> are the entry's changes in the changeset layer, when there is one.
     /// </summary>
-    public static ValueTask<CarryPlan> PlanAsync(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? writerLocale,
+    public static CarryPlan Plan(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? writerLocale,
         JsonObject writerBefore, JsonObject writerAfter, IReadOnlyList<ChangeRow>? changes, IReadOnlyCollection<string>? onlyFields, CancellationToken ct)
     {
         if (!loaded.Type.HasMatchedList || writerLocale is null || !loaded.Type.HasVariants)
         {
-            return ValueTask.FromResult(CarryPlan.None);
+            return CarryPlan.None;
         }
         var type = loaded.Type;
         var fields = type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry) && (onlyFields is null || onlyFields.Contains(f.Key))).ToList();
         if (fields.Count == 0)
         {
-            return ValueTask.FromResult(CarryPlan.None);
+            return CarryPlan.None;
         }
         var writerLost = false;
         var warnings = new List<WriteWarning>();
         var locales = new List<LocaleCarry>();
-
-        // A changeset that deletes the entry or unpublishes it everywhere takes every language down.
-        var layerChanges = target.Layer is { } layer
-            ? (changes ?? []).Where(c => c.ChangesetId == layer).ToList()
-            : [];
-        var allDown = layerChanges.Any(c => c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && c.Locale is null));
-        List<string> candidates = allDown
-            ? []
-            : [.. loaded.Variants.Values
-                .Where(p => p.Locale != writerLocale && p.Exists && !layerChanges.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))
-                .Select(p => p.Locale)
-                .Order(StringComparer.Ordinal)];
 
         // A patch that changes no item and no invariant value carries nothing: probe into the language written itself.
         // The probe also finds texts lost in that language, and warns about items without unique keys, even with no other
@@ -80,7 +68,7 @@ internal static class MatchedWrites
             warnings.AddRange(probe.Warnings);
             carries[field.Key] = probe.Changed;
         }
-        foreach (var locale in candidates)
+        foreach (var locale in AvailableLocales(loaded, target, changes, writerLocale))
         {
             var part = loaded.Variant(locale)!;
             var before = loaded.CurrentFields(locale);
@@ -110,7 +98,24 @@ internal static class MatchedWrites
                 locales.Add(new LocaleCarry(locale, part, before, after, changed, lost));
             }
         }
-        return ValueTask.FromResult(new CarryPlan(locales, writerLost, [.. warnings.DistinctBy(w => (w.Code, w.Path, w.Message))]));
+        return new CarryPlan(locales, writerLost, [.. warnings.DistinctBy(w => (w.Code, w.Path, w.Message))]);
+    }
+
+    /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
+    public static List<string> AvailableLocales(LoadedEntry loaded, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
+    {
+        var layerChanges = target.Layer is { } layer
+            ? (changes ?? []).Where(c => c.EntryId == loaded.Entry.Id && c.ChangesetId == layer).ToList()
+            : [];
+        var allDown = layerChanges.Any(c => c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && c.Locale is null));
+        if (allDown)
+        {
+            return [];
+        }
+        return [.. loaded.Variants.Values
+            .Where(p => p.Exists && p.Locale != excluding && !layerChanges.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))
+            .Select(p => p.Locale)
+            .Order(StringComparer.Ordinal)];
     }
 
     /// <summary>
@@ -148,7 +153,7 @@ internal static class MatchedWrites
             }
             if (refused.Count > 0)
             {
-                ThrowOtherLanguageRefused(ctx, after, refused);
+                RefuseOtherLanguages(ctx, after, refused, [.. refused.SelectMany(c => c.ChangedFields).Distinct(StringComparer.Ordinal)], Access.Permissions.ContentWrite);
             }
         }
         var rightsByLocale = new Dictionary<string, FieldRights>(StringComparer.Ordinal);
@@ -167,15 +172,7 @@ internal static class MatchedWrites
         }
         if (denied.Count > 0)
         {
-            var carriesDenied = denied.Select(d => d.Carry).Distinct().ToList();
-            var localesText = string.Join(", ", carriesDenied.OrderBy(c => c.Locale, StringComparer.Ordinal).Select(c => $"'{c.Locale}'"));
-            var fieldKeys = denied.Select(d => d.Field).Distinct(StringComparer.Ordinal).ToList();
-            var fieldsText = string.Join("', '", fieldKeys);
-            var permission = denied[0].Permission;
-            throw Fail.Refused(RefusedReason.MissingPermission,
-                $"Changing the matched list{(fieldKeys.Count == 1 ? $" '{fieldsText}'" : "s")} in the entry's {localesText} {(carriesDenied.Count == 1 ? "variant" : "variants")} (carried from the language written) needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id}'s grant doesn't cover there (its limits leave it out).",
-                "Change only texts in one language, or ask for a grant that covers every language the entry has.",
-                [.. fieldKeys.Select(f => new ProblemError("/fields/" + f, "missingPermission", $"changing the matched list also changes the {localesText} {(carriesDenied.Count == 1 ? "variant" : "variants")}") { Entry = after.Entry.Id })]);
+            RefuseOtherLanguages(ctx, after, denied.Select(d => d.Carry).Distinct().ToList(), denied.Select(d => d.Field).Distinct(StringComparer.Ordinal).ToList(), denied[0].Permission);
         }
         foreach (var carry in plan.Locales)
         {
@@ -207,13 +204,13 @@ internal static class MatchedWrites
     /// The language a new language without <c>from</c> starts its matched items from: the entry's default language when
     /// it has one, else the first language it has (in its site's order). Null when the entry has no other language yet.
     /// </summary>
-    public static string? SourceLocale(OperationContext ctx, LoadedEntry loaded, ContentTypeSchema type, string? excluding = null)
+    public static string? SourceLocale(OperationContext ctx, LoadedEntry loaded, ContentTypeSchema type, ResolvedTarget target, IReadOnlyList<ChangeRow>? changes, string? excluding = null)
     {
         if (!type.HasVariants)
         {
             return null;
         }
-        var visible = loaded.Variants.Values.Where(p => p.Exists && p.Locale != excluding).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
+        var visible = AvailableLocales(loaded, target, changes, excluding).ToHashSet(StringComparer.Ordinal);
         if (visible.Count == 0)
         {
             return null;
@@ -233,16 +230,16 @@ internal static class MatchedWrites
         return visible.Order(StringComparer.Ordinal).First();
     }
 
-    private static void ThrowOtherLanguageRefused(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries)
+    private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission)
     {
-        var fields = carries.SelectMany(c => c.ChangedFields).Distinct(StringComparer.Ordinal).ToList();
+        var ordered = carries.OrderBy(c => c.Locale, StringComparer.Ordinal).ToList();
+        var localeText = string.Join(", ", ordered.Select(c => $"'{c.Locale}'"));
+        var variants = ordered.Count == 1 ? "variant" : "variants";
         var fieldText = string.Join("', '", fields);
-        var locales = carries.OrderBy(c => c.Locale, StringComparer.Ordinal).Select(c => $"'{c.Locale}'").ToList();
-        var localeText = string.Join(", ", locales);
-        var variants = carries.Count == 1 ? "variant" : "variants";
+        var list = fields.Count == 1 ? $" '{fieldText}'" : "s";
         throw Fail.Refused(RefusedReason.MissingPermission,
-            $"Changing the matched list{(fields.Count == 1 ? $" '{fieldText}'" : "s")} also changes the entry's {localeText} {variants}, and none of {ctx.Actor.Name ?? ctx.Actor.Id}'s grants gives the permission there (their limits leave it out).",
+            $"Changing the matched list{list} in the entry's {localeText} {variants} (carried from the language written) needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id}'s grant doesn't cover there (its limits leave it out).",
             "Change only texts in one language, or ask for a grant that covers every language the entry has.",
-            [.. fields.Select(f => new ProblemError("/fields/" + f, "missingPermission", $"changing the matched list also changes the entry's {localeText} {variants}") { Entry = loaded.Entry.Id })]);
+            [.. fields.Select(f => new ProblemError("/fields/" + f, "missingPermission", $"changing the matched list also changes the {localeText} {variants}") { Entry = loaded.Entry.Id })]);
     }
 }

@@ -1009,7 +1009,8 @@ A write that changes items or invariant values of a matched list also changes th
 written ([03](03-content-model.md#components)); a write that changes no item and no invariant value carries nothing.
 The write compares the list its patch applied to, also when a changeset forks a language from the entry's shared draft
 instead of the defaults the changeset shows. The operation takes one revision for every part it changes, and its
-result's `otherLocales` names each changed language, that part's revision and the fields it changed. In the shared draft
+result's `otherLocales` names each changed language, that part's revision and the fields the language's draft
+changes. In the shared draft
 layer it saves the other languages' shared drafts; in a changeset it forks each live other language from its published
 version into the changeset and skips a language the changeset takes down and one that exists only in the shared drafts.
 A change to another language's draft leaves an existing conflict marker on the field in place, and a write on another
@@ -1017,11 +1018,16 @@ language whose `baseRevision` predates the carry is refused `conflict`/`fieldCon
 edit lease, field permission and grant rules apply to each part: a lease warns `leasedBy` or refuses `draftLeased` with
 blocking leases, and a grant limited to some languages edits texts in a covered language but is refused whole with
 `missingPermission`, naming every language it may not change, when a change would alter another language outside the
-grant. A removed or replaced item writes a checkpoint of each language whose texts in it are lost first, unless the
-latest checkpoint already holds those contents. `entries.addLocale` without `from` starts the new language
+grant. A removed or replaced item writes a checkpoint of each language whose texts in it are lost first, with the
+draft's author and time, unless the latest checkpoint already holds those contents or the language is published with no
+draft. `entries.addLocale` without `from` starts the new language
 from the default language's items with every text at its default, and `entries.update` creating a variant does the same.
 `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` copy their source and report no other language
-changed besides the part they write.
+changed besides the part they write. A new language without `from` takes its matched items from the default language,
+or the first language it has, skipping languages the changeset takes down. A matched list sent whole with items without
+keys gets its keys as [03](03-content-model.md#components) states: stored keys by position with a `matchedListKeys`
+warning when length, types and any named positions match, else explicit keys kept, new keys for the others, and a
+warning when an existing item goes away.
 
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
