@@ -10,6 +10,8 @@
   </ItemGroup>
   <Import Project="$(RepoRoot)src/Aronia.Abstractions/build/Aronia.Abstractions.targets"
           Condition="'$(AroniaModelProject)' == 'true'" />
+  <Import Project="$(RepoRoot)src/Aronia.Abstractions/buildMultiTargeting/Aronia.Abstractions.targets"
+          Condition="'$(AroniaModelProject)' == 'true'" />
 
   <!--
     In-repo projects that render a site set AroniaRazorProject=true. They get what the Aronia.Razor package gives a

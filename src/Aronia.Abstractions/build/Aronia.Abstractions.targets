@@ -25,6 +25,45 @@
     <EmbeddedResource Remove="Labels.*.resx" />
   </ItemGroup>
 
+  <!--
+    A content package (AroniaContentPackage=true) packs its labels under its assembly's name. A site build, and a
+    package project that references one, adds the label files from referenced packages and projects to AdditionalFiles
+    directly, with the package assembly's name in AroniaPackageAssembly metadata. The source generator reads that
+    metadata instead of the folder path.
+  -->
+  <ItemGroup>
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="AroniaPackageAssembly" />
+    <CompilerVisibleProperty Include="AroniaContentPackage" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(AroniaContentPackage)' == 'true' and '$(TargetFramework)' != ''">
+    <None Include="$(MSBuildProjectDirectory)/Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels/$(AssemblyName)" />
+  </ItemGroup>
+
+  <Target Name="AroniaPackageLabels" AfterTargets="ResolveReferences">
+    <ItemGroup>
+      <_AroniaPackageReference Include="@(ReferencePath)" Condition="'%(ReferencePath.NuGetPackageId)' != '' and '%(ReferencePath.PathInPackage)' != ''">
+        <!-- A package's root is the reference's full path without its path inside the package. -->
+        <AroniaPackageRoot>$([System.IO.Path]::GetDirectoryName($([System.String]::Copy('%(ReferencePath.FullPath)').Replace($([System.String]::Copy('%(ReferencePath.PathInPackage)').Replace('/', $([System.IO.Path]::DirectorySeparatorChar.ToString()))), ''))))</AroniaPackageRoot>
+        <AroniaAssemblyName>%(ReferencePath.Filename)</AroniaAssemblyName>
+      </_AroniaPackageReference>
+      <_AroniaProjectReference Include="@(ReferencePath)" Condition="'%(ReferencePath.MSBuildSourceProjectFile)' != ''">
+        <AroniaProjectDirectory>$([System.IO.Path]::GetDirectoryName('%(ReferencePath.MSBuildSourceProjectFile)'))</AroniaProjectDirectory>
+        <AroniaAssemblyName>%(ReferencePath.Filename)</AroniaAssemblyName>
+      </_AroniaProjectReference>
+      <_AroniaPackageLabel Include="%(_AroniaPackageReference.AroniaPackageRoot)/buildTransitive/labels/%(_AroniaPackageReference.AroniaAssemblyName)/Labels.*.resx"
+                            Condition="'@(_AroniaPackageReference)' != ''">
+        <AroniaPackageAssembly>%(_AroniaPackageReference.AroniaAssemblyName)</AroniaPackageAssembly>
+      </_AroniaPackageLabel>
+      <_AroniaPackageLabel Include="%(_AroniaProjectReference.AroniaProjectDirectory)/Labels.*.resx"
+                            Condition="'@(_AroniaProjectReference)' != ''">
+        <AroniaPackageAssembly>%(_AroniaProjectReference.AroniaAssemblyName)</AroniaPackageAssembly>
+      </_AroniaPackageLabel>
+      <AdditionalFiles Include="@(_AroniaPackageLabel)" Visible="false" />
+      <EmbeddedResource Remove="@(_AroniaPackageLabel)" />
+    </ItemGroup>
+  </Target>
+
   <UsingTask TaskName="AroniaWriteManifest" TaskFactory="RoslynCodeTaskFactory"
              AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>

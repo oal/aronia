@@ -1166,7 +1166,7 @@ so production can't be mistaken for anything else.
   ([07](07-frontend.md#the-admin-preview-pane)).
 
 - In a Razor front end (M19-B) the app signs visitors in with ASP.NET Core, and one hook (`options.VisitorGroups`) maps the request's user to the
-  visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
+  visibility groups they may read ([07](07-frontend.md#visitors-who-sign-in)). The query engine enforces them as it does a read token's, and
   a page read with them is `private`. `ReadRequest.VisitorGroups` is trusted as given, so
   only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
 

@@ -83,7 +83,7 @@
             ["@type"] = "BlogPosting",
             ["headline"] = Entry.Heading,
             ["description"] = Entry.Summary,
-            ["datePublished"] = Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["datePublished"] = Entry.PublishedOn == default ? null : Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["dateModified"] = Page!.Page.PublishedAt,
             ["author"] = new JsonObject { ["@type"] = "Person", ["name"] = Entry.Author?.Title },
             ["image"] = context.Absolute(Entry.Hero?.File?.Url),

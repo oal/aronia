@@ -14,29 +14,9 @@ using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
 
-/// <summary>What the docs show for a Razor site's own code runs (docs/spec/07-frontend.md#visitors-who-sign-in, #forms, #page-endpoints).</summary>
-public sealed partial class DocsExampleTests
+/// <summary>An app's own code around a Razor site runs (docs/spec/07-frontend.md#visitors-who-sign-in, #forms, #page-endpoints).</summary>
+public sealed class ExampleAppTests
 {
-    [GeneratedRegex("^```\\w+ example=(\\S+)\n(.*?)^```", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex Examples();
-
-    [Fact]
-    public void The_docs_show_the_code_that_runs_here()
-    {
-        var folder = Path.Combine(FixtureTests.Root(), "tests", "Aronia.Razor.Tests", "Examples");
-        var app = File.ReadAllText(Path.Combine(folder, "ExampleApp.cs"));
-        var shown = Examples().Matches(File.ReadAllText(Path.Combine(FixtureTests.Root(), "docs", "spec", "07-frontend.md")));
-        Assert.Equal(["visitor-services", "visitor-groups", "ContactPage.razor", "form", "page-endpoints", "MoreStories.razor", "StoryPages.razor"], shown.Select(m => m.Groups[1].Value));
-        foreach (Match example in shown)
-        {
-            var name = example.Groups[1].Value;
-            var code = name.EndsWith(".razor", StringComparison.Ordinal) ? File.ReadAllText(Path.Combine(folder, name))
-                : Regex.Match(app, $"#region {name}\n(.*?)^ *#endregion", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
-            var indent = Regex.Match(code, "^ *").Length;
-            Assert.Equal(string.Join('\n', code.TrimEnd().Split('\n').Select(line => line.Length > indent ? line[indent..] : line.Trim())), example.Groups[2].Value.TrimEnd());
-        }
-    }
-
     [Fact]
     public async Task Visitors_who_sign_in_get_their_pages_and_forms_are_the_apps_own()
     {

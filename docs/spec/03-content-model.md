@@ -25,7 +25,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   not an edit.
 - An entry is either **site-scoped** (belongs to one site) or **shared** (usable from every site). Pages are always
   site-scoped. Content types can restrict which they allow: `[AllowedIn<TSite…>]` limits entries of a type to those
-  sites (so they can't be shared either), checked at create.
+  sites (so they can't be shared either), checked at create. For a package's type the site's model says it instead
+  with `[AllowedIn(typeof(T), typeof(Site)…)]` ([04](04-schema.md#content-types-from-packages)).
 - An entry's **lifecycle** is `active` or `deleted`. Deleting unpublishes every part and sets `deleted`, and
   restoring reverses it. Deleting never moves the entry anywhere, so restoring needs no "original parent"
   bookkeeping (a recycle bin that is a tree move makes restoring painful).
@@ -1121,7 +1122,7 @@ by environment sync, keeps the environment's own addresses.
 | Setting | Used for |
 |---|---|
 | `Aronia:Sites:{site}:Origin` | The site's **origin**: a scheme, a host and an optional port, no path (`https://www.example.com`). Front ends build absolute URLs from it (canonical links, `hreflang`, sitemaps, `robots.txt`) through `GET /sites` ([06](06-api.md#sites)); `GET /resolve?url=` picks the site by its host. An empty value is none (a deploy's template that leaves a site without one). |
-| `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin (`GET /resolve?url=`, which the adapters ask for a request on a host that isn't the origin, [07](07-frontend.md#seo-and-i18n-helpers)). Aliases need an origin. |
+| `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin (`GET /resolve?url=`, which the adapters ask for a request on a host that isn't the origin, [07](07-frontend.md#which-site-and-locale)). Aliases need an origin. |
 | `Aronia:Sites:{site}:Indexable` | Whether search engines may index the site (front ends write `robots.txt` and `noindex` from it). Unset, it is true only when `Aronia:Environment` is `production`, so a staging copy is never indexed. |
 | `Aronia:Sites:{site}:PreviewUrl` | Where the site is **previewed**: the admin's preview pane and full screen, `preview.createToken`'s `url`, MCP's `preview_link`, `aronia cs preview` and the assistant open it. An origin (`https://preview.example.com`), to which the standard preview route `/__aronia/preview?path=/#token={token}` is added, or an http(s) URL with `{token}` where the preview token goes (`https://preview.example.com/preview#token={token}`). Unset, the site previews at its origin with the standard route; a site the host renders itself (`AddRazorSite`) without an origin previews on the CMS's address; any other site without an origin has no preview, and the admin says so. Empty or blank is unset, as for `Origin`. `sites.list` gives the result ([06](06-api.md#sites)). |
 

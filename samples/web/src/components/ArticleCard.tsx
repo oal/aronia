@@ -12,6 +12,7 @@ export function ArticleCard({ article, headingLevel = 3 }: { article: LatestArti
   const editable = useEditable();
   const { heading, summary, publishedOn, kind, hero } = article.fields;
   const words = wordsOf(article.locale);
+  const shownKind = kind ?? "story";
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <article className="card">
@@ -19,16 +20,14 @@ export function ArticleCard({ article, headingLevel = 3 }: { article: LatestArti
         <Image asset={hero} preset={presets.card} sizes="(min-width: 64rem) 22rem, (min-width: 40rem) 45vw, 100vw" alt="" />
       </div>
       <div className="card-body">
-        <p className="eyebrow">{words.kinds[kind]}</p>
+        <p className="eyebrow">{words.kinds[shownKind]}</p>
         <Heading className="card-title">
           <a href={article.sys.url ?? "#"} {...editable(article, "heading")}>
             {heading}
           </a>
         </Heading>
         {summary !== null && <p className="card-summary">{summary}</p>}
-        <p className="meta">
-          <time dateTime={publishedOn}>{formatDate(publishedOn, article.locale)}</time>
-        </p>
+        <p className="meta">{publishedOn && <time dateTime={publishedOn}>{formatDate(publishedOn, article.locale)}</time>}</p>
       </div>
     </article>
   );
