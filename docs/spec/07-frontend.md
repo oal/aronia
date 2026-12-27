@@ -2,7 +2,7 @@
 
 A front-end developer gets server rendering, precise generated types, preview, editing on the page and exact cache invalidation, with little code that
 belongs to one framework. TanStack Start, Astro and [Razor](#the-razor-front-end-m19) are supported. Nuxt, SvelteKit and Next.js are to follow.
-How to use each is on the website. This page has the rules, and the reasons that aren't obvious.
+The website says how to use each.
 
 ## Layers
 
@@ -72,7 +72,7 @@ The typed client (REST) and GraphQL use the same engine, so filtering, expansion
   `DeadlineError` and doesn't start. It costs a page that is slow but working: the visitor gets the error page even if the CMS would have answered a
   moment later. The next request starts over with a new limit.
 - One caller's deadline never aborts a read that others share. That caller stops waiting, and new callers start a fresh read.
-- The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views and get no deadline of their own accord. A call may name one.
+- The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views and get no deadline unless a call names one.
 
 ## Routing: one catch-all route
 
@@ -190,7 +190,7 @@ token or a group may read. There is no HTTP client for .NET.
   it was, and nothing is kept. The error derives from `TimeoutException`, not `OperationCanceledException`, since Blazor ignores a cancelled component and would send half a page. The app's own reads stop only if they honour `SiteRequest.CancellationToken`.
 - **The error page reads nothing**, because reading may be what failed. When it fails too, the visitor gets a line of text. An unreachable database is a 503, another failure a 500.
 - **A page of the app's own** (`SitePageResult<T>`) is `no-store` unless its endpoint says otherwise. Read with a visitor's groups it is `private` all the same.
-- **A page where a template caught a failed read** is `no-store`, since it shows less than it should. A refused cursor is the exception.
+- **A page where a template caught a failed read** is `no-store`, since it shows less than it should. A refused cursor doesn't count.
 - **`ETag`.** A page has a weak one, and a matching request gets a 304. The page is still rendered. Previews, `no-store` pages, answers that set a cookie and page endpoints have none.
 - **The sitemap** leaves out what `HiddenFromSearch` names, also as an alternate of another locale. `robots.txt` refuses everything where the site isn't indexable.
 - **Stega marks** stay in the page's text only ([Stega](#stega)). A value a template compares is marked in the admin's pane, so compare ids and enums.
@@ -199,7 +199,7 @@ token or a group may read. There is no HTTP client for .NET.
 
 ### Visitors who sign in
 
-Signing in is the app's own ASP.NET Core code. The site asks a hook, `VisitorGroups`, which [visibility groups](09-security.md#who-can-read-published-content) the visitor is in: `null` for one who isn't signed in, an empty list for one in no group.
+Signing in is the app's own code. The site asks a hook, `VisitorGroups`, which [visibility groups](09-security.md#who-can-read-published-content) the visitor is in: `null` for one who isn't signed in, an empty list for one in no group.
 Take the groups from the sign-in, never from the request. When the hook is set, every page says `Vary: Cookie`.
 
 A page the visitor isn't admitted to is answered with `Challenge` or `Forbid` through `VisitorScheme`. Without one it is a plain 401 or 403, never the app's default scheme, which may be the CMS's own sign-in.
@@ -231,7 +231,7 @@ A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCac
 
 - **It keeps what `Cache-Control` lets any shared cache keep**, for that long and at most an hour. It has no rule about content. Before turning it on, check that no template shows one visitor
   something of their own without saying `private`.
-- It keeps only pages of entries, on the site's configured origin. It leaves out a page with search results, because the index follows a publish later than the purge.
+- It keeps only pages of entries, on the site's configured origin. It leaves out search results, because the index follows a publish later than the purge.
 - **One render at a time per page.** Requests that arrive meanwhile wait, for at most two renders and two seconds. They are given only what the cache kept, never the other request's answer, which may be one visitor's own.
 - **A publish drops the pages that read what changed**, on every host, by the event log. A host that can't read the log stops answering from its cache after a minute.
 - Bounded by size and by eight variants a path. The address without a query is never the variant to go. Campaign parameters get the page without them.
@@ -405,7 +405,7 @@ In the admin's full-screen preview a field that isn't plain text opens beside it
 - The admin offers it in `aronia:fields`: `"double"` opens on a double-click or Enter, `"tap"` (a phone) from the admin's own bar.
 - The page keeps saying where the region is as it moves, with a null `rect` while it doesn't show. It also says when the person clicked outside every region or pressed Escape, and the admin decides what that means.
 - **On a phone** there is no Alt-click, so the first tap on a link that holds one of the page's own fields selects the field, and the next follows the link. Other links are followed at once, so menus work as on the site.
-- An image, a link, a list or formatted text as a whole opens only where the front end marks an element with `editable()`.
+- An image, a link, a list or a whole formatted text opens only where an element is marked with `editable()`.
 
 ### Field hints
 
@@ -493,7 +493,7 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 ## Statistics
 
-The front ends' part of the optional [statistics module](10-platform.md#statistics). The contract is in the [plan](../plans/statistics.md).
+The front ends' part of the [statistics module](10-platform.md#statistics). Its [plan](../plans/statistics.md) has the contract.
 
 - **People are counted in the browser**, by a component that posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites. A search counts once, when it settles or a result is opened.
 - **Bots are counted on the server**, outside the page cache, so a cached page counts too. The internal header `Aronia-Entry` tells which entry a page shows and is removed on the way out.
