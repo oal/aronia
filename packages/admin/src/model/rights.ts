@@ -63,3 +63,8 @@ export function limitedIn(access: Access | undefined, site: string | null): bool
   if (access === undefined || site === null) return false;
   return access.sites.filter((s) => s.site === site).some((s) => s.types.some((r) => (r.limited ?? []).length > 0));
 }
+
+/** Whether the actor may see entries of a type in a site (null: the shared ones), somewhere in it. For leaving out a link; the core decides. */
+export function mayRead(access: Access | undefined, site: string | null, type: string): boolean {
+  return mayChangeSomewhere(access, site, type, "content.read");
+}

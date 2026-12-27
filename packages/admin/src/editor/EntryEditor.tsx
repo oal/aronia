@@ -19,7 +19,7 @@ import { Icon } from "../components/icons.js";
 import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
-import { useBreadcrumbs } from "../components/frame.js";
+import { useBreadcrumbs, useOnStage } from "../components/frame.js";
 import { useWorkingState } from "../components/WorkingIn.js";
 import { isMac } from "../components/CommandPalette.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
@@ -736,6 +736,7 @@ function Editor({
   // The arrangement in effect (the frame's).
   const layout = frame.layout;
   useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
+  useOnStage({ id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled"));
   // Every form opens on Fields (the problems found and the details are the entry's own); the write arrangement's side
   // column on the preview, open.
   const [tab, setTab] = useState<InspectorTab>("fields");

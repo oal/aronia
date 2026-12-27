@@ -99,7 +99,7 @@ describe("whether it is there", () => {
     const inner = statisticsHost();
     const host = fakeHost((call) => (call.path === `${BASE}/access` ? new Promise<Answer>((resolve) => (answer = resolve)) : inner(call)));
     renderAt("/statistics", host);
-    await screen.findByRole("link", { name: "Content" });
+    await screen.findByRole("link", { name: "Changesets" });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
     answer((await inner({ method: "GET", path: `${BASE}/access`, body: null, authorization: null, idempotencyKey: null, file: null, confirmToken: null })) as Answer);
@@ -265,7 +265,7 @@ describe("the redirect dialog", () => {
     expect(within(dialog).queryByTestId("redirect-to")).toBeNull();
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create redirect" }).disabled).toBe(true);
     fireEvent.click(within(dialog).getByTestId("redirect-choose"));
-    fireEvent.click((await screen.findAllByText("Garden talk in April")).at(-1)!);
+    fireEvent.click(await within(await screen.findByTestId("entry-picker")).findByText("Garden talk in April"));
     await waitFor(() => expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Garden talk in April"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create redirect" }));
     await within(dialog).findByText(/A redirect from \/jobs exists already/);
@@ -404,21 +404,23 @@ describe("another site or period, while its numbers are read", () => {
     sessionStorage.setItem("aronia:site", "main");
     const { around, go } = slowly((call) => call.path.includes("/statistics/") && call.path.includes("site=events"));
     open(`/statistics${tab}`, { twoSites: true }, around);
-    await screen.findByText(text);
+    const onStage = within(await screen.findByRole("main"));
+    await onStage.findByText(text);
     await chooseSite("Events");
-    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    await waitFor(() => expect(onStage.queryByText(text)).toBeNull());
     go();
-    await screen.findByText(text);
+    await onStage.findByText(text);
   });
 
   it.each(shows.slice(1))("shows nothing of the period before at /statistics%s", async (tab, text) => {
     const { around, go } = slowly((call) => call.path.includes("/statistics/") && call.path.includes("days=7"));
     open(`/statistics${tab}`, {}, around);
-    await screen.findByText(text);
+    const onStage = within(await screen.findByRole("main"));
+    await onStage.findByText(text);
     await choosePeriod("Last 7 days");
-    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    await waitFor(() => expect(onStage.queryByText(text)).toBeNull());
     go();
-    await screen.findByText(text);
+    await onStage.findByText(text);
   });
 
   it("closes the rows that were open, and keeps them for another filter", async () => {
@@ -609,7 +611,7 @@ describe("elsewhere in the admin", () => {
     const result = open("/content", options, (inner) => (call) =>
       call.path.includes("/delete") ? { status: 200, headers: { "aronia-confirm-token": "ct" }, body: { entry: { id: ids.home, type: "landingPage", locale: "en", sys: { title: "Home" }, fields: {} }, draft: null, changes: [], sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null } } : inner(call),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for Home" }));
+    fireEvent.click(await within(await screen.findByTestId("content-tree")).findByRole("button", { name: "Actions for Home" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
     return { ...result, dialog: await screen.findByRole("alertdialog") };
   };

@@ -136,7 +136,7 @@ export const manifest: Json = {
 type Status = "unpublished" | "published" | "changed";
 
 /** A page as sites.tree has it; `en`/`nb` are each locale's status (null: no variant). */
-function node(id: string, type: string, title: string, depth: number, parent: string | null, en: Status, nb: Status | null, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
+export function node(id: string, type: string, title: string, depth: number, parent: string | null, en: Status, nb: Status | null, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
   const statuses: Json[] = [{ locale: "en", status: en }, ...(nb ? [{ locale: "nb", status: nb }] : [])];
   return {
     id,
@@ -182,11 +182,19 @@ export function treeLevel(root: string | null, changeset: string | null): Json[]
     ];
   if (root === ids.news)
     return [
-      ...(inApril ? [node(ids.springHours, "newsStory", "Spring opening hours", 2, ids.news, "unpublished", null)] : []),
-      node(ids.readingRoom, "newsStory", "New reading room opens", 2, ids.news, "published", "published"),
+      ...(inApril ? [node(ids.springHours, "newsStory", "Spring opening hours", 1, ids.news, "unpublished", null)] : []),
+      node(ids.readingRoom, "newsStory", "New reading room opens", 1, ids.news, "published", "published"),
     ];
   return [];
 }
+
+/** The page itself, as sites.tree answers a walk of depth 0 from it (null: not a page of the library's tree). */
+export function treePage(id: string, changeset: string | null): Json | null {
+  return [null, ids.home, ids.news].flatMap((parent) => treeLevel(parent, changeset)).find((n) => (n as { id: string }).id === id) ?? null;
+}
+
+/** sites.tree's 404 for an entry that isn't in the site's tree. */
+export const notInTree: Answer = { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry" } };
 
 function changeset(id: string, title: string, owner: Json, state: string, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
   return {
@@ -446,7 +454,8 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/schema`) return ok({ hash: "h", applied: true, appliedHash: "h", manifest });
     if (path === `${BASE}/sites/events/tree`) {
       // The events site: its root page, What's on, and nothing under it in these stories.
-      const items = options.eventsWithoutRoot || q.get("root") ? [] : [node(eventsRoot, "landingPage", "What's on", 0, null, "published", null)];
+      if (q.get("root") && q.get("depth") === "0" && q.get("root") !== eventsRoot) return notInTree;
+      const items = options.eventsWithoutRoot || (q.get("root") && q.get("depth") !== "0") ? [] : [node(eventsRoot, "landingPage", "What's on", 0, null, "published", null)];
       return ok({ site: "events", changeset: layer, items, next: null });
     }
     if (path === `${BASE}/sites/museum/tree`)
@@ -454,7 +463,9 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/sites/main/tree`) {
       const root = q.get("root");
       const level = treeLevel(root, layer);
-      const items = root ? [node(root, "landingPage", "", 0, null, "published", null, { hasChildren: true }), ...level] : level;
+      const itself = root && q.get("depth") === "0" ? treePage(root, layer) : null;
+      if (root && q.get("depth") === "0" && itself === null) return notInTree;
+      const items = itself ? [{ ...(itself as { [key: string]: Json }), depth: 0 }] : root ? [node(root, "landingPage", "", 0, null, "published", null, { hasChildren: true }), ...level] : level;
       const limitedTo = options.limitedTo;
       if (limitedTo === undefined) return ok({ site: "main", changeset: layer, items, next: null });
       // The core's per-page rights: everything at and under the grant's page, nothing elsewhere.

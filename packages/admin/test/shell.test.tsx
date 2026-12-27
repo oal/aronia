@@ -51,7 +51,7 @@ describe("the shell", () => {
   it("lands on Home, with the site's sections in the panel, Home under Today, and the other sections and the person at its foot", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Content", "Assets", "Changesets"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Changesets"]);
     const more = await screen.findByRole("navigation", { name: "More sections" });
     expect(within(more).getAllByRole("link").map((a) => a.textContent)).toEqual(["People"]);
     fireEvent.click(await screen.findByRole("button", { name: /Ola Nordmann/ }));
@@ -436,7 +436,7 @@ describe("what the panel keeps", () => {
 
   it("gives the focus to the bar's button when a narrower window closes the panel around it", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
-    const link = await screen.findByRole("link", { name: "Content" });
+    const link = await screen.findByRole("link", { name: "Changesets" });
     act(() => link.focus());
     // happy-dom tells a media query's listeners of a change only after a resize it matched at.
     act(() => void window.dispatchEvent(new Event("resize")));

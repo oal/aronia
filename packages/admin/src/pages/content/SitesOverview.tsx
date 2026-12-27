@@ -11,7 +11,6 @@ import { Icon } from "../../components/icons.js";
 import { SiteMark } from "../../components/SiteMark.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, PageHeader } from "../../components/ui.js";
-import { useMediaQuery } from "../../editor/preview/layout.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { hostOf, siteLabel } from "../../model/site.js";
 
@@ -37,13 +36,11 @@ export function SitesOverview({ onOpen }: { onOpen?: () => void }) {
   const { t } = useI18n();
   const access = useAccess();
   const sites = useReadableSites();
-  // On a phone the index is the Content menu above the page, not beside it.
-  const phone = useMediaQuery("(max-width: 760px)");
   useDocumentTitle(t("content.sites.nav"));
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: t("content.sites.nav") }]);
   return (
     <div className="sites-overview" data-testid="sites-overview">
-      <PageHeader title={t("content.sites.title")} lede={phone ? t("content.sites.ledePhone") : t("content.sites.lede")} />
+      <PageHeader title={t("content.sites.title")} lede={t("content.sites.lede")} />
       {access.isError ? (
         <ProblemNotice error={access.error} />
       ) : sites === null ? (

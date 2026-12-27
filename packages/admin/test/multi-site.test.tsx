@@ -272,17 +272,17 @@ describe("Content under All sites", () => {
     expect(screen.queryByTestId("sites-overview")).toBeNull();
   });
 
-  it("keeps only what belongs to no site in the index, and says where the rest went", async () => {
+  it("keeps only what belongs to no site in the panel, and says where the rest went", async () => {
     renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
-    const index = await screen.findByRole("navigation", { name: "Content" });
+    const index = await screen.findByRole("navigation", { name: "For all sites" });
     await within(index).findByRole("link", { name: "Author" });
     const links = within(index).getAllByRole("link").map((l) => l.textContent);
-    expect(links).toEqual(["Sites", "Article", "Author", "Tag", "Image"]);
+    expect(links).toEqual(["Sites", "Article", "Author", "Tag", "Media"]);
     expect(within(index).queryByRole("link", { name: "Page tree" })).toBeNull();
     expect(within(index).queryByText("Landing page")).toBeNull();
     expect(within(index).queryByText("Site settings")).toBeNull();
     expect(within(index).queryByText("Menu")).toBeNull();
-    expect(within(index).getByTestId("content-index-sites-hint").textContent).toBe("Pages, menus and site settings show once you open a site.");
+    expect(within(index).getByTestId("panel-sites-hint").textContent).toBe("Pages, menus and site settings show once you open a site.");
     expect(within(index).getByRole("link", { name: "Sites" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -299,7 +299,7 @@ describe("Content under All sites", () => {
         <RouterProvider router={router} />
       </FakeAdmin>,
     );
-    const index = await screen.findByRole("navigation", { name: "Content" });
+    const index = await screen.findByRole("navigation", { name: "For all sites" });
     await within(index).findByRole("link", { name: "Author" });
     expect(within(index).getAllByRole("link").map((l) => l.textContent)).toEqual(["Sites", "Author"]);
     expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
@@ -336,13 +336,13 @@ describe("Content under All sites", () => {
     sessionStorage.setItem("aronia:site", "main");
     renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
     expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
-    const index = screen.getByRole("navigation", { name: "Content" });
-    expect(within(index).getByRole("link", { name: "Page tree" })).toBeTruthy();
-    expect(await within(index).findByRole("link", { name: "Landing page" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Organise" }).getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByRole("link", { name: "Landing page" })).toBeTruthy();
+    const index = screen.getByRole("navigation", { name: "Also on the site" });
     expect(within(index).getByText("Site settings")).toBeTruthy();
-    expect(await within(index).findByTestId("keyed-menu")).toBeTruthy();
+    expect(within(index).getByRole("button", { name: "Menu" })).toBeTruthy();
     expect(screen.queryByTestId("sites-overview")).toBeNull();
-    expect(screen.queryByTestId("content-index-sites-hint")).toBeNull();
+    expect(screen.queryByTestId("panel-sites-hint")).toBeNull();
   });
 
   it("changes nothing for someone with one site: no overview", async () => {
