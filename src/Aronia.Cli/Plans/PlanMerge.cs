@@ -265,100 +265,13 @@ internal static class PlanMerge
             export.Schema, folder, display, links, images.Values, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles);
         images.Attach(export, mapper);
 
-        void FillFields(string id, PlanExport.Exported entry, string locale, JsonObject hostFields, List<FieldWriter> writers, FieldWriter fallback)
-        {
-            static string CanonicalField(ManifestType type, string key)
-            {
-                var field = type.Fields.FirstOrDefault(f => f.Key == key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true);
-                return field?.Key ?? key;
-            }
-            var beforeKeys = new Dictionary<FieldWriter, List<(string RawKey, string Canonical, JsonNode? Value)>>(ReferenceEqualityComparer.Instance);
-            foreach (var writer in writers.Where(w => w.Before is not null))
-            {
-                var collapsed = new List<(string RawKey, string Canonical, JsonNode? Value)>();
-                var at = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var (rawKey, value) in writer.Before!)
-                {
-                    var canonical = CanonicalField(entry.Type, rawKey);
-                    if (at.TryGetValue(canonical, out var existing))
-                    {
-                        collapsed[existing] = (rawKey, canonical, value);
-                    }
-                    else
-                    {
-                        at[canonical] = collapsed.Count;
-                        collapsed.Add((rawKey, canonical, value));
-                    }
-                }
-                beforeKeys[writer] = collapsed;
-            }
-            var lastSetter = new Dictionary<string, (FieldWriter Writer, string RawKey, JsonNode? Value)>(StringComparer.Ordinal);
-            foreach (var writer in writers.Where(w => w.Before is not null))
-            {
-                foreach (var (rawKey, canonical, value) in beforeKeys[writer])
-                {
-                    lastSetter[canonical] = (writer, rawKey, value);
-                }
-            }
-            var assigned = new Dictionary<FieldWriter, Dictionary<string, JsonNode?>>(ReferenceEqualityComparer.Instance);
-            void Assign(FieldWriter writer, string key, JsonNode? value)
-            {
-                if (!assigned.TryGetValue(writer, out var fields))
-                {
-                    assigned[writer] = fields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-                }
-                fields[key] = value;
-            }
-            var hostKeys = hostFields.Select(p => p.Key).ToList();
-            foreach (var (key, hostValue) in hostFields)
-            {
-                var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
-                if (lastSetter.TryGetValue(key, out var setter))
-                {
-                    if (mapper.Same(hostValue, setter.Value, true, field))
-                    {
-                        continue;
-                    }
-                    Assign(setter.Writer, setter.RawKey, mapper.MapField(hostValue, setter.Value, true, field, $"{id}.{setter.Writer.Name}.{setter.RawKey}"));
-                }
-                else if (!IsDefault(field, hostValue))
-                {
-                    Assign(fallback, key, mapper.MapField(hostValue, null, false, field, $"{id}.{fallback.Name}.{key}"));
-                }
-            }
-            foreach (var writer in writers)
-            {
-                var output = new JsonObject();
-                var usedCanonical = new HashSet<string>(StringComparer.Ordinal);
-                if (writer.Before is not null)
-                {
-                    foreach (var (rawKey, canonical, value) in beforeKeys[writer])
-                    {
-                        JsonNode? now = null;
-                        var changed = assigned.TryGetValue(writer, out var values) && values.TryGetValue(rawKey, out now);
-                        output[rawKey] = changed ? now?.DeepClone() : value?.DeepClone();
-                        usedCanonical.Add(canonical);
-                    }
-                }
-                if (assigned.TryGetValue(writer, out var extra))
-                {
-                    foreach (var key in hostKeys)
-                    {
-                        if (!usedCanonical.Contains(key) && extra.TryGetValue(key, out var value))
-                        {
-                            output[key] = value?.DeepClone();
-                        }
-                    }
-                }
-                writer.Step["fields"] = output;
-            }
-        }
-
         async Task<(JsonObject Create, List<JsonObject> Sets)> BuildUnitAsync(string id, PlanExport.Exported entry)
         {
             var create = entry.Steps[0];
             var key = keyOf.GetValueOrDefault(id);
             var before = originals.GetValueOrDefault(id);
+            var defaultLocale = PlanWriters.DefaultLocale(export.Schema, entry.Site);
+            var hasVariants = entry.Type.Fields.Any(f => f.Localized);
             var step = new JsonObject { ["create"] = create["create"]!.DeepClone() };
             if (key is not null)
             {
@@ -410,9 +323,16 @@ internal static class PlanMerge
                     }
                 }
             }
-            if (create["locale"] is { } locale && (before is null || before.ContainsKey("locale")))
+            if (before is not null)
             {
-                step["locale"] = locale.DeepClone();
+                if (before.TryGetPropertyValue("locale", out var plannedLocale))
+                {
+                    step["locale"] = plannedLocale?.DeepClone();
+                }
+            }
+            else if (create["locale"] is { } hostLocale)
+            {
+                step["locale"] = hostLocale.DeepClone();
             }
             if (before?["mode"] is { } mode)
             {
@@ -427,12 +347,14 @@ internal static class PlanMerge
             {
                 step["publishedAt"] = firstPublished.DeepClone();
             }
-            step["fields"] = new JsonObject();
-            var createLocale = (string?)before?["locale"] ?? (string?)create["locale"] ?? "";
+            var createFields = before?["fields"] is JsonObject oldCreate ? (JsonObject)oldCreate.DeepClone() : new JsonObject();
+            var createHadFields = before is null || before.ContainsKey("fields");
+            var createWriter = new PlanWriters.Writer(createFields, PlanWriters.Text(step["locale"]), "create");
             var originalWrites = originals.ContainsKey(id) && originalSetsByEntry.TryGetValue(id, out var originalForEntry) ? originalForEntry : [];
             var sets = new List<JsonObject>();
-            var synthetic = new List<JsonObject>();
-            void RegisterSet(JsonObject finalSet, JsonObject? original, string setLocale)
+            var syntheticSteps = new List<JsonObject>();
+
+            void RegisterSet(JsonObject finalSet, JsonObject? original)
             {
                 setOwners[finalSet] = id;
                 if (original is not null)
@@ -442,69 +364,145 @@ internal static class PlanMerge
                 }
                 sets.Add(finalSet);
             }
-            JsonObject NewSet(JsonObject? original, string setLocale)
+
+            var originalSetWriters = new List<(JsonObject Original, JsonObject Step, JsonObject Fields, PlanWriters.Writer Writer, bool HadFields, int Position)>();
+            foreach (var originalSet in originalWrites)
             {
                 var setStep = new JsonObject
                 {
-                    ["set"] = original?["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
+                    ["set"] = originalSet["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
                 };
-                if (original is null || original.ContainsKey("locale"))
+                if (originalSet.TryGetPropertyValue("locale", out var setLocaleNode))
                 {
-                    setStep["locale"] = setLocale;
+                    setStep["locale"] = setLocaleNode?.DeepClone();
                 }
-                setStep["fields"] = new JsonObject();
-                return setStep;
+                var hadFields = originalSet.ContainsKey("fields");
+                var setFields = originalSet["fields"] is JsonObject oldSet ? (JsonObject)oldSet.DeepClone() : new JsonObject();
+                setStep["fields"] = setFields;
+                var setLocale = PlanWriters.Text(setStep["locale"]) ?? defaultLocale;
+                var setWriter = new PlanWriters.Writer(setFields, PlanWriters.Text(setStep["locale"]), "set:" + setLocale);
+                originalSetWriters.Add((originalSet, setStep, setFields, setWriter, hadFields, steps.IndexOf(originalSet)));
             }
-            string LocaleOf(JsonObject originalSet) => (string?)originalSet["locale"] ?? createLocale;
 
-            var createWriter = new FieldWriter(step, originals.ContainsKey(id) ? before?["fields"] as JsonObject ?? new JsonObject() : null, "create");
-            var createWriters = new List<FieldWriter> { createWriter };
-            var createSetWriters = new List<(JsonObject Original, JsonObject Step, FieldWriter Writer)>();
-            foreach (var originalSet in originalWrites.Where(s => string.Equals(LocaleOf(s), createLocale, StringComparison.OrdinalIgnoreCase)))
+            var createLocale = PlanWriters.Text(step["locale"]) ?? defaultLocale;
+            var hostCreateFields = create["fields"] as JsonObject ?? new JsonObject();
+            var hostCreateLocale = PlanWriters.Text(create["locale"]) ?? defaultLocale;
+            var hostSets = entry.Steps.Skip(1).Where(s => PlanWriters.Text(s["locale"]) is not null).ToList();
+            var existingLocales = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { createLocale };
+            foreach (var set in originalSetWriters)
             {
-                var setStep = NewSet(originalSet, createLocale);
-                var writer = new FieldWriter(setStep, originalSet["fields"] as JsonObject ?? new JsonObject(), "set:" + createLocale);
-                createSetWriters.Add((originalSet, setStep, writer));
-                createWriters.Add(writer);
+                existingLocales.Add(PlanWriters.Text(set.Step["locale"]) ?? defaultLocale);
             }
-            FillFields(id, entry, createLocale, (JsonObject)create["fields"]!, createWriters, createWriter);
+            var synthetics = new List<(JsonObject Step, JsonObject Fields, PlanWriters.Writer Writer)>();
+            if (hasVariants)
+            {
+                foreach (var locale in new[] { hostCreateLocale }.Concat(hostSets.Select(s => PlanWriters.Text(s["locale"])!)).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!existingLocales.Add(locale))
+                    {
+                        continue;
+                    }
+                    var setFields = new JsonObject();
+                    var setStep = new JsonObject
+                    {
+                        ["set"] = key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key },
+                        ["locale"] = locale,
+                        ["fields"] = setFields,
+                    };
+                    synthetics.Add((setStep, setFields, new PlanWriters.Writer(setFields, locale, "set:" + locale)));
+                }
+            }
+            var writers = new List<PlanWriters.Writer> { createWriter };
+            var createPosition = before is not null ? steps.IndexOf(before) : int.MaxValue;
+            writers.AddRange(originalSetWriters.Where(w => w.Position < createPosition).Select(w => w.Writer));
+            writers.AddRange(synthetics.Select(s => s.Writer));
+            writers.AddRange(originalSetWriters.Where(w => w.Position > createPosition).Select(w => w.Writer));
+
+            PlanWriters.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
+            {
+                if (IsDefault(field, hostValue))
+                {
+                    return null;
+                }
+                if (!hasVariants || !field.Localized || string.Equals(createLocale, fieldLocale, StringComparison.OrdinalIgnoreCase))
+                {
+                    return createWriter;
+                }
+                return writers.LastOrDefault(w => string.Equals(w.StepLocale ?? defaultLocale, fieldLocale, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var hostValues = new List<PlanWriters.FieldValue>();
+            foreach (var (name, value) in hostCreateFields)
+            {
+                if (entry.Type.Fields.FirstOrDefault(f => f.Key == name) is { } field)
+                {
+                    hostValues.Add(new PlanWriters.FieldValue(field, hasVariants && field.Localized ? hostCreateLocale : null, value));
+                }
+            }
+            foreach (var hostSet in hostSets)
+            {
+                var locale = PlanWriters.Text(hostSet["locale"])!;
+                foreach (var (name, value) in hostSet["fields"] as JsonObject ?? new JsonObject())
+                {
+                    if (entry.Type.Fields.FirstOrDefault(f => f.Key == name && f.Localized) is { } field)
+                    {
+                        hostValues.Add(new PlanWriters.FieldValue(field, locale, value));
+                    }
+                }
+            }
+            var planWriters = new PlanWriters(export.Schema, entry.Type, defaultLocale);
+            var blobNames = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var writer in writers)
+            {
+                foreach (var (name, value) in writer.Target)
+                {
+                    if (planWriters.ReadKey(name) is { } fieldKey && fieldKey.Field.Kind == "blob" && fieldKey.Whole
+                        && value is JsonObject blob && !blob.ContainsKey("$blob")
+                        && PlanWriters.Text(blob["sha256"]) is { Length: 64 } sha && !blobNames.ContainsKey(sha))
+                    {
+                        blobNames[sha] = await images.BlobNameAsync(sha.ToLowerInvariant()).ConfigureAwait(false);
+                    }
+                }
+            }
+            JsonNode? NormalizeBlob(ManifestField field, JsonNode? node)
+            {
+                if (field.Kind != "blob" || node is not JsonObject blob || blob.ContainsKey("$blob")
+                    || blob["name"] is JsonValue nameValue && nameValue.GetValueKind() != JsonValueKind.Null
+                    || PlanWriters.Text(blob["sha256"]) is not { Length: 64 } sha
+                    || !blobNames.TryGetValue(sha, out var uploaded) || uploaded is null)
+                {
+                    return node;
+                }
+                var copy = (JsonObject)blob.DeepClone();
+                copy["name"] = uploaded;
+                return copy;
+            }
+            planWriters.Merge(writers, hostValues, mapper, id, Fallback, NormalizeBlob);
+
+            if (createHadFields || createFields.Count > 0)
+            {
+                step["fields"] = createFields;
+            }
             var createStep = KeepUnknown(step, before);
             creates[id] = createStep;
-            foreach (var (originalSet, setStep, _) in createSetWriters)
+            foreach (var (originalSet, setStep, setFields, _, hadFields, _) in originalSetWriters)
             {
-                RegisterSet(KeepUnknown(setStep, originalSet), originalSet, createLocale);
-            }
-            foreach (var set in entry.Steps.Skip(1))
-            {
-                var setLocale = (string)set["locale"]!;
-                var hostFields = (JsonObject)set["fields"]!;
-                var localeOriginals = originalWrites.Where(s => string.Equals(LocaleOf(s), setLocale, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (localeOriginals.Count > 0)
+                if (!hadFields && setFields.Count == 0)
                 {
-                    var writers = new List<(JsonObject Original, JsonObject Step, FieldWriter Writer)>();
-                    foreach (var originalSet in localeOriginals)
-                    {
-                        var setStep = NewSet(originalSet, setLocale);
-                        writers.Add((originalSet, setStep, new FieldWriter(setStep, originalSet["fields"] as JsonObject ?? new JsonObject(), "set:" + setLocale)));
-                    }
-                    FillFields(id, entry, setLocale, hostFields, [.. writers.Select(w => w.Writer)], writers[^1].Writer);
-                    foreach (var (originalSet, setStep, _) in writers)
-                    {
-                        RegisterSet(KeepUnknown(setStep, originalSet), originalSet, setLocale);
-                    }
+                    setStep.Remove("fields");
                 }
-                else
+                RegisterSet(KeepUnknown(setStep, originalSet), originalSet);
+            }
+            foreach (var (setStep, setFields, _) in synthetics)
+            {
+                if (setFields.Count > 0)
                 {
-                    var setStep = NewSet(null, setLocale);
-                    var writer = new FieldWriter(setStep, null, "set:" + setLocale);
-                    FillFields(id, entry, setLocale, hostFields, [writer], writer);
-                    var finalSet = KeepUnknown(setStep, null);
-                    setOwners[finalSet] = id;
-                    synthetic.Add(finalSet);
-                    sets.Add(finalSet);
+                    setOwners[setStep] = id;
+                    sets.Add(setStep);
+                    syntheticSteps.Add(setStep);
                 }
             }
-            syntheticSetsById[id] = synthetic;
+            syntheticSetsById[id] = syntheticSteps;
             setsById[id] = sets;
             return (createStep, sets);
         }
@@ -1247,17 +1245,7 @@ internal static class PlanMerge
         return key;
     }
 
-    private static string? Text(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
-
-    /// <summary>One step's fields being written again, against the fields it wrote before.</summary>
-    private sealed class FieldWriter(JsonObject step, JsonObject? before, string name)
-    {
-        public JsonObject Step { get; } = step;
-
-        public JsonObject? Before { get; } = before;
-
-        public string Name { get; } = name;
-    }
+    private static string? Text(JsonNode? node) => PlanWriters.Text(node);
 }
 
 /// <summary>

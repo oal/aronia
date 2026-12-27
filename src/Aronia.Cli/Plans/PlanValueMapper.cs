@@ -23,6 +23,7 @@ internal sealed class PlanValueMapper
     private readonly PlanLinks _links;
     private readonly Dictionary<string, List<JsonObject>> _assetValues;
     private readonly Dictionary<JsonObject, List<string>> _assetIds;
+    private readonly Dictionary<string, List<string>> _assetIdsByDirective = new(StringComparer.Ordinal);
     private readonly HashSet<JsonNode> _referenceNodes;
     private readonly Dictionary<string, List<string>> _fileShas;
     private readonly Func<string, string> _idOfKey;
@@ -55,6 +56,13 @@ internal sealed class PlanValueMapper
         _links = links;
         _assetValues = assetValues;
         _assetIds = assetIds;
+        foreach (var (node, ids) in assetIds)
+        {
+            if (node is JsonObject o && o["$asset"] is { } directive)
+            {
+                _assetIdsByDirective.TryAdd(directive.ToJsonString(), ids);
+            }
+        }
         _referenceNodes = referenceNodes;
         _fileShas = fileShas;
         _idOfKey = idOfKey;
@@ -125,7 +133,11 @@ internal sealed class PlanValueMapper
         {
             if (fromPlan && obj.ContainsKey("$asset"))
             {
-                return _assetIds.TryGetValue(obj, out var ids) && ids.Count > 0
+                if (!_assetIds.TryGetValue(obj, out var ids) && obj["$asset"] is { } directive)
+                {
+                    _assetIdsByDirective.TryGetValue(directive.ToJsonString(), out ids);
+                }
+                return ids is { Count: > 0 }
                     ? Record(JsonValue.Create(ids[^1])!, obj, true, record)
                     : NormalizeGeneric(obj, fromPlan, record);
             }

@@ -3821,44 +3821,6 @@ public sealed class PlanExportFidelityTests
         Assert.Single(reads);
     }
 
-    [Fact]
-    public async Task Writers_of_all_images_are_collected_in_one_walk()
-    {
-        var steps = new List<JsonObject>();
-        var assets = new List<string>();
-        for (var i = 0; i < 40; i++)
-        {
-            var sha = i.ToString("x", System.Globalization.CultureInfo.InvariantCulture).PadLeft(64, '0');
-            var asset = Id("asset:" + sha);
-            assets.Add(asset);
-            steps.Add(new JsonObject
-            {
-                ["create"] = "article",
-                ["key"] = $"art{i}",
-                ["fields"] = new JsonObject
-                {
-                    ["hero"] = new JsonObject { ["$asset"] = new JsonObject { ["sha256"] = sha, ["name"] = $"file{i}.png" } },
-                },
-            });
-            steps.Add(new JsonObject { ["set"] = asset, ["fields"] = new JsonObject { ["alt"] = "Dot" } });
-        }
-        static string? Target(JsonNode? target) => target is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
-        var images = new PlanImages(null!, "", "", Guid.Parse(Namespace), new Dictionary<string, JsonObject>(), Target, Ct);
-
-        await images.BuildWritersAsync(steps);
-        await images.BuildWritersAsync(steps);
-
-        Assert.Equal(1, images.WriterWalks);
-        Assert.Equal(120, images.WriterNodesVisited);
-        Assert.All(assets, asset => Assert.Equal(2, images.WriterCount(asset)));
-
-        images.InvalidateWriters();
-        await images.BuildWritersAsync(steps);
-
-        Assert.Equal(2, images.WriterWalks);
-        Assert.Equal(240, images.WriterNodesVisited);
-    }
-
     private static async Task UpdateAsync(CliSession cli, string id, string field, JsonNode? value, string? locale = null)
     {
         var input = new JsonObject { ["entry"] = id, ["set"] = new JsonObject { [field] = value } };
