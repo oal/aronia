@@ -94,7 +94,8 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
             foreach (var type in model.Types.Where(t => !t.ContainingAssembly.Name.Equals("Aronia.Abstractions", StringComparison.Ordinal) && Has(t, attribute) && !without.Contains(t))
                 .Where(t => !rendered.Any(r => ModelTypes.Is(t, r))).OrderBy(t => t.Name, StringComparer.Ordinal))
             {
-                context.ReportDiagnostic(Diagnostic.Create(NotRendered, type.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None, what, type.Name, consequence, name));
+                var location = type.Locations.FirstOrDefault(l => l.IsInSource && l.SourceTree is { } tree && context.Compilation.ContainsSyntaxTree(tree)) ?? Location.None;
+                context.ReportDiagnostic(Diagnostic.Create(NotRendered, location, what, type.Name, consequence, name));
             }
         }
     }
@@ -158,12 +159,40 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
     {
         private static readonly string[] Kinds = { "Aronia.PageAttribute", "Aronia.EntryAttribute", "Aronia.ComponentAttribute", "Aronia.AssetAttribute" };
 
-        public ModelTypes(Compilation compilation) =>
-            Types = References(compilation, "Aronia.Abstractions").Concat(compilation.SourceModule.ReferencedAssemblySymbols.Where(a => a.Name == "Aronia.Abstractions"))
-                .Append(compilation.Assembly).SelectMany(a => SiteAnalyzer.Types(a.GlobalNamespace))
-                .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(a => Kinds.Contains(a.AttributeClass?.ToDisplayString()))).ToList();
+        public ModelTypes(Compilation compilation)
+        {
+            var assemblies = References(compilation, "Aronia.Abstractions").Concat(compilation.SourceModule.ReferencedAssemblySymbols.Where(a => a.Name == "Aronia.Abstractions"))
+                .Append(compilation.Assembly).ToList();
+            var excluded = ExcludedTypes(assemblies);
+            Types = assemblies.SelectMany(a => SiteAnalyzer.Types(a.GlobalNamespace))
+                .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(a => Kinds.Contains(a.AttributeClass?.ToDisplayString())) && !excluded.Contains(t.OriginalDefinition)).ToList();
+        }
 
         public IReadOnlyList<INamedTypeSymbol> Types { get; }
+
+        /// <summary>The package component types left out by <c>[ContentModel(Except = […])]</c> on a model class, in this or a referenced model assembly.</summary>
+        private static HashSet<INamedTypeSymbol> ExcludedTypes(IEnumerable<IAssemblySymbol> assemblies)
+        {
+            var result = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            foreach (var type in assemblies.SelectMany(a => SiteAnalyzer.Types(a.GlobalNamespace)))
+            {
+                foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.ContentModelAttribute"))
+                {
+                    if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "Except") is { Key: "Except" } except &&
+                        except.Value.Kind == TypedConstantKind.Array)
+                    {
+                        foreach (var value in except.Value.Values)
+                        {
+                            if (value.Kind == TypedConstantKind.Type && value.Value is INamedTypeSymbol excluded)
+                            {
+                                result.Add(excluded.OriginalDefinition);
+                            }
+                        }
+                    }
+                }
+            }
+            return result;
+        }
 
         public static bool Is(ITypeSymbol type, ITypeSymbol model)
         {

@@ -1,0 +1,226 @@
+{
+  "formatVersion": 1,
+  "hash": "sha256:49584eeffc252e96b43c207ff8ec4048f798c1d7807fcbb8366ec40800b6c38f",
+  "sites": [
+    {
+      "id": "main",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    }
+  ],
+  "types": [
+    {
+      "key": "surveyForm",
+      "name": "SurveyForm",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "name",
+      "route": null,
+      "fields": [
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "enabled",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "anonymous",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": true,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "rounds",
+          "kind": "number",
+          "format": "int32",
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": 3,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "hint",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": "Say it plainly",
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "tone",
+          "kind": "enum",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": "friendly",
+          "constraints": {},
+          "builtIn": false,
+          "enum": "SurveyTone"
+        },
+        {
+          "key": "tags",
+          "kind": "list",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": ["one", "two"],
+          "constraints": {},
+          "builtIn": false,
+          "item": {
+            "kind": "text",
+            "format": null
+          }
+        },
+        {
+          "key": "meta",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "source": null,
+            "public": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "SurveyMeta"
+        },
+        {
+          "key": "inputs",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["surveyText"],
+          "interface": "ISurveyInput"
+        }
+      ]
+    },
+    {
+      "key": "surveyText",
+      "name": "SurveyText",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "prompt",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "required",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "SurveyMeta",
+      "fields": [
+        {
+          "key": "source",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "public",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "SurveyTone",
+      "values": ["plain", "friendly"]
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "ISurveyInput",
+      "kind": "component",
+      "types": ["surveyText"],
+      "fields": ["prompt", "required"]
+    }
+  ],
+  "labels": {
+    "en": {
+      "surveyForm": "Survey",
+      "surveyForm.inputs": "Inputs",
+      "surveyForm.name": "Name",
+      "surveyText": "Text input",
+      "surveyText.prompt": "Prompt"
+    },
+    "nb": {
+      "surveyForm": "Skjema",
+      "surveyForm.inputs": "Inndata",
+      "surveyForm.name": "Navn",
+      "surveyText": "Tekstfelt",
+      "surveyText.prompt": "Sp\u00f8rsm\u00e5l"
+    }
+  }
+}

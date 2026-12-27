@@ -1130,6 +1130,72 @@ await catalog.AppendAsync(session, FormEvents.Submitted, null, null,
     context.Clock.GetUtcNow(), cancellationToken: ct);
 ```
 
+## Writing a content package
+
+A NuGet package can bring entry and component types to a site's model without changing the site's own C# types
+([04](04-schema.md#content-types-from-packages), [ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)).
+The package builds like any library; it declares what it is and its prefix, and a site names it. It writes no manifest
+and has no host.
+
+**The project.** Reference `Aronia.Abstractions`. Mark the project packable and as a content package:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <AroniaContentPackage>true</AroniaContentPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The version of Aronia the site uses. -->
+    <PackageReference Include="Aronia.Abstractions" Version="0.1.0" />
+  </ItemGroup>
+</Project>
+```
+
+In this repository a package project also sets `<AroniaModelProject>true</AroniaModelProject>`.
+
+**The assembly and its types.** `[assembly: ContentPackage("form")]` declares the package and its key prefix (`form`,
+or `formEmailInput`). Packages declare entry and component types only, as public records or classes with the compiler's
+parameterless constructor, public auto-property fields, and `[Default(…)]` where the default differs from C#. Their build
+refuses page types, starting content, computed values with a `[Visibility]`, visibility groups, sites, generic
+`[AllowedIn<T>]`, non-public types, and unsafe fields or initializers ([04](04-schema.md#content-types-from-packages)).
+Sites and which sites allow a type belong to the site's model.
+
+**What the site chooses.** The site names the package with `[ContentModel(Include = typeof(…))]` and can't change the
+package's types. It can:
+
+- limit a package's entry type to some sites with `[AllowedIn(typeof(FormEntry), typeof(MainSite))]` on the model
+  class (without it, every site allows the type);
+- leave component types out with `[ContentModel(Include = typeof(…), Except = [typeof(EmailInput)])]`, for example
+  because it has an input of its own. A field that names a left-out type directly is an error, and an
+  interface field loses it from its list.
+
+**Labels.** The package ships `Labels.{language}.resx` files beside its types, in the model's key form (`{type}`,
+`{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)); `AroniaContentPackage=true` packs them with
+the package, including for a multi-targeted package. The site's own label for a key wins, key by key and language by
+language; two packages translating one key differently in a language are `ARN0031` unless the site's own file chooses.
+A package's own build refuses a key it doesn't have (`ARN0031`) and reads only its own label files, not a dependency's.
+At a site, keys of left-out types and unknown keys are ignored; labels of a package the model doesn't include are
+ignored too.
+
+**Testing it.** A test model that includes only the package and a site writes the package's manifest. Commit it beside
+the package's test model with the manifest of the latest release as the baseline; `ContentPackageReleases.Compare`
+reports changes a site's schema plan can't safely apply, and is empty for a compatible release. It leaves out tighter
+constraints on values, such as a lowered `maxLength` or fewer allowed marks in rich text: a site's schema plan applies
+them, and published values stay until they are published again. At a release, copy the
+current manifest over the baseline after the changes are final, never earlier; for an intended break, move it by hand
+and say so in the package's release notes. Use `ContentPackageDefaults.Compare` as a backstop that a new C# instance has
+the defaults the manifest records. Test the packed package from a local NuGet feed too: its labels arrive in a site's
+build and running admin model, with the site's own label winning, including a dependent package and a package whose id
+differs from its assembly's name.
+
+**Changing it between releases.** Updating a package is an ordinary schema plan on the site ([04](04-schema.md#schema-migrations)):
+a renamed field names its earlier key with `[RenamedFrom]`, a field or type being removed is marked `[Retired]` for at
+least one release first, and removing a package whose content is stored is refused as removing the site's own type is.
+The package builds and the site's build check the same rules from the same package metadata.
+
 ## EF Core beside Aronia
 
 A host keeps its own tables beside Aronia's, often with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The

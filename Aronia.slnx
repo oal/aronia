@@ -45,6 +45,8 @@
     <Project Path="tests/Aronia.SchemaCheck.Host/Aronia.SchemaCheck.Host.csproj" />
     <Project Path="tests/Aronia.TestPackage/Aronia.TestPackage.csproj" />
     <Project Path="tests/Aronia.PackageModel/Aronia.PackageModel.csproj" />
+    <Project Path="tests/Aronia.TestPackageModel/Aronia.TestPackageModel.csproj" />
+    <Project Path="tests/Aronia.TestPackage.Dependent/Aronia.TestPackage.Dependent.csproj" />
     <Project Path="tests/Aronia.PackageModel.Host/Aronia.PackageModel.Host.csproj" />
   </Folder>
   <Folder Name="/samples/">
