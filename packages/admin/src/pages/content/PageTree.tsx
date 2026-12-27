@@ -710,11 +710,21 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   // Rows brought into view stand clear of what is stuck to the lower edge.
   const footRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    treeRef.current?.style.setProperty("--tree-foot", `${footRef.current?.offsetHeight ?? 0}px`);
+    const foot = footRef.current;
+    // It sticks above the padding of what scrolls, which a scroll margin is measured without.
+    const scroller = foot && scrollerOf(foot);
+    const under = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
+    treeRef.current?.style.setProperty("--tree-foot", `${foot ? foot.offsetHeight + under : 0}px`);
   });
+  // A notice that comes over the row with the focus: the row moves out from under it, once.
+  const says = saying !== null;
+  useLayoutEffect(() => {
+    const row = says ? document.activeElement?.closest<HTMLElement>('[role="row"]') : null;
+    if (row && treeRef.current?.contains(row)) clearOfFoot(row);
+  }, [says]);
 
   return (
-    <div className={`content-tree content-tree-${variant}`}>
+    <div className={`content-tree content-tree-${variant}`} onFocus={(e) => (rowFocused(e.target) ? clearOfFoot(e.target) : undefined)}>
       {top === undefined || (top.loading && top.items.length === 0) ? (
         <Loading label={t("common.loading")} />
       ) : top.error && top.items.length === 0 ? (
@@ -954,6 +964,13 @@ function keepAt(row: HTMLElement, top: number): void {
 /** Whether the keyboard is on the row itself (a focus the person can see). */
 function rowFocused(target: EventTarget): target is HTMLElement {
   return target instanceof HTMLElement && target.getAttribute("role") === "row" && target.matches(":focus-visible");
+}
+
+/** Moves a row out from under what is stuck to the tree's lower edge: the browser takes a covered row for one in view. */
+function clearOfFoot(row: HTMLElement): void {
+  const foot = row.closest(".content-tree")?.querySelector(".tree-foot")?.getBoundingClientRect();
+  const at = row.getBoundingClientRect();
+  if (foot && at.bottom > foot.top && at.top < foot.bottom) row.scrollIntoView?.({ block: "nearest" });
 }
 
 /** Whether all of a row shows in everything it scrolls in. */

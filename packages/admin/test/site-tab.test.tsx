@@ -40,13 +40,14 @@ function Page({ staged, title, other }: { staged: Staged | null; title: string; 
   );
 }
 
+/** The frame at an address; one that is none of an entry's is Content's (the Site tab is chosen there). */
 function show(handler: Handler, path: string, options: { staged?: Staged; title?: string; other?: string; language?: string } = {}) {
   const h = fakeHost(handler);
   const queries = testQueryClient();
   const services = servicesFor(h, options.language ? { browserLanguages: [options.language] } : {});
   const at = (staged: Staged | null, title: string) => (
     <FakeAdmin services={services} queries={queries}>
-      <StoryRouter path={path}>
+      <StoryRouter path={path === "/" ? "/content" : path}>
         <Frame>
           <Page staged={staged} title={title} other={options.other ?? null} />
         </Frame>
@@ -121,7 +122,7 @@ describe("the panel's page tree", () => {
     fireEvent.click(within(row("Branches")).getByRole("button", { name: /^Show the pages under/ }));
     await waitFor(() => expect(row("Branches").getAttribute("aria-expanded")).toBe("false"));
     // Another tab of the panel and back: still folded.
-    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Today/ }));
     fireEvent.click(screen.getByRole("tab", { name: "Site" }));
     await settle();
     expect(row("Branches").getAttribute("aria-expanded")).toBe("false");
@@ -178,7 +179,7 @@ describe("the panel's page tree", () => {
     const { h, queries } = show(libraryHost(), "/");
     await findRow("About us");
     await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Today/ }));
     const before = treeCalls(h).length;
     await act(() => queries.invalidateQueries({ queryKey: ["content"] }));
     await settle();
@@ -412,7 +413,8 @@ describe("Also on the site", () => {
     expect(within(also).getByRole("link", { name: "Media" }).getAttribute("href")).toBe("/admin/assets");
     expect(within(also).getByRole("button", { name: "Site settings" })).toBeTruthy();
     expect(within(also).queryAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
-    expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Changesets"]);
+    // All changesets are in Today.
+    expect(screen.queryByRole("link", { name: "Changesets" })).toBeNull();
   });
 
   it("unfolds the menus for one that is open", async () => {

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { Home } from "../pages/Home.js";
+import { Welcome } from "../pages/Start.js";
 import { BarSlot, useBreadcrumbs } from "../components/frame.js";
 import { Frame } from "../components/Shell.js";
 import { changesets, libraryHost } from "../../testing/fixtures.js";
@@ -24,7 +24,7 @@ function Page({ mode, modes, state, others, main, open }: Args) {
   useBreadcrumbs([{ label: "Content", to: "/content" }, { label: "Garden talk in April" }]);
   return (
     <>
-      <Home />
+      <Welcome model={null} site={null} problem={null} empty={false} />
       <aside id="editor-drawer" hidden={!drawer} />
       <BarSlot place="modes">{modes.length > 1 ? <ModeControl modes={modes} mode={chosen} onChange={setChosen} /> : null}</BarSlot>
       <BarSlot place="state">

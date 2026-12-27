@@ -27,7 +27,8 @@ describe("the System section", () => {
     expect(screen.getAllByRole("link", { name: "System" }).length).toBeGreaterThan(0);
     cleanup();
     renderAt("/", fakeHost(systemHost({ permissions: [] })));
-    await screen.findByRole("link", { name: "Changesets" });
+    await screen.findByRole("tab", { name: "Today" });
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     expect(screen.queryByRole("link", { name: "System" })).toBeNull();
   });
 

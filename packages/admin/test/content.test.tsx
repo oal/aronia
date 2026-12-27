@@ -826,7 +826,7 @@ describe("a type's list", () => {
 
     fireEvent.click(within(table).getByRole("button", { name: /^Title/ }));
     await waitFor(() => expect(lastFind().get("sort")).toBe("title"));
-    expect(screen.getByRole("columnheader", { name: /Title/ }).getAttribute("aria-sort")).toBe("ascending");
+    expect((await screen.findByRole("columnheader", { name: /Title/ })).getAttribute("aria-sort")).toBe("ascending");
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Edited by me" }));
     await waitFor(() => expect(lastFind().get("editedBy")).toBe("me"));

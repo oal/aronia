@@ -26,7 +26,7 @@ type Story = StoryObj<typeof meta>;
 /** Ola reads both sites, and the tab hasn't chosen: All sites. */
 export const TwoSites: Story = {};
 
-/** A site chosen in the tab: Home, the Changesets list and the palette follow it. */
+/** A site chosen in the tab: the Today tab, the Changesets list and Find follow it. */
 export const SiteChosen: Story = { parameters: { site: "events" } };
 
 /** Ola reads the library's site only (a grant limited to it): the tab starts there. */
