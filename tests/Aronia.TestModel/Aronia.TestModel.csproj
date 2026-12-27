@@ -2,7 +2,7 @@
   <!-- The content model the integration tests run against. It uses every field kind Aronia supports. -->
   <PropertyGroup>
     <AroniaModelProject>true</AroniaModelProject>
-    <!-- LandingPage.Extra is a JsonElement on purpose, to cover the kind. -->
+    <!-- LandingPage.Extra and Hero.Raw are JsonElements on purpose, to cover the kind. -->
     <NoWarn>$(NoWarn);ARN0023</NoWarn>
   </PropertyGroup>
 </Project>

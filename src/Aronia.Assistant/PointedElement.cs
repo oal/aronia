@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
@@ -155,7 +156,7 @@ internal static class PointedElement
             return kept.Labels;
         }
         var labels = new Dictionary<(string, string), string>();
-        var manifest = JsonNode.Parse(json)!.AsObject();
+        var manifest = StoredJson.Parse(json)!.AsObject();
         void Add(string? owner, JsonNode? fields)
         {
             foreach (var f in fields as JsonArray ?? [])

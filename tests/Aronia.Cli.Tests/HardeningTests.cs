@@ -525,6 +525,57 @@ public sealed class HardeningTests : IDisposable
     }
 
     [Fact]
+    public async Task Host_client_reads_answers_deeper_than_the_default_json_reader()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        JsonNode deep = "leaf";
+        for (var i = 0; i < 80; i++)
+        {
+            deep = new JsonObject { ["a"] = deep };
+        }
+        var answer = new JsonObject { ["payload"] = deep };
+        _respond = (_, _) => Task.FromResult(Json(answer));
+        var context = Context(TextWriter.Null, TextWriter.Null);
+        using var client = new HostClient(context, new Uri("https://cms.example.com"), token: null, client: "test", agent: false);
+        var reply = await client.SendAsync(HttpMethod.Get, "api/authoring/v1/deep", null, null, ct);
+        Assert.Equal(80, JsonDepth(reply.Json!["payload"]));
+        var file = Path.Combine(_dir, "upload.json");
+        await File.WriteAllTextAsync(file, deep.ToJsonString(), ct);
+        var uploaded = await client.UploadAsync("api/authoring/v1/upload", file, ct);
+        Assert.Equal(80, JsonDepth(uploaded.Json!["payload"]));
+    }
+
+    private static int JsonDepth(JsonNode? root)
+    {
+        var deepest = 0;
+        var stack = new Stack<(JsonNode? Node, int Depth)>();
+        stack.Push((root, 0));
+        while (stack.Count > 0)
+        {
+            var (node, depth) = stack.Pop();
+            switch (node)
+            {
+                case JsonObject obj:
+                    depth++;
+                    foreach (var (_, child) in obj)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+                case JsonArray array:
+                    depth++;
+                    foreach (var child in array)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+            }
+            deepest = Math.Max(deepest, depth);
+        }
+        return deepest;
+    }
+
+    [Fact]
     public async Task A_refresh_waits_for_the_credentials_lock_and_uses_the_tokens_another_process_refreshed()
     {
         var ct = TestContext.Current.CancellationToken;

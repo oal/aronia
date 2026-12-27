@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -97,7 +98,7 @@ internal static class Http
         configure?.Invoke(request);
         var response = await client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return new Reply(response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text), response);
+        return new Reply(response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text, documentOptions: StoredJson.Options), response);
     }
 }
 

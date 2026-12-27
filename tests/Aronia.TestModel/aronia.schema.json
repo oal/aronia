@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:c8d349a9a267dc21042e6fbbd955ddb02367e90576722d0c507491e7f45f0065",
+  "hash": "sha256:6909e53b2136e8a59813aa4f402e02ecf199575967ab8041d1afcf7f5a315907",
   "sites": [
     {
       "id": "canonical",
@@ -724,6 +724,17 @@
           "constraints": {},
           "builtIn": false,
           "targets": ["image"]
+        },
+        {
+          "key": "raw",
+          "kind": "json",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
         }
       ]
     },

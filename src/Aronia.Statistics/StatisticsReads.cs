@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Problems;
@@ -123,7 +124,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
                 {
                     continue;
                 }
-                var sys = (JsonNode.Parse(json) as JsonObject)?["sys"] as JsonObject;
+                var sys = (StoredJson.Parse(json) as JsonObject)?["sys"] as JsonObject;
                 var type = ctx.Schema.FindType(row.Type);
                 // As everywhere for such an actor: no title that could be a person's name.
                 var withheld = ctx.Actor.WithholdsPersonalData && (type is null || type.TitleFields.Any(type.IsPersonal));

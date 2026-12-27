@@ -85,8 +85,14 @@ public static class FieldJson
         }
         : null;
 
+    /// <summary>
+    /// The writer's own maximum depth, as <c>StoredJson</c> in the core: a stored raw JSON field reads back as deep as it
+    /// was written (docs/spec/05-storage.md).
+    /// </summary>
+    private static readonly JsonDocumentOptions StoredOptions = new() { MaxDepth = 1000 };
+
     public static JsonNode? FromJson(JsonElement value) =>
-        value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : JsonNode.Parse(value.GetRawText());
+        value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : JsonNode.Parse(value.GetRawText(), documentOptions: StoredOptions);
 
     public static JsonNode? FromJson(JsonElement? value) => value is { } v ? FromJson(v) : null;
 
@@ -96,7 +102,7 @@ public static class FieldJson
         {
             return null;
         }
-        using var document = JsonDocument.Parse(node.ToJsonString());
+        using var document = JsonDocument.Parse(node.ToJsonString(), StoredOptions);
         return document.RootElement.Clone();
     }
 

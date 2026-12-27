@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Problems;
@@ -107,7 +108,7 @@ internal static class JobViews
     public static JobView View(JobRegistration job, IReadOnlyDictionary<string, DateTimeOffset?> schedules, JobRunRow? last) => new(
         job.Definition.Name, job.Definition.Schedule, job.Definition.Description, job.Definition.Destructive, (int)job.Definition.Timeout.TotalSeconds,
         schedules.GetValueOrDefault(job.Definition.Name), last is null ? null : JobRunView.From(last),
-        job.InputSchema is { } schema ? JsonNode.Parse(schema.GetRawText()) : null, job.InputRequired);
+        job.InputSchema is { } schema ? StoredJson.Parse(schema.GetRawText()) : null, job.InputRequired);
 
     public static JobRegistration Find(JobScheduler scheduler, string name) => scheduler.Find(name)
         ?? throw Fail.NotFound(NotFoundReason.Job, $"There is no job '{name}'.", $"The jobs are: {string.Join(", ", scheduler.Jobs.Select(j => j.Definition.Name).Order(StringComparer.Ordinal))}.");

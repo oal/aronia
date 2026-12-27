@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Query;
 using Aronia.Schema;
 
@@ -38,7 +39,7 @@ internal static class EmbeddedFields
             return types;
         }
         var now = Keys(schema, personal: false).ToDictionary(t => t.Key, t => t.Value.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
-        foreach (var (key, fields) in JsonNode.Parse(stored)!.AsObject())
+        foreach (var (key, fields) in StoredJson.Parse(stored)!.AsObject())
         {
             // A field inside a component or object that isn't taken any more may be withheld now, or renamed: the index is built again either way.
             if (schema.FindTypeOrAlias(key) is { } type && fields!.AsArray().Select(f => (string)f!).Any(f =>

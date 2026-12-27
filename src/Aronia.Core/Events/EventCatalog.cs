@@ -220,7 +220,7 @@ public sealed class EventCatalog
         {
             utf8 = JsonSerializer.SerializeToUtf8Bytes(payload, payloadInfo);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (IsDepth(ex))
         {
             throw new InvalidOperationException($"Aronia: the event type '{type.Name}' has a payload nested deeper than {MaxPayloadDepth} levels.", ex);
         }
@@ -289,6 +289,19 @@ public sealed class EventCatalog
             }
         }
         return deepest;
+    }
+
+    /// <summary>Whether the exception, or one it wraps, is System.Text.Json refusing to write past its maximum depth.</summary>
+    private static bool IsDepth(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is JsonException or InvalidOperationException && (ex.Message.Contains("maximum allowed depth", StringComparison.Ordinal) || ex.Message.Contains("maximum configured depth", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
