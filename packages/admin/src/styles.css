@@ -6572,17 +6572,16 @@ img.ProseMirror-separator {
 }
 .review-side-choice {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   gap: 2px;
-}
-/* The path gives way before the sides' names do. */
-.review-side > .compare-frame-path {
-  flex-shrink: 1000;
 }
 @media (max-width: 359px) {
   .review-side {
     gap: var(--space-1);
     padding-inline: var(--space-1);
+  }
+  .review-side-choice {
+    flex-shrink: 1;
   }
 }
 .review-side-button {
