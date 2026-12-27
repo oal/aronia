@@ -122,7 +122,18 @@ internal static class PlanExport
             var defaultLocale = PlanWriters.DefaultLocale(schema, site);
             var types = new PlanWriters(schema, type, defaultLocale);
             bool IsDefault(ManifestField field, JsonNode? value) =>
-                mapper is not null ? mapper.Same(value, PlanValues.Fill(field), true, field) : PlainIsDefault(field, value);
+                mapper is not null ? mapper.IsDefault(value, field) : PlainIsDefault(field, value);
+            // Of a file's $asset values, only the last one that sets a field in a locale writes it to an image that exists.
+            // The first one may make the image with all it says, but only in its own locale, which counts below anyway.
+            var lastAsset = new Dictionary<(string Key, string? Locale), TranslationOccurrence>();
+            string Canonical(PlanWriters.Key key) => key.Field.Key + (key.Path ?? "");
+            foreach (var occurrence in list.Where(o => o.Asset))
+            {
+                foreach (var key in occurrence.Fields.Where(p => p.Key is not ("$asset" or "type")).Select(p => types.ReadKey(p.Key)).OfType<PlanWriters.Key>())
+                {
+                    lastAsset[(Canonical(key), types.Locale(key, occurrence.StepLocale))] = occurrence;
+                }
+            }
             bool WritesNonDefault(TranslationOccurrence occurrence, string locale)
             {
                 var writer = new PlanWriters.Writer(occurrence.Fields, occurrence.StepLocale,
@@ -133,7 +144,8 @@ internal static class PlanExport
                     {
                         continue;
                     }
-                    if (types.WritesNonDefault(writer, field, value => IsDefault(field, value)))
+                    if (types.WritesNonDefault(writer, field, value => IsDefault(field, value),
+                        key => !occurrence.Asset || ReferenceEquals(lastAsset[(Canonical(key), types.Locale(key, occurrence.StepLocale))], occurrence)))
                     {
                         return true;
                     }
@@ -156,7 +168,7 @@ internal static class PlanExport
         }
 
         static string NormId(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
-        static bool PlainIsDefault(ManifestField field, JsonNode? value) => PlainEqual(value, PlanValues.Fill(field));
+        static bool PlainIsDefault(ManifestField field, JsonNode? value) => value is null || PlainEqual(value, PlanValues.Fill(field));
         static bool PlainEqual(JsonNode? a, JsonNode? b)
         {
             static bool IsNull(JsonNode? n) => n is null || n is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null;

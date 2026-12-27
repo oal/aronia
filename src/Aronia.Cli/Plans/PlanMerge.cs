@@ -1053,32 +1053,27 @@ internal static class PlanMerge
         // An image that only $asset values make has no create step, so the host doesn't make it before the first step;
         // if an earlier step names it by id, it needs a create step of its own so the plan applies to an empty host.
         var converted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        static bool NamesAsset(JsonObject step, string asset)
+        static bool NamesAsset(JsonObject step, string asset) =>
+            Walk(step["fields"]).OfType<JsonValue>().Any(v => v.GetValueKind() == JsonValueKind.String
+                && string.Equals(IdText(v.GetValue<string>()), asset, StringComparison.OrdinalIgnoreCase));
+        async Task<bool> NamedBeforeMadeAsync(IReadOnlyList<JsonObject> order, string asset)
         {
-            if (step["fields"] is not { } fields)
+            var namedEarlier = false;
+            foreach (var step in order)
             {
-                return false;
+                if ((await MakersOfAsync(step).ConfigureAwait(false)).Contains(asset))
+                {
+                    return namedEarlier;
+                }
+                namedEarlier |= NamesAsset(step, asset);
             }
-            return Walk(fields).OfType<JsonValue>().Any(v =>
-                v.GetValueKind() == JsonValueKind.String && string.Equals(v.GetValue<string>(), asset, StringComparison.OrdinalIgnoreCase));
+            return false;
         }
+        await ReadImagesTheStepsNeedAsync().ConfigureAwait(false);
         var earlyOrder = Projected();
         foreach (var asset in images.Values.Keys.ToList())
         {
-            if (originals.ContainsKey(asset) || !images.Reads.ContainsKey(asset))
-            {
-                continue;
-            }
-            var firstMaker = -1;
-            for (var i = 0; i < earlyOrder.Count; i++)
-            {
-                if ((await MakersOfAsync(earlyOrder[i]).ConfigureAwait(false)).Contains(asset))
-                {
-                    firstMaker = i;
-                    break;
-                }
-            }
-            if (firstMaker > 0 && earlyOrder.Take(firstMaker).Any(step => NamesAsset(step, asset)))
+            if (!originals.ContainsKey(asset) && images.Reads.ContainsKey(asset) && await NamedBeforeMadeAsync(earlyOrder, asset).ConfigureAwait(false))
             {
                 await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
             }
@@ -1143,34 +1138,34 @@ internal static class PlanMerge
             images.InvalidateWriters();
         }
 
-        // An image this export leaves with no maker keeps its create step when a step that remains names it (a set step
-        // about it, a nested or plain reference by id, an unselected entry included): read it for that step.
-        var remainingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in sequence)
+        // An image outside this export gets a create step when the export takes away the step that made it before a step
+        // that remains names it (a set step about it, a nested or plain reference by id, an unselected entry included):
+        // read it for that step. An image the plan as written already names before it is made stays as it is.
+        async Task ReadImagesTheStepsNeedAsync()
         {
-            var step = item is string id ? creates.GetValueOrDefault(id) : item as JsonObject;
-            if (item is string idText)
+            var order = Projected();
+            var remainingNames = order.SelectMany(Walk).OfType<JsonValue>().Where(v => v.GetValueKind() == JsonValueKind.String)
+                .Select(v => IdText(v.GetValue<string>())).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var madeNow = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
+            var needed = new List<string>();
+            foreach (var asset in images.Values.Keys)
             {
-                remainingNames.Add(IdText(idText));
-            }
-            if (step is not null)
-            {
-                foreach (var value in Walk(step))
+                if (converted.Contains(asset) || originals.ContainsKey(asset) || images.Reads.ContainsKey(asset) || !remainingNames.Contains(asset))
                 {
-                    if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
-                    {
-                        remainingNames.Add(IdText(scalar.GetValue<string>()));
-                    }
+                    continue;
+                }
+                if (!madeNow.Contains(asset) || (await NamedBeforeMadeAsync(order, asset).ConfigureAwait(false)
+                    && !await NamedBeforeMadeAsync(steps, asset).ConfigureAwait(false)))
+                {
+                    needed.Add(asset);
                 }
             }
+            if (needed.Count > 0)
+            {
+                await images.LoadReadsAsync(needed, export).ConfigureAwait(false);
+            }
         }
-        var madeBeforeReads = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
-        var namedNotRead = images.Values.Keys.Where(asset => !converted.Contains(asset) && !madeBeforeReads.Contains(asset)
-            && !originals.ContainsKey(asset) && !images.Reads.ContainsKey(asset) && remainingNames.Contains(asset)).ToList();
-        if (namedNotRead.Count > 0)
-        {
-            await images.LoadReadsAsync(namedNotRead, export).ConfigureAwait(false);
-        }
+        await ReadImagesTheStepsNeedAsync().ConfigureAwait(false);
 
         HashSet<string> made;
         while (true)

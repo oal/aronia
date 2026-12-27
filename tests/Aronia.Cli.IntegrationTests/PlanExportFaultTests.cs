@@ -1911,4 +1911,135 @@ public sealed class PlanExportFaultTests
         Assert.DoesNotContain("nb", locales);
     }
 
+    // Of a file's $asset values only the last to set a field in a locale writes it, so the one before makes no variant.
+    [Theory]
+    [InlineData("asset")]
+    [InlineData("create")]
+    [InlineData("set")]
+    public async Task A_translation_only_an_overridden_asset_value_writes_warns(string shape)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        const string Prikk = """{ $asset: "@files/dot.png", alt: Prikk }""";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            (shape == "create" ? $"  - create: image\n    id: {asset}\n    locale: en\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot }}\n" : "")
+            + DocsPage("front") + KariCreate
+            + (shape == "create" ? "" : DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }"""))
+            + DocsArticle("two", "nb", Prikk)
+            + (shape == "set" ? $"  - set: {{ $key: two }}\n    locale: nb\n    fields: {{ hero: {Prikk} }}\n" : DocsArticle("three", "nb", Prikk))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["alt"] = null }, "nb");
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(["en"], Locales(await GetAsync(to, asset)));
+        Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
+    }
+
+    private sealed class RichTextAuthorModel : IContentModel
+    {
+        private const string Hash = "sha256:richtextauthor00000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            JsonArray Fields(string type) => manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == type)!["fields"]!.AsArray();
+            var body = Fields("article").OfType<JsonObject>().Single(f => (string?)f["key"] == "body").DeepClone();
+            body["key"] = "abody";
+            Fields("author").Add(body);
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    // Rich text the plan writes as an empty document is its default, whichever way the plan writes it.
+    [Theory]
+    [InlineData("""{ $markdown: "Hei" }""", true)]
+    [InlineData("""{ $html: "<p>Hei</p>" }""", true)]
+    [InlineData("""{ type: doc, attrs: { schemaVersion: 1 }, content: [{ type: paragraph, content: [{ type: text, text: Hei }] }] }""", true)]
+    [InlineData("""{ $markdown: "Hei" }""", false)]
+    [InlineData("""{ $html: "<p>Hei</p>" }""", false)]
+    public async Task A_translation_with_only_rich_text_warns_when_that_is_empty(string body, bool cleared)
+    {
+        await using var source = await SampleHost.StartAsync<RichTextAuthorModel>();
+        await using var target = await SampleHost.StartAsync<RichTextAuthorModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: en\n    fields: { name: Ola, bio: Hi }\n"
+            + $"  - set: {{ $key: ola }}\n    locale: nb\n    fields: {{ abody: {body} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        if (cleared)
+        {
+            await UpdateAsync(cli, author, JsonNode.Parse("""{ "abody": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [] } }""")!.AsObject(), "nb");
+            await ConfirmedAsync(cli, "publish", author);
+        }
+        Assert.Contains("nb", Locales(await GetAsync(cli, author)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(!cleared, Locales(await GetAsync(to, author)).Contains("nb"));
+        Assert.Equal(cleared ? [TranslationWarning("entry", author, "nb")] : [], TranslationWarnings(export));
+    }
+
+    // Exporting only the entry that made the image leaves a step that names it before the next step that makes it.
+    [Theory]
+    [InlineData("hero")]
+    [InlineData("nested")]
+    public async Task An_export_of_the_entry_that_let_go_of_an_image_makes_it_before_the_step_that_names_it(string shape)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var two = shape == "hero" ? DocsArticle("two", "en", asset)
+            : $$$"""
+                - create: article
+                  key: two
+                  site: docs
+                  parent: { $key: front }
+                  fields: { slug: two, heading: Two, publishedOn: 2026-01-03, author: { $key: kari }, feature: { type: hero, key: feat, fields: { headline: Nested, background: "{{{asset}}}" } } }
+
+              """;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + two
+            + DocsArticle("three", "en", """{ $asset: "@files/dot.png", caption: T }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var written = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        Assert.Equal(written, await File.ReadAllTextAsync(plan, Ct));
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        foreach (var id in new[] { asset, Id("one"), Id("two"), Id("three") })
+        {
+            Assert.Equal((await GetAsync(cli, id))["fields"]!.ToJsonString(), (await GetAsync(to, id))["fields"]!.ToJsonString());
+        }
+    }
 }

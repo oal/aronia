@@ -95,6 +95,14 @@ internal sealed class PlanValueMapper
         return beforePresent && !richText && Equal(normalizedStored, expanded);
     }
 
+    /// <summary>Whether applying the plan's node stores what the field has when nothing is written: null or its default. Rich text counts by its document.</summary>
+    public bool IsDefault(JsonNode? planValue, ManifestField field)
+    {
+        _json.Clear();
+        return Expand(planValue, field, fromPlan: true, record: false) is not { } value
+            || Equal(Expand(PlanValues.Fill(field), field, fromPlan: false, record: false), value);
+    }
+
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where, string? locale = null)
     {

@@ -207,9 +207,10 @@ internal sealed class PlanWriters
 
     /// <summary>
     /// Whether <paramref name="writer"/> writes <paramref name="field"/> to a value other than what <paramref name="isDefault"/>
-    /// says its default is, after its whole value and paths are applied in applying's order.
+    /// says its default is, after its whole value and paths are applied in applying's order. Keys <paramref name="applies"/>
+    /// refuses are ones applying skips.
     /// </summary>
-    public bool WritesNonDefault(Writer writer, ManifestField field, Func<JsonNode?, bool> isDefault)
+    public bool WritesNonDefault(Writer writer, ManifestField field, Func<JsonNode?, bool> isDefault, Func<Key, bool> applies)
     {
         var fieldLocale = Locale(field, writer.StepLocale);
         var raw = new List<Write>();
@@ -221,7 +222,7 @@ internal sealed class PlanWriters
                 order++;
                 continue;
             }
-            if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale)
+            if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale && applies(key))
             {
                 raw.Add(new Write(writer, key, value, Depth(key.Path), order));
             }
