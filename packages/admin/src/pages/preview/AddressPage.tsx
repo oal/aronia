@@ -8,6 +8,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PreviewPlace } from "../../api.js";
 import { mayRun, useAccess, useApp, usePreviewTemplate, useSite, useWorkingIn } from "../../app.js";
+import { useAssistantPage } from "../../assistant/AssistantProvider.js";
 import { usePointing } from "../../assistant/pointing.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -118,6 +119,7 @@ function Address({ site, template, search }: { site: string; template: string; s
   if (place.data && found === null && !drawn) setDrawn(true);
 
   const at = showing ?? path;
+  useAssistantPage(site, drawn ? at : null, locale, changeset);
   useBreadcrumbs([{ label: at }]);
   const { fit, ...width } = usePageWidth(drawn ? src : null);
   const heading = t("preview.frameTitle", { title: at });

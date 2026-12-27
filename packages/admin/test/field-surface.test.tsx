@@ -15,6 +15,8 @@ import { applyOp, getAt, setAt, topOf, type ListOp } from "../src/model/patch.js
 import { merge, writesTo } from "../src/model/undo.js";
 import type { JsonObject } from "../src/model/diff.js";
 import { PreviewChannel } from "../src/editor/preview/link.js";
+import { fromLocalInput } from "../src/editor/fields.js";
+import { builtInEditors } from "../src/editor/builtins.js";
 import { placeField } from "../src/editor/surface/fieldPlace.js";
 import { placeBeside, placeOn } from "../src/editor/surface/fieldPlacement.js";
 import { readVisible } from "../src/editor/surface/useVisible.js";
@@ -776,6 +778,30 @@ describe("something typed that isn't finished (M23)", () => {
     expect(asks()).toBeTruthy();
   });
 
+  it("is asked about by Go to field in Problems", async () => {
+    const { ask } = await open(
+      cms({
+        operations: [...operations, "entries.publish"],
+        extra: (call) => (pathOf(call) === `${BASE}/entries/${ID}/publish` ? problem(422, "validation", "invalidContent", { errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "Too short.", entry: ID, locale: "en" }] }) : undefined),
+      }),
+    );
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    fireEvent.click(screen.getByRole("tab", { name: /Problems/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Check/ }));
+    const go = await screen.findByRole("button", { name: /Go to field/ });
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    fireEvent.click(go);
+    expect(asks()).toBeTruthy();
+    expect(minutes().value).toBe("12x");
+    fireEvent.click(screen.getByTestId("field-surface-go-on"));
+    notAsked();
+    fireEvent.change(minutes(), { target: { value: "15" } });
+    fireEvent.click(go);
+    none();
+  });
+
   it("keeps what was saved beside it by closing, and offers to take that back too", async () => {
     const { ask, site } = await open();
     ask("minutes");
@@ -843,6 +869,172 @@ describe("what an editor shows after Undo changes (M23)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Nothing" }));
     done();
     none();
+  });
+});
+
+/** Every kind of editor: a value set in the form, one set over the page, and what is typed in the form after that. */
+describe("a value set over the page, in the form's own editor of it", () => {
+  const every: Json = (() => {
+    const edited = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[]; enums: Json[] };
+    edited.types[0]!.fields.push(
+      ...([
+        { key: "accent", kind: "text", format: "color", label: "Accent", nullable: true },
+        { key: "day", kind: "date", label: "Day", nullable: true },
+        { key: "hour", kind: "time", label: "Hour", nullable: true },
+        { key: "moment", kind: "instant", label: "Moment", nullable: true },
+        { key: "tone", kind: "enum", enum: "tone", label: "Tone", nullable: true },
+        { key: "scores", kind: "list", label: "Scores", item: { kind: "number" } },
+        { key: "writer", kind: "ref", label: "Writer", targets: ["author"], nullable: true },
+        { key: "writers", kind: "refs", label: "Writers", targets: ["author"] },
+      ] as Json[]),
+    );
+    edited.enums.push({ name: "tone", values: ["Calm", "Loud"] } as unknown as Json);
+    return edited as unknown as Json;
+  })();
+  type Row = HTMLElement;
+  const box = (row: Row, n = 0) => row.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=radio]):not([type=checkbox]):not([type=color]), textarea")[n]!;
+  const type = (n = 0) => (row: Row, value: string) => void fireEvent.change(box(row, n), { target: { value } });
+  const shows = (n = 0) => (row: Row) => box(row, n).value;
+  const pick = (name: string) => (row: Row) => void fireEvent.click(within(row).getByRole("radio", { name, hidden: true }));
+  const picked = (row: Row) => within(row).getAllByRole<HTMLInputElement>("radio", { hidden: true }).find((r) => r.checked)?.closest("label")?.textContent;
+  const web = (row: Row, value: string) => {
+    pick("A web address")(row);
+    type()(row, value);
+  };
+  const add = (row: Row, value: string) => {
+    const inputs = row.querySelectorAll("input");
+    const last = inputs[inputs.length - 1]!;
+    fireEvent.change(last, { target: { value } });
+    fireEvent.keyDown(last, { key: "Enter" });
+  };
+  interface Case {
+    path: string;
+    /** In the form first; some leave text that isn't a value. */
+    first: (row: Row) => void;
+    over: (row: Row) => void;
+    look: (row: Row) => unknown;
+    shown: unknown;
+    then: (row: Row) => void;
+    saved: Json;
+  }
+  const plain = (path: string, first: string, over: string, then: string, saved: Json = then): Case => ({ path, first: (r) => type()(r, first), over: (r) => type()(r, over), look: shows(), shown: over, then: (r) => type()(r, then), saved });
+  const cases: [string, Case][] = [
+    ["text", plain("summary", "One", "Two", "Two more")],
+    ["color", plain("accent", "#111111", "#222222", "#222223")],
+    ["slug", plain("slug", "one", "two", "two-more")],
+    ["slug, half typed", plain("slug", "one two", "two", "two-more")],
+    ["number", plain("minutes", "13", "14", "145", 145)],
+    ["number, half typed", plain("minutes", "13x", "14", "145", 145)],
+    ["decimal, half typed", plain("price", "9 kr", "9.50", "9.505")],
+    ["date", plain("day", "2027-01-01", "2027-01-02", "2027-01-03")],
+    ["time", plain("hour", "10:00:01", "11:00:01", "12:00:01")],
+    ["instant", plain("moment", "2027-01-01T10:00", "2027-01-02T10:00", "2027-01-03T10:00", fromLocalInput("2027-01-03T10:00"))],
+    ["JSON, half typed", { ...plain("data", '{"rows":', "7", "78", 78), look: (r) => [shows()(r), within(r).queryByRole("alert", { hidden: true })], shown: ["7", null] }],
+    ["boolean", { path: "featured", first: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), over: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), look: (r) => within(r).getByRole<HTMLInputElement>("switch", { hidden: true }).checked, shown: false, then: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), saved: true }],
+    ["enum", { path: "tone", first: pick("Calm"), over: pick("Loud"), look: picked, shown: "Loud", then: pick("Calm"), saved: "Calm" }],
+    ["list", { path: "tags", first: (r) => add(r, "one"), over: (r) => add(r, "two"), look: (r) => [...r.querySelectorAll(".chip span")].map((c) => c.textContent), shown: ["garden", "one", "two"], then: (r) => add(r, "three"), saved: ["garden", "one", "two", "three"] }],
+    ["list of numbers", { path: "scores", first: (r) => add(r, "1"), over: (r) => type()(r, "2"), look: shows(), shown: "2", then: (r) => type()(r, "23"), saved: [23] }],
+    [
+      "position, half typed",
+      {
+        path: "place",
+        first: (r) => type(0)(r, "59"),
+        over: (r) => (type(0)(r, "60"), type(1)(r, "10")),
+        look: (r) => [shows(0)(r), shows(1)(r)],
+        shown: ["60", "10"],
+        then: (r) => type(1)(r, "105"),
+        saved: { lat: 60, lng: 105 },
+      },
+    ],
+    [
+      "position, one half cleared",
+      {
+        path: "place",
+        first: (r) => (type(0)(r, "59"), type(1)(r, "10"), type(0)(r, "")),
+        over: (r) => type(1)(r, "11"),
+        look: (r) => [shows(0)(r), shows(1)(r)],
+        shown: ["59", "11"],
+        then: (r) => type(1)(r, "115"),
+        saved: { lat: 59, lng: 115 },
+      },
+    ],
+    ["link", { path: "more", first: (r) => web(r, "https://old.example.com"), over: (r) => type()(r, "https://new.example.com"), look: shows(), shown: "https://new.example.com", then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
+    ["link, taken away", { path: "more", first: (r) => web(r, "https://old.example.com"), over: pick("Nothing"), look: picked, shown: "Nothing", then: (r) => web(r, "https://x.example.com"), saved: { kind: "external", href: "https://x.example.com" } }],
+    ["link, its kind chosen only", { path: "more", first: pick("A page or entry"), over: (r) => web(r, "https://new.example.com"), look: (r) => [picked(r), box(r)?.value], shown: ["A web address", "https://new.example.com"], then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
+    ["object", { path: "seo", first: (r) => type(0)(r, "One"), over: (r) => type(0)(r, "Two"), look: shows(0), shown: "Two", then: (r) => type(0)(r, "Two more"), saved: { title: "Two more", description: "Yours" } }],
+  ];
+  it.each(cases)("%s", async (_, c) => {
+    const { ask, site } = await open(cms({ manifest: every }));
+    const row = () => document.querySelector<HTMLElement>(`form.editor-form [data-path="${c.path}"]`)!;
+    await waitFor(() => expect(site.leased()).toBe(true));
+    act(() => c.first(row()));
+    ask(c.path);
+    act(() => c.over(surface()));
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
+    expect(c.look(row())).toEqual(c.shown);
+    act(() => c.then(row()));
+    await waitFor(() => expect(site.fields()[c.path]).toEqual(c.saved), { timeout: 4000 });
+  });
+
+  it("covers every kind of editor", () => {
+    const covered = new Set(["text", "slug", "number", "decimal", "json", "date", "time", "boolean", "enum", "list", "geo", "link", "object", "instant"]);
+    // Held elsewhere: rich text by its own test below; the rest keep no text, their rows or chips are the value's own.
+    const elsewhere = new Set(["richText", "ref", "refs", "asset", "blob", "component", "components", "objects"]);
+    expect(builtInEditors().kinds().map((k) => k.split(":")[0]!).filter((k) => !covered.has(k) && !elsewhere.has(k))).toEqual([]);
+  });
+});
+
+describe("the second press of a double press", () => {
+  /** What a mouse or a finger sends, where the region was. */
+  const press = (el: Element, at = { clientX: 150, clientY: 120 }) => {
+    const init = { ...at, button: 0, pointerId: 1, pointerType: "mouse", detail: 1 };
+    fireEvent.pointerDown(el, init);
+    fireEvent.mouseDown(el, init);
+    fireEvent.pointerUp(el, init);
+    fireEvent.mouseUp(el, init);
+    fireEvent.click(el, init);
+  };
+  const covering = () => {
+    for (const side of ["offsetWidth", "offsetHeight"] as const)
+      vi.spyOn(HTMLElement.prototype, side, "get").mockImplementation(function (this: HTMLElement) {
+        return this.matches("[data-testid=field-surface]") ? 1300 : 0;
+      });
+  };
+  const later = () => vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+
+  it("doesn't close a dialog that opened under it, and a press outside later does", async () => {
+    covering();
+    const { tap } = await open();
+    tap("featured");
+    await waitFor(() => expect(surface().closest("[data-surface=dialog]")).toBeTruthy());
+    const overlay = document.querySelector(".modal-overlay")!;
+    press(overlay);
+    expect(surface()).toBeTruthy();
+    later();
+    press(overlay);
+    none();
+  });
+
+  it.each([["popover", 1440], ["drawer", 390]] as const)("presses nothing in a %s that opened under it", async (kind, width) => {
+    viewport(width, 844);
+    const { tap } = await open();
+    tap("featured");
+    expect(surface().dataset["surface"]).toBe(kind);
+    press(screen.getByTestId("field-surface-done"));
+    expect(surface()).toBeTruthy();
+    // Beside the region the person didn't press before: it is a press of its own.
+    press(screen.getByTestId("field-surface-done"), { clientX: 500, clientY: 500 });
+    none();
+  });
+
+  it("presses nothing in the note about another entry's region", async () => {
+    const { tap, router } = await open();
+    tap("name", { entry: AUTHOR, locale: "" });
+    const edit = await screen.findByTestId("editor-edit-other");
+    press(edit);
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(router.state.location.pathname).toBe(`/entries/${ID}`);
   });
 });
 

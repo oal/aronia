@@ -51,6 +51,7 @@ import type { EditorMode, EditorSearch } from "./search.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
 import { fieldWords, placeField } from "./surface/fieldPlace.js";
 import { FieldSurface, useFieldDrawer, type OpenField, type SurfaceControl } from "./surface/FieldSurface.js";
+import { useSecondPress } from "./surface/secondPress.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
@@ -61,7 +62,7 @@ import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
-import { useAssistantLink } from "../assistant/AssistantProvider.js";
+import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
@@ -335,6 +336,7 @@ function Editor({
   const field = overPage && !frame.pending ? openField : null;
   const surface = useRef<SurfaceControl | null>(null);
   const fieldDrawer = useFieldDrawer();
+  const awaitSecondPress = useSecondPress();
   // Whether it may close for something else: over what isn't finished in it, it asks, and it may not.
   const mayLeaveField = useCallback(() => surface.current?.mayLeave() ?? true, []);
   // Another entry's region pressed on the page: whose it is, and the way to edit it there.
@@ -450,6 +452,7 @@ function Editor({
   });
 
   const { nowhere } = frame;
+  useAssistantPage(pages?.site ?? null, nowhere?.path ?? null, target.locale, target.changeset);
   useBreadcrumbs(nowhere !== null ? [{ label: nowhere.path }] : [type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
   useOnStage(nowhere !== null ? null : { id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled"));
   // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
@@ -498,8 +501,9 @@ function Editor({
     if (overPage && nameable(arrived.path)) openOver(arrived);
     else openAtField(arrived.path);
   }, [arriving, arrived, ownStage, overPage]);
-  /** Goes to a field after a press: the drawer is drawn first, so the focus lands in the same turn. */
+  /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
   const goToField = (path: string) => {
+    if (!mayLeaveField()) return;
     flushSync(() => {
       setOpenField(null);
       if (!formOnStage) drawer.show("fields");
@@ -544,6 +548,7 @@ function Editor({
     if (field !== null && here && focus.path === field.region.path) return;
     if (!mayLeaveField()) return;
     setElsewhere(own ? null : focus);
+    awaitSecondPress(channel.element, focus.rect ?? null);
     if (!here) {
       setOpenField(null);
       if (own) editThere(focus);

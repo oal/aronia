@@ -6264,6 +6264,10 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await question.waitFor({ timeout: 5_000 }).catch(() => fail("Done dropped what wasn't finished without asking"));
   await until("going on isn't the first answer", () => a.page.getByTestId("field-surface-go-on").evaluate((el) => el === document.activeElement), 12);
   await shoot(a.page, "unfinished-en-light-desktop");
+  await question.getByTestId("field-surface-go-on").click();
+  const held = await a.page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  if (!held) fail("closing the tab over what isn't finished asks nothing");
+  await question.waitFor({ timeout: 5_000 }).catch(() => fail("closing the tab over what isn't finished didn't show the field's question"));
   await check(a.page, a.errors, "the question over what isn't finished (en, light)", { strict: true });
   await a.page.getByTestId("field-surface-go-on").click();
   if ((await href.inputValue()) !== "javascript:") fail("going on lost what was typed");
@@ -6340,6 +6344,35 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await small.page.keyboard.press("Escape");
   await small.gone("Escape didn't close the dialog");
   ok("a region that fills the window opens its field in a dialog");
+  // A double press with a mouse: the first press draws the dialog, and the second lands on what is there by then.
+  const words = body(small).locator("p").first();
+  for (const between of [60, 120, 200]) {
+    await words.scrollIntoViewIfNeeded();
+    const line = await still("the text never came to rest", () => words.boundingBox());
+    const [x, y] = [line.x + 30, line.y + line.height / 2];
+    await small.page.mouse.click(x, y);
+    await small.page.waitForTimeout(between);
+    await small.page.mouse.click(x, y);
+    await small.page.waitForTimeout(700);
+    if ((await small.surface.count()) !== 1) fail(`the second press, ${between} ms after the first, closed the field it opened`);
+    if ((await small.kind()) !== "dialog") fail(`the text opened in a ${await small.kind()}, not a dialog`);
+    await small.page.mouse.click(4, 4);
+    await small.gone("a press outside the dialog didn't close it");
+    await small.page.waitForTimeout(600);
+  }
+  ok("a double press keeps the dialog it opened; a press outside later closes it");
+  // Dragging over words opens nothing.
+  const over = await still("the text never came to rest", () => words.boundingBox());
+  await small.page.mouse.move(over.x + 4, over.y + over.height / 2);
+  await small.page.mouse.down();
+  for (let x = 14; x <= 94; x += 16) {
+    await small.page.mouse.move(over.x + x, over.y + over.height / 2);
+    await small.page.waitForTimeout(40);
+  }
+  await small.page.mouse.up();
+  await small.page.waitForTimeout(700);
+  if ((await small.surface.count()) !== 0) fail("dragging over the text to select it opened its field");
+  ok("dragging over formatted text opens no field");
   await small.context.close();
 
   // 3. A phone, by touch.

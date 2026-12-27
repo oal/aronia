@@ -99,6 +99,7 @@ function host(options: Options = {}) {
     if (path === `${BASE}/assistant`) return { status: 200, body: { on: true, off: null, models: ["default"], defaultModel: "default", budget: null } };
     if (path === `${BASE}/assistant/turns` && options.turn) return options.turn(call);
     if (path === "/api/query/v1/sites/main/resolve") {
+      if (new URL(call.path, "https://cms.example.com").searchParams.get("path") === "/search") return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "route" } };
       return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article("Hello") };
@@ -193,6 +194,30 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
+});
+
+it("names the page in the turn's context on an address without an entry, by its own address and behind an open entry", async () => {
+  const script = () => scriptTurn([], { person: "What is this?", parts: [{ say: "A search page." }] });
+  const ask = async (fake: { calls: Call[] }) => {
+    fireEvent.change(await screen.findByTestId("assistant-box"), { target: { value: "What is this?" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(fake)).toHaveLength(1));
+    return (turns(fake)[0]!.body as { context: { [key: string]: Json } }).context;
+  };
+  const { fake, iframe } = await openPanel(null, undefined, { turn: () => turnAnswer(script()) });
+  fromSite(iframe, { type: "aronia:ready", version: 2, path: "/search", features: ["stega"] });
+  await screen.findByTestId("preview-no-entry");
+  const behind = await ask(fake);
+  expect(behind).toMatchObject({ layer: "shared", page: { site: "main", path: "/search", locale: "en" } });
+  expect(behind).not.toHaveProperty("entry");
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+  const { fake: other } = host({ turn: () => turnAnswer(script()) });
+  open(other, "/admin/preview?site=main&layer=shared&path=%2Fsearch&locale=en");
+  await screen.findByTestId("preview-no-entry");
+  fireEvent.click(await screen.findByRole("tab", { name: /Assistant/ }));
+  expect(await ask(other)).toMatchObject({ layer: "shared", page: { site: "main", path: "/search", locale: "en" } });
 });
 
 describe("pointing on the stage", () => {

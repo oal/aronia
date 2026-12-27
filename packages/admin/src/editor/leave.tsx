@@ -84,7 +84,8 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
       if (stays) onStay?.();
       return stays;
     },
-    enableBeforeUnload: () => session.unsaved,
+    // What isn't finished in the field open over the page is in no draft: that field asks too, for the person who stays.
+    enableBeforeUnload: () => !mayLeaveField() || session.unsaved,
     disabled: passed,
   });
   return (

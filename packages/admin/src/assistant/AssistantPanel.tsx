@@ -34,7 +34,7 @@ function today(): { today: string; timeZone: string } {
 
 /**
  * What the person is looking at, for each turn (08: context from the admin), as structured data: the route, the open
- * entry (id, type, locale and layer), the site, the layer the tab works in, the person's name and the admin's language,
+ * entry (id, type, locale and layer) or the page whose address has none, the site, the layer the tab works in, the person's name and the admin's language,
  * the date and time zone. What
  * was pointed at goes as `pointed`: its entry, locale, path and layer only (the host reads the rest).
  */
@@ -45,7 +45,7 @@ export function useTurnContext(): () => JsonObject {
   const chosen = useSite();
   const site = chosen.allSites ? null : chosen.site;
   const { changeset } = useWorkingIn();
-  const { focus, pointed } = useAssistant();
+  const { focus, page, pointed } = useAssistant();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const latest = useRef<() => JsonObject>(() => ({}));
   latest.current = () => {
@@ -53,9 +53,12 @@ export function useTurnContext(): () => JsonObject {
     const context: JsonObject = { route: `/admin${here === "/" ? "/" : here}`, language: lang, ...today() };
     if (name) context["person"] = name;
     if (site) context["site"] = site;
-    // The open entry's layer when there is one (its shared draft is "shared" even while the tab works in a changeset).
-    context["layer"] = focus ? (focus.changeset ?? "shared") : (changeset ?? "shared");
-    if (focus) {
+    // The layer shown: the page's, else the open entry's (its shared draft is "shared" even while the tab works in a changeset).
+    const shown = page ?? focus;
+    context["layer"] = shown ? (shown.changeset ?? "shared") : (changeset ?? "shared");
+    // An address without an entry: the person looks at that page, whichever entry is open behind it.
+    if (page) context["page"] = { site: page.site, path: page.path, ...(page.locale ? { locale: page.locale } : {}) };
+    else if (focus) {
       context["entry"] = focus.entry;
       if (focus.type) context["type"] = focus.type;
       if (focus.locale) context["locale"] = focus.locale;

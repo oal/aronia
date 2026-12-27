@@ -9,7 +9,7 @@ import { EDGE, placeBeside, placeOn, type Box, type Side } from "./fieldPlacemen
 import { readVisible } from "./useVisible.js";
 
 /** Where the region is in the admin's window (the frame may be drawn scaled: Tablet, Phone). */
-function inWindow(frame: HTMLIFrameElement | null, rect: RegionRect | null): Box {
+export function inWindow(frame: HTMLIFrameElement | null, rect: RegionRect | null): Box {
   const box = frame?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   const scale = frame && frame.offsetWidth > 0 ? box.width / frame.offsetWidth : 1;
   // A page that doesn't show the region (yet): near the top, in the middle.

@@ -47,6 +47,14 @@ export interface AssistantFocus {
   changeset: string | null;
 }
 
+/** A page whose address is no entry's (a search page), and the layer it shows. */
+export interface AssistantPage {
+  site: string;
+  path: string;
+  locale: string | null;
+  changeset: string | null;
+}
+
 /** What a turn that ended out of sight left for the person: an answer, a question to answer, or an end short of either. */
 export type AssistantWaits = "answered" | "question" | "unfinished";
 
@@ -91,6 +99,9 @@ export interface AssistantApi {
   subscribeWrites: (listener: (write: AssistantWrite) => void) => () => void;
   focus: AssistantFocus | null;
   setFocus: (focus: AssistantFocus | null) => void;
+  /** The page on the stage while its address is no entry's, for each turn's context. */
+  page: AssistantPage | null;
+  setPage: (page: AssistantPage | null) => void;
   /** The pointer a page with a preview offers (M22-C), or null where nothing can be pointed at. */
   pointer: Pointer | null;
   setPointer: (pointer: Pointer | null) => void;
@@ -149,6 +160,16 @@ export function useAssistantLink(focus: AssistantFocus | null, onWrote: () => vo
   }, [subscribe, entry, locale, changeset]);
 }
 
+/** Names the page on the stage in each turn's context, while its address is no entry's. */
+export function useAssistantPage(site: string | null, path: string | null, locale: string | null, changeset: string | null): void {
+  const setPage = useAssistantIfAny()?.setPage;
+  useEffect(() => {
+    if (!setPage || site === null || path === null) return;
+    setPage({ site, path, locale, changeset });
+    return () => setPage(null);
+  }, [setPage, site, path, locale, changeset]);
+}
+
 /** The model an assistant message names, the first in the conversation. */
 function modelOf(messages: readonly ConversationMessage[]): string | null {
   for (const message of messages) {
@@ -187,6 +208,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const [draft, setDraft] = useState("");
   const [switchOffer, setSwitchOffer] = useState<string | null>(initial?.switchOffer ?? null);
   const [focus, setFocus] = useState<AssistantFocus | null>(null);
+  const [page, setPage] = useState<AssistantPage | null>(null);
   const [pointer, setPointer] = useState<Pointer | null>(initial?.pointer ?? null);
   const [pointed, setPointedState] = useState<Pointed | null>(initial?.pointed ?? null);
   const epoch = useRef(0);
@@ -597,6 +619,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       subscribeWrites,
       focus,
       setFocus,
+      page,
+      setPage,
       pointer,
       setPointer,
       pointed,
@@ -605,7 +629,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, waits, waitsUnseen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, waits, waitsUnseen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, page, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
