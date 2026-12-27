@@ -14,7 +14,7 @@ using Aronia.Statistics;
 //
 //   ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms
 //
-// or on Postgres, the default here (see AGENTS.md, "Running the sample site"):
+// or on Postgres, the default here (see samples/AGENTS.md, "Running the sample site"):
 //
 //   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 //   dotnet run --project samples/Example.Cms

@@ -288,6 +288,9 @@ public sealed class FutureStateCostTests
 
         public int RedirectReads { get; private set; }
 
+        /// <summary>Every call to the content store, by its name.</summary>
+        public List<string> Calls { get; } = [];
+
         public static CountedStorage Of(OperationContext ctx)
         {
             ref var session = ref SessionOf(ctx);
@@ -306,10 +309,51 @@ public sealed class FutureStateCostTests
             {
                 return _content;
             }
+            _counts.Calls.Add(targetMethod!.Name);
             _counts.RedirectReads += targetMethod!.Name == nameof(IContentStore.GetManualRedirectsAsync) ? 1 : 0;
             return targetMethod.Invoke(_inner, BindingFlags.DoNotWrapExceptions, null, args, null);
         }
     }
+
+    /// <summary>
+    /// What a confirm token binds to about where pages are placed is worked out from what validation read: nothing is read for each page, whether
+    /// they go live, each under a parent of its own, or are taken down.
+    /// </summary>
+    [Fact]
+    public async Task Observing_where_pages_are_placed_reads_nothing_per_page()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var pages = new List<Guid>();
+        for (var i = 0; i < PlacedPages; i++)
+        {
+            var parent = await Routes.PageAsync(host, $"section-{i}", root);
+            pages.Add(Guid.Parse(await Routes.PageAsync(host, "page", parent)));
+        }
+        foreach (var delete in new[] { false, true })
+        {
+            foreach (var size in new[] { 1, PlacedPages })
+            {
+                await InContextAsync(host, async ctx =>
+                {
+                    var inputs = await ctx.Content.GetEntryInputsAsync(pages, Ct);
+                    var plans = pages.Take(size).Select(id => EntryLoader.Load(ctx, inputs[id], null))
+                        .Select(before => delete ? new EntryPlan(before) { Unpublish = [before.Invariant], Lifecycle = "deleted" } : new EntryPlan(before) { Publish = [before.Invariant] });
+                    var outcomes = Publisher.Prepare(ctx, [.. plans], null);
+                    var counts = CountedStorage.Of(ctx);
+                    var state = new FutureState(ctx);
+                    await Publisher.ValidateAsync(ctx, state, outcomes, null, Ct);
+                    counts.Calls.Clear();
+                    var before = ctx.StateHash;
+                    await Publisher.ObservePlacesAsync(ctx, state, outcomes, Ct);
+                    Assert.NotEqual(before, ctx.StateHash);
+                    Assert.Empty(counts.Calls);
+                });
+            }
+        }
+    }
+
+    private const int PlacedPages = 12;
 
     private static JsonObject Redirect(string from, string to, string site = "main", string? locale = null) => new()
     {
