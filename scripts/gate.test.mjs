@@ -676,6 +676,8 @@ test("quick is the default, runs by what changed, and never picks a timing test,
   has(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests", ...docs], [sqlite]);
   has(quick("src/Aronia.Core/AGENTS.md", "packages/admin/AGENTS.md"), docs, [sqlite, "pnpm-test", "gate-tests"]);
   has(quick("packages/client/src/x.ts", "docs/spec/07-frontend.md"), ["pnpm-test", ...docs], [sqlite]);
+  has(quick("packages/admin/DESIGN.md"), ["pnpm-test", docs[0]], [sqlite]);
+  has(quick("src/Aronia.Identity/Assets/pages.css"), ["pnpm-test"], []);
   has(quick("scripts/e2e-new.sh"), ["gate-tests"], ["build"]);
   has(quick("scripts/build-embedded-ui.mjs"), ["build"], [sqlite]);
   has(quick("src/Aronia.GraphQL/X.cs"), [properties], [postgres]);

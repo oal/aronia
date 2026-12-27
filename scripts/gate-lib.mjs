@@ -282,6 +282,8 @@ const QUICK_ROWS = [
   [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
   [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
   [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],
+  [/^src\/Aronia\.Identity\/Assets\/pages\.css$/, ["pnpm-test"], "the admin's tests hold its tokens"],
+  [/^packages\/admin\/DESIGN\.md$/, ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"], "held to a size"],
   [/^scripts\/build-embedded-ui\.mjs$/, ["build"], "run by the build"],
 ];
 function selectQuick(files, add, readFile) {

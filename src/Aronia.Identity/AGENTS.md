@@ -17,3 +17,4 @@
   what logs and the API see), an email in the recipient's `users.language`. Add a key to both files with the same
   placeholders (`HostTextTests` fails otherwise, and on a key the code names that doesn't exist); developer-facing
   protocol errors (token, register, revoke, client metadata) stay English. Norwegian wording follows `packages/admin/src/i18n/nb.ts`.
+- The pages are styled only by `Assets/pages.css`, a copy of the admin's tokens: keep it in step with `packages/admin/src/styles.css` (`test/tokens.test.ts` checks both, in `pnpm test`).

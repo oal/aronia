@@ -24,7 +24,7 @@ it when they read a file in that folder. A shell command (`cat`, `rg`, `sed`) ne
 | Host names, HTTP endpoints | [Aronia.AspNetCore](src/Aronia.AspNetCore/AGENTS.md) |
 | The CLI, codegen, MCP | [Aronia.Cli](src/Aronia.Cli/AGENTS.md), [Aronia.Mcp](src/Aronia.Mcp/AGENTS.md) |
 | The admin and its assistant | [packages/admin](packages/admin/AGENTS.md), [Aronia.Assistant](src/Aronia.Assistant/AGENTS.md) |
-| The npm packages | [packages](packages/AGENTS.md), [astro](packages/astro/AGENTS.md), [testing](packages/testing/AGENTS.md) |
+| The npm packages | [packages](packages/AGENTS.md), [preview](packages/preview/AGENTS.md) (the protocol with the admin and the adapters), [astro](packages/astro/AGENTS.md), [testing](packages/testing/AGENTS.md) |
 | The Razor front end | [Aronia.Razor](src/Aronia.Razor/AGENTS.md) |
 | Statistics | [Aronia.Statistics](src/Aronia.Statistics/AGENTS.md) |
 | Tests, and cases that several suites share | [tests](tests/AGENTS.md), [tests/fixtures](tests/fixtures/AGENTS.md) |
@@ -86,7 +86,7 @@ Each of these has several implementations on purpose, held together by shared ca
 | Structured data | `jsonld` | core, `client` |
 | Page cache limits; protective headers | `cache`; `security` | `client`, `Aronia.Razor` |
 | Preview, images, head, rich text | `preview`, `images`, `seo`, `richtext` | npm packages, `Aronia.Razor` |
-| What looks automated; statistics text | `statistics` | `client`, `Aronia.Statistics` |
+| What looks automated | `statistics/bots.json` | core, `client` |
 
 ## Build and test
 

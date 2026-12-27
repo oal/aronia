@@ -48,3 +48,6 @@
   their definition on Postgres, `SqliteContentStore.FindKeyEntries`/`InsertFindKeys` on SQLite, and the content store calls it at commit for the entries a transaction wrote. A new writer of
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it.
+- **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
+  or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
+  in the tree and visibility notes of [Query](../../Query/AGENTS.md).

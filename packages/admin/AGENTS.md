@@ -1,5 +1,7 @@
 # The admin
 
+The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes in [preview](../preview/AGENTS.md).
+
 - The review UI is `packages/admin` (private). Its tests are Vitest with Testing Library
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the

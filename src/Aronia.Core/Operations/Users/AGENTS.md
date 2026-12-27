@@ -15,10 +15,7 @@
   CLI's (first-party) is decided at authorize time and stored on it; never derive it from a token request. Outside
   development `Aronia:Identity:Issuer` is required.
 - A person's own passkeys change only through `passkeys.*` from a session-bound token (`PasskeyRules`); the WebAuthn
-  part is `IPasskeyCeremonies`, which `Aronia.Identity` implements on the current request. A changeset's content
-  changing as a side effect (a rebase, a schema rewrite) calls `ctx.RecordContentChange`, so `FlushWritesAsync` drops
-  its approval without making anyone an author; run chunks pass their input to `RunInTransactionAsync`, which
-  authorizes it again.
+  part is `IPasskeyCeremonies`, which `Aronia.Identity` implements on the current request.
 - Every path that revokes tokens calls `ChangesetReviews.VoidRevokedAsync` in its transaction (approvals given with a
   revoked token are voided for good; `moveState: false` where the transaction holds a user's access lock exclusively,
   see ADR 0022's lock order). A new revoking path must call it too; never purge a token's row, revoked or not, that stored

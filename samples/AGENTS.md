@@ -54,3 +54,5 @@ both. Both front ends pick the site by host name: the TanStack site serves main 
 http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://docs.localhost:5190 (`*.localhost` is loopback in
 browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
 root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
+
+What users are meant to copy belongs in the template, which is MIT-0; the samples and the docs are MPL-2.0 ([ADR 0027](../docs/adr/0027-mpl-2-0-with-mit-0-templates.md)).

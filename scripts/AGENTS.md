@@ -79,17 +79,7 @@
   pages and an invitation email in `artifacts/admin-shots/m11-d/`); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
   alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). Since M13-B
   it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
-  host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first). The
-  preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B; `aronia:fields`/`edit` since M17-C, the
-  editing in place in `edit.ts`; `aronia:opened`/`region` since M23) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
-  `editor/preview/link.ts`: a change to one is a change to both and to 07. An edit from the page goes through the form's
-  `set` (`editFromPage` in `EntryEditor.tsx`), never a write of its own; the fields it may take are `onPage` editors in
-  `builtins.ts` (`onPageFields`). A rich-text block's stega mark is written before its text (`Stega.MarkBefore`), a plain
-  value's after it: the overlay tells them apart by that (`opensWithMark`). The overlay trusts only the admin origin the
-  host confirms (`IPreviewAdminOrigin`, `Aronia:Admin:Origin`); never fall back to the referrer. Every request a preview frame makes
-  names its slot (M14-A2: `aronia-preview-slot` on fetches, `aronia_slot` on full-page loads, `?slot=` on the stream;
-  `installSlotTransport`, `requestedPreviewSlot`); an adapter reads the session with `previewSessionOfRequest` (or
-  passes the slot to `previewSessionOf`), never from the selector cookie alone, which is only the fallback.
+  host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first).
 - `scripts/e2e-sync.sh` is the M10-B proof: Postgres in Podman with three databases and three sample hosts (prod,
   dev with prod as its sync source, staging stamped by a development start): `aronia sync pull --scrub`, a conflict and
   `--theirs`, blob fall-through, restored mode (`aronia env status`, doctor, `aronia env adopt`) and `aronia sync push`

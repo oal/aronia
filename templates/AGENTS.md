@@ -25,3 +25,4 @@
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
   foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the scripts that build source
   `scripts/build-retry.sh`, which runs a build again only for that crash, at most three retries.
+- What users are meant to copy belongs in the template, which is MIT-0; the samples and the docs are MPL-2.0 ([ADR 0027](../docs/adr/0027-mpl-2-0-with-mit-0-templates.md)).

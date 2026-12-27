@@ -6,7 +6,7 @@ Schema plans have their notes in [Schema](../Schema/AGENTS.md). Read [ADR 0022](
   its input schema) and `[OperationReasons]` for the typed reasons it returns, a handler, and an entry in
   `AroniaJsonContext` for its input and result. A write also needs a case in `tests/Aronia.IntegrationTests/WriteFixtures.cs`
   (its dry run must equal its real call). Then regenerate the OpenAPI document (`ARONIA_UPDATE_SNAPSHOTS=1` on
-  `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`. The generator does the binding; the HTTP route appears
+  `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`, and run `gen:authoring` ([packages](../../../packages/AGENTS.md)). The generator does the binding; the HTTP route appears
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. An input that takes more than 1 MiB says so (`MaxInputBytes`), and a list or text that work grows with has
   `[MaxItems]` or `[MaxLength]` ([06](../../../docs/spec/06-api.md#input-limits)). A new typed reason needs an entry in `ReasonCatalog`.

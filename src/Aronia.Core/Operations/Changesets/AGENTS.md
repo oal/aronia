@@ -13,3 +13,7 @@
   with `Actor.LocalDeveloper(...) with { SessionId = … }` (`SchemaPlanTests`). Nothing acts through a stored actor
   without `StoredActors.RecheckAsync` (runs' chunks, due changesets, counted approvals and schema approvals); lock order
   is in ADR 0022's last section.
+- A changeset's content
+  changing as a side effect (a rebase, a schema rewrite) calls `ctx.RecordContentChange`, so `FlushWritesAsync` drops
+  its approval without making anyone an author; run chunks pass their input to `RunInTransactionAsync`, which
+  authorizes it again.

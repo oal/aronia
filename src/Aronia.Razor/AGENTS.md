@@ -1,5 +1,7 @@
 # The Razor front end
 
+It takes part in the preview protocol too: [preview](../../packages/preview/AGENTS.md).
+
 - The Razor front end (`src/Aronia.Razor`, M19-B, [07](../../docs/spec/07-frontend.md#the-razor-front-end-m19)): a site in static
   Razor components in the host. It only renders: reading is `Aronia.Reading` in the core, and what a template needs and the
   engine can't do is added to the engine for every API. `TemplateMap` finds templates and views by what they inherit,

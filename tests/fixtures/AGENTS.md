@@ -48,3 +48,5 @@ Each rule below has two or three implementations on purpose, held together by th
   `ImageRules` (with the core's `ImagePlan`, which the image processor renders by) and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
   (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
+- What looks automated is written twice, on purpose: `looksAutomated` in `packages/client/src/collector.ts` and `KnownBots.LooksAutomated` in the core. A change to one is a
+  change to both and to `statistics/bots.json`, which both suites run. The other files in `statistics` have one implementation, in the CMS.

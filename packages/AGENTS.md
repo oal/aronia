@@ -7,3 +7,4 @@
   [CONTRIBUTING.md](../CONTRIBUTING.md#dependencies).
 - Node 26's own `fetch` stalls for about half a second on a request after a short pause, on some Linux setups, without Aronia too. A front end that calls the host with
   `@aronia-cms/client` runs on Node 22 or 24 until that is fixed.
+- The adapters (`tanstack-start`, `astro`, `react`) take part in the preview protocol: read [preview](preview/AGENTS.md) before you change how one reads a preview session.
