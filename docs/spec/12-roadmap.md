@@ -5,7 +5,8 @@ built in git's history.
 
 ## Milestones
 
-Code, tests and the spec name milestones and their phases (M8, M22-A). All of these are done, as far as code goes:
+Code, tests and the spec name milestones (M8) and their phases (M22-A is the first phase of M22). All of these are done, as far as code goes. What
+remains is the human step: a real site in production on Aronia, its editors working in the admin.
 
 | Milestone | What it added |
 |---|---|
@@ -126,6 +127,7 @@ Answers become spec changes or ADRs.
   from the core.
 - **A changeset's publish dry run is slower than its publish** (7.0 s against 5.5 s for 5 000 creates).
 - **Name.** The CLI may want a shorter alias than `aronia` ([ADR 0028](../adr/0028-names.md)).
+- **The template's default front end** is TanStack Start. Look at that again once a real site runs on Razor.
 - **Target runtime.** .NET 10 LTS now with .NET 12 LTS in late 2027, or .NET 11 now.
 
 ### Resolved

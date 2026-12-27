@@ -54,7 +54,7 @@ public sealed partial class AgentNotesTests
     /// <summary>Written by tools, so nobody trims them.</summary>
     private static readonly HashSet<string> Generated = ["docs/reference/cli.md", "docs/perf/releases.md", "docs/perf/trend.md"];
 
-    /// <summary>How far, in kB, a limit in <see cref="Larger"/> may be above its file.</summary>
+    /// <summary>How far, in kB, a limit in <see cref="Larger"/> may be above its file: room for a few branches that are open at once.</summary>
     private const int Slack = 20;
 
     private static readonly string[] Areas = ["src", "packages", "tests", "scripts", "templates", "samples"];
@@ -131,7 +131,7 @@ public sealed partial class AgentNotesTests
         var named = Links(Repo.PathOf("AGENTS.md")).Select(l => l.Path).ToHashSet(StringComparer.Ordinal);
         var areas = AreaNotes();
         Assert.NotEmpty(areas);
-        None(areas.Where(a => !named.Contains(a)).Select(a => $"{Path.GetRelativePath(Repo.Root, a)} is not in AGENTS.md's table."));
+        None(areas.Where(a => !named.Contains(a)).Select(a => $"{Path.GetRelativePath(Repo.Root, a)} is not linked from the root AGENTS.md: add it to the table there."));
     }
 
     [Fact]

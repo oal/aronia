@@ -27,14 +27,14 @@ it when they read a file in that folder. A shell command (`cat`, `rg`, `sed`) ne
 | The npm packages | [packages](packages/AGENTS.md), [astro](packages/astro/AGENTS.md), [testing](packages/testing/AGENTS.md) |
 | The Razor front end | [Aronia.Razor](src/Aronia.Razor/AGENTS.md) |
 | Statistics | [Aronia.Statistics](src/Aronia.Statistics/AGENTS.md) |
-| Tests | [tests](tests/AGENTS.md) |
+| Tests, and cases that several suites share | [tests](tests/AGENTS.md), [tests/fixtures](tests/fixtures/AGENTS.md) |
 | The gate, CI, end-to-end scripts | [scripts](scripts/AGENTS.md), [stress](scripts/stress/AGENTS.md), [perf](scripts/perf/AGENTS.md) |
 | The project template and starters | [templates](templates/AGENTS.md) |
 | The samples, and running one | [samples](samples/AGENTS.md) |
 
 For the rest: [GLOSSARY.md](GLOSSARY.md) has the domain's words, [docs/adr](docs/adr/) why hard-to-reverse decisions were made, and [docs/spec](docs/spec/)
-the intended behaviour. The spec is large: search it for your area and read that section, never whole pages. Milestone names in code and spec (M8, M22-A)
-are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
+the intended behaviour. The spec is large: search it for your area and read that section, never whole pages. Milestones named in code and spec (M8; M22-A is
+a phase of M22) are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
 
 ## Ground rules
 
@@ -61,12 +61,13 @@ are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
   the code does it, what a phase built, "as built" notes, test names and measurements. When you change a section that has those, take them out.
 - **What users see** (a feature, an option, a command) is documented on the website, in the `aronia-website` repository's `seed/docs`.
 - **A trap for the next agent** goes into the area's `AGENTS.md`: what to do, in a line or two. This file takes only what holds everywhere.
-- **History, progress and measurements** go in the pull request and the commit message. A plan's file in `docs/plans` is deleted when its work is done, after
+- **History and measurements** go in the pull request and the commit message, progress in the issue. The exception is what `scripts/perf` writes under `docs/perf`,
+  which is committed ([perf](scripts/perf/AGENTS.md)). A plan's file in `docs/plans` is deleted when its work is done, after
   what still holds has moved to the spec or an ADR.
 
-`AgentNotesTests` holds every file to a size: 16 kB here, 8 for an area's notes, 10 for an ADR, 15 for a plan, and a limit of its own for each file that was larger. A
+`AgentNotesTests` holds these notes, the docs, the glossary and the admin's DESIGN.md to a size: 16 kB here, 8 for an area's notes, 10 for an ADR, 15 for a plan, 30 for a new spec page, and a limit of its own for each file that was larger. A
 file at its limit gets shorter before it gets longer: cut the stale and the obvious from the section you are in. **Never raise a limit or add one to get a change
-through**; that is the maintainer's decision. Lower it when a file shrinks. Don't start new kinds of documents either: no reports, summaries, research or progress files.
+through**; that is the maintainer's decision. Lower it when a file shrinks; the test asks for that once it is 20 kB too high. Don't start new kinds of documents either: no reports, summaries, research or progress files.
 
 ## Rules written more than once
 
@@ -94,7 +95,7 @@ Each of these has several implementations on purpose, held together by shared ca
 - `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
   build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
   under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
-  `src/Aronia.Admin.Demo` uses the same targets for the admin demonstration (below), shipped as static web assets.
+  `src/Aronia.Admin.Demo` uses the same targets for the [admin demonstration](packages/admin/AGENTS.md), shipped as static web assets.
   `-p:BuildEmbeddedUi=false` embeds a `dist` built elsewhere. Never commit built files.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
@@ -104,7 +105,7 @@ Each of these has several implementations on purpose, held together by shared ca
   `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
 - A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;
   CI builds (`ContinuousIntegrationBuild=true`) fail on a stale manifest and restore in locked mode.
-- Committed files that are generated: snapshots, OpenAPI, `authoring.gen.ts`, the CLI reference, the sample's skill and codegen output. Never edit them by hand:
+- Committed files that are generated: snapshots, OpenAPI, `docs/perf/releases.md` and `trend.md`, `authoring.gen.ts`, the CLI reference, the sample's skill and codegen output. Never edit them by hand:
   regenerate them (`ARONIA_UPDATE_SNAPSHOTS=1` on their tests, or the command the area's notes name), review the diff and commit it.
 - On some Linux setups (rootless Podman, a source-built SDK), set `MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0` in shells that run dotnet (the
   E2E script does), and run `dotnet build-server shutdown` when done.

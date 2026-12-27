@@ -28,7 +28,7 @@
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
-  `ContentSchema.Follow` joins the applied model's to it (on a copy, below); a schema plan compares `DeclaredVisibility` (and `DeclaredTitleFields`).
+  `ContentSchema.Follow` joins the applied model's to it (on a copy: [the applied model while a host runs](../AGENTS.md)); a schema plan compares `DeclaredVisibility` (and `DeclaredTitleFields`).
   It joins `[RequiresPermission]` and `[PersonalData]` the same way: ask `FieldSchema.MissingPermission`/`RequiredPermissions` and `PersonalData` (`ContentTypeSchema.IsPersonal`
   for a stored key), never `Manifest`'s, which only a plan compares; a new rule about who reads or changes a value is joined in `FieldSchema.FollowRules` (`OlderHostFieldRuleTests`).
   What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown

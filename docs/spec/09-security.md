@@ -4,7 +4,7 @@ M8-A (v1) added built-in users with passkeys, optional passwords,
 identity providers in general, invitations and recovery by email, and users and roles as operations (as built,
 below); M8-B1 the rest of the OAuth server (dynamic registration, remembered consent, connections as operations, the
 device flow, service clients); M8-B2 approvals, step-up and the environment policy's approval rules (as built,
-below). The principles below hold in all of it.
+below). The principles below hold for all of these.
 
 ## Principles
 
