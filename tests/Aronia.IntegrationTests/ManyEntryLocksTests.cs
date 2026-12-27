@@ -382,7 +382,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     /// A writer in its turn waits for an entry with its share, while the entry's holder comes to ask for the covering lock
     /// exclusively: the writer stops waiting before that one looks for a deadlock, at the default <c>deadlock_timeout</c> and a
     /// low one, so the large operation goes on and nobody deadlocks. Its wait lasts at most half of <c>deadlock_timeout</c>, so
-    /// a poll can miss it; the test measures that it lasted the whole lock timeout instead.
+    /// a poll can miss it. The test measures that it lasted the whole lock timeout instead.
     /// </summary>
     [Theory]
     [InlineData("1s", 500)]
@@ -397,12 +397,16 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await using var bulk = await BeginAsync(host);
         await bulk.Content.LockEntryAsync(page, Ct);
         await using var turned = await BeginInTurnAsync(host);
+        // With its share already held, the writer waits for the entry only, whichever of the two statements arrives first.
+        await ShareEntriesAsync(turned);
         var bulkIds = Ids(SmallLockTable.OneByOne + 1);
         var started = Stopwatch.GetTimestamp();
         var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
         var bulkLock = Task.Run(() => bulk.Content.LockEntriesAsync(bulkIds, Ct).AsTask(), Ct);
         var refused = await Record.ExceptionAsync(() => waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
         var elapsed = Stopwatch.GetElapsedTime(started);
+        // As the executor does with a refused operation, so the large one goes on.
+        await turned.RollbackAsync(Ct);
         await bulkLock.WaitAsync(TimeSpan.FromSeconds(20), Ct);
         var busy = Assert.IsType<EntriesBusyException>(refused);
         Assert.True(busy.Queue);
@@ -434,6 +438,14 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await holder.RollbackAsync(Ct);
         await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
         Assert.True(Stopwatch.GetElapsedTime(started) > EntryQueue.Wait);
+    }
+
+    /// <summary>Takes a share of the covering lock in the session's transaction, as its statement in a turn does first.</summary>
+    private static async Task ShareEntriesAsync(IStorageSession session)
+    {
+        var key = PostgresContentStore.EntriesLockKey("aronia:aronia:").ToString(CultureInfo.InvariantCulture);
+        await using var command = new NpgsqlCommand($"SELECT pg_advisory_xact_lock_shared({key})", Assert.IsType<PostgresSession>(session).Connection);
+        await command.ExecuteNonQueryAsync(Ct);
     }
 
     /// <summary>Gives the transaction an id, as its first write does.</summary>

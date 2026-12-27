@@ -17,6 +17,8 @@
   per run). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
 - Event log tests poll: the consumer horizon is cluster-wide, so other tests' transactions on the shared Postgres
   container can hold events back for a moment (they are delayed, never skipped).
+- Don't poll `pg_locks` for a wait that ends by itself: a busy machine misses it. Measure that it lasted its lock timeout,
+  and take the other locks first so that only one order is possible.
 - `tests/Aronia.PropertyTests` is the property-based suite (CsCheck): random programs over localized `note`
   entries (draft and changeset writes in two locales with component lists and nulls, publishes, conflict resolutions,
   abandons, unpublish, delete, restore, delete and restore recorded in changesets, scheduling and the worker, review
