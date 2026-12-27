@@ -9471,7 +9471,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
     const large = await start({ device: undefined, viewport: { width, height: 844 }, touch: true });
     await large.page.goto(`${host}/admin/changesets/${asked}`);
     await large.page.getByTestId("review-thumb").waitFor({ timeout: 20_000 });
-    await large.page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await large.page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
     // The bar measures itself when the window changes.
     await large.page.setViewportSize({ width, height: 843 });
     await until(`the review is wider than a ${width} px phone with text at 200 %`, () => large.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 20);
