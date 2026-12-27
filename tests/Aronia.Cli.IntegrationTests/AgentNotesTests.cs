@@ -39,7 +39,7 @@ public sealed partial class AgentNotesTests
         ["docs/spec/04-schema.md"] = 166,
         ["docs/spec/05-storage.md"] = 88,
         ["docs/spec/06-api.md"] = 258,
-        ["docs/spec/07-frontend.md"] = 262,
+        ["docs/spec/07-frontend.md"] = 52,
         ["docs/spec/08-agents.md"] = 180,
         ["docs/spec/09-security.md"] = 204,
         ["docs/spec/10-platform.md"] = 156,
