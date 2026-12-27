@@ -35,20 +35,33 @@ public sealed class ModuleEventHandler(ModuleEventProbe probe) : IEventHandler
     }
 }
 
-/// <summary>A module's endpoint that emits a registered event type in the transaction it writes in.</summary>
+/// <summary>A module's endpoint that writes a row and emits a registered event type in the same transaction.</summary>
 public sealed class TestModuleEmitEndpoint : IAroniaEndpoints
 {
+    /// <summary>The actor id of the row the endpoint writes, for tests.</summary>
+    public const string RowActor = "test-module-endpoint";
+
     public void Map(IEndpointRouteBuilder endpoints) =>
         endpoints.MapPost("/test-module/emit-endpoint", async (HttpContext http) =>
         {
             var message = http.Request.Query["message"].ToString();
+            var fail = http.Request.Query["fail"] == "1";
             var services = http.RequestServices;
             var storage = services.GetRequiredService<IStorage>();
             var catalog = services.GetRequiredService<EventCatalog>();
             var clock = services.GetRequiredService<TimeProvider>();
+            var now = clock.GetUtcNow();
             await using var session = await storage.BeginAsync(http.RequestAborted);
+            await session.Operations.InsertIdempotencyAsync(
+                new IdempotencyRow(RowActor, message, "testModule.emitEndpoint", "endpoint", null, now, now.AddHours(1)), http.RequestAborted);
             await catalog.AppendAsync(session, TestModuleEvents.Submitted, null, null, Actor.System, new TestModuleEventPayload(message),
-                TestModuleJsonContext.Default.TestModuleEventPayload, clock.GetUtcNow(), cancellationToken: http.RequestAborted);
+                TestModuleJsonContext.Default.TestModuleEventPayload, now, cancellationToken: http.RequestAborted);
+            if (fail)
+            {
+                await session.RollbackAsync(http.RequestAborted);
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
             await session.CommitAsync(http.RequestAborted);
             await http.Response.WriteAsync(message, http.RequestAborted);
         });
@@ -109,6 +122,27 @@ public sealed class ModuleEventTypeTests
     {
         var items = (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true&limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         return [.. items.Select(i => (JsonObject)i!)];
+    }
+
+    /// <summary>A stored webhook with <c>include: document</c> and <c>events: ["*"]</c>, which the API refuses.</summary>
+    private static async Task<string> CreateStoredDocumentWebhookAsync(AroniaTestHost host, string name)
+    {
+        var body = new JsonObject
+        {
+            ["name"] = name,
+            ["url"] = "http://127.0.0.1:9/hook",
+            ["events"] = new JsonArray("entry.published"),
+            ["include"] = "document",
+        };
+        var id = (string)(await host.Authoring.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var row = await session.Platform.GetWebhookAsync(Guid.Parse(id), Ct) ?? throw new InvalidOperationException("The webhook wasn't stored.");
+            await session.Platform.UpdateWebhookAsync(row with { Events = ["*"], Where = null, Select = null, Visibility = null }, Ct);
+            await session.CommitAsync(Ct);
+        }
+        return id;
     }
 
     [Fact]
@@ -176,7 +210,7 @@ public sealed class ModuleEventTypeTests
     }
 
     [Fact]
-    public async Task The_host_refuses_a_duplicate_core_unlabelled_or_document_carrying_event_type()
+    public async Task The_host_refuses_a_duplicate_core_invalid_unlabelled_or_core_area_event_type()
     {
         var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
             new ModuleEventType("testmodule.dupe", EventRetention.Audit, "First label", "Første etikett"),
@@ -187,16 +221,27 @@ public sealed class ModuleEventTypeTests
             new ModuleEventType("entry.created", EventRetention.Audit, "Entry created", "Oppføring opprettet"))));
         Assert.Contains("one of the core's", core.Message, StringComparison.Ordinal);
 
+        foreach (var invalid in new[] { "form2.submitted", "form.v2", "Form.Submitted", "form.*", "form.submitted.extra" })
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+                new ModuleEventType(invalid, EventRetention.Audit, "Label", "Etikett"))));
+            Assert.Contains(invalid, refused.Message, StringComparison.Ordinal);
+            Assert.Contains("isn't a valid name", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("lower-case letters", refused.Message, StringComparison.Ordinal);
+        }
+
+        var coreArea = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
+            new ModuleEventType("entry.somethingNew", EventRetention.Audit, "Something new", "Noe nytt"))));
+        Assert.Contains("entry.somethingNew", coreArea.Message, StringComparison.Ordinal);
+        Assert.Contains("core area 'entry'", coreArea.Message, StringComparison.Ordinal);
+        Assert.Contains("isn't one of Aronia's core event areas", coreArea.Message, StringComparison.Ordinal);
+
         foreach (var (en, nb) in new[] { ("", "Etikett"), (" ", "Etikett"), ("Label", ""), ("Label", "  ") })
         {
             var unlabelled = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
                 new ModuleEventType("testmodule.unlabelled", EventRetention.Audit, en, nb))));
             Assert.Contains("needs a label in English and Norwegian", unlabelled.Message, StringComparison.Ordinal);
         }
-
-        var document = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(configure: cms => cms.AddEventTypes(
-            new ModuleEventType("testmodule.withDocument", EventRetention.Audit, "With document", "Med dokument") { Document = DocumentSource.Published })));
-        Assert.Contains("carries a document", document.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -251,6 +296,40 @@ public sealed class ModuleEventTypeTests
     }
 
     [Fact]
+    public async Task A_stored_document_webhook_with_a_wildcard_treats_a_module_type_alike_with_or_without_the_module()
+    {
+        async Task<int> CountAsync(bool withoutModule)
+        {
+            var host = await StartAsync();
+            await using (host)
+            {
+                host.Clock.Advance(TimeSpan.FromSeconds(1));
+                var id = await CreateStoredDocumentWebhookAsync(host, "stored-document");
+                host.Clock.Advance(TimeSpan.FromSeconds(1));
+                await host.ExecuteAsync(new Echo { Message = "module-event", Emit = "submitted" });
+                await host.WaitForEventsAsync(Ct);
+                if (withoutModule)
+                {
+                    var restarted = await RestartWithoutModuleAsync(host);
+                    await using (restarted)
+                    {
+                        Assert.False(restarted.Services.GetRequiredService<EventCatalog>().Knows("testmodule.submitted"));
+                        await restarted.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+                        return (await DeliveriesAsync(restarted, id)).Count(d => (string?)d["type"] == "testmodule.submitted");
+                    }
+                }
+                await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+                return (await DeliveriesAsync(host, id)).Count(d => (string?)d["type"] == "testmodule.submitted");
+            }
+        }
+
+        var withModule = await CountAsync(withoutModule: false);
+        var without = await CountAsync(withoutModule: true);
+        Assert.Equal(withModule, without);
+        Assert.Equal(0, withModule);
+    }
+
+    [Fact]
     public async Task A_module_operation_and_endpoint_emit_in_their_transaction_and_an_unregistered_type_fails_clearly()
     {
         await using var host = await StartAsync();
@@ -266,12 +345,29 @@ public sealed class ModuleEventTypeTests
             Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
         }
         await host.WaitForEventsAsync(Ct);
+        await using (var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct))
+        {
+            Assert.NotNull(await read.Operations.GetIdempotencyAsync(TestModuleEmitEndpoint.RowActor, "from-endpoint", host.Clock.GetUtcNow(), Ct));
+        }
         var logged = await host.Services.GetRequiredService<IStorage>().EventLog.ReadAsync(EventCursor.Start, 10_000, Ct);
         var moduleEvents = logged.Where(e => e.Event.Type == "testmodule.submitted").Select(e => e.Event).ToList();
         Assert.Equal(2, moduleEvents.Count);
         Assert.Contains(moduleEvents, e => e.Payload["message"]?.GetValue<string>() == "from-operation");
         Assert.Contains(moduleEvents, e => e.Payload["message"]?.GetValue<string>() == "from-endpoint");
         Assert.All(moduleEvents, e => Assert.Equal(EventRetention.Audit, e.Retention));
+
+        using (var rolledBack = await root.PostAsync("/test-module/emit-endpoint?message=rolled-back-endpoint&fail=1", null, Ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, rolledBack.StatusCode);
+        }
+        await host.WaitForEventsAsync(Ct);
+        await using (var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct))
+        {
+            Assert.Null(await read.Operations.GetIdempotencyAsync(TestModuleEmitEndpoint.RowActor, "rolled-back-endpoint", host.Clock.GetUtcNow(), Ct));
+        }
+        var after = await host.Services.GetRequiredService<IStorage>().EventLog.ReadAsync(EventCursor.Start, 10_000, Ct);
+        Assert.Equal(2, after.Count(e => e.Event.Type == "testmodule.submitted"));
+        Assert.DoesNotContain(after, e => e.Event.Payload["message"]?.GetValue<string>() == "rolled-back-endpoint");
 
         WithoutModule.Value = true;
         AroniaTestHost? withoutModule;

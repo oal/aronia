@@ -259,9 +259,6 @@ public sealed record DeliveryList(IReadOnlyList<DeliveryView> Items);
 
 internal static partial class WebhookHandlers
 {
-    [GeneratedRegex(@"^[a-z]+(\.(\*|[a-zA-Z]+))?\z")]
-    private static partial Regex EventFilter();
-
     [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex HeaderName();
 
@@ -296,7 +293,7 @@ internal static partial class WebhookHandlers
     {
         foreach (var e in events)
         {
-            if (e != "*" && !EventFilter().IsMatch(e))
+            if (!Events.EventPatterns.IsPattern(e))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{e}' isn't an event type (entry.published), a prefix (entry.*) or *.", errors: [new ProblemError("/events", "badInput", e)]);
             }

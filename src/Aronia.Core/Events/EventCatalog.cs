@@ -28,9 +28,9 @@ public sealed record EventTypeDescription(string Name, EventRetention Retention,
 public sealed record EventTypeLabel(string En, string Nb);
 
 /// <summary>
-/// An event type a module registers with <c>cms.AddEventTypes(…)</c> (docs/spec/10-platform.md#modules): its name and
-/// retention class, its labels in English and Norwegian, and whether it carries a document. The first version takes
-/// types without a document only.
+/// An event type a module registers with <c>cms.AddEventTypes(…)</c> (docs/spec/10-platform.md#modules): its name, its
+/// retention class and its labels in English and Norwegian. Module event types carry no document and are not about an
+/// entry; adding either later breaks nobody.
 /// </summary>
 public sealed record ModuleEventType(EventType Type, EventTypeLabel Label)
 {
@@ -38,12 +38,6 @@ public sealed record ModuleEventType(EventType Type, EventTypeLabel Label)
         : this(new EventType(name, retention), new EventTypeLabel(labelEn, labelNb))
     {
     }
-
-    /// <summary>Whether it carries a document; the first version takes <see cref="DocumentSource.None"/> only.</summary>
-    public DocumentSource Document { get; init; } = DocumentSource.None;
-
-    /// <summary>Whether it is about one entry (its events name it).</summary>
-    public bool Entry { get; init; }
 }
 
 /// <summary>
@@ -116,6 +110,9 @@ public sealed class EventCatalog
     /// <summary>The catalog of a host without module event types.</summary>
     public static EventCatalog Core { get; } = new();
 
+    /// <summary>The parts before the dot of the core's own event types.</summary>
+    private static readonly HashSet<string> CoreAreas = [.. EventTypes.All.Select(t => t.Name.Split('.')[0])];
+
     private readonly Dictionary<string, EventTypeDescription> _byName;
 
     public EventCatalog(IEnumerable<ModuleEventType>? moduleTypes = null)
@@ -146,15 +143,20 @@ public sealed class EventCatalog
             {
                 throw new InvalidOperationException($"Aronia: the event type '{name}' was registered twice.");
             }
+            if (!EventPatterns.IsName(name))
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' isn't a valid name. A module event type's name is {EventPatterns.Rule}.");
+            }
+            var area = name.Split('.')[0];
+            if (CoreAreas.Contains(area))
+            {
+                throw new InvalidOperationException($"Aronia: the event type '{name}' uses the core area '{area}'. A module event type's name starts with a part that isn't one of Aronia's core event areas, such as form.submitted.");
+            }
             if (registered.Label is null || string.IsNullOrWhiteSpace(registered.Label.En) || string.IsNullOrWhiteSpace(registered.Label.Nb))
             {
                 throw new InvalidOperationException($"Aronia: the event type '{name}' needs a label in English and Norwegian.");
             }
-            if (registered.Document != DocumentSource.None)
-            {
-                throw new InvalidOperationException($"Aronia: the event type '{name}' carries a document, which a module can't register yet.");
-            }
-            var description = new EventTypeDescription(name, registered.Type.Retention, registered.Document, registered.Entry, registered.Label);
+            var description = new EventTypeDescription(name, registered.Type.Retention, DocumentSource.None, false, registered.Label);
             all.Add(description);
             byName.Add(name, description);
         }
@@ -201,8 +203,8 @@ public sealed class EventCatalog
     }
 
     /// <summary>
-    /// The record of a registered event type that a module emits in the transaction it writes in, with the module's own
-    /// source-generated JSON type info for the payload (native AOT).
+    /// The record of a registered event type that a module's endpoint, job or handler emits in the transaction it writes in,
+    /// with the module's own source-generated JSON type info for the payload (native AOT).
     /// </summary>
     public EventRecord Record<TPayload>(EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload, JsonTypeInfo<TPayload> payloadInfo,
         DateTimeOffset at, IReadOnlyList<string>? cacheTags = null)
@@ -214,7 +216,10 @@ public sealed class EventCatalog
             JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], at);
     }
 
-    /// <summary>Appends a registered event type's record in <paramref name="session"/>'s transaction (for a module's endpoint).</summary>
+    /// <summary>
+    /// Appends a registered event type's record in <paramref name="session"/>'s transaction: the method a module's endpoint,
+    /// job or handler uses, in the transaction it writes in.
+    /// </summary>
     public async ValueTask AppendAsync<TPayload>(IStorageSession session, EventType type, Guid? entryId, Guid? changesetId, Actor actor, TPayload payload,
         JsonTypeInfo<TPayload> payloadInfo, DateTimeOffset at, IReadOnlyList<string>? cacheTags = null, CancellationToken cancellationToken = default)
     {

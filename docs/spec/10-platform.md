@@ -103,17 +103,22 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   The log stays append-only: what happened is never changed. Two writes touch an event's text without its place or its cursor: deleting a
   user pseudonymizes them, and a schema plan that renames a visibility group renames it in `entry.visibilityChanged`. Expired `draft` events are removed by a declared, non-destructive maintenance job.
 - **Event types from modules.** A module registers event types with `cms.AddEventTypes(…)` ([Modules](#modules)): each has
-  its name, retention class, labels in English and Norwegian, and whether it carries a document. The first version takes
-  types without a document only. The host's `EventCatalog` service is made from the core's types and the registered ones;
-  `events.types`, webhook matching and event-handler matching read it. The host doesn't start when a name is registered
-  twice, is one of the core's, lacks a label, or carries a document. A module's operations emit a registered type with
-  `OperationContext.Emit` and its endpoints with `EventCatalog.AppendAsync`, in the transaction they write in; emitting an
-  unregistered type fails clearly. The event stores the registered retention class, so `retention.prune` removes a
-  `draft`-class module event after 90 days as it does the core's, on both storages. Patterns such as `form.*` match module
-  types and `*` includes them. A stored webhook may name a type whose module is no longer installed: it stays as it is,
-  no module emits that type any more, and the admin shows the type's name. A host without the module still consumes events
-  of its types from the log, and a site-only host registers the types without writing, so neither a site-only host nor a
-  rolling deploy stops consumers or loses events.
+  its name, retention class and labels in English and Norwegian. The first version has no document or entry flag. A
+  module type's name follows the webhook event rule in one place (`EventPatterns`): lower-case letters, optionally
+  followed by a dot and letters, such as `form.submitted`, without digits, capitals, wildcards or extra dots. The part
+  before the dot must not be one of the core's own event areas, taken from `EventTypes`, so `entry.somethingNew` is
+  refused and `entry.*` keeps matching only entry events. The host's `EventCatalog` service is made from the core's types
+  and the registered ones; `events.types`, webhook matching and event-handler matching read it. The host doesn't start
+  when a name is registered twice, is one of the core's, is invalid or uses a core area, or lacks a label. An operation
+  emits a registered type with `OperationContext.Emit`; a module's endpoint, job or handler emits one with
+  `EventCatalog.AppendAsync` or `EventCatalog.Record`, in the transaction it writes in. Those methods refuse an
+  unregistered type clearly; `IStorageSession.Events.AppendAsync` itself doesn't check, so a module doesn't call it
+  directly. The event stores the registered retention class, so `retention.prune` removes a `draft`-class module event
+  after 90 days as it does the core's, on both storages. Patterns such as `form.*` match module types and `*` includes
+  them. A stored webhook may name a type whose module is no longer installed: it stays as it is, no module emits that
+  type any more, and the admin shows the type's name. A host without the module still consumes events of its types from
+  the log, and a site-only host registers the types without writing, so neither a site-only host nor a rolling deploy
+  stops consumers or loses events.
 - **Read surfaces built on the log:**
   - entry history (`GET /entries/{id}/events`);
   - audit (`GET /events`);
@@ -274,11 +279,11 @@ As built (M18-B):
 - **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) is the host's service over the core's rows and the
   event types modules register with `cms.AddEventTypes(…)`: each row holds the document source, whether it is an entry
   event, and its labels in English and Norwegian. A new core event type needs a row there (the catalog throws at startup
-  without one, and `WebhookDocumentTests` checks it). Module types have no document yet; saving a webhook with
-  `include: document` on a pattern matching one is refused `badInput` for the same reason as any event that isn't an
-  entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and `draft.leaseTakenOver` a
-  *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all, and `aronia webhooks
-  events` prints them.
+  without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
+  a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
+  that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
+  and `aronia webhooks events` prints them.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
@@ -1070,8 +1075,9 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 
 - operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
   ([08](08-agents.md#module-tools));
-- event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name, retention class, labels in English
-  and Norwegian, and whether it carries a document (the first version takes types without a document only);
+- event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name that follows the webhook event rule
+  and avoids the core's event areas, a retention class and labels in English and Norwegian; the first version has no
+  document or entry flag;
 - jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do). They get no sign-in and no rate limit unless the module adds them
