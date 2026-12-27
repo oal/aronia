@@ -448,8 +448,6 @@ export const nb: Catalog = {
   // Forhåndsvisningen
   "preview.title": "Forhåndsvisning",
   "preview.frameTitle": "Forhåndsvisning av {title}",
-  "preview.layer.shared": "Delte utkast",
-  "preview.layer.changeset": "Dette endringssettet",
   "preview.device": "Bredde",
   "preview.device.desktop": "Datamaskin",
   "preview.device.window": "Denne skjermen",
@@ -1876,9 +1874,7 @@ export const nb: Catalog = {
   "visibility.review.narrows": { one: "{count} side blir bare lesbar for {who}", other: "{count} sider blir bare lesbare for {who}" },
   // The assistant (M22)
   "assistant.open": "Assistent",
-  "assistant.title": "Assistent",
   "assistant.new": "Ny samtale",
-  "assistant.close": "Lukk assistenten",
   "assistant.log": "Samtale",
   "assistant.welcome.title": "Beskriv endringene du ønsker",
   "assistant.welcome.text": "Assistenten arbeider i et eget endringssett, som du går gjennom og publiserer. Den vet hvilken side du er på.",

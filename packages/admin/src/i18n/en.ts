@@ -460,8 +460,6 @@ export const en = {
   // The preview pane
   "preview.title": "Preview",
   "preview.frameTitle": "Preview of {title}",
-  "preview.layer.shared": "Shared drafts",
-  "preview.layer.changeset": "This changeset",
   "preview.device": "Width",
   "preview.device.desktop": "Desktop",
   "preview.device.window": "This screen",
@@ -1889,9 +1887,7 @@ export const en = {
   "visibility.review.narrows": { one: "{count} page becomes readable only by {who}", other: "{count} pages become readable only by {who}" },
   // The assistant (M22)
   "assistant.open": "Assistant",
-  "assistant.title": "Assistant",
   "assistant.new": "New conversation",
-  "assistant.close": "Close the assistant",
   "assistant.log": "Conversation",
   "assistant.welcome.title": "Describe the changes you want",
   "assistant.welcome.text": "The assistant works in a changeset of its own, which you review and publish. It knows the page you are on.",

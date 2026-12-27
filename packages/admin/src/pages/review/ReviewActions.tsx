@@ -36,7 +36,7 @@ export interface ReviewActionsProps {
   decision: Decision;
   /** Approve and Send back wait while the changes are read or a decision is on its way. */
   busy: boolean;
-  /** The entries of the full-screen preview's first page, or null where there is no preview of this changeset. */
+  /** The entries Preview looks for a first page among, or null where there is no preview of this changeset. */
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
