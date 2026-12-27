@@ -66,6 +66,8 @@ interface Options {
   refused?: { [entry: string]: Answer };
   same?: string[];
   leased?: string[];
+  /** Where an entry goes live, if that is told. */
+  address?: (entry: string) => string | undefined;
   /** The draft's revision, by entry. */
   revision?: (entry: string) => number;
   /** Drafts beside the shared one, as drafts.list lists them. */
@@ -73,7 +75,7 @@ interface Options {
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], leased = [], revision = () => 3, drafts = {} }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], leased = [], revision = () => 3, address = () => undefined, drafts = {} }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
@@ -139,13 +141,14 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (rest === "publish") {
       if (refused[entry]) return refused[entry];
       const nothing = same.includes(entry);
+      const path = address(entry);
       return {
         status: 200,
         body: {
           entry: entryBody(entry), draft: null, unchanged: nothing, dryRun: isDry(call), undo: null, links: { preview: null, admin: null, live: null },
           changes: nothing ? [] : [{ path: "summary", before: "Old", after: "New" }],
           warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : [],
-          published: nothing ? null : { version: "v2", number: 2, routes: [], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] },
+          published: nothing ? null : { version: "v2", number: 2, routes: path === undefined ? [] : [{ site: "main", locale: "en", path }], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] },
         },
         ...token(call, `publish-${entry}`),
       };
@@ -550,6 +553,76 @@ describe("what goes out is what was shown", () => {
     await press(dialog, "Try again");
     await screen.findByTestId("toast");
     expect(fake.changeset.entries).toEqual([HERE, MINE]);
+  });
+
+  /** Two pages, one of which is moved without its draft being written: the token of a dry run before that is refused. */
+  function movable(options: Options = {}) {
+    let section = "alpha";
+    const fake: Fake = host({
+      ...options,
+      address: (e) => (e === MINE ? `/${section}/roses` : e === HERE ? "/garden" : undefined),
+      first: (call) => (pathOf(call).endsWith("/publish") && call.confirmToken !== null && section === "beta" && published(fake, HERE, true).length < 3 ? problem(409, "conflict", "approvalStale", "It changed since the dry run.", "Run the dry run again.") : undefined),
+    });
+    return { fake, moveIt: () => void (section = "beta") };
+  }
+
+  it("a page moved right before the press is shown with its new address, and goes out on the next press", async () => {
+    const { fake, moveIt } = movable();
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    expect(row(dialog, MINE).textContent).toContain("/alpha/roses");
+    moveIt();
+    await press(dialog, "Publish 2 pages");
+    const said = (await within(dialog).findByTestId("publish-changed")).textContent;
+    expect(said).toBe("Pruning roses has moved since you ticked it. Its address will be /beta/roses.Nothing has gone out. Go on when it is right.");
+    expect(row(dialog, MINE).textContent).toContain("/beta/roses");
+    expect(screen.queryByTestId("toast")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    await press(dialog, "Publish 2 pages");
+    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+  });
+
+  it.each(["ask", "schedule"])("a page moved right before it goes into a changeset stops that, with nothing made (%s)", async (how) => {
+    const { fake, moveIt } = movable();
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    moveIt();
+    if (how === "ask") await askFor(dialog);
+    else {
+      fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
+      fireEvent.click(await within(dialog).findByTestId("publish-schedule-confirm"));
+    }
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses has moved since you ticked it. Its address will be /beta/roses.");
+    expect(writes(fake)).toEqual([]);
+    await askFor(dialog);
+    await screen.findByTestId("toast");
+    expect(fake.changeset.entries).toEqual([HERE, MINE]);
+  });
+
+  it("goes into no changeset when it can't be checked again, and says so", async () => {
+    let down = false;
+    const fake: Fake = host({ first: (call) => (down && pathOf(call).endsWith("/publish") ? problem(503, "unavailable", "databaseUnavailable", "It is down.", "Try later.") : undefined) });
+    const dialog = await open(fake);
+    await ready(dialog, HERE);
+    down = true;
+    await askFor(dialog);
+    await within(dialog).findByTestId("publish-check-failed");
+    expect(within(dialog).queryByTestId("publish-changed")).toBeNull();
+    expect(writes(fake)).toEqual([]);
+  });
+
+  it("says that a page deleted meanwhile isn't there, by its title", async () => {
+    const refused: { [entry: string]: Answer } = {};
+    const { fake, edit } = edited(MINE, { refused });
+    const dialog = await open(fake);
+    await tickTwo(dialog);
+    edit();
+    refused[MINE] = problem(404, "not_found", "entry", `There is no entry '${MINE}'.`, "Check the id.");
+    await press(dialog, "Publish 2 pages");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you ticked it");
+    expect(within(row(dialog, MINE)).getByTestId("publish-gone").textContent).toBe("It isn't there any more. Someone may have deleted it.Untick it to publish the rest.");
+    expect(dialog.textContent).not.toContain(MINE);
+    expect(dialog.textContent).not.toContain("Untitled");
   });
 
   it("says so when a draft went away after its tick, and counts what is left", async () => {

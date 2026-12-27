@@ -49,6 +49,8 @@ export interface Part {
   needs: readonly Need[];
   /** It isn't live, and its edits left the shared draft for these changesets. */
   away: readonly { id: string; title: string }[];
+  /** There is no such entry any more. */
+  gone: boolean;
 }
 
 export type Answer =
@@ -69,7 +71,7 @@ export type Answer =
   | { kind: "unsaved" };
 
 /** Whether an entry can't go out as it is. */
-export const stopped = (part: Part | undefined): boolean => part !== undefined && (part.problems.length > 0 || part.needs.length > 0 || part.away.length > 0);
+export const stopped = (part: Part | undefined): boolean => part !== undefined && (part.problems.length > 0 || part.needs.length > 0 || part.away.length > 0 || part.gone);
 
 /** The entries a publish put on the site, as the core answered. */
 export function wentLive(result: PublishResult, entry: string): string[] {
@@ -78,15 +80,30 @@ export function wentLive(result: PublishResult, entry: string): string[] {
 
 /** What a part shows, to say which entries changed since. */
 const shown = (part: Part | undefined) =>
-  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.away, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes]]);
+  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.away, part.gone, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes]]);
 
 /** A problem of another entry kept the dry run from saying anything of this one. */
 const silent = (part: Part | undefined) => part !== undefined && !part.nothing && !part.approval && part.publishes === null && !stopped(part);
 
+/** An entry that isn't what was shown. */
+export interface Change {
+  entry: string;
+  /** Where it goes live now, when it wasn't edited and only its address is another: it was moved, or a page above it was. */
+  addresses: readonly string[] | null;
+}
+
 /** The entries whose part of an answer isn't what an earlier one said, or whose shared draft was written since. */
-export function changedSince(before: Answer | null, now: Answer): string[] {
-  if (before?.kind !== "answered" || now.kind !== "answered") return [];
-  return [...now.parts.keys()].filter((e) => before.parts.has(e) && ((!silent(now.parts.get(e)) && shown(before.parts.get(e)) !== shown(now.parts.get(e))) || before.revisions.get(e) !== now.revisions.get(e)));
+export function changedSince(before: Answer, now: Answer): Change[] {
+  if (before.kind !== "answered" || now.kind !== "answered") return [];
+  return [...now.parts].flatMap(([entry, part]): Change[] => {
+    const was = before.parts.get(entry);
+    if (was === undefined) return [];
+    const edited = before.revisions.get(entry) !== now.revisions.get(entry);
+    if (!edited && (silent(part) || shown(was) === shown(part))) return [];
+    const routes = part.publishes?.published.routes ?? [];
+    const moved = !edited && was.publishes !== null && part.publishes !== null && routes.length > 0 && shown({ ...was, publishes: { ...was.publishes, published: { ...was.publishes.published, routes } } }) === shown(part);
+    return [{ entry, addresses: moved ? routes.map((r) => r.path) : null }];
+  });
 }
 
 type Drafts = AuthoringResult<"drafts.list">["items"];
@@ -122,13 +139,14 @@ class Asker {
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own = whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors.filter((e) => e.entry === entry);
+          if (own.some((e) => e.code === "entry")) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], away: [], gone: true }];
           const denied = own.some((e) => e.code === "missingPermission");
           const mayAsk = denied && (await this.#mayWrite(entry));
           const items = drafts.get(entry);
           const isEmpty = items !== null && items !== undefined && sharedOf(items).length === 0;
           // The core reads a page that was never live and whose draft moved away as empty fields, which doesn't say where it went.
           const away = own.some((e) => e.code === "requiredMissing") && items ? awayIn(items) : [];
-          if (away.length > 0) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], away }];
+          if (away.length > 0) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], away, gone: false }];
           return [
             entry,
             {
@@ -139,6 +157,7 @@ class Asker {
               refusal: !whole && errors.every((e) => e.entry === entry && !isNeed(e) && !isRight(e)) && !onlyFields(error) ? error : null,
               needs: needs.get(entry) ?? [],
               away: [],
+              gone: false,
             },
           ];
         }),
@@ -240,7 +259,7 @@ function revisionOf(items: Drafts | null): number | null {
 }
 
 function partsOf(input: PublishInput, result: PublishResult): Map<string, Part> {
-  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined): Part => ({ publishes: published ? { changes, published } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], away: [] });
+  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined): Part => ({ publishes: published ? { changes, published } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], away: [], gone: false });
   return new Map([[input.entry, part(result.changes, result.published)], ...(result.with ?? []).map((w): [string, Part] => [w.entry, part(w.changes, w.published)])]);
 }
 

@@ -157,6 +157,30 @@ public sealed class PublishTogetherTests
     }
 
     [Fact]
+    public async Task The_token_binds_to_where_each_of_them_is_placed()
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var beta = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("beta", site: "main", parent: home));
+        var section = await Entries.CreateAsync(host, Entries.LandingPage("section", site: "main", parent: home));
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("page", site: "main", parent: section));
+        var other = await Entries.CreateAsync(host, Entries.LandingPage("other", site: "main", parent: section));
+
+        async Task<string> TokenAsync() => (await host.Authoring.PostJson($"entries/{page}/publish?dryRun=true", With(section))).Expect(HttpStatusCode.OK).Header(Token)!;
+        Task<Reply> ConfirmAsync(string token) => host.Authoring.PostJson($"entries/{page}/publish", With(section), r => r.Headers.Add(Token, token));
+
+        // The new section above the page moves: neither the page's revision nor the section's changes.
+        var token = await TokenAsync();
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = beta })).Expect(HttpStatusCode.OK);
+        (await ConfirmAsync(token)).Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        // A page beside it, which isn't among them, may move.
+        token = await TokenAsync();
+        (await Routes.MoveAsync(host, other, new JsonObject { ["parent"] = home })).Expect(HttpStatusCode.OK);
+        (await ConfirmAsync(token)).Expect(HttpStatusCode.OK);
+        Assert.Equal(page, await Routes.EntryAtAsync(host, "/beta/section/page"));
+    }
+
+    [Fact]
     public async Task What_needs_an_approval_is_said_of_each_entry_with_its_problems()
     {
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Types:0"] = "landingPage" });

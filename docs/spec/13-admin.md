@@ -932,8 +932,12 @@ changeset…**, the changeset's publish dialog.
   edits are in a changeset, which is linked, they can't go out as they are, or it has none that would put it there. An entry
   ticked this way may need another in turn, and its own row says so.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't (a failed save, a refused
-  or conflicting value), with **Try again**. Then the dry run is asked again. If an entry isn't what was shown, was edited
-  since (`drafts.list`'s revisions) or is gone, nothing goes out: the dialog names it and shows it as it is now.
+  or conflicting value), with **Try again**. A publish carries the dry run's
+  confirm token, which the core refuses when an entry was edited, moved or deleted since, or gets another address or visibility
+  because of a page above it ([06](06-api.md#dry-runs)). The dry run is then asked again. Schedule… and Ask for approval…
+  ask it again before they make the changeset, since `baseRevision` doesn't tell of a move. If an entry isn't what was shown,
+  was edited since (`drafts.list`'s revisions) or is gone, nothing goes out: the dialog names it and shows it as it is now. Of an
+  entry that only has another address, it says that it moved, and the new address.
   A page that was never live and whose draft moved into a changeset meanwhile says so, with a link to the changeset.
 - **A link in the dialog**, to a problem's field for one, closes it, and the field gets the focus.
 - **The steps of scheduling and asking** (`editor/publish/sharedMove.ts`): make the changeset, look for others' edit leases with a

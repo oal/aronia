@@ -4344,6 +4344,26 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   if ((await states(pond)).join() !== "unpublished") fail(`the page went live with an edit nobody had seen: ${await states(pond)}`);
   await pressed.getByRole("button", { name: "Publish this page", exact: true }).click();
   await until("the page wasn't published at the second press", async () => (await states(pond)).join() === "published");
+
+  // Nor does a page go live at an address nobody saw: moved while the dialog is open, it is shown with its new one.
+  const bench = await page("bench", "A bench in the shade", "Under the apple tree.");
+  const moving = await openDialog(h.page, bench);
+  await rowOf(moving, bench).filter({ hasText: "/bench" }).and(moving.locator('[data-state="ready"]')).waitFor({ timeout: 15_000 });
+  await asDev("POST", `entries/${bench}/move`, { parent: pond, target: "shared" });
+  await moving.getByTestId("publish-schedule").click();
+  await moving.getByTestId("schedule-date").fill("2030-12-02");
+  await moving.getByTestId("schedule-time").fill("09:00");
+  await moving.getByTestId("publish-schedule-confirm").click();
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
+  await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
+  await moving.getByTestId("publish-confirm").click();
+  await movedNotice("/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved right before the press didn't stop the publish: ${await moving.innerText().catch(() => "")}`));
+  if ((await states(bench)).join() !== "unpublished") fail(`the page went live at an address nobody had seen: ${await states(bench)}`);
+  await check(h.page, h.errors, "publish dialog, a page moved meanwhile");
+  await shoot(h.page, "publish-moved-en-light-desktop");
+  await moving.getByRole("button", { name: "Publish this page", exact: true }).click();
+  await until("the moved page wasn't published at the second press", async () => (await states(bench)).join() === "published");
   await h.context.close();
   // As they were, for the flows after this one.
   await asDev("POST", `changesets/${nursery}/abandon`, {});
@@ -4351,7 +4371,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
     await asOla("PATCH", `entries/${settings}`, { target: "shared", set: { newsPage: oldJournal } });
     await asDev("POST", `entries/${settings}/publish`, {});
   } else await asDev("POST", `entries/${settings}/unpublish`, {});
-  ok("settings went out with the journal they require, and what a page needs was named where it lacks a language or is in a changeset, and an edit saved right before the press was shown first");
+  ok("settings went out with the journal they require, and what a page needs was named where it lacks a language or is in a changeset, and an edit or a move right before the press was shown first");
 
   const later = await page("winter-hours", "Winter hours", "Open ten to three.");
   const f = await open({ lang: "nb", theme: "dark", device: "phone" });

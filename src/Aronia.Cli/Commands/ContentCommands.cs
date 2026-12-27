@@ -765,6 +765,11 @@ internal static class ContentCommands
         {
             text.Append("\n(unchanged)");
         }
+        else if (data?["with"] is JsonArray && data["published"] is null)
+        {
+            // Only those published with it had something to publish.
+            text.Append("  (nothing to publish)");
+        }
         foreach (var change in data?["changes"]?.AsArray() ?? [])
         {
             text.Append($"\n  {change!["path"]}");

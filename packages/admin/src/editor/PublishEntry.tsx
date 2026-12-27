@@ -25,7 +25,7 @@ import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
-import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Need, type Part } from "./publish/checks.js";
+import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Need, type Part } from "./publish/checks.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
@@ -115,7 +115,7 @@ export function PublishEntryDialog({
   const [failed, setFailed] = useState<{ goal: Goal["kind"] | "publish"; entry: string | null } | null>(null);
   const [busy, setBusy] = useState<Goal["kind"] | "publish" | null>(null);
   /** Something changed since it was checked, so nothing went out: these entries did, where the answers tell. */
-  const [changed, setChanged] = useState<readonly string[] | null>(null);
+  const [changed, setChanged] = useState<readonly Change[] | null>(null);
   /** Entries ticked because another needs them, which no list shows yet. */
   const [brought, setBrought] = useState<readonly string[]>([]);
   const move = useRef(new SharedMove(api));
@@ -196,6 +196,9 @@ export function PublishEntryDialog({
     else void move.current.dropIfEmpty().then((id) => (id === null ? undefined : refreshAfterChange(client, id)));
   };
 
+  const edited = (changed ?? []).filter((c) => c.addresses === null);
+  const movedTo = (changed ?? []).filter((c) => c.addresses !== null);
+
   const { answer } = checks;
   const answered = answer?.kind === "answered" ? answer : null;
   const partOf = (entry: string): Part | undefined => (ticked.has(entry) ? answered?.parts.get(entry) : undefined);
@@ -245,10 +248,12 @@ export function PublishEntryDialog({
     choose(new Set([...ticked, ...entries]));
   };
 
+  const lookAgain = (before: Answer & { kind: "answered" }) => checks.again([before.input.entry, ...before.input.with]);
   /** Shows what everything ticked is now, and which of them aren't what was shown before. */
-  const recheck = async (before: Answer, about: readonly string[] = []): Promise<Answer> => {
-    const now = await checks.again(before.kind === "answered" ? [before.input.entry, ...before.input.with] : chosen);
-    setChanged([...new Set([...about, ...changedSince(before, now)])]);
+  const recheck = async (before: Answer & { kind: "answered" }, edited: string | null = null): Promise<Answer> => {
+    const now = await lookAgain(before);
+    const changes = changedSince(before, now);
+    setChanged(edited === null || changes.some((c) => c.entry === edited) ? changes : [{ entry: edited, addresses: null }, ...changes]);
     setView("pick");
     return now;
   };
@@ -280,6 +285,15 @@ export function PublishEntryDialog({
   };
 
   const together = async (shown: Answer & { kind: "answered" }, goal: Goal, moveAnyway: boolean) => {
+    // A move into a changeset names the revision that was checked, which says nothing of where the page is: that is asked again.
+    if (move.current.moved.size === 0) {
+      const now = await lookAgain(shown);
+      const changes = changedSince(shown, now);
+      if (now.kind !== "answered" || now.refused !== null || changes.length > 0) {
+        if (now.kind === "answered") setChanged(changes);
+        return setView("pick");
+      }
+    }
     const entries = going.map((entry) => ({ entry, revision: reread.current.get(entry) ?? shown.revisions.get(entry) ?? null }));
     try {
       const outcome = await move.current.run(entries, changesetName, goal, moveAnyway);
@@ -288,7 +302,7 @@ export function PublishEntryDialog({
     } catch (err) {
       const at = move.current.failed?.entry ?? null;
       if (!savedSince(err) || at === null) throw err;
-      if (move.current.moved.size === 0) return void (await recheck(shown, [at]));
+      if (move.current.moved.size === 0) return void (await recheck(shown, at));
       // The others are in the changeset already: this one goes when the person says so again.
       reread.current.set(at, await revisionNow(api, at));
       throw err;
@@ -505,7 +519,12 @@ export function PublishEntryDialog({
                   {changed !== null ? (
                     <div ref={notice}>
                       <Notice tone="warning" role="alert" testId="publish-changed">
-                        <p>{changed.length > 0 ? t("publish.changedSince", { list: i18n.list(changed.map((e) => titleOf(e))) }) : t("publish.rechecked")}</p>
+                        {changed.length === 0 ? <p>{t("publish.rechecked")}</p> : null}
+                        {edited.length > 0 ? <p>{t("publish.changedSince", { list: i18n.list(edited.map((c) => titleOf(c.entry))) })}</p> : null}
+                        {movedTo.map((c) => (
+                          <p key={c.entry}>{t("publish.movedSince", { title: titleOf(c.entry), address: i18n.list(c.addresses ?? []) })}</p>
+                        ))}
+                        {movedTo.length > 0 ? <p>{t("publish.movedSince.text")}</p> : null}
                       </Notice>
                     </div>
                   ) : null}
@@ -670,6 +689,12 @@ function PublishRow({
             <Notice tone="danger" role="alert" title={t("publish.stopped")} testId="publish-stopped">
               <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow />
               {needs.length === 0 ? untick : null}
+            </Notice>
+          ) : null}
+          {part!.gone ? (
+            <Notice tone="warning" role="alert" testId="publish-gone">
+              <p>{t("publish.gone")}</p>
+              {untick}
             </Notice>
           ) : null}
           {part!.away.length > 0 ? (
