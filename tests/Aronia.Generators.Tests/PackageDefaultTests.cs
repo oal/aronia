@@ -45,52 +45,52 @@ public sealed class PackageDefaultTests
 
     public static IEnumerable<object[]> Kinds()
     {
-        static object[] Row(string kind, string manifestKind, string definitions, string field, string compareKey = "rowThing", bool accepted = true) =>
-            [kind, definitions, field, compareKey, manifestKind, accepted];
-        yield return Row("text empty", "text", "", """public string Value { get; init; } = "";""");
-        yield return Row("text default", "text", "", """[Default("Hello")] public string Value { get; init; } = "Hello";""");
-        yield return Row("int32 zero", "number", "", "public int Value { get; init; } = 0;");
-        yield return Row("int32 default", "number", "", "[Default(7)] public int Value { get; init; } = 7;");
-        yield return Row("int64 default", "number", "", "[Default(7L)] public long Value { get; init; } = 7L;");
-        yield return Row("float64 default", "number", "", "[Default(2.5)] public double Value { get; init; } = 2.5;");
-        yield return Row("decimal default", "decimal", "", """[Default("1.5")] public decimal Value { get; init; } = 1.5m;""");
-        yield return Row("boolean false", "boolean", "", "public bool Value { get; init; } = false;");
-        yield return Row("boolean default", "boolean", "", "[Default(true)] public bool Value { get; init; } = true;");
-        yield return Row("enum zero member without initializer", "enum", "public enum RowKind { Plain = 5, Friendly = 0 }", "public RowKind Value { get; init; }");
-        yield return Row("enum zero member with default", "enum", "public enum RowKind { Plain = 5, Friendly = 0 }",
+        static object[] Row(string kind, string definitions, string field, string compareKey = "rowThing", bool accepted = true) =>
+            [kind, definitions, field, compareKey, accepted];
+        yield return Row("text empty", "", """public string Value { get; init; } = "";""");
+        yield return Row("text default", "", """[Default("Hello")] public string Value { get; init; } = "Hello";""");
+        yield return Row("int32 zero", "", "public int Value { get; init; } = 0;");
+        yield return Row("int32 default", "", "[Default(7)] public int Value { get; init; } = 7;");
+        yield return Row("int64 default", "", "[Default(7L)] public long Value { get; init; } = 7L;");
+        yield return Row("float64 default", "", "[Default(2.5)] public double Value { get; init; } = 2.5;");
+        yield return Row("decimal default", "", """[Default("1.5")] public decimal Value { get; init; } = 1.5m;""");
+        yield return Row("boolean false", "", "public bool Value { get; init; } = false;");
+        yield return Row("boolean default", "", "[Default(true)] public bool Value { get; init; } = true;");
+        yield return Row("enum zero member without initializer", "public enum RowKind { Plain = 5, Friendly = 0 }", "public RowKind Value { get; init; }");
+        yield return Row("enum zero member with default", "public enum RowKind { Plain = 5, Friendly = 0 }",
             "[Default(RowKind.Plain)] public RowKind Value { get; init; } = RowKind.Plain;");
-        yield return Row("enum no zero member with default", "enum", "public enum RowKind { First = 1, Second = 2 }",
+        yield return Row("enum no zero member with default", "public enum RowKind { First = 1, Second = 2 }",
             "[Default(RowKind.Second)] public RowKind Value { get; init; } = RowKind.Second;");
-        yield return Row("enum nullable", "enum", "public enum RowKind { First = 1, Second = 2 }", "public RowKind? Value { get; init; }");
-        yield return Row("slug default", "slug", "", """[Default("hello-world")] public Slug Value { get; init; } = "hello-world";""");
-        yield return Row("rich text empty", "richText", "", "public RichText Value { get; init; } = RichText.Empty;");
-        yield return Row("rich text component empty", "richText", RowComponent, "public RichText<RowComponent> Value { get; init; } = RichText<RowComponent>.Empty;");
-        yield return Row("list text empty", "list", "", "public IReadOnlyList<string> Value { get; init; } = [];");
-        yield return Row("list text default", "list", "", """[Default("a", "b")] public IReadOnlyList<string> Value { get; init; } = ["a", "b"];""");
-        yield return Row("list int default", "list", "", "[Default(1, 2)] public IReadOnlyList<int> Value { get; init; } = [1, 2];");
-        yield return Row("list enum default", "list", "public enum RowKind { First = 1, Second = 2 }",
+        yield return Row("enum nullable", "public enum RowKind { First = 1, Second = 2 }", "public RowKind? Value { get; init; }");
+        yield return Row("slug default", "", """[Default("hello-world")] public Slug Value { get; init; } = "hello-world";""");
+        yield return Row("rich text empty", "", "public RichText Value { get; init; } = RichText.Empty;");
+        yield return Row("rich text component empty", RowComponent, "public RichText<RowComponent> Value { get; init; } = RichText<RowComponent>.Empty;");
+        yield return Row("list text empty", "", "public IReadOnlyList<string> Value { get; init; } = [];");
+        yield return Row("list text default", "", """[Default("a", "b")] public IReadOnlyList<string> Value { get; init; } = ["a", "b"];""");
+        yield return Row("list int default", "", "[Default(1, 2)] public IReadOnlyList<int> Value { get; init; } = [1, 2];");
+        yield return Row("list enum default", "public enum RowKind { First = 1, Second = 2 }",
             "[Default(RowKind.First, RowKind.Second)] public IReadOnlyList<RowKind> Value { get; init; } = [RowKind.First, RowKind.Second];");
-        yield return Row("list double default", "list", "", "[Default(1.5)] public IReadOnlyList<double> Value { get; init; } = [1.5];");
-        yield return Row("list decimal default", "list", "", """[Default("1.5")] public IReadOnlyList<decimal> Value { get; init; } = [1.5m];""");
-        yield return Row("list slug default", "list", "", """[Default("hello-world")] public IReadOnlyList<Slug> Value { get; init; } = ["hello-world"];""");
-        yield return Row("list bool default", "list", "", "[Default(true)] public IReadOnlyList<bool> Value { get; init; } = [true];");
-        yield return Row("list long default", "list", "", "[Default(7L)] public IReadOnlyList<long> Value { get; init; } = [7L];");
-        yield return Row("object new", "object", RowMeta, "public RowMeta Value { get; init; } = new();");
-        yield return Row("object nullable", "object", RowMeta, "public RowMeta? Value { get; init; }");
-        yield return Row("objects empty", "objects", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; } = [];");
-        yield return Row("objects without initializer", "objects", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; }", accepted: false);
-        yield return Row("link nullable", "link", "", "public Link? Value { get; init; }");
-        yield return Row("ref nullable", "ref", RowOther, "public Ref<RowOther>? Value { get; init; }");
-        yield return Row("refs empty", "refs", RowOther, "public Refs<RowOther> Value { get; init; } = [];");
-        yield return Row("asset nullable", "asset", RowFile, "public Asset<RowFile>? Value { get; init; }");
-        yield return Row("component nullable", "component", RowComponent, "public Component<RowComponent>? Value { get; init; }");
-        yield return Row("components empty", "components", RowComponent, "public Components<RowComponent> Value { get; init; } = [];");
-        yield return Row("date nullable", "date", "", "public DateOnly? Value { get; init; }");
-        yield return Row("time nullable", "time", "", "public TimeOnly? Value { get; init; }");
-        yield return Row("instant nullable", "instant", "", "public DateTimeOffset? Value { get; init; }");
-        yield return Row("geo nullable", "geo", "", "public GeoPoint? Value { get; init; }");
-        yield return Row("json nullable", "json", "", "public System.Text.Json.JsonElement? Value { get; init; }");
-        yield return Row("blob nullable", "blob", RowFile, "", "rowFile");
+        yield return Row("list double default", "", "[Default(1.5)] public IReadOnlyList<double> Value { get; init; } = [1.5];");
+        yield return Row("list decimal default", "", """[Default("1.5")] public IReadOnlyList<decimal> Value { get; init; } = [1.5m];""");
+        yield return Row("list slug default", "", """[Default("hello-world")] public IReadOnlyList<Slug> Value { get; init; } = ["hello-world"];""");
+        yield return Row("list bool default", "", "[Default(true)] public IReadOnlyList<bool> Value { get; init; } = [true];");
+        yield return Row("list long default", "", "[Default(7L)] public IReadOnlyList<long> Value { get; init; } = [7L];");
+        yield return Row("object new", RowMeta, "public RowMeta Value { get; init; } = new();");
+        yield return Row("object nullable", RowMeta, "public RowMeta? Value { get; init; }");
+        yield return Row("objects empty", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; } = [];");
+        yield return Row("objects without initializer", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; }", accepted: false);
+        yield return Row("link nullable", "", "public Link? Value { get; init; }");
+        yield return Row("ref nullable", RowOther, "public Ref<RowOther>? Value { get; init; }");
+        yield return Row("refs empty", RowOther, "public Refs<RowOther> Value { get; init; } = [];");
+        yield return Row("asset nullable", RowFile, "public Asset<RowFile>? Value { get; init; }");
+        yield return Row("component nullable", RowComponent, "public Component<RowComponent>? Value { get; init; }");
+        yield return Row("components empty", RowComponent, "public Components<RowComponent> Value { get; init; } = [];");
+        yield return Row("date nullable", "", "public DateOnly? Value { get; init; }");
+        yield return Row("time nullable", "", "public TimeOnly? Value { get; init; }");
+        yield return Row("instant nullable", "", "public DateTimeOffset? Value { get; init; }");
+        yield return Row("geo nullable", "", "public GeoPoint? Value { get; init; }");
+        yield return Row("json nullable", "", "public System.Text.Json.JsonElement? Value { get; init; }");
+        yield return Row("blob nullable", RowFile, "", "rowFile");
     }
 
     public static IEnumerable<object[]> Lists()
@@ -109,10 +109,66 @@ public sealed class PackageDefaultTests
         yield return [RowComponent, "public Components<RowComponent> Value { get; init; } = [new Component<RowComponent>(new RowComponent())];"];
     }
 
+    private const string Site = """
+        using Aronia;
+        using Sample.Package;
+        namespace Sample.Model;
+        [ContentModel(Include = typeof(RowThing))]
+        public sealed partial class PackageModel : IContentModel;
+        [Site("main", "en")] public sealed partial class MainSite : ISite;
+        """;
+
+    private static string PackageSource(string definitions, string field) => $$"""
+        using System;
+        using System.Collections.Generic;
+        using Aronia;
+        [assembly: ContentPackage("row")]
+        namespace Sample.Package;
+        {{definitions}}
+        [Entry("rowThing")]
+        public sealed record RowThing : IEntry
+        {
+            [Title] public string Name { get; init; } = "";
+            {{field}}
+        }
+        """;
+
+    private static JsonObject ManifestJson(GeneratorHarness.Run run)
+    {
+        var source = run.Source("aronia.schema.g.cs");
+        var start = source.IndexOf("\"\"\"\"", StringComparison.Ordinal);
+        var end = source.IndexOf("\"\"\"\"", start + 4, StringComparison.Ordinal);
+        return JsonNode.Parse(source[(start + 4)..end])!.AsObject();
+    }
+
     [Fact]
     public void Every_field_kind_has_a_row_in_Kinds()
     {
-        var covered = Kinds().Select(row => (string)row[4]!).ToHashSet(StringComparer.Ordinal);
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in Kinds())
+        {
+            var label = (string)row[0];
+            var definitions = (string)row[1];
+            var field = (string)row[2];
+            var compareKey = (string)row[3];
+            var accepted = (bool)row[4];
+            if (!accepted)
+            {
+                continue;
+            }
+            var packageSource = PackageSource(definitions, field);
+            var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
+            Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
+                $"{label}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))}");
+            var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Package." + Guid.NewGuid().ToString("N"), packageSource);
+            var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Site);
+            Assert.DoesNotContain(siteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            var manifest = ManifestJson(siteRun);
+            var type = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == compareKey)!;
+            var fieldKey = compareKey == "rowFile" ? "blob" : "value";
+            var actual = (string)type["fields"]!.AsArray().Single(f => (string?)f!["key"] == fieldKey)!["kind"]!;
+            covered.Add(actual);
+        }
         var expected = Enum.GetValues<Aronia.Schema.FieldKind>()
             .Select(kind => char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..])
             .ToHashSet(StringComparer.Ordinal);
@@ -133,25 +189,10 @@ public sealed class PackageDefaultTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    public void Whatever_a_package_build_accepts_the_site_records_what_a_new_instance_has(string kind, string definitions, string field, string compareKey,
-        string manifestKind, bool accepted)
+    public void Whatever_a_package_build_accepts_the_site_records_what_a_new_instance_has(string kind, string definitions, string field, string compareKey, bool accepted)
     {
-        _ = manifestKind;
         var packageName = "Sample.Package." + Guid.NewGuid().ToString("N");
-        var packageSource = $$"""
-            using System;
-            using System.Collections.Generic;
-            using Aronia;
-            [assembly: ContentPackage("row")]
-            namespace Sample.Package;
-            {{definitions}}
-            [Entry("rowThing")]
-            public sealed record RowThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                {{field}}
-            }
-            """;
+        var packageSource = PackageSource(definitions, field);
         var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
         if (!accepted)
         {
@@ -165,16 +206,13 @@ public sealed class PackageDefaultTests
             $"{kind}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))}");
 
         var compiled = GeneratorHarness.CompileAssemblyImage(packageName, packageSource);
-        var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], """
-            using Aronia;
-            using Sample.Package;
-            namespace Sample.Model;
-            [ContentModel(Include = typeof(RowThing))]
-            public sealed partial class PackageModel : IContentModel;
-            [Site("main", "en")] public sealed partial class MainSite : ISite;
-            """);
+        var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Site);
         Assert.DoesNotContain(siteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
         Assert.Empty(siteRun.CompileErrors);
+        var compilationSiteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.CompilationReference], Site);
+        Assert.DoesNotContain(compilationSiteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(compilationSiteRun.CompileErrors);
+        Assert.Equal(siteRun.Source("aronia.schema.g.cs"), compilationSiteRun.Source("aronia.schema.g.cs"));
 
         using var stream = new MemoryStream();
         var emitted = siteRun.Output.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
@@ -252,7 +290,7 @@ public sealed class PackageDefaultTests
             using System.Collections.Generic;
             using Aronia;
             namespace Sample.Model;
-            [ContentModel] public sealed partial class SampleModel : IContentModel;
+            public sealed partial class SampleModel : IContentModel;
             public sealed record SiteMeta { public string? Text { get; init; } }
             [Entry("thing")]
             public sealed record Thing : IEntry
@@ -268,7 +306,7 @@ public sealed class PackageDefaultTests
             using System.Collections.Generic;
             using Aronia;
             namespace Sample.Model;
-            [ContentModel] public sealed partial class SampleModel : IContentModel;
+            public sealed partial class SampleModel : IContentModel;
             [Entry("thing")]
             public sealed record Thing : IEntry
             {
@@ -409,7 +447,6 @@ public sealed class PackageDefaultTests
         var source = $$"""
             using Aronia;
             namespace Sample.Model;
-            [ContentModel]
             public sealed partial class SampleModel : IContentModel;
             public enum Other { A = 0 }
             public enum Tone { First = 0 }

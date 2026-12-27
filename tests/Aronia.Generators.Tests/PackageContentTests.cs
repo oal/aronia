@@ -401,7 +401,6 @@ public sealed class PackageContentTests
             using System.Collections.Generic;
             using Aronia;
             namespace Sample.Model;
-            [ContentModel]
             public sealed partial class SampleModel : IContentModel;
             [Entry("thing")]
             public sealed record Thing : IEntry
@@ -429,7 +428,6 @@ public sealed class PackageContentTests
             using System.Collections.Generic;
             using Aronia;
             namespace Sample.Model;
-            [ContentModel]
             public sealed partial class SampleModel : IContentModel;
             [Entry("thing")]
             public sealed record Thing : IEntry

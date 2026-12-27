@@ -46,6 +46,12 @@ A record embedded in a field with fields of its own but no type key, such as SEO
 isn't polymorphic and has no key.
 _Avoid_: Block, nested type, struct
 
+**Content package**:
+A NuGet package whose assembly declares a prefix and brings entry types and component types to a site's model, such as a
+forms package's form and its inputs. The site's model names the package, and the source generator reads the package's
+types from its compiled assembly together with the site's own, into one model.
+_Avoid_: Plugin, module, extension package, content pack
+
 **Asset**:
 An entry whose content is a binary file (image, video, document) plus its metadata, such as alt text.
 _Avoid_: Media, file (for the entry)

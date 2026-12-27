@@ -28,7 +28,7 @@ internal static class StartingContentParser
     private const int MaxDepth = 16;
 
     public static ParsedStartingContent Parse(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<FieldModel> computed,
-        List<DiagnosticInfo> diagnostics)
+        List<DiagnosticInfo> diagnostics, bool metadata = false)
     {
         var members = type.GetMembers("StartingContent");
         var statics = members.Where(m => m.IsStatic).ToList();
@@ -65,7 +65,11 @@ internal static class StartingContentParser
             return new ParsedStartingContent(null, LocationInfo.From(memberLocation), default);
         }
         var settingsLocation = LocationInfo.From(property.Locations.FirstOrDefault() ?? memberLocation);
-        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var syntax = metadata ? null : property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        if (syntax is not null && !compilation.SyntaxTrees.Contains(syntax.SyntaxTree))
+        {
+            syntax = null;
+        }
         var expression = syntax?.Initializer?.Value ?? syntax?.ExpressionBody?.Expression;
         if (expression is null)
         {

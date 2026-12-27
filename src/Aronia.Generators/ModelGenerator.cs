@@ -113,7 +113,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             declaredAll = declared.Concat(packages.Types).ToEquatableArray();
         }
-        var includeDiagnostics = packages.Diagnostics;
+        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics));
         var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items);
         var types = resolved.Types;
         var hasErrors = false;
@@ -243,17 +243,14 @@ public sealed class ModelGenerator : IIncrementalGenerator
     /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
     private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites, PackageInfo package)
     {
-        var hasErrors = false;
         if (!ModelParser.IsValidPackagePrefix(package.Prefix))
         {
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, package.PrefixLocation?.ToLocation(), "[assembly: ContentPackage]", package.AssemblyName,
                 $"its prefix '{package.Prefix}' isn't a valid key (start with a lowercase letter, then letters and digits)"));
-            hasErrors = true;
         }
         foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
-            hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
         }
         foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {
@@ -261,9 +258,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             {
                 context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
             }
-            hasErrors = true;
         }
-        _ = hasErrors;
     }
 
     /// <summary>Builds the manifest text and its hash. The hash covers the manifest rendered without the hash property.</summary>

@@ -64,7 +64,11 @@ internal static class GeneratorHarness
     }
 
     /// <summary>A compiled assembly's bytes and the metadata reference a model uses to name it.</summary>
-    public sealed record CompiledAssembly(MetadataReference Reference, byte[] Image);
+    public sealed record CompiledAssembly(MetadataReference Reference, byte[] Image, CSharpCompilation Compilation)
+    {
+        /// <summary>An IDE-style compilation reference, whose package symbols still carry their source syntax.</summary>
+        public MetadataReference CompilationReference => Compilation.ToMetadataReference();
+    }
 
     /// <summary>Compiles an assembly to reference from a model (such as a content package built separately).</summary>
     public static MetadataReference CompileAssembly(string name, params string[] sources) =>
@@ -81,7 +85,7 @@ internal static class GeneratorHarness
         var emit = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emit.Success, string.Join("\n", emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         var image = stream.ToArray();
-        return new CompiledAssembly(MetadataReference.CreateFromImage(image), image);
+        return new CompiledAssembly(MetadataReference.CreateFromImage(image), image, compilation);
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText
