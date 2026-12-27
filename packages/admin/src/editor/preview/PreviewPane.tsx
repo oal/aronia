@@ -63,6 +63,8 @@ export interface PreviewPaneProps {
    * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal).
    */
   onFollow?: (place: PreviewPlace) => void;
+  /** The person went to a page inside the frame that is no entry's: its address and the way back to the entry's page, or null again. */
+  onAway?: (away: Away | null) => void;
   /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
   fields?: PageFields | null;
   /**
@@ -83,6 +85,12 @@ export interface PreviewPaneProps {
   viewSlot?: HTMLElement | null;
   /** Opens the entry's fields, offered where there is no page to show; left out where they aren't a press away. */
   onFields?: (() => void) | undefined;
+}
+
+/** Where the frame is when it shows no entry's page, and what goes back to the page it was opened at. */
+export interface Away {
+  path: string;
+  back: () => void;
 }
 
 /** A page that uses an entry without a page of its own, to preview it there. */
@@ -123,7 +131,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, viewSlot = null, onFields }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, fields = null, onEdit, onPageLoad, pointValues, visible = true, viewSlot = null, onFields }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -142,11 +150,14 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   const [showingNow, setShowingNow] = useState<string | null>(null);
   // Another entry (or locale, or layer) in the editor: what was chosen for the last one goes; the frame stays.
   const targetKey = `${target.entry}|${target.locale ?? usesLocale ?? ""}|${changeset ?? ""}`;
+  // The page the person went to in the frame that is no entry's.
+  const [away, setAway] = useState<string | null>(null);
   const [forTarget, setForTarget] = useState(targetKey);
   if (forTarget !== targetKey) {
     setForTarget(targetKey);
     setChosen(null);
     setListing(false);
+    setAway(null);
     setCarried(!routed && showingNow !== null ? showingNow : null);
   }
 
@@ -198,14 +209,29 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     start,
     startPending,
     onFocus,
-    ...(onFollow ? { onFollow } : {}),
+    onFollow: (place) => {
+      setAway(null);
+      onFollow?.(place);
+    },
+    onNowhere: setAway,
     onShowing: (path) => setShowingNow(path),
     fields,
     ...(onEdit ? { onEdit } : {}),
     ...(onPageLoad ? { onPageLoad } : {}),
     onPoint: (focus) => pointRef.current(focus),
   });
-  const { token, secret, src, showing, current, ready } = frame;
+  const { token, secret, src, showing, current, ready, home } = frame;
+  useEffect(() => {
+    if (away === null) return;
+    onAway?.({
+      path: away,
+      back: () => {
+        setAway(null);
+        home();
+      },
+    });
+    return () => onAway?.(null);
+  }, [away, onAway, home]);
   // Pointing for the assistant (M22-C): the panel's Point points at the page the pane shows.
   pointRef.current = usePointing({ channel, ready, showing, changeset, visible, ...(pointValues ? { sessionOf: pointValues } : {}) });
   const small = useMediaQuery(SMALL_QUERY);

@@ -46,19 +46,30 @@ interface Options {
   operations?: string[];
   status?: string;
   publish?: () => { status: number; body: Json };
+  /** Who holds each entry's lease, as reads show it. */
+  leases?: () => Json[];
+  /** Answers `drafts.lease`; default: held by the person. */
+  lease?: (call: Call) => { status: number; body: Json } | Promise<{ status: number; body: Json }>;
+  /** Holds back the other entry's read. */
+  other?: Promise<void>;
+  /** The status of the entry's Norwegian variant, or false where it can't be read. */
+  nb?: string | false;
 }
 
-function host({ operations: may = operations, status = "changed", publish }: Options = {}) {
+const kari: Json = { locale: "en", layer: null, actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", since: "2026-11-29T09:00:00Z", expiresAt: "2099-11-29T09:02:00Z" };
+const leased = (held: boolean): { status: number; body: Json } => ({ status: 200, body: { entry: ID, locale: "en", changeset: null, held, lease: held ? null : kari, takenOver: false, renewAfter: 30 } });
+
+function host({ operations: may = operations, status = "changed", publish, leases = () => [], lease = () => leased(true), other, nb = status }: Options = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   const entry = (id: string, locale: string): Json => ({
     id,
     type: "article",
     locale,
-    sys: { site: "main", version: null, revision, status, title: id === ID ? "Hello" : "Elsewhere", url: id === ID ? "/news/hello" : "/news/elsewhere", locales: ["en", "nb"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [] },
+    sys: { site: "main", version: null, revision, status: locale === "nb" && nb !== false ? nb : status, title: id === ID ? "Hello" : "Elsewhere", url: id === ID ? "/news/hello" : "/news/elsewhere", locales: ["en", "nb"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: leases() },
     fields: { slug: "hello", heading: id === ID ? (locale === "nb" ? "Hei" : "Hello") : "Elsewhere", summary: null, source: null, ...(id === ID ? written : {}) },
   });
-  return fakeHost((call) => {
+  return fakeHost(async (call) => {
     const path = url(call).pathname;
     const locale = url(call).searchParams.get("locale") ?? "en";
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: may }) };
@@ -69,13 +80,16 @@ function host({ operations: may = operations, status = "changed", publish }: Opt
       revision++;
       return { status: 200, body: { entry: entry(ID, "en"), warnings: [] } };
     }
+    if (path === `${BASE}/entries/${OTHER}`) await other;
+    if (path === `${BASE}/entries/${ID}` && call.method === "GET" && locale === "nb" && nb === false) return { status: 500, body: { type: "about:blank", title: "Broken", status: 500, code: "internal" } };
     for (const id of [ID, OTHER]) if (path === `${BASE}/entries/${id}` && call.method === "GET") return { status: 200, body: entry(id, locale) };
     if (path === "/api/query/v1/sites/main/resolve") {
       const at = url(call).searchParams.get("path");
+      if (at === "/search") return { status: 404, body: { type: "about:blank", title: "Nothing there", status: 404, code: "notFound" } };
       const found = at === "/news/elsewhere" ? OTHER : ID;
       return { status: 200, body: { kind: "entry", entry: { id: found, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: at }, breadcrumbs: [], meta: { cacheTags: [] } } };
     }
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path.endsWith("/leases")) return lease(call);
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/preview-tokens`) {
@@ -203,6 +217,158 @@ describe("the modes", () => {
     say({ type: "aronia:focus", entry: ID, locale: "en", path: "heading" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })));
     expect(drawer().hidden).toBe(false);
+  });
+});
+
+describe("leases in Browse", () => {
+  const all = [...operations, "drafts.discard", "drafts.checkpoint", "entries.versions", "entries.addLocale"];
+  const taken = (fake: ReturnType<typeof host>) => fake.calls.filter((c) => url(c).pathname.endsWith("/leases"));
+  const released = (fake: ReturnType<typeof host>) => fake.calls.filter((c) => url(c).pathname.endsWith("/leases/release"));
+  const settle = (ms = 50) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+  it("someone else's lease: says who, and offers nothing that writes the draft, without asking for a lease", async () => {
+    let held = true;
+    const fake = host({ operations: all, leases: () => (held ? [kari] : []) });
+    await open(fake);
+    await frame();
+    expect((await screen.findByTestId("lease-other")).textContent).toContain("Kari Nordmann is editing this");
+    fireEvent.click(screen.getByTestId("editor-more"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByTestId("editor-menu-checkpoint").getAttribute("aria-disabled")).toBe("true");
+    expect(within(menu).queryByTestId("editor-menu-discard")).toBeNull();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await openDrawer("fields");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /^Heading/ }).readOnly).toBe(true);
+    expect(taken(fake)).toEqual([]);
+    // Taking over is asked for, and holds it from then on, in Browse too.
+    held = false;
+    fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+    await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
+    expect(modeOf()).toBe("browse");
+    expect(taken(fake).map((c) => (c.body as { takeOver?: boolean }).takeOver)).toEqual([true]);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /^Heading/ }).readOnly).toBe(false);
+  });
+
+  it("keeps what Edit was told about the holder until the entry is read again", async () => {
+    let now: Json[] = [];
+    const fake = host({ operations: all, leases: () => now, lease: () => leased(false) });
+    await open(fake, "?locale=en&mode=edit");
+    await screen.findByTestId("lease-other");
+    now = [kari];
+    press("browse");
+    await waitFor(() => expect(modeOf()).toBe("browse"));
+    expect(screen.queryByTestId("lease-other")).not.toBeNull();
+    await settle();
+    expect(screen.queryByTestId("lease-other")).not.toBeNull();
+  });
+
+  it("releases a lease answered after the person left Edit, and shows nothing of a late answer", async () => {
+    let answer: (a: { status: number; body: Json }) => void = () => undefined;
+    const fake = host({ lease: () => new Promise((resolve) => (answer = resolve)) });
+    await open(fake);
+    await frame();
+    press("edit");
+    await waitFor(() => expect(taken(fake).length).toBe(1));
+    press("browse");
+    await waitFor(() => expect(modeOf()).toBe("browse"));
+    expect(released(fake)).toEqual([]);
+    await act(async () => answer(leased(true)));
+    await waitFor(() => expect(released(fake).length).toBe(1));
+    press("edit");
+    await waitFor(() => expect(taken(fake).length).toBe(2));
+    press("browse");
+    await waitFor(() => expect(modeOf()).toBe("browse"));
+    await act(async () => answer(leased(false)));
+    await settle();
+    expect(screen.queryByTestId("lease-other")).toBeNull();
+    expect(released(fake).length).toBe(1);
+  });
+
+  it("releases it after leaving the entry or closing the page while the call is under way, and not when Edit is on again", async () => {
+    const answers: ((a: { status: number; body: Json }) => void)[] = [];
+    const fake = host({ lease: () => new Promise((resolve) => void answers.push(resolve)) });
+    const router = await open(fake, "?locale=en&mode=edit");
+    await waitFor(() => expect(answers.length).toBe(1));
+    // Browse and Edit again before the answer: the form still wants it.
+    press("browse");
+    await waitFor(() => expect(modeOf()).toBe("browse"));
+    press("edit");
+    await waitFor(() => expect(answers.length).toBe(2));
+    await act(async () => answers[0]!(leased(true)));
+    await settle();
+    expect(released(fake)).toEqual([]);
+    // The page closing: asked for at once, since no answer comes to it.
+    const closing = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(closing.mock.calls.map(([to, init]) => [to, init?.keepalive])).toEqual([[`${BASE}/entries/${ID}/leases/release`, true]]);
+    closing.mockRestore();
+    expect(released(fake)).toEqual([]);
+    await act(() => router.navigate({ to: "/content" }));
+    await act(async () => answers[1]!(leased(true)));
+    await waitFor(() => expect(released(fake).length).toBe(1));
+  });
+
+  it("takes one when a field in the drawer gets the focus or changes, not because the drawer is open", async () => {
+    keepDrawer();
+    const fake = host();
+    const router = await open(fake);
+    await frame();
+    await waitFor(() => expect(drawer().hidden).toBe(false));
+    await settle();
+    await act(() => router.navigate({ to: "/entries/$id", params: { id: OTHER }, search: { locale: "en" } }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Elsewhere"));
+    await settle();
+    expect(taken(fake)).toEqual([]);
+    act(() => screen.getByRole("textbox", { name: /^Heading/ }).focus());
+    await waitFor(() => expect(taken(fake).map((c) => url(c).pathname)).toEqual([`${BASE}/entries/${OTHER}/leases`]));
+    fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    await waitFor(() => expect(released(fake).length).toBe(1));
+    // Open again: looking at the fields is still only looking, until one changes.
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    await settle();
+    expect(taken(fake).length).toBe(1);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Heading/ }), { target: { value: "New" } });
+    await waitFor(() => expect(taken(fake).length).toBe(2));
+  });
+});
+
+describe("an address without an entry", () => {
+  it("is what the bar says in Browse, with nothing for the entry before it but the way back", async () => {
+    keepDrawer();
+    await open();
+    const { iframe, say } = await frame();
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse"] });
+    const bar = screen.getByTestId("bar");
+    expect(within(bar).getByTestId("breadcrumbs").textContent).toContain("Hello");
+    say({ type: "aronia:ready", path: "/search", features: ["browse"] });
+    await waitFor(() => expect(within(bar).getByTestId("breadcrumbs").textContent).toContain("/search"));
+    expect(bar.textContent).toContain("Not an entry");
+    expect(bar.textContent).not.toContain("Saved");
+    for (const id of ["editor-publish", "editor-more", "editor-drawer-toggle", "editor-mode", "locale-switcher", "save-state"]) expect(screen.queryByTestId(id), id).toBeNull();
+    expect(drawer().hidden).toBe(true);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("/search");
+    expect(await axeViolations()).toEqual([]);
+    // Walked back in the page itself.
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse"] });
+    await screen.findByTestId("editor-publish");
+    expect(screen.getByTestId("preview-frame")).toBe(iframe);
+    expect(drawer().hidden).toBe(false);
+    // Or with the bar's way back, which opens the entry's page again.
+    say({ type: "aronia:ready", path: "/search", features: ["browse"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Back to Hello" }));
+    await screen.findByTestId("editor-publish");
+    expect(new URL((screen.getByTestId<HTMLIFrameElement>("preview-frame")).src).searchParams.get("path")).toBe("/news/hello");
+  });
+
+  it("doesn't outlast going to an entry in the admin", async () => {
+    const router = await open();
+    const { say } = await frame();
+    say({ type: "aronia:ready", path: "/news/hello", features: ["browse"] });
+    say({ type: "aronia:ready", path: "/search", features: ["browse"] });
+    await waitFor(() => expect(screen.queryByTestId("editor-publish")).toBeNull());
+    await act(() => router.navigate({ to: "/entries/$id", params: { id: OTHER }, search: { locale: "en" } }));
+    await screen.findByTestId("editor-publish");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Elsewhere");
   });
 });
 
@@ -338,6 +504,26 @@ describe("the bar", () => {
     fireEvent.click(screen.getByTestId("editor-drawer-close"));
     fireEvent.click(fix);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Problems/ })));
+  });
+
+  it("does nothing for the entry before while the next one is read", async () => {
+    let answer: () => void = () => undefined;
+    const router = await open(host({ other: new Promise((resolve) => (answer = resolve)) }));
+    const publish = () => screen.getByTestId<HTMLButtonElement>("editor-publish");
+    expect(publish().disabled).toBe(false);
+    void act(() => void router.navigate({ to: "/entries/$id", params: { id: OTHER }, search: { locale: "en" } }));
+    await waitFor(() => expect(screen.getByTestId("editor-stage").getAttribute("aria-busy")).toBe("true"));
+    expect(publish().disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("editor-more").disabled).toBe(true);
+    await act(async () => answer());
+    await waitFor(() => expect(publish().disabled).toBe(false));
+  });
+
+  it("doesn't say there is nothing to publish when a language can't be read", async () => {
+    await open(host({ status: "published", nb: false }));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByTestId("editor-nothing")).toBeNull();
+    expect(screen.getByTestId("editor-publish")).toBeTruthy();
   });
 
   it("shows a ring around the page when Tab brings the focus into it, not when a click does", async () => {
