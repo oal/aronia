@@ -5937,6 +5937,10 @@ img.ProseMirror-separator {
 .write-doc .form-field-unlabelled {
   gap: 0;
 }
+/* A mark over a text stands clear of the ring around it. */
+.write-doc .form-field-place.form-field-unlabelled > .form-field-head {
+  margin-bottom: 6px;
+}
 /* The title and the subtitle: their size says what they are; focus shows as a ring a little way out. */
 .form-field-title .input,
 .form-field-lede .input {

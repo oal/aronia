@@ -2042,8 +2042,9 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const body = a.page.locator('.rt[data-path="body"] .ProseMirror');
   if ((await body.getAttribute("aria-labelledby")) === null || (await body.getAttribute("role")) !== "textbox") fail("the text editor isn't a labelled textbox");
   const toolbar = a.page.getByRole("toolbar", { name: "Formatting for Text" });
-  if ((await toolbar.locator('[tabindex="0"]').count()) !== 1) fail("the toolbar isn't one tab stop");
   await body.click();
+  await toolbar.waitFor({ timeout: 10_000 }).catch(() => fail("the text's tools aren't in the strip over the bar"));
+  if ((await toolbar.locator('[tabindex="0"]').count()) !== 1) fail("the toolbar isn't one tab stop");
   await a.page.keyboard.press("Control+End");
   await a.page.keyboard.press("Enter");
   await a.page.keyboard.type("## Tools you need");
@@ -2150,6 +2151,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const nb = await open({ lang: "nb", theme: "dark", device: "tall" });
   await nb.page.goto(editorUrl(article));
   await ready(nb.page);
+  await nb.page.locator('.rt[data-path="body"] .ProseMirror').focus();
   await nb.page.getByRole("toolbar", { name: "Formatering for Tekst" }).waitFor({ timeout: 10_000 }).catch(() => fail("the toolbar isn't named in Norwegian"));
   await nb.page.locator('.rt[data-path="body"] h2').first().scrollIntoViewIfNeeded();
   await check(nb.page, nb.errors, "rich text (nb, dark, desktop)");
@@ -2167,12 +2169,12 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await ready(f.page);
   const noteRow = f.page.locator('[data-path="factBox.note"]').first();
   await noteRow.scrollIntoViewIfNeeded();
+  const note = f.page.locator('.rt[data-path="factBox.note"] .ProseMirror');
+  await note.click();
   const noteBar = f.page.getByRole("toolbar", { name: "Formatting for Note" });
   await noteBar.waitFor({ timeout: 10_000 }).catch(() => fail("the fact box's note has no toolbar"));
   const tools = await noteBar.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
   if (tools.join() !== "Bold,Italic,Link,Undo,Redo") fail(`the note's toolbar offers ${tools.join(", ")}`);
-  const note = f.page.locator('.rt[data-path="factBox.note"] .ProseMirror');
-  await note.click();
   await f.page.keyboard.type("## Prune on a ");
   await f.page.keyboard.press("Control+i");
   await f.page.keyboard.type("dry");
@@ -8754,7 +8756,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     return opened;
   };
   const picker = (page) => page.getByTestId("link-picker");
-  const tool = (page, name) => page.locator('.rt[data-path="body"]').getByRole("toolbar").getByRole("button", { name, exact: true });
+  const tool = (page, name) => page.getByTestId("text-tools").getByRole("toolbar").getByRole("button", { name, exact: true });
 
   for (const touch of [false, true]) {
     const where = touch ? "phone, touch" : "desktop";
@@ -8913,9 +8915,9 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     ok(`${where}: the picker said where the link led, changed it to an address and removed it with its words kept; every way of closing gave the caret back`);
 
     // 7. The toolbar: targets, one tab stop, arrow keys.
-    const small = await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item]').evaluateAll((els, least) => els.map((el) => [el.dataset.rtItem, el.getBoundingClientRect()]).filter(([, b]) => b.width < least || b.height < least).map(([n, b]) => `${n} ${b.width}x${b.height}`), touch ? 44 : 24);
+    const small = await page.locator('[data-testid="text-tools"] .rt-toolbar [data-rt-item]').evaluateAll((els, least) => els.map((el) => [el.dataset.rtItem, el.getBoundingClientRect()]).filter(([, b]) => b.width < least || b.height < least).map(([n, b]) => `${n} ${b.width}x${b.height}`), touch ? 44 : 24);
     want(small.length === 0, `${where}: the toolbar has targets that are too small: ${small.join(", ")}`);
-    want((await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item][tabindex="0"]').count()) + (await page.locator('.rt[data-path="body"] .rt-toolbar button[data-rt-item]:not([tabindex])').count()) === 1, `${where}: the toolbar isn't one tab stop`);
+    want((await page.locator('[data-testid="text-tools"] .rt-toolbar [data-rt-item][tabindex="0"]').count()) + (await page.locator('[data-testid="text-tools"] .rt-toolbar button[data-rt-item]:not([tabindex])').count()) === 1, `${where}: the toolbar isn't one tab stop`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     want(wide <= 0, `${where}: the page scrolls sideways by ${wide} px`);
     await page.locator('[data-path="heading"] :is(input, textarea)').first().focus();
