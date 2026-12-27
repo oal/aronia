@@ -501,14 +501,14 @@ makes its own gate script or lock.
   assembly. `ContentModel.PackageObjects` gives it only the plain objects that come from packages, through their
   generated serializers.
 - `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is the check between releases of a content
-  package ([10](10-platform.md#writing-a-content-package)): it reports what the schema plan would refuse or delete at a
-  site, a type, field, plain object or enum member gone without `[Retired]` or `[RenamedFrom]`, a changed kind, a
-  field that became required or a new required field without a default, narrowed reference targets or components,
-  `matched` or `matchedInvariant` turned on, and plain object or enum removal whose holding fields weren't retired or
-  gone in a permitted way. An empty baseline or current manifest is refused with a message saying what to do. A test
-  model that includes only the package writes its manifest, which is committed, and the manifest of the latest release
-  is committed beside it; the test compares the two. Move the committed baseline from the current manifest at a
-  release, never before, and let the difference then be the work the release is meant to do.
+  package ([10](10-platform.md#writing-a-content-package)): it plans the two manifests with `SchemaPlanner.Plan` and
+  reports unsupported steps, destructive steps except pruning what the released manifest had retired, required steps,
+  singleton changes and narrowing changes except narrowing caused only by removing component types the released
+  manifest had retired. It also reports a new required field without a default, which the plan doesn't say. An empty
+  baseline or current manifest is refused with a message saying what to do. A test model that includes only the package
+  writes its manifest, which is committed, and the manifest of the latest release is committed beside it; the test
+  compares the two. Move the committed baseline from the current manifest at a release, never before, and let the
+  difference then be the work the release is meant to do.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and

@@ -33,9 +33,10 @@
   -->
   <ItemGroup>
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="AroniaPackageAssembly" />
+    <CompilerVisibleProperty Include="AroniaContentPackage" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(AroniaContentPackage)' == 'true'">
+  <ItemGroup Condition="'$(AroniaContentPackage)' == 'true' and '$(TargetFramework)' != '' and '$(TargetFrameworks)' == ''">
     <None Include="$(MSBuildProjectDirectory)/Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels/$(AssemblyName)" />
   </ItemGroup>
 

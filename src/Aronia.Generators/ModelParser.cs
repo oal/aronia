@@ -1080,40 +1080,69 @@ internal static class ModelParser
             {
                 includes.Add(new ContentInclude(included.Name, MetadataName(included), assembly.Name, LocationInfo.From(location)));
             }
-            if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "Except") is { Key: "Except" } except)
+        }
+
+        foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == ContentModelAttribute))
+        {
+            if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "Except") is not { Key: "Except" } except)
             {
-                if (except.Value.IsNull || except.Value.Kind != TypedConstantKind.Array)
+                continue;
+            }
+            var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault();
+            if (except.Value.IsNull || except.Value.Kind != TypedConstantKind.Array)
+            {
+                includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
+                    "Except must be an array of the package's component types, such as Except = [typeof(EmailInput)]"));
+                continue;
+            }
+            foreach (var item in except.Value.Values)
+            {
+                if (item.Kind != TypedConstantKind.Type || item.Value is not INamedTypeSymbol excluded || excluded.ContainingAssembly is not { } excludedAssembly)
                 {
+                    var namedType = item.Value is ITypeSymbol symbol ? symbol.ToDisplayString() : item.ToCSharpString();
                     includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
-                        "Except must be an array of the package's component types, such as Except = [typeof(EmailInput)]"));
+                        $"it names '{namedType}', which isn't a type of a package assembly"));
                     continue;
                 }
-                foreach (var item in except.Value.Values)
+                var metadata = MetadataName(excluded);
+                if (excludedAssembly.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute) is false)
                 {
-                    if (item.Kind != TypedConstantKind.Type || item.Value is not INamedTypeSymbol excluded || excluded.ContainingAssembly is not { } excludedAssembly)
+                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
+                        $"it names '{excluded.Name}' from assembly '{excludedAssembly.Name}', which isn't a content package ([assembly: ContentPackage])"));
+                    continue;
+                }
+                if (!IsPubliclyAccessible(excluded))
+                {
+                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
+                        $"it names '{excluded.Name}', which isn't public in assembly '{excludedAssembly.Name}'"));
+                    continue;
+                }
+                if (!includes.Any(i => i.AssemblyName == excludedAssembly.Name))
+                {
+                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
+                        $"it names '{excluded.Name}' in assembly '{excludedAssembly.Name}', which isn't included by [ContentModel(Include = typeof(…))] as a content package"));
+                    continue;
+                }
+                var excludedAttribute = ContentAttributeOf(excluded);
+                if (excludedAttribute is null || excludedAttribute.AttributeClass?.ToDisplayString() != ComponentAttribute)
+                {
+                    var kind = excludedAttribute?.AttributeClass?.ToDisplayString() switch
                     {
-                        var namedType = item.Value is ITypeSymbol symbol ? symbol.ToDisplayString() : item.ToCSharpString();
-                        includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
-                            $"it names '{namedType}', which isn't a type of a package assembly"));
-                        continue;
-                    }
-                    var metadata = MetadataName(excluded);
-                    if (excludedAssembly.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute) is false)
-                    {
-                        includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
-                            $"it names '{excluded.Name}' from assembly '{excludedAssembly.Name}', which isn't a content package ([assembly: ContentPackage])"));
-                        continue;
-                    }
-                    if (!IsPubliclyAccessible(excluded))
-                    {
-                        includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
-                            $"it names '{excluded.Name}', which isn't public in assembly '{excludedAssembly.Name}'"));
-                        continue;
-                    }
-                    if (!excludes.Any(e => e.MetadataName == metadata && e.AssemblyName == excludedAssembly.Name))
-                    {
-                        excludes.Add(new ContentExclude(excluded.Name, metadata, CSharpNames.FullName(excluded), excludedAssembly.Name, LocationInfo.From(location)));
-                    }
+                        PageAttribute => "page",
+                        EntryAttribute => "entry",
+                        AssetAttribute => "asset",
+                        ComponentAttribute => "component",
+                        _ => "unknown",
+                    };
+                    var described = kind == "unknown" ? "not a content type of the package"
+                        : kind is "entry" or "asset" ? $"an {kind} type" : $"a {kind} type";
+                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, "[ContentModel(Except = …)]",
+                        $"{excluded.Name} is {described}; only component types can be left out"));
+                    continue;
+                }
+                if (!excludes.Any(e => e.MetadataName == metadata && e.AssemblyName == excludedAssembly.Name))
+                {
+                    excludes.Add(new ContentExclude(excluded.Name, metadata, CSharpNames.FullName(excluded), excludedAssembly.Name, LocationInfo.From(location)));
                 }
             }
         }
@@ -1142,6 +1171,12 @@ internal static class ModelParser
                     $"it names '{packageType.Name}', which isn't public in assembly '{assembly.Name}'"));
                 continue;
             }
+            if (!includes.Any(i => i.AssemblyName == assembly.Name))
+            {
+                includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, attributeText,
+                    $"it names '{packageType.Name}' from package '{assembly.Name}', which isn't included by [ContentModel(Include = typeof(…))]"));
+                continue;
+            }
             var contentAttribute = ContentAttributeOf(packageType);
             if (contentAttribute is null)
             {
@@ -1149,10 +1184,17 @@ internal static class ModelParser
                     $"it names '{packageType.Name}', which isn't a content type of the package"));
                 continue;
             }
+            var metadata = MetadataName(packageType);
             if (contentAttribute.AttributeClass?.ToDisplayString() == ComponentAttribute)
             {
                 includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, attributeText,
                     $"it names the component type '{packageType.Name}': a component belongs to the entry that holds it and can't be limited to sites; leave it out with [ContentModel(Except = [typeof({packageType.Name})])] if the site doesn't want it"));
+                continue;
+            }
+            if (excludes.Any(e => e.MetadataName == metadata && e.AssemblyName == assembly.Name))
+            {
+                includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, attributeText,
+                    $"it names '{packageType.Name}', which is left out by [ContentModel(Except = [typeof({packageType.Name})])]"));
                 continue;
             }
             var siteConstants = arguments.Skip(1)
@@ -1200,7 +1242,6 @@ internal static class ModelParser
             {
                 continue;
             }
-            var metadata = MetadataName(packageType);
             var existing = allowed.FindIndex(a => a.MetadataName == metadata && a.AssemblyName == assembly.Name);
             if (existing >= 0)
             {
@@ -1673,102 +1714,18 @@ internal static class ModelParser
             }
         }
 
-        static string KindOf(AttributeData? attribute) => attribute?.AttributeClass?.ToDisplayString() switch
-        {
-            PageAttribute => "page",
-            EntryAttribute => "entry",
-            AssetAttribute => "asset",
-            ComponentAttribute => "component",
-            _ => "unknown",
-        };
-
         var excludedKeys = new HashSet<(string Assembly, string Type)>();
         var excludedFullNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var exclude in excludes)
         {
-            var location = exclude.Location?.ToLocation();
-            var label = $"[ContentModel(Except = [typeof({exclude.TypeName})])]";
-            var type = FindPackageType(compilation, exclude.MetadataName, exclude.AssemblyName);
-            if (type is null)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{exclude.TypeName}' in assembly '{exclude.AssemblyName}', which wasn't found"));
-                continue;
-            }
-            var assembly = type.ContainingAssembly;
-            if (!included.Contains(assembly.Name) || ReadPackage(assembly, metadata: true) is null)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{exclude.TypeName}' in assembly '{assembly.Name}', which isn't included by [ContentModel(Include = typeof(…))] as a content package"));
-                continue;
-            }
-            if (!IsPubliclyAccessible(type))
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{exclude.TypeName}', which isn't public in assembly '{assembly.Name}'"));
-                continue;
-            }
-            var attribute = ContentAttributeOf(type);
-            if (attribute is null || attribute.AttributeClass?.ToDisplayString() != ComponentAttribute)
-            {
-                var kind = KindOf(attribute);
-                var described = kind == "unknown" ? "not a content type of the package"
-                    : kind is "entry" or "asset" ? $"an {kind} type" : $"a {kind} type";
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"{exclude.TypeName} is {described}; only component types can be left out"));
-                continue;
-            }
-            if (excludedKeys.Add((assembly.Name, exclude.MetadataName)))
-            {
-                excludedFullNames.Add(CSharpNames.FullName(type));
-            }
+            excludedKeys.Add((exclude.AssemblyName, exclude.MetadataName));
+            excludedFullNames.Add(exclude.FullName);
         }
 
         var allowedMap = new Dictionary<(string Assembly, string Type), SortedSet<string>>();
         foreach (var allowed in allowedSites)
         {
-            var location = allowed.Location?.ToLocation();
-            var label = $"[AllowedIn(typeof({allowed.TypeName}), typeof(…))]";
-            var type = FindPackageType(compilation, allowed.MetadataName, allowed.AssemblyName);
-            if (type is null)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{allowed.TypeName}' in assembly '{allowed.AssemblyName}', which wasn't found"));
-                continue;
-            }
-            var assembly = type.ContainingAssembly;
-            if (!included.Contains(assembly.Name))
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{allowed.TypeName}' from package '{assembly.Name}', which isn't included by [ContentModel(Include = typeof(…))]"));
-                continue;
-            }
-            if (!IsPubliclyAccessible(type))
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{allowed.TypeName}', which isn't public in assembly '{assembly.Name}'"));
-                continue;
-            }
-            var attribute = ContentAttributeOf(type);
-            if (attribute is null)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{allowed.TypeName}', which isn't a content type of the package"));
-                continue;
-            }
-            if (attribute.AttributeClass?.ToDisplayString() == ComponentAttribute)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names the component type '{allowed.TypeName}': a component belongs to the entry that holds it and can't be limited to sites; leave it out with [ContentModel(Except = [typeof({allowed.TypeName})])] instead"));
-                continue;
-            }
-            if (excludedKeys.Contains((assembly.Name, allowed.MetadataName)))
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, location, label,
-                    $"it names '{allowed.TypeName}', which is left out by [ContentModel(Except = [typeof({allowed.TypeName})])]"));
-                continue;
-            }
-            var key = (assembly.Name, allowed.MetadataName);
+            var key = (allowed.AssemblyName, allowed.MetadataName);
             if (!allowedMap.TryGetValue(key, out var siteIds))
             {
                 allowedMap[key] = siteIds = new SortedSet<string>(StringComparer.Ordinal);
@@ -1797,7 +1754,6 @@ internal static class ModelParser
             }
         }
 
-        var applied = new HashSet<(string Assembly, string Type)>();
         foreach (var (_, assembly, package) in packages)
         {
             var scope = PackageScopeOf(compilation, assembly);
@@ -1819,21 +1775,9 @@ internal static class ModelParser
                 if (allowedMap.TryGetValue(key, out var siteIds))
                 {
                     parsed = parsed with { AllowedSites = siteIds.ToEquatableArray() };
-                    applied.Add(key);
                 }
                 types.Add(parsed);
             }
-        }
-        foreach (var (assembly, type) in allowedMap.Keys)
-        {
-            if (applied.Contains((assembly, type)))
-            {
-                continue;
-            }
-            var allowed = allowedSites.FirstOrDefault(a => a.AssemblyName == assembly && a.MetadataName == type);
-            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting, allowed?.Location?.ToLocation(),
-                $"[AllowedIn(typeof({allowed?.TypeName ?? type}), typeof(…))]",
-                $"it names '{allowed?.TypeName ?? type}', which isn't an entry type the model reads from the package"));
         }
         return new PackageReadResult(types.ToEquatableArray(), default,
             included.OrderBy(a => a, StringComparer.Ordinal).ToEquatableArray(),

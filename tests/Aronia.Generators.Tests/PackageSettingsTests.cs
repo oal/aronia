@@ -801,4 +801,24 @@ public sealed class PackageSettingsTests
             }
         }
     }
+
+
+    [Fact]
+    public void A_package_with_labels_and_no_content_package_property_warns_that_they_arent_packed()
+    {
+        var files = new (string Path, string Text)[]
+        {
+            ("/package/Labels.en.resx", """
+                <root><data name="formEntry"><value>Form</value></data></root>
+                """),
+        };
+        var without = GeneratorHarness.RunGeneratorInAssemblyWithProperties(PackageNames[0], new ModelGenerator(), files, new Dictionary<string, string>(), PackageSource(PackageNames[0]));
+        var warning = Assert.Single(without.GeneratorDiagnostics, d => d.Id == "ARN0049" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Contains(PackageNames[0], warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("AroniaContentPackage=true", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var with = GeneratorHarness.RunGeneratorInAssemblyWithProperties(PackageNames[0], new ModelGenerator(), files,
+            new Dictionary<string, string> { ["build_property.AroniaContentPackage"] = "true" }, PackageSource(PackageNames[0]));
+        Assert.DoesNotContain(with.GeneratorDiagnostics, d => d.Id == "ARN0049");
+    }
 }

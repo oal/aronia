@@ -1135,10 +1135,10 @@ await catalog.AppendAsync(session, FormEvents.Submitted, null, null,
 A NuGet package can bring entry and component types to a site's model without changing the site's own C# types
 ([04](04-schema.md#content-types-from-packages), [ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)).
 The package builds like any library; it declares what it is and its prefix, and a site names it. It writes no manifest
-and has no host. `Aronia.Forms` is this kind of package.
+and has no host.
 
 **The project.** Reference `Aronia.Abstractions`, which carries the attributes, the source generator, its build target
-and the packing and copying of the package's labels. Mark the project packable and as a content package:
+and the packing and reading of the package's labels. Mark the project packable and as a content package:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1181,10 +1181,10 @@ package's types. It can:
 
 **Labels.** The package ships `Labels.{language}.resx` files beside its types, in the model's key form (`{type}`,
 `{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)). With `AroniaContentPackage=true`,
-`Aronia.Abstractions` packs them into `buildTransitive/labels/<AssemblyName>/` whatever the package id is. A site
-build, or a project referencing a package project, adds the label files of its package and project references
-directly to `AdditionalFiles`, with the referenced assembly's name in `AroniaPackageAssembly` metadata that
-`CompilerVisibleItemMetadata` exposes to the generator. The generator compares that assembly name with the included
+`Aronia.Abstractions` packs them into `buildTransitive/labels/<AssemblyName>/` whatever the package id is, also in the
+outer build of a multi-targeted package. A site build, or a project referencing a package project, adds the label files
+of its package and project references directly to `AdditionalFiles`, with the referenced assembly's name in
+`AroniaPackageAssembly` metadata that `CompilerVisibleItemMetadata` exposes to the generator. The generator compares that assembly name with the included
 package assemblies case-sensitively.
 
 The site's own label for the same key wins, key by key and language by language. Two packages giving one key different
@@ -1199,12 +1199,10 @@ nothing.
 the package's test model (in this repository `tests/Aronia.TestPackageModel`). Commit the manifest of the latest release
 beside it as the baseline and test that `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is empty.
 For a first release, commit the first release's manifest as the baseline; a null or empty baseline is refused with a message saying to commit it.
-`Compare` reports what the schema plan would refuse or delete at a site: a type, field, plain object or enum member
-gone when the released manifest didn't retire or rename it with `[RenamedFrom]`; a changed kind; a field that became
-required or a new required field without a default; narrowed lists of allowed component or reference types;
-`matched` or `matchedInvariant` turned on; and a changed key without `[RenamedFrom]`. Removing a plain object or an
-enum is accepted when every field that held it in the baseline is retired there or gone in a permitted way, and is
-reported otherwise; a removed enum member is always reported unless it was renamed. **At a release, move the committed
+`Compare` plans the two manifests with `SchemaPlanner.Plan` and reports unsupported steps; destructive steps except
+pruning what the released manifest had retired; required steps; singleton changes; and narrowing changes, except
+narrowing caused only by removing component types the released manifest had retired. It also reports a new required
+field without a default, which the plan doesn't say. **At a release, move the committed
 baseline**: copy the current manifest over the released one in the release commit, after the package's changes are
 final, never earlier; the next change is then measured against what users of that release have. For a break on purpose,
 move the baseline by hand and say so in the package's release notes. Use `ContentPackageDefaults.Compare` in the same

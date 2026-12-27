@@ -280,4 +280,37 @@ public sealed class PackageUpdateTests
             VersionedPackageModel.UsePackage();
         }
     }
+
+
+    [Fact]
+    public async Task An_entry_stays_served_in_a_site_its_type_is_no_longer_allowed_in()
+    {
+        VersionedPackageModel.Use(m => Type(m, "surveyForm")["allowedSites"] = new JsonArray("main", "docs"));
+        var host = await StartAsync();
+        await using var _ = host;
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "docs",
+            ["fields"] = new JsonObject { ["name"] = "Docs survey" },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        VersionedPackageModel.Use(m => Type(m, "surveyForm")["allowedSites"] = new JsonArray("main"));
+        var next = await host.RestartAsync();
+        await host.DisposeAsync();
+        await using var restarted = next;
+
+        var served = (await restarted.Query.GetJson($"entries/{id}?site=docs")).Expect(HttpStatusCode.OK);
+        Assert.Equal("Docs survey", (string?)served.Json["fields"]!["name"]);
+
+        var refused = (await restarted.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "docs",
+            ["fields"] = new JsonObject { ["name"] = "Another" },
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("'surveyForm' entries belong to the site 'main', not 'docs'.", (string?)refused["detail"]);
+    }
 }

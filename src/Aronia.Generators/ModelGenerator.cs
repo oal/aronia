@@ -107,21 +107,24 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Select(static (input, _) => input.Right is null ? default(EquatableArray<DiagnosticInfo>) : ModelParser.CheckPackageAssembly(input.Left))
             .WithTrackingName("SourcePackageChecks");
 
-        var emitInput = types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(packages).Combine(sourcePackage).Combine(sourcePackageChecks)
+        var contentPackageProperty = context.AnalyzerConfigOptionsProvider
+            .Select(static (provider, _) => provider.GlobalOptions.TryGetValue("build_property.AroniaContentPackage", out var value) ? value : "")
+            .WithTrackingName("ContentPackageProperty");
+        var emitInput = types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(packages).Combine(sourcePackage).Combine(sourcePackageChecks).Combine(contentPackageProperty)
             .WithTrackingName("EmitInput");
         context.RegisterSourceOutput(emitInput, static (spc, input) =>
         {
-            var ((((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), packageModels), sourcePackageModel), packageCheckModels) = input;
-            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, packageModels, sourcePackageModel, packageCheckModels);
+            var (((((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), packageModels), sourcePackageModel), packageCheckModels), contentPackageProperty) = input;
+            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, packageModels, sourcePackageModel, packageCheckModels, contentPackageProperty);
         });
     }
 
     private static void Emit(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<TypeModel> builtIns, EquatableArray<SiteModel> sites, EquatableArray<ModelMarker> markers,
-        EquatableArray<LabelFile> labelFiles, GroupsModel groups, PackageReadResult packages, PackageInfo? sourcePackage, EquatableArray<DiagnosticInfo> sourcePackageChecks)
+        EquatableArray<LabelFile> labelFiles, GroupsModel groups, PackageReadResult packages, PackageInfo? sourcePackage, EquatableArray<DiagnosticInfo> sourcePackageChecks, string contentPackageProperty)
     {
         if (sourcePackage is not null)
         {
-            EmitPackage(context, declared, sites, labelFiles.Where(f => f.Package is null).ToEquatableArray(), sourcePackage, sourcePackageChecks);
+            EmitPackage(context, declared, sites, labelFiles.Where(f => f.Package is null).ToEquatableArray(), sourcePackage, sourcePackageChecks, contentPackageProperty);
             return;
         }
         var declaredAll = declared;
@@ -272,9 +275,13 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
     /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
     private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites,
-        EquatableArray<LabelFile> labelFiles, PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks)
+        EquatableArray<LabelFile> labelFiles, PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks, string contentPackageProperty)
     {
         var hasErrors = false;
+        if (labelFiles.Count > 0 && !string.Equals(contentPackageProperty, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LabelsNotPacked, package.PrefixLocation?.ToLocation(), package.AssemblyName));
+        }
         if (!ModelParser.IsValidPackagePrefix(package.Prefix))
         {
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, package.PrefixLocation?.ToLocation(), "[assembly: ContentPackage]", package.AssemblyName,

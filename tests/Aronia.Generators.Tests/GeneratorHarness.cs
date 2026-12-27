@@ -45,6 +45,11 @@ internal static class GeneratorHarness
     public static Run RunGeneratorInAssembly(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text, string? Package)> additionalFiles, params string[] sources) =>
         RunGeneratorCore(assemblyName, generator, additionalFiles, Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
 
+    /// <summary>Runs the generator for an assembly with additional files and visible MSBuild properties (such as <c>AroniaContentPackage</c>).</summary>
+    public static Run RunGeneratorInAssemblyWithProperties(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
+        IReadOnlyDictionary<string, string> globalOptions, params string[] sources) =>
+        RunGeneratorCoreWithOptions(assemblyName, generator, WithoutPackages(additionalFiles), Array.Empty<MetadataReference>(), allowCompileErrors: false, globalOptions, sources);
+
     /// <summary>Runs the generator for a test that expects the model's C# itself not to compile (an error the C# compiler leaves).</summary>
     public static Run RunGeneratorAllowingCompileErrors(IIncrementalGenerator generator, params string[] sources) =>
         RunGenerator(generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: true, sources);
@@ -83,7 +88,11 @@ internal static class GeneratorHarness
         [.. files.Select(f => (f.Path, f.Text, (string?)null))];
 
     private static Run RunGeneratorCore(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text, string? Package)> additionalFiles,
-        IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, params string[] sources)
+        IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, params string[] sources) =>
+        RunGeneratorCoreWithOptions(assemblyName, generator, additionalFiles, extraReferences, allowCompileErrors, null, sources);
+
+    private static Run RunGeneratorCoreWithOptions(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text, string? Package)> additionalFiles,
+        IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, IReadOnlyDictionary<string, string>? globalOptions, string[] sources)
     {
         var compilation = CSharpCompilation.Create(
             assemblyName,
@@ -92,7 +101,7 @@ internal static class GeneratorHarness
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()],
             additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: ParseOptions,
-            optionsProvider: new InMemoryOptionsProvider(additionalFiles));
+            optionsProvider: new InMemoryOptionsProvider(additionalFiles, globalOptions));
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         var run = new Run(driver.GetRunResult(), output);
         if (!allowCompileErrors)
@@ -159,31 +168,29 @@ internal static class GeneratorHarness
     private sealed class InMemoryOptionsProvider : AnalyzerConfigOptionsProvider
     {
         private readonly Dictionary<string, string?> _packages;
-        private static readonly InMemoryOptions Empty = new(null);
+        private readonly InMemoryOptions _global;
+        private static readonly InMemoryOptions None = new(new Dictionary<string, string>());
 
-        public InMemoryOptionsProvider(IReadOnlyList<(string Path, string Text, string? Package)> files) =>
+        public InMemoryOptionsProvider(IReadOnlyList<(string Path, string Text, string? Package)> files, IReadOnlyDictionary<string, string>? globalOptions)
+        {
             _packages = files.GroupBy(f => f.Path, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Package, StringComparer.Ordinal);
+            _global = globalOptions is null ? None : new InMemoryOptions(globalOptions);
+        }
 
-        public override AnalyzerConfigOptions GlobalOptions => Empty;
+        public override AnalyzerConfigOptions GlobalOptions => _global;
 
-        public override AnalyzerConfigOptions GetOptions(Microsoft.CodeAnalysis.SyntaxTree tree) => Empty;
+        public override AnalyzerConfigOptions GetOptions(Microsoft.CodeAnalysis.SyntaxTree tree) => None;
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) =>
-            _packages.TryGetValue(textFile.Path, out var package) ? new InMemoryOptions(package) : Empty;
+            _packages.TryGetValue(textFile.Path, out var package) && package is not null
+                ? new InMemoryOptions(new Dictionary<string, string> { [LabelFiles.PackageAssemblyOption] = package })
+                : None;
     }
 
-    private sealed class InMemoryOptions(string? package) : AnalyzerConfigOptions
+    private sealed class InMemoryOptions(IReadOnlyDictionary<string, string> values) : AnalyzerConfigOptions
     {
-        public override bool TryGetValue(string key, out string value)
-        {
-            if (package is not null && string.Equals(key, LabelFiles.PackageAssemblyOption, StringComparison.Ordinal))
-            {
-                value = package;
-                return true;
-            }
-            value = "";
-            return false;
-        }
+        public override bool TryGetValue(string key, out string value) =>
+            values.TryGetValue(key, out value!);
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText

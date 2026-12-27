@@ -279,10 +279,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
     private static HashSet<INamedTypeSymbol> ModelAllowedTypes(Compilation compilation)
     {
         var result = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var assemblies = compilation.SourceModule.ReferencedAssemblySymbols
-            .Where(a => a.Name == "Aronia.Abstractions" || a.Modules.Any(m => m.ReferencedAssemblies.Any(r => r.Name == "Aronia.Abstractions")))
-            .Append(compilation.Assembly);
-        foreach (var type in assemblies.SelectMany(a => Types(a.GlobalNamespace)))
+        foreach (var type in ModelAssemblies(compilation).SelectMany(a => Types(a.GlobalNamespace)))
         {
             foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass is { IsGenericType: false } c && c.ToDisplayString() == "Aronia.AllowedInAttribute"))
             {
@@ -307,12 +304,43 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         return type.AllInterfaces.Contains(queried, SymbolEqualityComparer.Default);
     }
 
-    /// <summary>The types a query can read: pages, entries, assets and standalone components, here and in referenced models.</summary>
-    private static IReadOnlyList<INamedTypeSymbol> EntryTypes(Compilation compilation) =>
+    /// <summary>The types a query can read: pages, entries, assets and standalone components, here and in referenced models, except package component types the model leaves out.</summary>
+    private static IReadOnlyList<INamedTypeSymbol> EntryTypes(Compilation compilation)
+    {
+        var assemblies = ModelAssemblies(compilation).ToList();
+        var excluded = ExcludedTypes(assemblies);
+        return assemblies.SelectMany(a => Types(a.GlobalNamespace))
+            .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(IsEntryKind) && !excluded.Contains(t.OriginalDefinition)).ToList();
+    }
+
+    private static IEnumerable<IAssemblySymbol> ModelAssemblies(Compilation compilation) =>
         compilation.SourceModule.ReferencedAssemblySymbols
             .Where(a => a.Name == "Aronia.Abstractions" || a.Modules.Any(m => m.ReferencedAssemblies.Any(r => r.Name == "Aronia.Abstractions")))
-            .Append(compilation.Assembly).SelectMany(a => Types(a.GlobalNamespace))
-            .Where(t => t is { IsAbstract: false, TypeKind: TypeKind.Class } && t.GetAttributes().Any(IsEntryKind)).ToList();
+            .Append(compilation.Assembly);
+
+    /// <summary>The package component types left out by <c>[ContentModel(Except = […])]</c> on a model class, in this or a referenced model assembly.</summary>
+    private static HashSet<INamedTypeSymbol> ExcludedTypes(IEnumerable<IAssemblySymbol> assemblies)
+    {
+        var result = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in assemblies.SelectMany(a => Types(a.GlobalNamespace)))
+        {
+            foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.ContentModelAttribute"))
+            {
+                if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "Except") is { Key: "Except" } except &&
+                    except.Value.Kind == TypedConstantKind.Array)
+                {
+                    foreach (var value in except.Value.Values)
+                    {
+                        if (value.Kind == TypedConstantKind.Type && value.Value is INamedTypeSymbol excluded)
+                        {
+                            result.Add(excluded.OriginalDefinition);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
 
     private static bool IsEntryKind(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() switch
     {

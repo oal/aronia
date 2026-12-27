@@ -1,5 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
-using Aronia.TestPackageModel;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -7,7 +8,7 @@ namespace Aronia.IntegrationTests;
 /// <summary>
 /// The check between releases of a content package (docs/spec/10-platform.md#writing-a-content-package): the test
 /// model that includes only the package writes its manifest, and the committed manifest of the latest release is the
-/// baseline. Removing a field or type that wasn't retired in the release fails.
+/// baseline. The check plans the two manifests with <see cref="Aronia.Schema.SchemaPlanner"/>.
 /// </summary>
 public sealed class ContentPackageReleaseTests
 {
@@ -17,63 +18,17 @@ public sealed class ContentPackageReleaseTests
     private static string Read(string path) =>
         File.ReadAllText(Path.Combine(ManifestTests.RepositoryRoot(), path)).Replace("\r\n", "\n", StringComparison.Ordinal);
 
-    [Fact]
-    public void The_test_packages_current_manifest_only_removes_what_the_release_retired()
-    {
-        Assert.Empty(ContentPackageReleases.Compare(Read(Released), Read(Current)));
-        Assert.Equal(PackageOnlyModel.ManifestJson + "\n", Read(Released));
-    }
-
-    [Fact]
-    public void A_removed_field_that_wasnt_retired_in_the_release_fails()
-    {
-        var released = Read(Released);
-        var current = JsonNode.Parse(released)!.AsObject();
-        var form = current["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!;
-        form["fields"]!.AsArray().Remove(form["fields"]!.AsArray().Single(f => (string?)f!["key"] == "hint")!);
-
-        var differences = ContentPackageReleases.Compare(released, current.ToJsonString());
-        var difference = Assert.Single(differences);
-        Assert.Contains("surveyForm.hint", difference, StringComparison.Ordinal);
-        Assert.Contains("wasn't retired", difference, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_removed_type_that_wasnt_retired_in_the_release_fails_and_a_retired_one_is_allowed()
-    {
-        var released = Read(Released);
-        var current = JsonNode.Parse(released)!.AsObject();
-        current["types"]!.AsArray().Remove(current["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!);
-        Assert.Contains(ContentPackageReleases.Compare(released, current.ToJsonString()),
-            d => d.Contains("type 'surveyForm'", StringComparison.Ordinal) && d.Contains("wasn't retired", StringComparison.Ordinal));
-
-        var retired = JsonNode.Parse(released)!.AsObject();
-        retired["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!["retired"] = true;
-        Assert.Empty(ContentPackageReleases.Compare(retired.ToJsonString(), current.ToJsonString()));
-    }
-
-    [Fact]
-    public void A_retired_field_can_be_removed_and_a_renamed_field_still_counts_as_there()
-    {
-        var released = JsonNode.Parse(Read(Released))!.AsObject();
-        var form = released["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!;
-        form["fields"]!.AsArray().Single(f => (string?)f!["key"] == "hint")!["retired"] = true;
-        var current = released.DeepClone().AsObject();
-        var removed = current["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!["fields"]!.AsArray();
-        removed.Remove(removed.Single(f => (string?)f!["key"] == "hint")!);
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
-
-        var renamedReleased = JsonNode.Parse(Read(Released))!.AsObject();
-        var renamedCurrent = JsonNode.Parse(Read(Released))!.AsObject();
-        var renamedField = renamedCurrent["types"]!.AsArray().Single(t => (string?)t!["key"] == "surveyForm")!["fields"]!.AsArray()
-            .Single(f => (string?)f!["key"] == "hint")!;
-        renamedField["key"] = "message";
-        renamedField["renamedFrom"] = new JsonArray("hint");
-        Assert.Empty(ContentPackageReleases.Compare(renamedReleased.ToJsonString(), renamedCurrent.ToJsonString()));
-    }
-
-
     private static JsonObject Clone(string path) => JsonNode.Parse(Read(path))!.AsObject();
+
+    private static JsonObject WithHash(JsonObject manifest)
+    {
+        manifest.Remove("hash");
+        manifest["hash"] = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+        return manifest;
+    }
+
+    private static IReadOnlyList<string> Compare(JsonObject released, JsonObject current) =>
+        ContentPackageReleases.Compare(WithHash(released).ToJsonString(), WithHash(current).ToJsonString());
 
     private static JsonObject TypeOf(JsonObject manifest, string key) =>
         (JsonObject)manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == key)!;
@@ -83,6 +38,21 @@ public sealed class ContentPackageReleaseTests
 
     private static void AddField(JsonObject manifest, string typeKey, string json) =>
         TypeOf(manifest, typeKey)["fields"]!.AsArray().Add(JsonNode.Parse(json)!);
+
+    private static JsonObject AddComponentType(JsonObject manifest, string from, string key, string name)
+    {
+        var copy = TypeOf(manifest, from).DeepClone().AsObject();
+        copy["key"] = key;
+        copy["name"] = name;
+        manifest["types"]!.AsArray().Add(copy);
+        return copy;
+    }
+
+    [Fact]
+    public void The_test_packages_current_manifest_only_removes_what_the_release_retired()
+    {
+        Assert.Empty(ContentPackageReleases.Compare(Read(Released), Read(Current)));
+    }
 
     [Fact]
     public void An_empty_baseline_or_current_manifest_says_what_to_do()
@@ -98,17 +68,64 @@ public sealed class ContentPackageReleaseTests
     }
 
     [Fact]
+    public void A_removed_field_that_wasnt_retired_in_the_release_fails()
+    {
+        var released = Clone(Released);
+        var current = Clone(Released);
+        var fields = TypeOf(current, "surveyForm")["fields"]!.AsArray();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "hint")!);
+
+        var differences = Compare(released, current);
+        var difference = Assert.Single(differences);
+        Assert.Contains("surveyForm.hint", difference, StringComparison.Ordinal);
+        Assert.Contains("Retired", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_removed_type_that_wasnt_retired_in_the_release_fails_and_a_retired_one_is_allowed()
+    {
+        var released = Clone(Released);
+        var current = Clone(Released);
+        current["types"]!.AsArray().Remove(TypeOf(current, "surveyForm"));
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("type 'surveyForm'", StringComparison.Ordinal) && d.Contains("Retired", StringComparison.Ordinal));
+
+        var retired = Clone(Released);
+        TypeOf(retired, "surveyForm")["retired"] = true;
+        Assert.Empty(Compare(retired, current));
+    }
+
+    [Fact]
+    public void A_retired_field_can_be_removed_and_a_renamed_field_still_counts_as_there()
+    {
+        var released = Clone(Released);
+        Field(released, "surveyForm", "hint")["retired"] = true;
+        var current = released.DeepClone().AsObject();
+        var removed = TypeOf(current, "surveyForm")["fields"]!.AsArray();
+        removed.Remove(removed.Single(f => (string?)f!["key"] == "hint")!);
+        Assert.Empty(Compare(released, current));
+
+        var renamedReleased = Clone(Released);
+        var renamedCurrent = Clone(Released);
+        var renamedField = Field(renamedCurrent, "surveyForm", "hint");
+        renamedField["key"] = "message";
+        renamedField["renamedFrom"] = new JsonArray("hint");
+        Assert.Empty(Compare(renamedReleased, renamedCurrent));
+    }
+
+    [Fact]
     public void A_changed_type_or_field_kind_fails()
     {
         var current = Clone(Current);
         TypeOf(current, "surveyForm")["kind"] = "component";
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("type 'surveyForm' changed kind from entry to component", StringComparison.Ordinal));
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("type 'surveyForm'", StringComparison.Ordinal) && d.Contains("entry to component", StringComparison.Ordinal));
 
         current = Clone(Current);
         Field(current, "surveyForm", "hint")["kind"] = "number";
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.hint' changed kind from text to number", StringComparison.Ordinal));
+        Field(current, "surveyForm", "hint")["format"] = "int32";
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("field 'surveyForm.hint'", StringComparison.Ordinal) && d.Contains("text to number", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -116,8 +133,8 @@ public sealed class ContentPackageReleaseTests
     {
         var current = Clone(Current);
         Field(current, "surveyForm", "hint")["required"] = true;
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.hint' became required", StringComparison.Ordinal));
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("field 'surveyForm.hint'", StringComparison.Ordinal) && d.Contains("required", StringComparison.Ordinal));
 
         current = Clone(Current);
         AddField(current, "surveyForm", """
@@ -126,11 +143,11 @@ public sealed class ContentPackageReleaseTests
               "default": null, "constraints": {}, "builtIn": false
             }
             """);
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
+        Assert.Contains(Compare(Clone(Released), current),
             d => d.Contains("field 'surveyForm.extra' is new and required without a default", StringComparison.Ordinal));
 
         Field(current, "surveyForm", "extra")["default"] = "x";
-        Assert.Empty(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()));
+        Assert.Empty(Compare(Clone(Released), current));
 
         current = Clone(Current);
         AddField(current, "surveyForm", """
@@ -139,7 +156,7 @@ public sealed class ContentPackageReleaseTests
               "default": null, "constraints": {}, "builtIn": false
             }
             """);
-        Assert.Empty(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()));
+        Assert.Empty(Compare(Clone(Released), current));
     }
 
     [Fact]
@@ -147,16 +164,23 @@ public sealed class ContentPackageReleaseTests
     {
         var released = Clone(Current);
         var current = Clone(Current);
+        AddComponentType(released, "surveyText", "surveyOther", "SurveyOther");
+        AddComponentType(current, "surveyText", "surveyOther", "SurveyOther");
         Field(released, "surveyForm", "inputs")["components"]!.AsArray().Add("surveyOther");
-        Assert.Contains(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.inputs' stopped allowing component type(s) surveyOther", StringComparison.Ordinal));
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("field 'surveyForm.inputs'", StringComparison.Ordinal) && d.Contains("surveyOther", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal));
 
         released = Clone(Current);
         current = Clone(Current);
+        var answer = Clone(Current);
+        TypeOf(answer, "surveyForm")["key"] = "surveyAnswer";
+        TypeOf(answer, "surveyAnswer")["name"] = "SurveyAnswer";
+        released["types"]!.AsArray().Add(TypeOf(answer, "surveyAnswer").DeepClone());
+        current["types"]!.AsArray().Add(TypeOf(answer, "surveyAnswer").DeepClone());
         AddField(released, "surveyForm", """
             {
               "key": "owner", "kind": "ref", "format": null, "required": false, "nullable": true, "localized": false,
-              "default": null, "constraints": {}, "builtIn": false, "targets": ["surveyForm", "surveyText"]
+              "default": null, "constraints": {}, "builtIn": false, "targets": ["surveyForm", "surveyAnswer"]
             }
             """);
         AddField(current, "surveyForm", """
@@ -165,64 +189,57 @@ public sealed class ContentPackageReleaseTests
               "default": null, "constraints": {}, "builtIn": false, "targets": ["surveyForm"]
             }
             """);
-        Assert.Contains(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.owner' stopped allowing reference target(s) surveyText", StringComparison.Ordinal));
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("field 'surveyForm.owner'", StringComparison.Ordinal) && d.Contains("surveyAnswer", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Turning_matched_or_matched_invariant_on_fails()
+    public void Turning_matched_on_fails_and_matched_invariant_without_a_matched_list_is_accepted()
     {
         var current = Clone(Current);
-        Field(current, "surveyForm", "hint")["matched"] = true;
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.hint' turned [Matched] on", StringComparison.Ordinal));
+        Field(current, "surveyForm", "inputs")["matched"] = true;
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("surveyForm.inputs", StringComparison.Ordinal) && d.Contains("[Matched]", StringComparison.Ordinal));
 
         current = Clone(Current);
         Field(current, "surveyForm", "tags")["matchedInvariant"] = true;
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.tags' turned [MatchedInvariant] on", StringComparison.Ordinal));
+        Assert.Empty(Compare(Clone(Released), current));
     }
 
     [Fact]
     public void Removing_a_plain_object_or_enum_needs_its_holding_fields_retired_or_gone_in_a_permitted_way()
     {
-        var current = Clone(Current);
-        current["objects"] = new JsonArray();
-        var differences = ContentPackageReleases.Compare(Read(Released), current.ToJsonString());
-        Assert.Contains(differences, d => d.Contains("plain object 'SurveyMeta' is gone", StringComparison.Ordinal));
-
         var released = Clone(Current);
-        current = Clone(Current);
+        var current = Clone(Current);
         current["objects"] = new JsonArray();
         var fields = TypeOf(current, "surveyForm")["fields"]!.AsArray();
         fields.Remove(fields.Single(f => (string?)f!["key"] == "meta")!);
-        differences = ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString());
-        Assert.Contains(differences, d => d.Contains("plain object 'SurveyMeta' is gone", StringComparison.Ordinal));
-        Assert.Contains(differences, d => d.Contains("field 'surveyForm.meta' is gone", StringComparison.Ordinal));
+        var differences = Compare(released, current);
+        Assert.Contains(differences, d => d.Contains("surveyForm.meta", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
 
         released = Clone(Current);
+        current = Clone(Current);
         Field(released, "surveyForm", "meta")["retired"] = true;
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
+        fields = TypeOf(current, "surveyForm")["fields"]!.AsArray();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "meta")!);
+        current["objects"] = new JsonArray();
+        Assert.Empty(Compare(released, current));
 
+        released = Clone(Current);
         current = Clone(Current);
         current["enums"] = new JsonArray();
-        differences = ContentPackageReleases.Compare(Read(Released), current.ToJsonString());
-        Assert.Contains(differences, d => d.Contains("enum 'SurveyTone' is gone", StringComparison.Ordinal));
+        fields = TypeOf(current, "surveyForm")["fields"]!.AsArray();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "tone")!);
+        differences = Compare(released, current);
+        Assert.Contains(differences, d => d.Contains("surveyForm.tone", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
 
         released = Clone(Current);
+        current = Clone(Current);
         Field(released, "surveyForm", "tone")["retired"] = true;
         fields = TypeOf(current, "surveyForm")["fields"]!.AsArray();
         fields.Remove(fields.Single(f => (string?)f!["key"] == "tone")!);
         current["enums"] = new JsonArray();
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
-
-        released = Clone(Current);
-        TypeOf(released, "surveyForm")["retired"] = true;
-        current = Clone(Current);
-        var types = current["types"]!.AsArray();
-        types.Remove(types.Single(t => (string?)t!["key"] == "surveyForm")!);
-        current["objects"] = new JsonArray();
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
+        Assert.Empty(Compare(released, current));
     }
 
     [Fact]
@@ -231,14 +248,14 @@ public sealed class ContentPackageReleaseTests
         var current = Clone(Current);
         var tone = current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!;
         tone["values"]!.AsArray().Remove(tone["values"]!.AsArray().Single(v => (string?)v == "plain")!);
-        Assert.Contains(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()),
-            d => d.Contains("enum member 'SurveyTone.plain' is gone", StringComparison.Ordinal));
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("surveyForm.tone", StringComparison.Ordinal) && d.Contains("plain", StringComparison.Ordinal) && d.Contains("[RenamedFrom]", StringComparison.Ordinal));
 
         current = Clone(Current);
         tone = current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!;
         tone["values"] = new JsonArray("friendly", "formal");
         tone["renamedFrom"] = JsonNode.Parse("""{ "formal": ["plain"] }""")!;
-        Assert.Empty(ContentPackageReleases.Compare(Read(Released), current.ToJsonString()));
+        Assert.Empty(Compare(Clone(Released), current));
     }
 
     [Fact]
@@ -247,24 +264,166 @@ public sealed class ContentPackageReleaseTests
         var released = Clone(Current);
         var current = Clone(Current);
         Field(current, "surveyForm", "hint")["key"] = "message";
-        Assert.Contains(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()),
-            d => d.Contains("field 'surveyForm.hint' is gone and wasn't retired or renamed with [RenamedFrom]", StringComparison.Ordinal));
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("field 'surveyForm.hint'", StringComparison.Ordinal) && d.Contains("RenamedFrom", StringComparison.Ordinal));
 
         current = Clone(Current);
         var message = Field(current, "surveyForm", "hint");
         message["key"] = "message";
         message["renamedFrom"] = new JsonArray("hint");
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
+        Assert.Empty(Compare(released, current));
 
         current = Clone(Current);
         TypeOf(current, "surveyForm")["key"] = "surveyFormV2";
-        Assert.Contains(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()),
-            d => d.Contains("type 'surveyForm' is gone and wasn't retired or renamed with [RenamedFrom]", StringComparison.Ordinal));
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("type 'surveyForm'", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
 
         current = Clone(Current);
         var renamed = TypeOf(current, "surveyForm");
         renamed["key"] = "surveyFormV2";
         renamed["renamedFrom"] = new JsonArray("surveyForm");
-        Assert.Empty(ContentPackageReleases.Compare(released.ToJsonString(), current.ToJsonString()));
+        Assert.Empty(Compare(released, current));
+    }
+
+    [Fact]
+    public void A_localized_field_cannot_become_invariant()
+    {
+        var released = Clone(Current);
+        TypeOf(released, "surveyForm")["localized"] = true;
+        Field(released, "surveyForm", "hint")["localized"] = true;
+        var current = released.DeepClone().AsObject();
+        Field(current, "surveyForm", "hint")["localized"] = false;
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm.hint", StringComparison.Ordinal) && d.Contains("invariant", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Renaming_a_field_and_giving_its_key_to_a_new_field_in_one_release_fails()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        var message = Field(current, "surveyForm", "hint");
+        message["key"] = "message";
+        message["renamedFrom"] = new JsonArray("hint");
+        AddField(current, "surveyForm", """
+            {
+              "key": "hint", "kind": "text", "format": null, "required": false, "nullable": false, "localized": false,
+              "default": null, "constraints": {}, "builtIn": false
+            }
+            """);
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm.hint", StringComparison.Ordinal) && d.Contains("surveyForm.message", StringComparison.Ordinal) && d.Contains("unsupported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Merging_two_fields_with_renamed_from_fails()
+    {
+        var released = Clone(Current);
+        var hint2 = Field(released, "surveyForm", "hint").DeepClone().AsObject();
+        hint2["key"] = "hint2";
+        TypeOf(released, "surveyForm")["fields"]!.AsArray().Add(hint2);
+        var current = Clone(Current);
+        var message = Field(current, "surveyForm", "hint");
+        message["key"] = "message";
+        message["renamedFrom"] = new JsonArray("hint", "hint2");
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm.hint2", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Merging_two_types_with_renamed_from_fails()
+    {
+        var released = Clone(Current);
+        var other = TypeOf(released, "surveyForm").DeepClone().AsObject();
+        other["key"] = "surveyOther";
+        other["name"] = "SurveyOther";
+        other.Remove("labels");
+        released["types"]!.AsArray().Add(other);
+        var current = Clone(Current);
+        var merged = TypeOf(current, "surveyForm");
+        merged["key"] = "surveyMerged";
+        merged["name"] = "SurveyMerged";
+        merged["renamedFrom"] = new JsonArray("surveyForm", "surveyOther");
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyOther", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Moving_a_field_to_another_plain_object_class_while_the_old_class_stays_fails()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        var otherMeta = JsonNode.Parse("""
+            {
+              "name": "OtherMeta",
+              "fields": [
+                { "key": "note", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+              ]
+            }
+            """)!.AsObject();
+        current["objects"]!.AsArray().Add(otherMeta);
+        Field(current, "surveyForm", "meta")["object"] = "OtherMeta";
+        AddField(released, "surveyForm", """
+            {
+              "key": "kept", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false,
+              "default": null, "constraints": {}, "builtIn": false, "object": "SurveyMeta"
+            }
+            """);
+        AddField(current, "surveyForm", """
+            {
+              "key": "kept", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false,
+              "default": null, "constraints": {}, "builtIn": false, "object": "SurveyMeta"
+            }
+            """);
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm.meta", StringComparison.Ordinal) && (d.Contains("narrowing", StringComparison.Ordinal) || d.Contains("unsupported", StringComparison.Ordinal) || d.Contains("destructive", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Removing_visibility_from_a_field_fails()
+    {
+        var released = Clone(Current);
+        Field(released, "surveyForm", "hint")["visibility"] = new JsonArray("members");
+        var current = released.DeepClone().AsObject();
+        Field(current, "surveyForm", "hint").AsObject().Remove("visibility");
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm.hint", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Making_a_type_a_singleton_fails()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        TypeOf(current, "surveyForm")["singleton"] = true;
+        Assert.Contains(Compare(released, current),
+            d => d.Contains("surveyForm", StringComparison.Ordinal) && d.Contains("singleton", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Removing_a_component_type_the_release_had_retired_is_allowed()
+    {
+        var released = Clone(Current);
+        AddComponentType(released, "surveyText", "surveyNote", "SurveyNote");
+        Field(released, "surveyForm", "inputs")["components"] = new JsonArray("surveyText", "surveyNote");
+        TypeOf(released, "surveyText")["retired"] = true;
+        var current = released.DeepClone().AsObject();
+        current["types"]!.AsArray().Remove(TypeOf(current, "surveyText"));
+        Field(current, "surveyForm", "inputs")["components"] = new JsonArray("surveyNote");
+        Assert.Empty(Compare(released, current));
+    }
+
+    [Fact]
+    public void Renaming_a_plain_object_or_enum_class_with_the_same_content_is_allowed()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        var meta = current["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SurveyMeta")!;
+        meta["name"] = "SurveyInfo";
+        Field(current, "surveyForm", "meta")["object"] = "SurveyInfo";
+        var tone = current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!;
+        tone["name"] = "SurveyMood";
+        Field(current, "surveyForm", "tone")["enum"] = "SurveyMood";
+        Assert.Empty(Compare(released, current));
     }
 }
