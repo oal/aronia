@@ -52,7 +52,7 @@ The typed client (REST) and GraphQL use the same engine, so filtering, expansion
 ## The client and the typed query builder
 
 - **The result type is inferred from `select`.** Unknown fields, presets, component types, filters on fields that aren't `[Filterable]` and sorts on fields that aren't
-  `[Sortable]` are compile errors, and `TypeError`s at run time.
+  `[Sortable]` are compile errors. At run time a wrong selection is a `TypeError`, and the host refuses a wrong filter or sort.
 - **Equal queries give equal URLs** (sorted keys, canonical encoding), so they share a CDN entry. One place turns a query into a URL, and a batch entry is the same
   description of the query.
 - **A GET whose URL would be too long goes as a `POST`** (`batchGetLimit`, 4000 characters). Shared caches don't keep that, and it isn't retried.
@@ -105,11 +105,11 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
 - **A signed-in visitor's request neither reads nor fills the page cache.** The visitor hook runs once per request, before the cache. If it throws, the answer is a 500
   with `no-store` and never the cached public page.
 - **Too many tags** (`maxTags`, 200) collapse to `s:{site}` and `x:{site}` in the header only. The page cache keeps the full list.
-- **An error thrown to the browser doesn't name the CMS's address.** TanStack Start writes a thrown error into the page's HTML, so the original is logged on the server and a
-  copy without details is thrown. Development shows the original.
+- **An error thrown to the browser doesn't name the CMS's address.** TanStack Start writes a thrown error into the page's HTML. So a failed read, and an error of the app's own that names the CMS's host or is
+  a failed `fetch`, is logged on the server and thrown as a copy without details. Other errors pass as they are. Development shows the original.
 - **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, because a
   fallback page belongs to the address's locale. A redirect that never used the shell doesn't carry its tags.
-- **Entering preview** is refused unless the post comes from the site's own origin, so another site can't put a browser into a preview of its choosing.
+- **Entering preview** is refused when the browser says that the post comes from another origin, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
 
 **Astro's own**
 
@@ -183,8 +183,8 @@ token or a group may read. There is no HTTP client for .NET.
 
 ### Requests
 
-- **The site's endpoints come after all others of the app**, whichever was mapped first. A path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404,
-  never a page.
+- **The site's endpoints come after all others of the app**, whichever was mapped first. A path below `/__aronia` is never a page. Neither is one below `/api/authoring` or `/api/query`
+  on a host name the site shares with the CMS. On a host name of the site's own those are paths like any other.
 - **A page is rendered whole before anything is sent**, so its headers have the tags of every read, and a failure halfway is an error page.
 - **One time limit per page view** (`PageTimeout`, 10 seconds). When it has run out by the time rendering ends, the visitor gets the error page as a 503 with `Retry-After`, whoever's read
   it was, and nothing is kept. The error derives from `TimeoutException`, not `OperationCanceledException`, since Blazor ignores a cancelled component and would send half a page. The app's own reads stop only if they honour `SiteRequest.CancellationToken`.
@@ -337,9 +337,9 @@ sent before, so packages and admins of different versions work together. The cod
 | `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
 
 - **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
-- **A message acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus.
+- **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
 - **Framing.** A preview page allows the confirmed admin origin in `frame-ancestors`. A site that sends its own framing headers must too.
-- A preview across two sites needs https, since its cookies are `Secure`.
+- A preview across two sites needs https, since its cookies are `Secure`. Chromium takes them over plain http on `localhost` and `127.0.0.1`.
 
 **Slots.** One browser can preview two layers at once, and cookies are per site, not per frame. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
 
@@ -352,8 +352,8 @@ sent before, so packages and admins of different versions work together. The cod
 
 - **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break when items are reordered. A shared component's fields are addressed in its own entry.
 - `editable()` writes the address as `data-aronia`, in preview only. Its paths are typed.
-- **Outside the admin's pane** the overlay offers to copy `aronia get <ref> --path <path>`, for a developer or an agent. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
-- The overlay's styles are in a cascade layer, so the site's own rules win, and custom properties set the look of regions.
+- **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`, for a developer or an agent. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
+- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`: the badge's link, hidden hints, a region being edited). Custom properties set the look of regions.
 
 ### Component views
 
@@ -372,7 +372,7 @@ In the admin's pane, preview responses carry each field's address hidden in its 
 - **Only text a person reads is marked**: text without a format, items of a list of such text, and the first text of each rich-text block. Never slugs, links, enums, numbers, dates, ids, keys, assets, `[Unique]`, `[Hidden]` or computed values, code blocks, `sys` or paths. `[Stega(false)]` leaves out one field.
 - **The mark** is `U+2064`, the address's UTF-8 bytes as four zero-width characters each, then `U+2064`. It comes after a plain value and before a rich-text block's first text, which is how the overlay knows that the region is the block. A mark that doesn't decode is junk: it is removed, and is never an address.
 - **Don't compare, cut, look up or put a marked string in a URL.** Clean it first (`stegaClean`). The adapters' helpers clean what they write outside the body.
-- **Marks stay in text** and in `alt`, `title` and `aria-label`. Razor and Astro take them out of everything else as the page is sent. TanStack Start can't, because the page's data is also in a script for hydration, and the two would differ. There a template cleans
+- **Marks stay in text** and in `alt`, `title` and `aria-label`. Razor and Astro take them out of everything else as the page is sent (Astro not with `stream: true`, nor in an `astro-island`, which hydrates from its props). TanStack Start can't, because the page's data is also in a script for hydration, and the two would differ. There a template cleans
   a value it puts in an attribute itself.
 - **Marks never reach stored content.** Copying and dragging out of the frame cleans them, and the core removes every mark that decodes from every write.
 - **The overlay never writes to the page's DOM to find regions**, so hydration is untouched. `data-aronia` wins over marks inside its element.
@@ -391,6 +391,8 @@ In the admin's pane the page follows the form as an editor types, and plain text
 - **The accepted risk:** a script on the site can type into the field a person is editing there, while they edit it. It writes drafts only, visibly in the form, and the history can undo it.
 - An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
 - The element is put back as the framework rendered it, with the same nodes.
+
+**Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
 **Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so a pane whose clicks went to the form couldn't navigate. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
@@ -422,7 +424,7 @@ The admin shows a changeset's page before and after, side by side ([13](13-admin
 - **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text. When it isn't found, the field's region is outlined.
 - **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame maps them to its own and holds still through a stretch that only the first one has.
 - **Each frame has a slot of its own, kept in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time, and says that the site's packages should be updated.
-- **Pictures of pages** are frames with `static=1`. They open no stream, since a browser allows six connections a host over HTTP/1.1 and each live frame would hold one.
+- **Pictures of pages** are frames with `static=1`. The overlay draws nothing in them, and they open no stream, since a browser allows six connections a host over HTTP/1.1 and each live frame would hold one.
 - **What the frames read** follows the token, not what the adapter understood: published content and the changeset for an open one, two version overlays for a published one ([06](06-api.md#comparing-a-changeset-m24)).
 
 ## Rich text
@@ -442,7 +444,7 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 **Markdown** is for agents and imports. It is a subset of GFM that maps onto the schema, parsed by `@aronia-cms/richtext` and by the core. The cases in `tests/fixtures/richtext/markdown` define it.
 
-- **Reading reports what it can't express**, with its place (`unsupported` and `issues`). Raw HTML and images stay as text.
+- **Reading reports what it can't express**: `unsupported` lists the kinds, and `issues` gives the place of each. Raw HTML and images stay as text.
 - **What `toMarkdown` writes reads back as the same document**, except for what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and some components. The text of a mark stays.
 - **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`. In a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key may hold `?`, so a key link has no query.
 - **A component** at the top level is a directive:
@@ -484,7 +486,7 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 **The adapters' page cache** (`createTagCache`) is on by default when a revalidate secret is set, outside development. Without a secret nothing would say what changed, so there is none, and the adapter logs that once.
 
 - It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most. It is bounded by entries, bytes and eight variants a path.
-- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served only on its own origin, so an alias still reaches its redirect.
+- **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still reaches its redirect. A host seen to render the page itself, such as one a proxy rewrote, shares it too.
 - **A page being rendered when one of its tags is purged is sent but not kept.** A cache that an app writes itself in a shared store needs the same: take a ticket before reading, check it in the write's own atomic step, and keep the record of purges in the store, since the webhook reaches one process.
 - **One render at a time per page**, with the rules of [Razor's cache](#the-page-cache).
 - It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
