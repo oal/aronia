@@ -4513,9 +4513,8 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await d.page.goto(`${host}/admin/content`);
   const row = stageTree(d.page).locator(`[role="row"][data-key="${tours}"]`);
   await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"]`).waitFor({ timeout: 15_000 });
-  if (!(await row.count())) {
-    await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click();
-  }
+  // The tree opens a lone front page by itself, and its pages come a moment later: pressing then would close it.
+  await row.waitFor({ timeout: 5_000 }).catch(() => stageTree(d.page).locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click());
   await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await stageTree(d.page).innerText().catch(() => "")).slice(0, 600)}`));
   await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
   await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
@@ -6591,7 +6590,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await a.page.getByTestId("panel-toggle").click();
     await button.click();
     await until("choosing the tab didn't go to the question", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="assistant-confirm"]') !== null && document.activeElement !== null), 20);
-    if ((await a.page.getByTestId("waits-mark").count()) !== 0) fail("the mark stays after the question was seen");
+    if ((await a.page.getByTestId("waits-mark").count()) === 0) fail("the mark went before the question was answered");
     await a.page.unroute("**/assistant/turns");
     ok("a question that comes behind another tab marks the tab, and the bar's button while the panel is closed; choosing the tab goes to it");
   }
@@ -6616,6 +6615,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await check(a.page, a.errors, "the confirmation card (en, light)");
     await card.getByTestId("assistant-apply").click();
     await until(async () => `the turn after Apply didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+    if (!live) await until("the mark stays after the question was answered", async () => (await a.page.getByTestId("waits-mark").count()) === 0, 20);
     const now = (await conversation(a.page))?.changeset?.id ?? cs;
     if (!live) {
       const view = await asDev("GET", `changesets/${now}`);
@@ -6686,12 +6686,14 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await low.context.addInitScript((entries) => {
       for (const [key, value] of entries) sessionStorage.setItem(key, value);
     }, state);
-    await low.page.goto(`${host}/admin/`);
+    await low.page.goto(`${host}/admin/settings`);
     await low.page.getByTestId("panel-tab-assistant").click();
     const p = low.page.getByTestId("assistant-panel");
     await p.waitFor();
     for (const [width, height] of [[640, 400], [683, 384], [844, 390], [320, 256]]) {
       await low.page.setViewportSize({ width, height });
+      // The panel closes as the window gets too narrow for it: seen once that is drawn.
+      await low.page.waitForTimeout(150);
       if (!(await low.page.getByTestId("panel").isVisible())) await low.page.getByTestId("panel-toggle").click();
       await low.page.waitForTimeout(150);
       const seen = await low.page.evaluate(() => {

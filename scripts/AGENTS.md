@@ -72,8 +72,8 @@
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
   reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
   passkeys, `check` with axe's `target-size`, a failure only with `strict`, `approve`, `publish`). The fake OIDC
-  "Claude" signs in as kari@example.com, so Kari is already a user there. Since M11-B it lands on
-  Home, seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
+  "Claude" signs in as kari@example.com, so Kari is already a user there. It lands on
+  `/admin`, which goes on to the first page (a flow that wants a neutral page opens `/admin/settings`), seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
   violations, and any CSP violation, on every page in English and Norwegian, light and dark, desktop and phone; the
   tour's screenshots in `artifacts/admin-shots/m11-c/`, and since M11-D the host's sign-in, invitation and step-up
   pages and an invitation email in `artifacts/admin-shots/m11-d/`); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour

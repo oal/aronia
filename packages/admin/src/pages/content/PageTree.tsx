@@ -712,6 +712,14 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   useLayoutEffect(() => {
     treeRef.current?.style.setProperty("--tree-foot", `${footRef.current?.offsetHeight ?? 0}px`);
   });
+  // A notice that comes over the row with the focus: the row moves out from under it, once.
+  const says = saying !== null;
+  useLayoutEffect(() => {
+    const row = says ? document.activeElement?.closest<HTMLElement>('[role="row"]') : null;
+    if (!row || !footRef.current || !treeRef.current?.contains(row)) return;
+    const [at, foot] = [row.getBoundingClientRect(), footRef.current.getBoundingClientRect()];
+    if (at.bottom > foot.top && at.top < foot.bottom) row.scrollIntoView?.({ block: "nearest" });
+  }, [says]);
 
   return (
     <div className={`content-tree content-tree-${variant}`}>
