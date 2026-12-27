@@ -92,6 +92,9 @@ describe("RichText", () => {
     void (<RichText value={doc} />);
     const plain: RichTextValue = { type: "doc", attrs: { schemaVersion: 1 }, content: [] };
     expect(renderToStaticMarkup(<RichText value={plain} />)).toBe("");
+    // A draft in preview may have no value for a required rich-text field.
+    expect(renderToStaticMarkup(<RichText value={null} />)).toBe("");
+    expect(renderToStaticMarkup(<RichText value={undefined} />)).toBe("");
   });
 });
 

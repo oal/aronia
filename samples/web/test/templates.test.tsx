@@ -1,10 +1,13 @@
 import type { ResolvedEntry, Site } from "@aronia-cms/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Article, DocPage, Schema } from "../src/aronia.gen";
+import type { Article, DocPage, LandingPage, Schema } from "../src/aronia.gen";
 import { headOf } from "../src/seo";
 import { templates } from "../src/templates";
+import { LatestArticles } from "../src/templates/NewsPage";
+import type { LatestArticle } from "../src/server/articles";
 import { formatDate } from "../src/templates/ArticlePage";
+import { ArticleCard } from "../src/components/ArticleCard";
 import { PageTemplate, pageHead } from "@aronia-cms/tanstack-start";
 
 const article: Article = {
@@ -77,6 +80,11 @@ const page: ResolvedEntry<Article> = {
   breadcrumbs: [{ id: "0195f3a2-0000-7000-8000-000000000001", type: "article", sys: { title: "Home", url: "/" } }],
 };
 
+const draftArticle = (fields: Record<string, unknown>): ResolvedEntry<Article> => ({
+  ...page,
+  entry: { ...article, fields: { ...article.fields, ...fields } as Article["fields"] },
+});
+
 const guide: DocPage = {
   id: "0195f3a2-0000-7000-8000-000000000020",
   type: "docPage",
@@ -92,6 +100,36 @@ const guide: DocPage = {
     tags: article.fields.tags,
   },
 };
+
+const draftGuide = (fields: Record<string, unknown>): ResolvedEntry<DocPage> => ({
+  kind: "entry",
+  entry: { ...guide, fields: { ...guide.fields, ...fields } as DocPage["fields"] },
+  route: { site: "docs", locale: "nb", path: "/nb/stell/vask" },
+  breadcrumbs: [{ id: "h", type: "landingPage", sys: { title: "Halvard Hjelp", url: "/nb" } }],
+});
+
+const site = { origin: "https://www.example.com", origins: {}, indexable: true } as unknown as Site;
+
+const articleNode = (entry: ResolvedEntry<Article>) =>
+  headOf(entry, { preview: null, site }).meta.flatMap((m) => ("script:ld+json" in m ? m["script:ld+json"]["@graph"] : [])).find((node) => node["@type"] === "Article");
+
+const front: ResolvedEntry<LandingPage> = {
+  kind: "entry",
+  route: { site: "main", locale: "en", path: "/" },
+  breadcrumbs: [],
+  entry: {
+    id: "0195f3a2-0000-7000-8000-000000000030",
+    type: "landingPage",
+    locale: "en",
+    sys: { ...article.sys, title: "Halvard Outdoor", url: "/" },
+    fields: { slug: "home", heading: "Halvard Outdoor", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] } },
+  },
+};
+
+const draftFront = (fields: Record<string, unknown>): ResolvedEntry<LandingPage> => ({
+  ...front,
+  entry: { ...front.entry, fields: { ...front.entry.fields, ...fields } as LandingPage["fields"] },
+});
 
 describe("the template registry", () => {
   it("renders a help centre guide with its shared author and tags, in its locale", () => {
@@ -142,7 +180,6 @@ describe("the template registry", () => {
   });
 
   it("describes the article in the structured data, without what it doesn't have", () => {
-    const site = { origin: "https://www.example.com", origins: {}, indexable: true } as unknown as Site;
     const graph = headOf(page, { preview: null, site }).meta.flatMap((m) => ("script:ld+json" in m ? m["script:ld+json"]["@graph"] : []));
     const url = "https://www.example.com/journal/2027/layers-and-shells";
     expect(graph.find((node) => node["@type"] === "Article")).toEqual({
@@ -156,6 +193,78 @@ describe("the template registry", () => {
       inLanguage: "en",
       mainEntityOfPage: { "@id": url },
     });
+  });
+
+  it("renders an article draft without a date, leaving out the time and datePublished", () => {
+    const draft = draftArticle({ publishedOn: null });
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={draft} />);
+    expect(html).toContain("<h1>Layers &lt;and&gt; shells</h1>");
+    expect(html).toContain('<span class="author">by Ingrid</span>');
+    expect(html).not.toContain("<time");
+    expect(articleNode(draft)).not.toHaveProperty("datePublished");
+  });
+
+  it("renders the front page when a listed article draft has no date", () => {
+    const draft = draftArticle({ publishedOn: null }).entry as unknown as LatestArticle;
+    const html = renderToStaticMarkup(
+      <LatestArticles.Provider value={[draft]}>
+        <PageTemplate<Schema> templates={templates} page={front} />
+      </LatestArticles.Provider>,
+    );
+    expect(html).toContain('<h1 class="front-name">Halvard Outdoor</h1>');
+    expect(html).toContain("Layers &lt;and&gt; shells");
+    expect(html).not.toContain("<time");
+  });
+
+  it.each([
+    ["heading", null],
+    ["summary", null],
+    ["kind", null],
+    ["body", null],
+    ["hero", null],
+    ["author", null],
+    ["tags", null],
+    ["sections", null],
+  ])("renders an article draft whose %s is missing", (field, value) => {
+    const draft = draftArticle({ [field]: value });
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={draft} />);
+    expect(html).toContain('<article class="article">');
+    expect(html).toContain("<h1>");
+    expect(pageHead<Schema>(templates, draft)).toBeTruthy();
+  });
+
+  it.each([
+    ["heading", null],
+    ["summary", null],
+    ["kind", null],
+    ["hero", null],
+  ])("renders an article card whose %s is missing", (field, value) => {
+    const draft = draftArticle({ [field]: value }).entry as unknown as LatestArticle;
+    expect(renderToStaticMarkup(<ArticleCard article={draft} />)).toContain('<article class="card">');
+  });
+
+  it.each([
+    ["heading", null],
+    ["summary", null],
+    ["body", null],
+    ["author", null],
+    ["tags", null],
+  ])("renders a guide draft whose %s is missing", (field, value) => {
+    const draft = draftGuide({ [field]: value });
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={draft} />);
+    expect(html).toContain('<article class="text-page">');
+    expect(pageHead<Schema>(templates, draft)).toBeTruthy();
+  });
+
+  it.each([
+    ["heading", null],
+    ["summary", null],
+    ["body", null],
+  ])("renders a landing page draft whose %s is missing", (field, value) => {
+    const draft = draftFront({ [field]: value });
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={draft} />);
+    expect(html).toContain('<div class="front">');
+    expect(pageHead<Schema>(templates, draft)).toBeTruthy();
   });
 
   it("formats dates without shifting them across time zones", () => {

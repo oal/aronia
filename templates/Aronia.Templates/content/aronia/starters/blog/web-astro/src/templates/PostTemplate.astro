@@ -34,12 +34,12 @@ const credit = photos?.items[0]?.fields.credit;
 <article>
   <header class="text intro">
     <p class="meta">
-      <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} />{author !== null && <> · {author.fields.name}</>} · {minutes} min read
+      <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} />{author != null && <> · {author.fields.name}</>} · {minutes} min read
     </p>
     <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
     <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
   </header>
-  {hero !== null && (
+  {hero != null && (
     <figure class="wrap hero" {...editable(entry, "hero")}>
       <Image asset={hero} preset={presets.photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
       {credit && <figcaption>Photo: {credit}</figcaption>}
