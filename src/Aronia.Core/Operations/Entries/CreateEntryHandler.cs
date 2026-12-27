@@ -4,6 +4,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -201,7 +202,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         var key = "";
         if (type.SingletonKey is { } field)
         {
-            var value = fields?[field] is JsonValue json && json.GetValueKind() == System.Text.Json.JsonValueKind.String ? json.GetValue<string>() : null;
+            var keyField = type.FindField(field);
+            var value = keyField is not null && keyField.TryInput(fields, out var given) && given is JsonValue json &&
+                json.GetValueKind() == System.Text.Json.JsonValueKind.String ? json.GetValue<string>() : null;
             if (value is null || value.Trim().Length == 0)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{field}' within its site; set it when creating it.",
@@ -210,7 +213,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                         : $"Send fields.{field}.",
                     [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
             }
-            if (type.FindField(field) is { } keyField)
+            if (keyField is not null)
             {
                 // Check the value as stored (the untrimmed field value), so a key that would break its rules once published is refused now.
                 var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields", null, ctx.Patterns);

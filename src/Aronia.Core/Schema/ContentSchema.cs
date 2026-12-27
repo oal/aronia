@@ -626,6 +626,32 @@ internal static class FieldSets
     /// <summary>The keys of the fields of another set that this one has no field for, nor one renamed from it.</summary>
     public static IEnumerable<string> Lacks(this IFieldSet set, IFieldSet other) =>
         other.Fields.Select(f => f.Key).Where(k => set.FindField(k) is null && !set.Fields.Any(f => f.RenamedFrom.Contains(k)));
+
+    /// <summary>Finds the field input names: its key, or an earlier or newer one (<see cref="FieldSchema.GoesBy"/>).</summary>
+    public static FieldSchema? FindInput(this IFieldSet set, string key) =>
+        set.FindField(key) ?? set.Fields.FirstOrDefault(f => f.GoesBy(key));
+
+    /// <summary>The field's value in an input object, under its key or an earlier (or newer) one: the key's own value wins when both are there.</summary>
+    public static bool TryInput(this FieldSchema field, JsonObject? values, out JsonNode? value)
+    {
+        if (values is not null)
+        {
+            if (values.TryGetPropertyValue(field.Key, out value))
+            {
+                return true;
+            }
+            foreach (var (key, given) in values)
+            {
+                if (field.GoesBy(key))
+                {
+                    value = given;
+                    return true;
+                }
+            }
+        }
+        value = null;
+        return false;
+    }
 }
 
 /// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>

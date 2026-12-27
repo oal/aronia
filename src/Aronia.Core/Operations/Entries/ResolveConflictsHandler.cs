@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -30,23 +31,24 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var resolved = new Dictionary<string, List<ConflictResolution>>(StringComparer.Ordinal);
         foreach (var resolution in op.Resolutions)
         {
-            var field = type.FindField(resolution.Field)
+            var field = type.FindInput(resolution.Field)
                 ?? throw Fail.Usage(UsageReason.UnknownField, $"'{type.Key}' has no field '{resolution.Field}'.");
+            var mark = resolution with { Field = field.Key };
             var part = field.Localized && type.HasVariants ? loaded.Variant(locale) : loaded.Invariant;
             if (part?.Draft is null || !part.ConflictedFields.Contains(field.Key))
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{field.Key}' has no conflict to resolve{(part is not null && !part.IsInvariant ? $" in '{part.Locale}'" : "")}.",
                     "Read the entry's draft.conflicts for the fields in conflict.", [new ProblemError("/resolutions", "badInput", $"No conflict on '{field.Key}'")]);
             }
-            (resolved.TryGetValue(part.Locale, out var list) ? list : resolved[part.Locale] = []).Add(resolution);
+            (resolved.TryGetValue(part.Locale, out var list) ? list : resolved[part.Locale] = []).Add(mark);
             published[field.Key] = part.BaseFields[field.Key]?.DeepClone();
-            switch (resolution.Take)
+            switch (mark.Take)
             {
                 case "theirs":
                     set[field.Key] = part.BaseFields[field.Key]?.DeepClone();
                     break;
                 case "value":
-                    set[field.Key] = resolution.Value?.DeepClone();
+                    set[field.Key] = mark.Value?.DeepClone();
                     break;
             }
         }

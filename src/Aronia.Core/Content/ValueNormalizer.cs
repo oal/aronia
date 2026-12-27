@@ -471,7 +471,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
             throw FieldValues.Invalid(field, pointer, $"must be an item {{ \"key\": …, \"fields\": {{ … }} }} of {field.Object!.Name}");
         }
         // The object's own fields given straight on the item ({ icon, page }) belong under 'fields': say so.
-        var misplaced = item.Select(p => p.Key).Where(k => k is not ("key" or "fields") && field.Object!.FindField(k) is not null).ToList();
+        var misplaced = item.Select(p => p.Key).Where(k => k is not ("key" or "fields") && field.Object!.Fields.Any(f => f.GoesBy(k))).ToList();
         if (misplaced.Count > 0)
         {
             var quoted = misplaced.Select(k => $"'{k}'").ToList();
@@ -503,7 +503,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     {
         foreach (var (key, _) in given)
         {
-            if (set.FindField(key) is null)
+            if (set.FindInput(key) is null)
             {
                 throw Fail.Usage(UsageReason.UnknownField, $"'{owner}' has no field '{key}'.",
                     $"It has the fields: {string.Join(", ", set.Fields.Select(f => f.Key))}.",
@@ -513,7 +513,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         var result = new JsonObject();
         foreach (var inner in set.Fields)
         {
-            if (given.TryGetPropertyValue(inner.Key, out var innerValue))
+            if (inner.TryInput(given, out var innerValue))
             {
                 result[inner.Key] = Normalize(inner, innerValue, pointer + "/" + inner.Key, depth);
                 continue;

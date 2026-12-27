@@ -434,8 +434,7 @@ public static class SelectParser
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (name, field) in selection.Fields)
         {
-            var schemaField = set.FindField(name)
-                ?? (set as ContentTypeSchema)?.FindByAlias(name)
+            var schemaField = set.FindInput(name)
                 ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(c => c.Key == name)
                 ?? throw Error(path, $"{Describe(path)} has no field '{name}'",
                     set.Fields.Select(f => f.Key).Concat((set as ContentTypeSchema)?.Computed.Select(c => c.Key) ?? []).Distinct());
@@ -487,12 +486,12 @@ public static class SelectParser
                 var common = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
                 foreach (var (name, sub) in inner.Fields)
                 {
-                    var owners = allowed.Where(t => t.FindField(name) is not null).ToList();
+                    var owners = allowed.Where(t => t.FindInput(name) is not null).ToList();
                     if (owners.Count == 0)
                     {
                         throw Error(path, $"no component type '{path}' allows has a field '{name}'", allowed.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
                     }
-                    common[name] = CheckField(sub, context, owners[0].FindField(name)!, Join(path, name), depth);
+                    common[name] = CheckField(sub, context, owners[0].FindInput(name)!, Join(path, name), depth);
                 }
                 return field with { Expand = null, Nested = new Selection(inner.IncludesAll, inner.Sys, common, fragments) };
             }
@@ -536,7 +535,7 @@ public static class SelectParser
     }
 
     private static FieldSchema? Selectable(ContentTypeSchema type, string name) =>
-        type.FindByAlias(name) ?? type.Computed.FirstOrDefault(c => c.Key == name);
+        type.FindInput(name) ?? type.Computed.FirstOrDefault(c => c.Key == name);
 
     private static string Join(string path, string name) => path.Length == 0 ? name : path + "." + name;
 

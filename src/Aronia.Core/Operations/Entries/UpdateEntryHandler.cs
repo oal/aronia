@@ -36,9 +36,9 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
         var set = new JsonObject();
         foreach (var (key, _) in op.Fields)
         {
-            if (part.FindField(key) is null && !type.Computed.Any(c => c.Key == key))
+            if (part.FindInput(key) is null && !type.Computed.Any(c => c.Key == key))
             {
-                var elsewhere = type.FindField(key) is not null;
+                var elsewhere = type.FindInput(key) is not null;
                 throw Fail.Usage(UsageReason.UnknownField,
                     elsewhere ? $"'{key}' isn't in the {(invariant ? "invariant part" : "variant")}; it belongs to the {(invariant ? "variants" : "invariant part")}."
                         : $"'{type.Key}' has no field '{key}'.",
@@ -48,7 +48,7 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
         }
         foreach (var field in part.Fields)
         {
-            set[field.Key] = op.Fields.TryGetPropertyValue(field.Key, out var value) ? value?.DeepClone() : field.CreateDefault();
+            set[field.Key] = field.TryInput(op.Fields, out var value) ? value?.DeepClone() : field.CreateDefault();
         }
         var update = new UpdateEntry
         {
@@ -76,8 +76,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             yield break;
         }
         var keys = set.Select(p => p.Key.Split('.', '[')[0]).Distinct(StringComparer.Ordinal).ToList();
-        var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-        if (keys.Any(localized.Contains))
+        var localized = type.Fields.Where(f => f.Localized).ToList();
+        if (keys.Any(key => localized.Any(f => f.GoesBy(key))))
         {
             yield break;
         }
@@ -352,8 +352,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? []).Select(EntryWrites.TopField)
             .Select(f => FindField(type, f)).OfType<FieldSchema>()];
 
-    /// <summary>A field by its key, or by one it had before a rename (a patch may name it so).</summary>
-    private static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
+    /// <summary>A field by its key, or by one it goes by (<c>[RenamedFrom]</c> or the key history; a patch may name it so).</summary>
+    private static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindInput(key);
 
     /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
     private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>

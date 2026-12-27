@@ -111,7 +111,7 @@ public static partial class Drafts
         foreach (var (path, value, isUnset) in given)
         {
             var (field, segments, pointer, current) = ResolveIn(path);
-            targets.Add((path, value, isUnset, field, segments, pointer));
+            targets.Add((PathOf(segments), value, isUnset, field, segments, pointer));
             if (normalizer is not null && !isUnset && !inside.Contains(path))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
@@ -310,7 +310,7 @@ public static partial class Drafts
     /// </summary>
     internal static void CheckTopField(ContentTypeSchema type, string top, IEnumerable<string> paths)
     {
-        if (type.FindField(top) is null && !IsComputed(type, top) && !type.Fields.Any(f => f.RenamedFrom.Contains(top)))
+        if (type.FindField(top) is null && !IsComputed(type, top) && type.FindInput(top) is null)
         {
             _ = Prepare(type, [], new JsonObject(paths.Select(p => KeyValuePair.Create(p, (JsonNode?)null))), null, normalizer: null);
         }
@@ -438,7 +438,30 @@ public static partial class Drafts
         {
             return path;
         }
-        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + path[head.Length..] : path;
+        return type.FindInput(head) is { } renamed ? renamed.Key + path[head.Length..] : path;
+    }
+
+    /// <summary>The path the canonical segments spell (a field's current key and each item's key).</summary>
+    private static string PathOf(IReadOnlyList<PathSegment> segments)
+    {
+        var text = new System.Text.StringBuilder();
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var segment = segments[i];
+            if (segment.Key is { } key)
+            {
+                text.Append("[k:").Append(key).Append(']');
+            }
+            else
+            {
+                if (i > 0)
+                {
+                    text.Append('.');
+                }
+                text.Append(segment.Field);
+            }
+        }
+        return text.ToString();
     }
 
     /// <summary>Whether <paramref name="path"/> has a patch path's form (<c>heading</c>, <c>seo.title</c>, <c>sections[k:7Hq2].headline</c>).</summary>
@@ -476,11 +499,8 @@ public static partial class Drafts
     private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
     {
         var segments = Parse(path);
-        var field = type.FindField(segments[0].Field!) ?? throw UnknownField(type, segments[0].Field!, path);
-        if (field.Kind == FieldKind.Component)
-        {
-            segments[0] = segments[0] with { HasFields = true };
-        }
+        var field = type.FindInput(segments[0].Field!) ?? throw UnknownField(type, segments[0].Field!, path);
+        segments[0] = segments[0] with { Field = field.Key, HasFields = field.Kind == FieldKind.Component };
         var pointer = "/fields/" + field.Key;
         JsonNode? value = snapshot[field.Key];
         for (var i = 1; i < segments.Count; i++)
@@ -546,13 +566,10 @@ public static partial class Drafts
             {
                 throw BadPath(path, "nested paths into components need the content schema");
             }
-            field = inner.FindField(segment.Field!) ?? throw UnknownField(inner, segment.Field!, path);
+            field = inner.FindInput(segment.Field!) ?? throw UnknownField(inner, segment.Field!, path);
             pointer += "/" + field.Key;
             value = (value as JsonObject)?[field.Key];
-            if (field.Kind == FieldKind.Component)
-            {
-                segments[i] = segment with { HasFields = true };
-            }
+            segments[i] = segment with { Field = field.Key, HasFields = field.Kind == FieldKind.Component };
         }
         return (field, segments, pointer, value);
     }

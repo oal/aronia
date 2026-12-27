@@ -917,14 +917,16 @@ internal static class PlanExecutor
             // A keyed singleton is created with its key (it is fixed once created).
             JsonObject? fields = null;
             var type = ctx.Schema.FindType(step.Create!);
-            if (type?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
+            if (type?.SingletonKey is { } keyField && type.FindField(keyField) is { } singleton &&
+                singleton.TryInput(step.Fields, out var keyValue) && keyValue is not null)
             {
                 fields = new JsonObject { [keyField] = keyValue.DeepClone() };
             }
             // An entry whose route hangs from a reference (an article's category) is created with it: grant limits
             // judge a create where it is (docs/spec/09-security.md#grant-limits-m21), and without its anchor it would be
             // nowhere. A referenced entry the plan creates comes first.
-            if (type?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
+            if (type?.Route?.Reference is { Field: { } anchorField } && type.FindField(anchorField) is { } anchor &&
+                anchor.TryInput(step.Fields, out var anchorValue) && anchorValue is not null)
             {
                 fields ??= [];
                 fields[anchorField] = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
@@ -1524,7 +1526,7 @@ internal static class PlanExecutor
         {
             return key;
         }
-        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + key[head.Length..] : key;
+        return type.FindInput(head) is { } renamed ? renamed.Key + key[head.Length..] : key;
     }
 
     /// <summary>One <c>$asset</c> value in a plan, with the step, path, locale and ordinal it appears at.</summary>
@@ -1661,7 +1663,7 @@ internal static class PlanExecutor
     /// go. A field that holds no reference keeps the object, so writing it refuses it.
     /// </summary>
     internal static bool TakesKeys(ContentTypeSchema type, string field) =>
-        type.FindField(EntryWrites.TopField(field))?.Kind is not (FieldKind.Text or FieldKind.Number or FieldKind.Boolean or FieldKind.Date
+        type.FindInput(EntryWrites.TopField(field))?.Kind is not (FieldKind.Text or FieldKind.Number or FieldKind.Boolean or FieldKind.Date
             or FieldKind.Time or FieldKind.Instant or FieldKind.Slug or FieldKind.Decimal or FieldKind.Enum or FieldKind.Geo or FieldKind.Blob);
 
     private static async ValueTask<string> UpdateAsync(OperationContext ctx, Guid id, string? locale, JsonObject? fields, Guid changeset,

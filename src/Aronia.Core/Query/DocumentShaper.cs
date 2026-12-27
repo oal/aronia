@@ -341,8 +341,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     {
                         continue;
                     }
-                    var field = node.Type!.FindField(key) ?? node.Type.FindByAlias(key)
-                        ?? node.Type.Computed.FirstOrDefault(c => c.Key == key);
+                    var type = node.Type!;
+                    var field = type.FindInput(key) ?? type.Computed.FirstOrDefault(c => c.Key == key);
                     if (field is null || ComputedInputOnly(node.Selection, field))
                     {
                         keys.Add(key);

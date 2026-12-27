@@ -95,7 +95,7 @@ public static class QueryCost
             long cost = 0;
             foreach (var (name, field) in selection.Fields)
             {
-                if ((set.FindField(name) ?? (set as ContentTypeSchema)?.FindByAlias(name)) is { } schemaField)
+                if (set.FindInput(name) is { } schemaField)
                 {
                     cost = Math.Min(Most, cost + Field(field, schemaField, depth, inList));
                 }

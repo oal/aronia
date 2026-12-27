@@ -75,18 +75,19 @@ internal static class FieldOps
         for (var i = 0; i < segments.Count; i++)
         {
             var segment = segments[i];
-            var field = fields?.FindField(segment.Field);
+            var field = fields is not null && segment.Field is { } name ? fields.FindInput(name) : null;
+            var at = field?.Key ?? segment.Field!;
             if (segment.Key is { } key)
             {
-                var item = (node as JsonObject)?[segment.Field] is JsonArray items
+                var item = (node as JsonObject)?[at] is JsonArray items
                     ? positions.Item(items, key)
-                        ?? throw Fail.NotFound(NotFoundReason.Component, $"'{segment.Field}' has no item with the key '{key}'.", "Read the entry and use a key it returns.")
+                        ?? throw Fail.NotFound(NotFoundReason.Component, $"'{at}' has no item with the key '{key}'.", "Read the entry and use a key it returns.")
                     : null;
                 node = item?["fields"];
                 fields = field?.Kind == FieldKind.Objects ? field.Object : TypeOf(type, item);
                 continue;
             }
-            node = (node as JsonObject)?[segment.Field];
+            node = (node as JsonObject)?[at];
             if (field?.Kind == FieldKind.Component && i < segments.Count - 1)
             {
                 // A single component: its fields are under "fields".
@@ -100,7 +101,7 @@ internal static class FieldOps
             }
         }
         var top = EntryWrites.TopField(path);
-        if (type.FindField(top) is null)
+        if (type.FindInput(top) is null)
         {
             throw Fail.Usage(UsageReason.UnknownField, $"'{type.Key}' has no field '{top}'.", errors: [new ProblemError($"{pointer}/path", "unknownField", $"no field '{top}'")]);
         }
@@ -203,7 +204,7 @@ internal static class FieldOps
     }
 
     private static IFieldSet? TypeOf(ContentTypeSchema type, JsonObject? component) =>
-        component?["type"] is JsonValue t && t.GetValueKind() == System.Text.Json.JsonValueKind.String ? type.Schema?.FindType(t.GetValue<string>()) : null;
+        component?["type"] is JsonValue t && t.GetValueKind() == System.Text.Json.JsonValueKind.String ? type.Schema?.FindTypeOrAlias(t.GetValue<string>()) : null;
 
     private static IEnumerable<(string Field, string? Key)> Segments(string path)
     {

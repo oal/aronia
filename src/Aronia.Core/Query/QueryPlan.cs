@@ -722,8 +722,8 @@ public static class QueryParser
     public static QueryField ParseCountBy(string? by, IReadOnlyList<ContentTypeSchema> types)
     {
         static bool Groups(FieldSchema f) => CountableFields.Contains(f.Manifest.Filterable, f.Manifest.Kind, f.Manifest.Item?.Kind);
-        bool SameItems(FieldSchema f) => types.All(t => t.FindField(f.Key)?.Item?.Kind == f.Item?.Kind);
-        var allowed = types.Count == 0 ? [] : types[0].Fields.Where(f => Groups(f) && SameItems(f) && ContentField(f.Key, types) is { All: true }).Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
+        bool SameItems(FieldSchema f, string key) => types.All(t => t.FindInput(key)?.Item?.Kind == f.Item?.Kind);
+        var allowed = types.Count == 0 ? [] : types[0].Fields.Where(f => Groups(f) && SameItems(f, f.Key) && ContentField(f.Key, types) is { All: true }).Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
         var hint = allowed.Count == 0 ? "None of these types' fields can be counted by: mark a reference, list, enum or boolean field [Filterable]." : $"Fields to count by here: {string.Join(", ", allowed)}.";
         if (string.IsNullOrWhiteSpace(by))
         {
@@ -731,7 +731,7 @@ public static class QueryParser
         }
         var content = ContentField(by, types);
         var why = content is not { } found ? $"'{by}' isn't a content field of these types"
-            : !found.All || !SameItems(found.Field) ? $"'{by}' isn't the same kind of field in every queried type"
+            : !found.All || !SameItems(found.Field, by) ? $"'{by}' isn't the same kind of field in every queried type"
             : !found.Field.Manifest.Filterable ? $"'{by}' isn't [Filterable]"
             : CountableFields.IsListOfPoints(found.Field.Manifest.Kind, found.Field.Manifest.Item?.Kind) ? $"'{by}' is a list of points"
             : !Groups(found.Field) ? $"'{by}' isn't a reference, list, enum or boolean field"
@@ -741,12 +741,12 @@ public static class QueryParser
     }
 
     /// <summary>A field of the same kind that every queried type marks <c>[Sortable]</c>; visibility or filterability may differ.</summary>
-    private static bool SortableInEvery(FieldSchema field, IReadOnlyList<ContentTypeSchema> types) =>
-        types.All(t => t.FindField(field.Key) is { Manifest.Sortable: true } other && other.Kind == field.Kind);
+    private static bool SortableInEvery(string name, FieldSchema field, IReadOnlyList<ContentTypeSchema> types) =>
+        types.All(t => t.FindInput(name) is { Manifest.Sortable: true } other && other.Kind == field.Kind);
 
     private static (FieldSchema Field, bool All)? ContentField(string key, IReadOnlyList<ContentTypeSchema> types)
     {
-        var found = types.Select(t => t.FindField(key)).ToList();
+        var found = types.Select(t => t.FindInput(key)).ToList();
         var first = found.FirstOrDefault(f => f is not null);
         return first is null ? null : (first, found.All(f => f is not null && f.Kind == first.Kind && f.Manifest.Filterable == first.Manifest.Filterable && f.Manifest.Sortable == first.Manifest.Sortable));
     }
@@ -755,10 +755,10 @@ public static class QueryParser
     private static IReadOnlyDictionary<string, string>? AppliedKeysByType(string key, IReadOnlyList<ContentTypeSchema> types)
     {
         Dictionary<string, string>? keys = null;
-        var first = types[0].FindField(key)!.AppliedKey;
+        var first = types[0].FindInput(key)!.AppliedKey;
         for (var i = 0; i < types.Count; i++)
         {
-            var applied = types[i].FindField(key)!.AppliedKey;
+            var applied = types[i].FindInput(key)!.AppliedKey;
             if (keys is null && applied != first)
             {
                 keys = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -961,7 +961,7 @@ public static class QueryParser
             var name = part.TrimStart('-', '+');
             var content = ContentField(name, types);
             QueryField field;
-            if (content is { } c && c.Field.Manifest.Sortable && SortableInEvery(c.Field, types) && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
+            if (content is { } c && c.Field.Manifest.Sortable && SortableInEvery(name, c.Field, types) && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
             {
                 field = new QueryField(name, null, c.Field) { AppliedKeysByType = AppliedKeysByType(name, types) };
             }

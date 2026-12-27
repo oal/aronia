@@ -8,6 +8,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -475,20 +476,26 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
         var set = new JsonObject();
         if (op.Fields is { } fields)
         {
-            foreach (var key in fields.Distinct(StringComparer.Ordinal))
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var key in fields)
             {
-                if (part.FindField(key) is null)
+                var input = part.FindInput(key);
+                if (input is null)
                 {
                     throw Fail.Usage(UsageReason.UnknownField,
-                        type.FindField(key) is not null
+                        type.FindInput(key) is not null
                             ? $"'{key}' isn't in this version: it is of the {(invariant ? "invariant part" : $"'{version.Locale}' variant")}, and '{key}' belongs to the {(invariant ? "variants" : "invariant part")}."
                             : $"'{type.Key}' has no field '{key}'.",
                         $"The version's fields are: {string.Join(", ", part.Fields.Select(f => f.Key))}.",
                         [new ProblemError("/fields", "unknownField", key)]);
                 }
-                if (held.TryGetPropertyValue(key, out var value))
+                if (!seen.Add(input.Key))
                 {
-                    set[key] = value?.DeepClone();
+                    continue;
+                }
+                if (held.TryGetPropertyValue(input.Key, out var value))
+                {
+                    set[input.Key] = value?.DeepClone();
                 }
             }
         }

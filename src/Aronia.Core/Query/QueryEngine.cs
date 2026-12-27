@@ -552,9 +552,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         if (field.Kind is FieldKind.Ref or FieldKind.Refs)
         {
             // A target that comes live, goes, or changes who sees it changes the answer without a publish of what refers to it.
-            tags.AddRange(types.SelectMany(t => t.FindField(by.Name)!.Targets).Distinct(StringComparer.Ordinal).Select(t => $"l:{site.Id}:{t}:{locale}"));
+            tags.AddRange(field.Targets.Distinct(StringComparer.Ordinal).Select(t => $"l:{site.Id}:{t}:{locale}"));
             var shaper = new DocumentShaper(this, scope, ct);
-            var stubs = await shaper.StubsAsync(types[0], types[0].FindField(by.Name)!, [.. page.Select(p => Guid.Parse((string)p.Value!))], locale).ConfigureAwait(false);
+            var stubs = await shaper.StubsAsync(types[0], field, [.. page.Select(p => Guid.Parse((string)p.Value!))], locale).ConfigureAwait(false);
             foreach (var (value, count) in page)
             {
                 // One that went between the two reads is left out.
@@ -2172,7 +2172,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     internal static bool UsesRestrictedField(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, QueryField? by = null)
     {
         static bool Restricted(QueryField field, IReadOnlyList<ContentTypeSchema> types) =>
-            field.Content is { Visibility: not null } || types.Any(t => t.FindField(field.Name) is { Visibility: not null });
+            field.Content is { Visibility: not null } || types.Any(t => t.FindInput(field.Name) is { Visibility: not null });
         bool In(Predicate? predicate) => predicate switch
         {
             AllOf all => all.Items.Any(In),
@@ -2208,7 +2208,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 return false;
             }
-            var hiding = types.Select(t => t.FindField(field.Name)).Append(field.Content).OfType<FieldSchema>().Where(f => !f.Admits(reader)).ToList();
+            var hiding = types.Select(t => t.FindInput(field.Name)).Append(field.Content).OfType<FieldSchema>().Where(f => !f.Admits(reader)).ToList();
             if (ahead && hiding.Count > 0 && hiding.All(f => f.Declares(reader)))
             {
                 throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"The site queries by '{field.Name}', which the database's newer model doesn't give this reader, though this host's does.",

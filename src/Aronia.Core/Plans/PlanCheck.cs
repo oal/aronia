@@ -876,7 +876,7 @@ internal sealed class PlanChecker
         var locale = LocaleKey(type, step.Locale, siteId, siteResolved);
         foreach (var key in step.Fields.Select(p => EntryWrites.TopField(p.Key)))
         {
-            if (type.FindField(key) is { } field)
+            if (type.FindInput(key) is { } field)
             {
                 locales.Add(field.Localized ? locale : PartRow.Invariant);
             }
@@ -950,7 +950,8 @@ internal sealed class PlanChecker
         {
             return;
         }
-        var raw = step.Fields?[keyField] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+        var raw = type.FindField(keyField) is { } singleton && singleton.TryInput(step.Fields, out var given) &&
+            given is JsonValue singletonValue && singletonValue.GetValueKind() == JsonValueKind.String ? singletonValue.GetValue<string>() : null;
         if (raw is null || raw.Trim().Length == 0)
         {
             var hint = type.FindField(keyField) is { Retired: true }
@@ -1556,7 +1557,7 @@ internal sealed class PlanChecker
             {
                 continue;
             }
-            var simpleField = type.FindField(top) is { } topField && IsSimpleField(topField.Kind);
+            var simpleField = type.FindInput(top) is { } topField && IsSimpleField(topField.Kind);
             if (!simpleField)
             {
                 structural = true;
@@ -1789,7 +1790,7 @@ internal sealed class PlanChecker
                 continue;
             }
             var top = EntryWrites.TopField(key);
-            var holders = assetTypes.Where(t => t.FindField(top) is not null).ToList();
+            var holders = assetTypes.Where(t => t.FindInput(top) is not null).ToList();
             var type = key.StartsWith('$')
                 ? assetTypes.FirstOrDefault()
                 : HoldsAsset(value) ? holders.Find(t => PlanExecutor.TakesKeys(t, top)) ?? holders.FirstOrDefault() ?? assetTypes.FirstOrDefault()
