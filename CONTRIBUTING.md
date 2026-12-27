@@ -17,14 +17,14 @@ name you are known by) and an email address you can be reached at. To sign off c
 ## Before you start
 
 - Read [README.md](README.md), then the [spec](docs/spec/) page for the area you're changing. The spec describes
-  intent and the code behaviour, and a change that alters behaviour updates its spec page in the same pull request.
+  intent and the code behaviour. A change to an invariant, an intended behaviour or a decision updates its spec page in the same pull request.
 - Use the domain's words from [GLOSSARY.md](GLOSSARY.md) (entry, variant, changeset, component, …).
 - For anything larger than a fix, open an issue first, so we can agree on the shape before you build it. Decisions
   that are hard to reverse get an ADR in [docs/adr/](docs/adr/).
 
 ## Building and testing
 
-[AGENTS.md](AGENTS.md) is the full rulebook (it is written for coding agents, and it is just as true for people): how
+[AGENTS.md](AGENTS.md) has the rules for the whole repository and lists the notes each area has beside its code (they are written for coding agents, and are just as true for people): how
 to build and test, which files are generated and how to regenerate them (OpenAPI, the TypeScript client, the CLI
 reference, snapshots), where rules live, and the end-to-end scripts. You need the .NET 10 SDK, Node.js 22.13 or
 later with [pnpm](https://pnpm.io) (`dotnet build` builds the admin and the preview script with them), and Podman or Docker. In short:

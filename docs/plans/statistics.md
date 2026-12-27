@@ -2,7 +2,7 @@
 
 For those who build `Aronia.Statistics` (issue 254). What it is for the site's owner is in [10](../spec/10-platform.md#statistics), the front ends'
 side in [07](../spec/07-frontend.md#statistics), the credential and what is trusted in [09](../spec/09-security.md#statistics), the admin in
-[13](../spec/13-admin.md#statistics), the phases in [12](../spec/12-roadmap.md#statistics), and why people and bots are counted in different places
+[13](../spec/13-admin.md#statistics), and why people and bots are counted in different places
 in [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md). The words (view, entrance, fetch, finding) are in the
 [glossary](../../GLOSSARY.md). Three parts are built against this page, by different people: **the core** (`src/`), **the front ends**
 (`packages/client`, `tanstack-start`, `astro`, `razor`, `src/Aronia.Razor`, samples and starters) and **the admin** (`packages/admin`). A change to
@@ -567,7 +567,7 @@ viewSeries, fetches, published, lastAiSearchFetch: { bot, at } | null }], counts
 
 `counts` is each filter's number (`readLess` null at 90 days), or null for an actor with a limited grant. For such an actor the walk goes through rows in order and keeps those
 in reach, at most 2 000 rows a call: a page can be short, or empty, with a `cursor`. Bar: 300 ms at 100 000 pages on Postgres with a day's views on
-a tenth of them (`StatisticsBenchmark`, `ARONIA_PERF=1`; [measured](../perf/statistics.md#statistics-operations)).
+a tenth of them (`StatisticsBenchmark`, `ARONIA_PERF=1`).
 
 **`statistics.searches`** `{ site, days, locale, filter: all | withoutResults | fewClicks, limit, cursor }` → `{ …, items: [{ term, locale,
 searches, results, withoutResults, clicks, clickRate, entries: [{ entry: EntryRef, clicks }] (≤ 3) }], hidden: { searches }, other: { searches },
@@ -617,8 +617,7 @@ are left out where the kind has none; `locale` is null for an address whose path
 
 - `published` is as in [item 10](#10-the-operations). An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
 - **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Home takes the first 4.
-- **What it costs**: a p50 of at most 750 ms at 100 000 pages, also when it goes through 1,000 addresses of a kind that all got redirects
-  ([measured](../perf/statistics.md#statistics-operations)).
+- **What it costs**: a p50 of at most 750 ms at 100 000 pages, also when it goes through 1,000 addresses of a kind that all got redirects.
 - **Dismissed** findings are left out until the count has doubled since, 90 days have passed, or nothing is kept of the term or address any more.
 - `suggestion` (missing addresses): the published page of the site (and locale) whose address ends in the same last segment, when there is exactly
   one; else the one under the same parent path with the smallest edit distance, up to a third of the segment's length; else none. At most 200
