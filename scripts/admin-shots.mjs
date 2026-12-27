@@ -7183,11 +7183,11 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     ok(`${label} fits at ${width} px without sideways scrolling (${info.boxes.length} boxes)`);
   };
 
-  // 1. The changeset's page shows its entries' pages; an old link to the review leads there.
+  // 1. The changeset's page shows its entries' pages; an old link to the compare route leads there.
   const a = await open({ passkeys, storageState });
   const refreshesA = serverCalls(a.page);
   await a.page.goto(`${host}/admin/changesets/${cs}`);
-  // The changeset page itself, at 320 and 360 px in English: its header, cards, inline table diff and pictures stay in the viewport.
+  // The changeset page itself, at 320 and 360 px in English: its strip, its page and its text stay in the viewport.
   for (const width of [320, 360]) {
     await a.page.setViewportSize({ width, height: 844 });
     await a.page.waitForTimeout(300);
