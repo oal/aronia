@@ -8391,7 +8391,8 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   await a.page.goto(`${host}/admin/content`);
   const row = stageTree(a.page).locator(`[role="row"][data-key="${returns}"]`);
   await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).waitFor({ timeout: 15_000 });
-  if ((await row.count()) === 0) await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click();
+  // The tree opens a lone front page by itself, and its pages come a moment later: pressing then would close it.
+  await row.waitFor({ timeout: 5_000 }).catch(() => stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click());
   await row.getByRole("button", { name: /^Actions for/ }).click({ timeout: 15_000 });
   await a.page.getByRole("menuitem", { name: /Unpublish/ }).click();
   const unpublish = a.page.getByRole("alertdialog");
