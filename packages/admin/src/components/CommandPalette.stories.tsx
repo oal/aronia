@@ -7,7 +7,7 @@ import { Find } from "./CommandPalette.js";
 function FindBox({ initialOpen, initialText }: { initialOpen: boolean; initialText: string }) {
   const [finding, setFinding] = useState(initialOpen);
   const nothing = () => undefined;
-  return <Find find={{ asked: 0, back: () => false, done: nothing }} finding={finding} onFinding={setFinding} onPick={nothing} onToday={nothing} initialText={initialText} />;
+  return <Find find={{ asked: 0, back: () => false, done: nothing, left: nothing }} finding={finding} onFinding={setFinding} onPick={nothing} onToday={nothing} initialText={initialText} />;
 }
 
 /** Find, the box at the top of the panel's Site tab (Ctrl/Cmd-K anywhere), and its results, which take the tab's place under it. */

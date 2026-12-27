@@ -7,7 +7,6 @@ export const en = {
 
   // The shell
   "shell.skip": "Skip to content",
-  "shell.sections": "Sections",
   "panel.label": "Panel",
   "panel.open": "Open the panel",
   "panel.close": "Close the panel",
@@ -129,9 +128,11 @@ export const en = {
   "today.approved": "Approved",
   "today.returned": "{who} sent it back",
   "today.writing": "Carry on writing",
-  "today.notPublished": "Not on the site yet",
+  "today.notPublished": "Not on the site",
   "today.unpublishedEdits": "Edits not published",
   "today.changeset": "Your changeset",
+  "today.changesetOf": "{who}'s changeset",
+  "today.leaves": "Leaves the changeset",
   "today.progress": "In progress",
   "today.scheduled": "Scheduled",
   "today.publishes": "Publishes {when}",
@@ -1325,6 +1326,7 @@ export const en = {
   "palette.status.address": "Press Enter to open the page at this address.",
   "palette.keys": "↑↓ to move, Enter to open, Esc to close",
   "palette.inChangeset": "in a changeset",
+  "palette.inShared": "in the shared draft",
   "palette.close": "Close search",
   "palette.askAssistant": "Ask the assistant",
   "palette.group.assistant": "Assistant",

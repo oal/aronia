@@ -26,6 +26,7 @@ import { useNewPage } from "../pages/content/NewPage.js";
 import { changesetTitle } from "../model/review.js";
 import type { PanelTab } from "../model/panel.js";
 import { asNoun } from "../pages/content/parts.js";
+import { useToSharedDraft } from "../pages/content/scope.js";
 import { Icon, type IconName } from "./icons.js";
 import { SECTIONS } from "./sections.js";
 import type { PanelState } from "./FramePanel.js";
@@ -106,6 +107,8 @@ export interface FindKey {
   back: () => boolean;
   /** Something was picked: a panel that was closed before the key closes again. */
   done: () => void;
+  /** The box was left: the place before the key is no longer where Escape goes. */
+  left: () => void;
 }
 
 /** Ctrl/Cmd-K from anywhere in the frame: the panel's Site tab, with the focus in Find. */
@@ -152,7 +155,10 @@ export function useFindKey(panel: PanelState): FindKey {
       if (document.activeElement === null || document.activeElement === document.body) document.getElementById("main")?.focus();
     });
   }, []);
-  return useMemo(() => ({ asked, back, done }), [asked, back, done]);
+  const left = useCallback(() => {
+    origin.current = null;
+  }, []);
+  return useMemo(() => ({ asked, back, done, left }), [asked, back, done, left]);
 }
 
 export interface FindProps {
@@ -180,7 +186,7 @@ export function Find({ find, finding, onFinding, onPick, onToday, initialText = 
   const keys = useRef<((event: KeyboardEvent<HTMLInputElement>) => void) | null>(null);
   const listId = useId();
   const [option, setOption] = useState<{ count: number; active: string | undefined }>({ count: 0, active: undefined });
-  const { asked, back, done } = find;
+  const { asked, back, done, left } = find;
   const latestFinding = useRef(onFinding);
   latestFinding.current = onFinding;
   useEffect(() => {
@@ -220,10 +226,10 @@ export function Find({ find, finding, onFinding, onPick, onToday, initialText = 
   };
   // Leaving the empty box is being done with it; words typed keep their results.
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!finding || text.length > 0 || creating !== null || root.current?.contains(event.relatedTarget)) return;
-    // The window lost the focus, not the box.
-    if (document.activeElement === input.current) return;
-    onFinding(false);
+    // Its own create dialog has the focus, or the window lost it, not the box.
+    if (!finding || root.current?.contains(event.relatedTarget) || document.querySelector(".modal-overlay") !== null || document.activeElement === input.current) return;
+    left();
+    if (text.length === 0) onFinding(false);
   };
   const mac = isMac();
   return (
@@ -352,22 +358,30 @@ function Results({
   const navigate = useNavigate();
   const { model } = useContentModel();
   const assistant = useAssistantIfAny();
-  const [active, setActive] = useState(0);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
-  const optionId = (i: number) => `${listId}-o${i}`;
+  // Everything kept here belongs to the words it was for: what is active (an option by its id, never by its place), an
+  // Enter that waits, and an address being opened or refused. With other words in the box it is as if it weren't there.
+  const [chosen, setChosen] = useState<{ words: string; id: string } | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ words: string; message: string } | null>(null);
+  const waits = useRef<string | null>(null);
+  const optionId = (id: string) => `${listId}-${id}`;
   const trimmed = text.trim();
   const address = isAddress(trimmed);
-  const q = useDebounced(address ? "" : trimmed, 200);
+  const words = useRef<string | null>(null);
+  useEffect(() => {
+    words.current = trimmed;
+    waits.current = null;
+    return () => {
+      words.current = null;
+    };
+  }, [trimmed]);
+  const debounced = useDebounced(address ? "" : trimmed, 200);
+  const q = debounced === trimmed ? debounced : "";
   const userId = useSessionInfo()?.user.id ?? null;
   const recent = useMemo(() => readRecent(userId), [userId]);
-  useEffect(() => {
-    setActive(0);
-    setFailure(null);
-  }, [trimmed]);
 
   // With a site chosen, its entries and the shared ones (entries.search's `site`); under All sites, every site's.
-  const { sites, ready } = useSite();
+  const { sites, ready, allSites } = useSite();
   const search = useQuery({
     queryKey: ["palette", q, changeset, scope],
     enabled: q.length > 0 && ready,
@@ -386,32 +400,34 @@ function Results({
     enabled: q.length > 0 && managesPeople,
     queryFn: () => api.call("users.list", { q, limit: SHOWN_BESIDE }),
   });
-  const newPage = useNewPage(model, scope, onCreated);
+  const newPage = useNewPage(model, allSites ? null : site, onCreated);
   // Where a hit is, with more than one site: "Shared" for an entry of no site, and under All sites each one's site.
   const whereOf = (entrySite: string | null): string | null =>
     sites.length <= 1 ? null : entrySite === null ? t("site.shared") : scope === null ? siteLabelOf(sites, entrySite, i18n.lang) : null;
 
+  const toSharedDraft = useToSharedDraft();
   // An entry opens in the tab's layer, or a recent one in the layer it was opened in (the tab follows it there).
   const openEntry = useCallback(
     (id: string, locale: string | null, layer: string | null = changeset) => {
       onClose();
+      if (layer === null && changeset !== null) toSharedDraft();
       void navigate({ to: "/entries/$id", params: { id }, search: { ...(locale ? { locale } : {}), ...(layer ? { changeset: layer } : {}) } });
     },
-    [navigate, onClose, changeset],
+    [navigate, onClose, changeset, toSharedDraft],
   );
 
   const openAddress = useCallback(async () => {
-    setFailure(null);
-    setOpening(true);
+    setRefused(null);
+    setOpening(trimmed);
     try {
       // A bare path is the current site's (`main:/about`); a URL names its site by its host.
       const entry = trimmed.startsWith("/") && site ? `${site}:${trimmed}` : trimmed;
       const found = await api.call("entries.get", { entry, ...(changeset ? { changeset } : {}) });
-      openEntry(found.id, null);
+      if (words.current === trimmed) openEntry(found.id, null);
     } catch (error) {
-      setFailure(describeProblem(error, i18n).message);
+      setRefused({ words: trimmed, message: describeProblem(error, i18n).message });
     } finally {
-      setOpening(false);
+      setOpening((now) => (now === trimmed ? null : now));
     }
   }, [api, trimmed, site, changeset, openEntry, i18n]);
 
@@ -449,8 +465,8 @@ function Results({
     }
   }
   if (!address && q.length > 0) {
-    const words = q.toLowerCase();
-    const named = (changesets.data?.items ?? []).map((item) => ({ item, title: changesetTitle(item, i18n) })).filter(({ title }) => title.toLowerCase().includes(words));
+    const lower = q.toLowerCase();
+    const named = (changesets.data?.items ?? []).map((item) => ({ item, title: changesetTitle(item, i18n) })).filter(({ title }) => title.toLowerCase().includes(lower));
     for (const { item, title } of named.slice(0, SHOWN_BESIDE))
       options.push({
         id: `c:${item.id}`,
@@ -480,7 +496,7 @@ function Results({
   if (trimmed.length === 0) {
     for (const r of recent) {
       const type = model ? typeLabel(model, r.type) : r.type;
-      const where = r.changeset ? t("palette.inChangeset") : null;
+      const where = r.changeset ? t("palette.inChangeset") : changeset !== null ? t("palette.inShared") : null;
       options.push({
         id: `r:${r.id}:${r.changeset ?? ""}`,
         group: "recent",
@@ -538,12 +554,14 @@ function Results({
     }
   }
 
-  const searching = q.length > 0 && search.isFetching;
-  const nothing = !address && q.length > 0 && q === trimmed && search.isSuccess && !searching && search.data.items.length === 0;
+  // Whether what is typed has its answer: until then nothing is active by itself, and Enter waits.
+  const answered = address || trimmed.length === 0 || (q.length > 0 && !search.isFetching && (search.isSuccess || search.isError));
+  const found = !address && answered && q.length > 0 && search.isSuccess ? search.data.items.length : null;
+  const nothing = found === 0;
   if (nothing) {
     const label = t("palette.newPage", { title: trimmed });
     // Under All sites the create step asks which site the page goes in.
-    const pages = scope === null && mayRun(access.data, "entries.create") ? quickTypes(model, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
+    const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
     if (newPage.open !== null) options.push({ id: "new-page", group: "newPage", label, icon: "plus", run: () => newPage.open?.(trimmed) });
     else for (const type of pages) options.push({ id: `p:${type.key}`, group: "newPage", label: t("palette.newOf", { type: asNoun(typeLabel(model!, type.key)), title: trimmed }), icon: "plus", run: () => onCreate(type, trimmed) });
   }
@@ -551,36 +569,54 @@ function Results({
   options.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 
   const count = options.length;
-  const current = count > 0 ? Math.min(active, count - 1) : -1;
+  const active = chosen?.words === trimmed ? chosen.id : answered ? options[0]?.id : undefined;
+  const current = options.findIndex((o) => o.id === active);
+  const activate = (option: Option | undefined) => option && setChosen({ words: trimmed, id: option.id });
+  const latest = useRef(options);
+  latest.current = options;
   useEffect(() => {
-    if (current >= 0) document.getElementById(optionId(current))?.scrollIntoView({ block: "nearest" });
-  }, [current]);
+    if (active === undefined) return;
+    // The first of the answer stays the active one, whatever a slower list puts above it.
+    setChosen((now) => (now?.words === trimmed ? now : { words: trimmed, id: active }));
+    if (waits.current !== trimmed) return;
+    waits.current = null;
+    // Enter came before the answer: its first hit opens, if the person is still in the box.
+    if (found && document.activeElement?.getAttribute("aria-controls") === listId) void latest.current.find((o) => o.id === active)?.run();
+  }, [active, trimmed, found, listId]);
 
-  const activeId = current >= 0 ? optionId(current) : undefined;
+  const activeId = current >= 0 ? optionId(options[current]!.id) : undefined;
+  useEffect(() => {
+    if (activeId !== undefined) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
   const tell = useRef(onOption);
   tell.current = onOption;
   useEffect(() => tell.current({ count, active: activeId }), [count, activeId]);
   keys.current = (event) => {
+    if (event.key === "Enter" && !answered && current < 0) {
+      event.preventDefault();
+      waits.current = trimmed;
+      return;
+    }
     if (count === 0) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
-        setActive((current + 1) % count);
+        activate(options[(current + 1) % count]);
         break;
       case "ArrowUp":
         event.preventDefault();
-        setActive((current - 1 + count) % count);
+        activate(options[current <= 0 ? count - 1 : current - 1]);
         break;
       case "Home":
         if (event.ctrlKey) {
           event.preventDefault();
-          setActive(0);
+          activate(options[0]);
         }
         break;
       case "End":
         if (event.ctrlKey) {
           event.preventDefault();
-          setActive(count - 1);
+          activate(options[count - 1]);
         }
         break;
       case "Enter":
@@ -594,28 +630,30 @@ function Results({
     ? t("palette.status.address")
     : nothing
       ? t("palette.noMatches", { text: trimmed })
-      : q.length > 0 && search.isSuccess
-        ? t("palette.status.results", { count: search.data.items.length })
+      : found !== null
+        ? t("palette.status.results", { count: found })
         : "";
 
+  const failure = refused?.words === trimmed ? refused.message : null;
   return (
-    // A press on a result leaves the focus in the box.
-    <div className="find-results" onMouseDown={(event) => event.preventDefault()} data-testid="palette">
-      {searching || opening ? <span className="find-busy" aria-hidden="true" /> : null}
-      <div className="visually-hidden" role="status" aria-live="polite" data-testid="palette-status">
-        {status}
-      </div>
-      {failure ? (
-        <p className="palette-failure" role="alert" data-testid="palette-failure">
-          {failure}
-        </p>
-      ) : null}
-      {search.isError ? <p className="palette-failure">{describeProblem(search.error, i18n).message}</p> : null}
-      {nothing ? (
-        <p className="find-nothing" aria-hidden="true">
-          {t("palette.noMatches", { text: trimmed })}
-        </p>
-      ) : null}
+    <>
+      {/* A press on a result leaves the focus in the box. */}
+      <div className="find-results" onMouseDown={(event) => event.preventDefault()} data-testid="palette">
+        {!answered || opening === trimmed ? <span className="find-busy" aria-hidden="true" /> : null}
+        <div className="visually-hidden" role="status" aria-live="polite" data-testid="palette-status">
+          {status}
+        </div>
+        {failure ? (
+          <p className="palette-failure" role="alert" data-testid="palette-failure">
+            {failure}
+          </p>
+        ) : null}
+        {search.isError ? <p className="palette-failure">{describeProblem(search.error, i18n).message}</p> : null}
+        {nothing ? (
+          <p className="find-nothing" aria-hidden="true">
+            {t("palette.noMatches", { text: trimmed })}
+          </p>
+        ) : null}
         <ul id={listId} role="listbox" aria-label={t("palette.results")} className="palette-list" data-testid="palette-list">
           {GROUPS.map((group) => {
             const inGroup = options.map((o, i) => ({ o, i })).filter(({ o }) => o.group === group);
@@ -630,13 +668,13 @@ function Results({
                   {inGroup.map(({ o, i }) => (
                     <li
                       key={o.id}
-                      id={optionId(i)}
+                      id={optionId(o.id)}
                       role="option"
                       aria-selected={i === current}
-                      aria-describedby={o.description ? `${optionId(i)}-d` : undefined}
+                      aria-describedby={o.description ? `${optionId(o.id)}-d` : undefined}
                       className="palette-option"
                       data-active={i === current ? "" : undefined}
-                      onPointerMove={() => setActive(i)}
+                      onPointerMove={() => activate(o)}
                       onClick={() => void o.run()}
                       data-testid="palette-option"
                     >
@@ -645,7 +683,7 @@ function Results({
                         <span className="palette-option-label">{o.label}</span>
                         {o.detail ? <span className="palette-option-detail">{o.detail}</span> : null}
                         {o.description ? (
-                          <span id={`${optionId(i)}-d`} className="visually-hidden">
+                          <span id={`${optionId(o.id)}-d`} className="visually-hidden">
                             {o.description}
                           </span>
                         ) : null}
@@ -657,10 +695,12 @@ function Results({
             );
           })}
         </ul>
-      <p className="palette-keys muted" aria-hidden="true">
-        {t("palette.keys")}
-      </p>
+        <p className="palette-keys muted" aria-hidden="true">
+          {t("palette.keys")}
+        </p>
+      </div>
+      {/* Outside the results, which keep presses to themselves. */}
       {newPage.dialog}
-    </div>
+    </>
   );
 }

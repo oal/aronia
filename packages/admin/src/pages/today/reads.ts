@@ -2,7 +2,7 @@
 // Nothing is read while it isn't shown, and nothing polls: a list is read again when the window gets the focus, when
 // something changes it here (components/refresh.ts) and when the tab is shown again.
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useSessionInfo, useSite } from "../../app.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
@@ -133,10 +133,20 @@ function useDetails(items: readonly Changeset[], enabled: boolean): (id: string)
   return (id) => (found.has(id) ? found.get(id) : "unknown");
 }
 
+/** A value kept while it is being read again or read further, for the same site: null until it was known once. */
+export function useKept<T>(known: boolean, value: T): T | null {
+  const { scope } = useSite();
+  const kept = useRef<{ scope: string | null; value: T } | null>(null);
+  if (known) kept.current = { scope, value };
+  return kept.current?.scope === scope ? kept.current.value : null;
+}
+
 export interface Waiting {
   list: Listed<Changeset>;
   items: readonly Changeset[];
   detailOf: (id: string) => Detail | "unknown" | undefined;
+  /** Some of them can't be placed until more is read. */
+  deciding: boolean;
   /** How many wait, for the tab: null for none or while it isn't known, with a plus when there are more. */
   count: string | null;
 }
@@ -148,8 +158,8 @@ export function useWaiting(enabled: boolean): Waiting {
   const list = useChangesets("waiting", { awaitingMyReview: true }, enabled && (access.data?.approve ?? false));
   const detailOf = useDetails(list.items, enabled);
   const { waiting, deciding } = sortChangesets(list.items, [], detailOf, person);
-  const count = waiting.length === 0 || deciding ? null : `${waiting.length}${list.more ? "+" : ""}`;
-  return { list, items: waiting, detailOf, count };
+  const count = useKept(!deciding, waiting.length === 0 ? null : `${waiting.length}${list.more ? "+" : ""}`);
+  return { list, items: waiting, detailOf, deciding, count };
 }
 
 /** The person's own changesets that aren't finished, whether they made them or wrote to them, sorted with the reviews. */

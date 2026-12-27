@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeNewest, sortChangesets, type Changeset, type Detail } from "../src/model/today.js";
-import { ago, changesets, ids, libraryHost, people } from "../testing/fixtures.js";
+import { ago, changesets, editorHost, ids, libraryHost, people } from "../testing/fixtures.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
@@ -94,7 +94,7 @@ describe("Today", () => {
     expect(editor.textContent).toContain("Say which days the corner is staffed, then it is ready.");
     const writing = await section("Carry on writing");
     await waitFor(() => expect(titles(writing).sort()).toEqual(["April programme", "Board members", "Volunteer with us"]));
-    expect(writing.textContent).toContain("Not on the site yet");
+    expect(writing.textContent).toContain("Not on the site");
     expect(titles(await section("In progress"))).toEqual(["Claude's changes for Kari Nilsen"]);
     expect((await section("Scheduled")).textContent).toContain("Publishes ");
     expect(within(await section("Published lately")).getByTestId("today-compare").getAttribute("href")).toMatch(/\/compare$/);
@@ -172,6 +172,129 @@ describe("Today", () => {
     await waitFor(() => expect(sessionStorage.getItem("aronia:working-in")).toBeNull());
     await waitFor(() => expect(screen.getByRole("link", { name: /Volunteer with us/ }).getAttribute("aria-current")).toBe("page"));
   });
+
+  it("opens the shared draft's entry from a changeset's form with typing on its way, which is saved first", async () => {
+    sessionStorage.setItem("aronia:working-in", changesets.april);
+    // The editor's code loads when it is first opened.
+    await import("../src/editor/EntryEditor.js");
+    const base = editorHost({ changeset: changesets.april });
+    const patched: Call[] = [];
+    const fake = fakeHost(async (call) => {
+      if (call.method === "PATCH") {
+        patched.push(call);
+        await new Promise((r) => setTimeout(r, 80));
+        const read = (await base({ ...call, method: "GET" }))!.body as { sys: { [key: string]: Json }; fields: { [key: string]: Json } };
+        return { status: 200, body: { entry: { ...read, sys: { ...read.sys, revision: 8 }, fields: { ...read.fields, title: "Garden talk in May" } }, warnings: [] } as Json };
+      }
+      return base(call);
+    });
+    const { router } = renderAt(`/admin/entries/${ids.gardenTalk}?changeset=${changesets.april}`, fake);
+    fireEvent.change(await screen.findByRole("textbox", { name: /^Title/ }), { target: { value: "Garden talk in May" } });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const row = await screen.findByRole("link", { name: /Volunteer with us/ });
+    expect(row.textContent).toContain("Leaves the changeset");
+    fireEvent.click(row);
+    await waitFor(() => expect(router.state.location.pathname).toContain(ids.volunteer));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(router.state.location.pathname).toContain(ids.volunteer);
+    expect(router.state.location.search).not.toHaveProperty("changeset");
+    expect(patched).toHaveLength(1);
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the changeset");
+  }, 20_000);
+
+  const waitingHost = (count: number, answer: (id: string) => Promise<void> = () => Promise.resolve()): Handler => {
+    const base = libraryHost();
+    const review = (n: number): Json => ({ ...item(`r${n}`, { title: `Review ${n}`, state: "in_review", owner: { ...people.nora }, updatedAt: ago(n), reviewRequestedAt: ago(n) }), sites: ["main"] }) as unknown as Json;
+    return async (call) => {
+      const path = url(call).pathname;
+      const q = url(call).searchParams;
+      if (path === `${BASE}/changesets` && q.get("awaitingMyReview")) {
+        const from = Number(q.get("after") ?? 0);
+        return { status: 200, body: { items: Array.from({ length: Math.min(10, count - from) }, (_, i) => review(from + i + 1)), next: from + 10 < count ? String(from + 10) : null } };
+      }
+      const id = /\/changesets\/(r\d+)$/.exec(path)?.[1];
+      if (id === undefined) return base(call);
+      await answer(id);
+      return { status: 200, body: { ...(review(Number(id.slice(1))) as { [key: string]: Json }), entries: [], review: { requested: { by: people.nora, at: ago(1), contentHash: "h", comment: null }, rejected: null, approvals: [] } } };
+    };
+  };
+
+  it("stays as it is while the next reviews are read, with the focus kept", async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    renderAt("/admin/changesets", fakeHost(waitingHost(12, (id) => (Number(id.slice(1)) > 10 ? held : Promise.resolve()))));
+    const tab = await screen.findByRole("tab", { name: /^Today/ });
+    await waitFor(() => expect(tab.textContent).toContain("10+"));
+    fireEvent.click(tab);
+    const waiting = await section("Waiting for you");
+    expect(titles(waiting)).toHaveLength(5);
+    const more = within(waiting).getByRole("button", { name: "Show more: Waiting for you" });
+    act(() => more.focus());
+    fireEvent.click(more);
+    await waitFor(() => expect(titles(waiting)).toHaveLength(10));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(waiting.isConnected).toBe(true);
+    expect(tab.textContent).toContain("10+");
+    expect(document.activeElement).toBe(more);
+    release();
+    await waitFor(() => expect(titles(waiting)).toHaveLength(12));
+    expect(tab.textContent).toContain("12");
+    // The button went with the last page: the first of the new rows has the focus.
+    expect(within(waiting).queryByRole("button")).toBeNull();
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("Review 6"));
+  });
+
+  it("opens an edit in the language it is in, and says of a page only what is known", async () => {
+    const base = libraryHost();
+    const entry = (id: string, title: string, en: string, nb: string): Json => ({ id, type: "landingPage", locale: "en", title, status: en, statuses: [{ locale: "en", status: en }, { locale: "nb", status: nb }], site: "main", url: null, locales: ["en", "nb"], parent: ids.home, updatedAt: ago(5), hasDraftChanges: true });
+    renderAt(
+      "/admin/changesets",
+      fakeHost((call) => {
+        if (url(call).pathname !== `${BASE}/entries` || !url(call).searchParams.get("editedBy")) return base(call);
+        return { status: 200, body: { items: url(call).searchParams.get("status") === "changed" ? [entry(ids.contact, "Contact", "published", "changed"), entry(ids.volunteer, "Volunteer", "changed", "changed")] : [entry(ids.board, "Board", "unpublished", "published")], next: null } };
+      }),
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    expect((await screen.findByRole("link", { name: /^Contact/ })).getAttribute("href")).toContain("locale=nb");
+    expect(screen.getByRole("link", { name: /^Contact/ }).textContent).toContain("Edits not published");
+    expect(screen.getByRole("link", { name: /^Volunteer/ }).getAttribute("href")).toContain("locale=en");
+    // Never published, or taken down: the list doesn't say which.
+    expect(screen.getByRole("link", { name: /^Board/ }).textContent).toContain("Not on the site");
+    expect(screen.getByRole("link", { name: /^Board/ }).textContent).not.toContain("yet");
+  });
+
+  it("names whose changeset it is when the person only wrote to it", async () => {
+    const base = libraryHost();
+    const karis = { ...item("k1", { title: "Kari's plans", owner: { ...people.kari }, updatedAt: ago(3) }), sites: ["main"] } as unknown as Json;
+    renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/changesets` && url(call).searchParams.get("author") === "me" ? { status: 200, body: { items: [karis], next: null } } : base(call))));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    await section("Carry on writing");
+    const row = await screen.findByRole("link", { name: /Kari's plans/ });
+    expect(row.textContent).toContain("Kari Nilsen's changeset");
+    expect(row.textContent).not.toContain("Your changeset");
+    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your changeset");
+  });
+
+  it("says that the person's rights couldn't be read", async () => {
+    const base = libraryHost();
+    renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/access` ? problem(403, "forbidden", "", "Not for you.", "Ask someone.") : base(call))));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const today = await screen.findByTestId("today");
+    expect((await within(today).findByRole("alert", undefined, { timeout: 8000 })).textContent).toContain("Not for you.");
+    expect(within(today).queryByText("Loading")).toBeNull();
+  }, 15_000);
+
+  it.each(["owner", "author"])("says once that the person's own changesets couldn't be read (%s)", async (who) => {
+    const base = libraryHost();
+    renderAt("/admin/changesets", fakeHost((call) => (url(call).pathname === `${BASE}/changesets` && url(call).searchParams.get(who) === "me" ? problem(403, "forbidden", "", "Not for you.", "Ask someone.") : base(call))));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const today = screen.getByTestId("today");
+    const writing = await within(today).findByRole("region", { name: "Carry on writing" }, { timeout: 8000 });
+    expect(within(writing).getByRole("alert").textContent).toContain("Not for you.");
+    expect(within(today).getAllByRole("alert")).toHaveLength(1);
+    expect(titles(writing)).toContain("Volunteer with us");
+  }, 15_000);
 });
 
 describe("/admin", () => {

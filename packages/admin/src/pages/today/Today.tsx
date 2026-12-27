@@ -3,7 +3,7 @@
 // writing, and below that what goes on around them: changesets in progress, scheduled and published lately, and what the
 // statistics found. A section without anything isn't drawn, and a changeset is in one of them only.
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { mayRun, useAccess, useAnyPreview, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
@@ -15,12 +15,13 @@ import { RelativeTime, StateBadge } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
-import { askedBy, mergeNewest, type Changeset, type EditorRow, type Entry, type Stream } from "../../model/today.js";
+import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Stream } from "../../model/today.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
 import type { FormModel } from "../../model/form.js";
+import { useToSharedDraft } from "../content/scope.js";
 import { useFindings, WorthALook } from "../statistics/WorthALook.js";
-import { useChangesets, useMine, useMyEntries, useRows, type Listed, type Waiting } from "./reads.js";
+import { useChangesets, useKept, useMine, useMyEntries, useRows, type Listed, type Waiting } from "./reads.js";
 
 type Unfinished = { kind: "entry"; entry: Entry } | { kind: "changeset"; item: Changeset };
 const timeOf = (row: Unfinished) => (row.kind === "entry" ? row.entry.updatedAt : row.item.updatedAt);
@@ -46,7 +47,9 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
 
   const reviews = access.data?.approve ?? false;
   // The first sections come together: a changeset would jump from one to another as the lists arrive.
-  const settling = !ready || access.data === undefined || (reviews && waiting.list.pending) || mine.owned.pending || mine.authored.pending || sorted.deciding;
+  const unread = !ready || access.data === undefined || (reviews && waiting.list.pending) || mine.owned.pending || mine.authored.pending || sorted.deciding;
+  // Once drawn they stay, while a next page or a changeset that came since is read.
+  const settling = useKept(!unread, true) === null;
   const progress = others.items.filter((c) => c.state !== "scheduled" && !sorted.placed.has(c.id));
 
   const here = (e: Entry) => e.hasDraftChanges !== false && (scope === null || e.site === null || e.site === scope);
@@ -63,10 +66,10 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   const writing = mergeNewest([entries(drafts), entries(edits), own(mine.owned), own(mine.authored)], timeOf, keyOf);
   const writingList: Listed<Unfinished> = {
     items: writing.items,
-    more: lists.some((l) => l.more),
+    more: lists.some((l) => l.more) || (sorted.deciding && writing.items.length > 0),
     pending: drafts.pending || edits.pending,
-    error: drafts.error ?? edits.error,
-    fetching: lists.some((l) => l.fetching),
+    error: drafts.error ?? edits.error ?? mine.owned.error ?? mine.authored.error,
+    fetching: lists.some((l) => l.fetching) || sorted.deciding,
     next: () => writing.behind.forEach((i) => lists[i]?.next()),
   };
 
@@ -75,6 +78,12 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   const failed = all.some((l) => l.error) || Boolean(waiting.list.error ?? mine.owned.error ?? mine.authored.error);
   const nothing = !reading && !failed && waiting.items.length + sorted.withEditor.length + writing.items.length + progress.length + scheduled.items.length + published.items.length + findings.items.length === 0 && !all.some((l) => l.more);
 
+  if (access.data === undefined && access.isError)
+    return (
+      <div className="today" data-testid="today">
+        <ProblemNotice error={access.error} />
+      </div>
+    );
   if (settling)
     return (
       <div className="today" data-testid="today">
@@ -85,15 +94,15 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
     <div className="today" data-testid="today">
       {nothing ? <FirstDay model={model} onPick={onPick} /> : null}
       {reviews ? (
-        <Section id="waiting" title={t("today.waiting")} list={{ ...waiting.list, items: waiting.items }} count={waiting.count}>
+        <Section id="waiting" title={t("today.waiting")} list={{ ...waiting.list, items: waiting.items, more: waiting.list.more || (waiting.deciding && waiting.items.length > 0), fetching: waiting.list.fetching || waiting.deciding }} count={waiting.count}>
           {(item) => <ReviewRow key={item.id} item={item} waiting={waiting} />}
         </Section>
       ) : null}
-      <Section id="editor" title={t("today.editor")} list={{ ...mine.owned, items: sorted.withEditor, more: mine.owned.more || mine.authored.more, error: mine.owned.error ?? mine.authored.error, next: () => (mine.owned.next(), mine.authored.next()) }} quiet>
+      <Section id="editor" title={t("today.editor")} list={{ ...mine.owned, items: sorted.withEditor, more: mine.owned.more || mine.authored.more || sorted.deciding, fetching: mine.owned.fetching || mine.authored.fetching || sorted.deciding, error: mine.owned.error ?? mine.authored.error, next: () => (mine.owned.next(), mine.authored.next()) }} quiet>
         {(row) => <EditorRowView key={row.item.id} row={row} />}
       </Section>
       <Section id="writing" title={t("today.writing")} list={writingList}>
-        {(row) => (row.kind === "entry" ? <EntryRow key={keyOf(row)} entry={row.entry} onPick={onPick} /> : <ChangesetRow key={keyOf(row)} item={row.item} icon="changesets" says={<>{t("today.changeset")}</>} at={row.item.updatedAt} />)}
+        {(row) => (row.kind === "entry" ? <EntryRow key={keyOf(row)} entry={row.entry} /> : <ChangesetRow key={keyOf(row)} item={row.item} icon="changesets" says={<Whose item={row.item} />} at={row.item.updatedAt} />)}
       </Section>
       <Section id="progress" title={t("today.progress")} list={{ ...others, items: progress }}>
         {(item) => <ChangesetRow key={item.id} item={item} says={<Authors item={item} />} at={item.updatedAt} end={item.state === "open" ? null : <StateBadge state={item.state} />} />}
@@ -157,18 +166,33 @@ function Begin({ model, site, onPick }: { model: FormModel; site: string; onPick
 function Section<T>({ id, title, list, count, quiet = false, children }: { id: string; title: string; list: Listed<T>; count?: string | null; quiet?: boolean; children: (item: T) => ReactNode }) {
   const { t } = useI18n();
   const { shown, showMore, hasMore } = useRows(list.items.length, list.more, list.fetching, list.error !== null && list.error !== undefined, list.next);
-  const failed = Boolean(list.error);
-  if (list.items.length === 0 && (!failed || quiet) && (!list.more || quiet)) return null;
+  const failed = Boolean(list.error) && !quiet;
+  // Show more goes with the last page: the first row it brought takes the focus it had.
+  const rows = useRef<HTMLUListElement>(null);
+  const asked = useRef<number | null>(null);
+  useEffect(() => {
+    if (hasMore || asked.current === null) return;
+    const from = asked.current;
+    asked.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) rows.current?.children[from]?.querySelector("a")?.focus();
+  }, [hasMore]);
+  if (list.items.length === 0 && !failed && (!list.more || quiet)) return null;
   return (
     <section className="today-section" aria-labelledby={`today-${id}`} data-testid={`today-section-${id}`}>
       <h2 id={`today-${id}`} className="also-heading">
         {title}
         {count ? <span className="today-count">{count}</span> : null}
       </h2>
-      {list.items.length > 0 ? <ul className="today-rows">{list.items.slice(0, shown).map(children)}</ul> : null}
+      {list.items.length > 0 ? <ul ref={rows} className="today-rows">{list.items.slice(0, shown).map(children)}</ul> : null}
       {failed ? <ProblemNotice error={list.error} /> : null}
       {hasMore ? (
-        <button type="button" className="today-more" onClick={showMore} disabled={list.fetching} aria-label={t("today.moreOf", { section: title })}>
+        <button type="button" className="today-more" aria-disabled={list.fetching || undefined}
+          onClick={() => {
+            if (list.fetching) return;
+            asked.current = Math.min(shown, list.items.length);
+            showMore();
+          }}
+          aria-label={t("today.moreOf", { section: title })}>
           {t("changesets.more")}
         </button>
       ) : null}
@@ -222,6 +246,13 @@ function Authors({ item }: { item: Changeset }) {
   return <>{authorsText(item, useI18n())}</>;
 }
 
+/** The person's own changeset, or whose it is where they only wrote to it. */
+function Whose({ item }: { item: Changeset }) {
+  const { t } = useI18n();
+  const person = useSessionInfo()?.user.id ?? null;
+  return <>{item.owner.id === person ? t("today.changeset") : t("today.changesetOf", { who: actorName(item.owner, { t }) })}</>;
+}
+
 function PublishesAt({ at }: { at: string | null }) {
   const { t, dateTime, relative } = useI18n();
   if (at === null) return null;
@@ -273,31 +304,27 @@ function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
   );
 }
 
-/** An entry the person edits in the shared draft. Opened from a changeset, the tab goes back to the shared draft first, where the edits are. */
-function EntryRow({ entry, onPick }: { entry: Entry; onPick: () => void }) {
+/** An entry the person edits in the shared draft, opened there: from a changeset the tab leaves it, and the row says so. */
+function EntryRow({ entry }: { entry: Entry }) {
   const { t, lang } = useI18n();
-  const navigate = useNavigate();
-  const { changeset, setChangeset } = useWorkingIn();
+  const { changeset } = useWorkingIn();
+  const toSharedDraft = useToSharedDraft();
   const { sites, scope } = useSite();
-  const search = entry.locale ? { locale: entry.locale } : {};
-  const pick = async (event: MouseEvent) => {
+  const { locale, status } = editedIn(entry);
+  const pick = (event: MouseEvent) => {
     if (changeset === null || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    event.stopPropagation();
-    // An open form is asked first; the person may stay in the changeset.
-    if (!(await setChangeset(null))) return;
-    onPick();
-    void navigate({ to: "/entries/$id", params: { id: entry.id }, search });
+    toSharedDraft();
   };
   const where = sites.length > 1 && (scope === null || entry.site === null) ? (entry.site === null ? t("site.shared") : siteLabelOf(sites, entry.site, lang)) : null;
   return (
     <li className="today-row">
-      <Link to="/entries/$id" params={{ id: entry.id }} search={search} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={(event) => void pick(event)}>
+      <Link to="/entries/$id" params={{ id: entry.id }} search={locale ? { locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick}>
         <Face icon="pencil" />
         <RowText title={entry.title ?? t("entry.untitled")}>
-          <span>{t(entry.status === "unpublished" ? "today.notPublished" : "today.unpublishedEdits")}</span>
+          <span>{t(status === "unpublished" ? "today.notPublished" : "today.unpublishedEdits")}</span>
           <RelativeTime value={entry.lastEdit?.at ?? entry.updatedAt} />
           {where ? <span>{where}</span> : null}
+          {changeset !== null ? <span>{t("today.leaves")}</span> : null}
         </RowText>
       </Link>
     </li>

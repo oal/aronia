@@ -37,6 +37,15 @@ export function askedBy(detail: Detail, person: string | null): boolean {
   return detail.requested !== null && detail.requested.by.id === person && !detail.requested.by.client;
 }
 
+/**
+ * The language an entry's row opens and speaks of: the one it is summarised in where that has something unpublished, else
+ * the first that does (entries.find finds an edit in any of them).
+ */
+export function editedIn(entry: Entry): { locale: string | null; status: Entry["status"] } {
+  if (entry.status !== "published") return { locale: entry.locale, status: entry.status };
+  return entry.statuses?.find((s) => s.status !== "published") ?? { locale: entry.locale, status: entry.status };
+}
+
 /** Whether changesets.get has to be asked before the changeset can be placed. */
 export function needsDetail(item: Changeset): boolean {
   return item.state === "in_review" || (item.state === "open" && Boolean(item.reviewRequestedAt));
