@@ -92,9 +92,11 @@ export function Frame({ children }: { children: ReactNode }) {
   const picked = useCallback(() => {
     if (!latestCover.current.covers) return;
     latestCover.current.setOpen(false);
-    // To another page the focus goes to its heading; picking the page already there leaves it nowhere.
+    // To another page the focus goes to its heading; a pick that stays on the page leaves it nowhere, or for a moment still in
+    // the panel that just closed.
     requestAnimationFrame(() => {
-      if (document.activeElement === null || document.activeElement === document.body) mainRef.current?.focus();
+      const at = document.activeElement;
+      if (at === null || at === document.body || panelRef.current?.contains(at)) mainRef.current?.focus();
     });
   }, []);
   const { lend, select } = panel;

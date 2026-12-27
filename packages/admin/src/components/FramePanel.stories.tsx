@@ -17,7 +17,7 @@ function PanelAt({ path, tab, assistant, owner }: { path: string; tab: PanelTab;
       <AssistantProvider initial={{ open: tab === "assistant" }}>
         <div className="app" data-panel="open">
           <div className="app-body">
-            <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, lend: nothing, restore: nothing }} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} slotRef={() => null} />
+            <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, restore: nothing, lend: nothing }} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} slotRef={() => null} />
           </div>
         </div>
       </AssistantProvider>

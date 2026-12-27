@@ -22,31 +22,6 @@ import { formatInZone } from "./zones.js";
 
 type View = AuthoringResult<"changesets.get">;
 
-/**
- * Whether publishing is sure to be refused for an approval, from the core's own dry run: asked of a changeset that isn't
- * approved as it is. `blocked` is null for any other answer (the publish dialog shows those); `checking` until it is known.
- */
-export function usePublishBlocked(view: View, offered: boolean): { blocked: "approvalRequired" | "approvalStale" | null; checking: boolean } {
-  const { api } = useApp();
-  const asks = offered && view.entries.length > 0 && !view.review.approved;
-  const check = useQuery({
-    queryKey: ["changeset-publish-check", view.id, view.state, view.contentHash],
-    queryFn: async () => {
-      try {
-        await api.call("changesets.publish", { changeset: view.id, contentHash: view.contentHash }, { dryRun: true });
-        return null;
-      } catch (err) {
-        if (isAroniaError(err) && (err.reason === "approvalRequired" || err.reason === "approvalStale")) return err.reason;
-        return null;
-      }
-    },
-    enabled: asks,
-    staleTime: 30_000,
-    retry: false,
-  });
-  return { blocked: asks ? (check.data ?? null) : null, checking: asks && check.isPending };
-}
-
 export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpen: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const { api } = useApp();

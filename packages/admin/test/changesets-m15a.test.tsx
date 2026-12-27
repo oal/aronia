@@ -96,6 +96,18 @@ function view(state: string, extra: { [key: string]: Json } = {}): Json {
   };
 }
 
+/** What a changeset's diff says of the entries changesets.get lists: each changed field, from nothing to a word. */
+function diffOf(changeset: Json): Json {
+  type Listed = { id: string; type: string; title: string; created: boolean; parts: { locale: string; changedFields: string[]; conflicts: Json[] }[]; changes: { kind: string; locale: null }[] };
+  const { state, contentHash, entries: listed } = changeset as unknown as { state: string; contentHash: string; entries: Listed[] };
+  const entries = listed.map((e) => ({
+    entry: e.id, type: e.type, title: e.title, created: e.created, visibility: null,
+    parts: e.parts.map((p) => ({ locale: p.locale, changes: p.changedFields.map((path) => ({ path, before: null, after: "New", component: null })), conflicts: p.conflicts })),
+    changes: e.changes.filter((c) => c.kind !== "create"),
+  }));
+  return { changeset: CS, contentHash, state, review: review(), total: entries.length, next: null, entries } as unknown as Json;
+}
+
 /** A host with one changeset in `state`; `more` answers first. */
 function host(state = "open", more?: (call: Call) => Answer | undefined, access: { [key: string]: Json } = {}) {
   return fakeHost((call) => {
@@ -105,7 +117,7 @@ function host(state = "open", more?: (call: Call) => Answer | undefined, access:
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...access }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view(state) };
-    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: { changeset: CS, contentHash: "sha256:one", state, review: review(), total: 0, next: null, entries: [] } };
+    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: diffOf(more?.({ ...call, path: `${BASE}/changesets/${CS}` })?.body ?? view(state)) };
     if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "sha256:one" } };
     if (path === `${BASE}/changesets/${CS}/compare`) return { status: 200, body: { changeset: CS, state, publishedAt: "2026-11-30T09:00:00Z", publishedBy: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, total: 0, next: null, entries: [] } };
     return undefined;
@@ -204,7 +216,7 @@ describe("a changeset under review", () => {
     renderAt(
       `/admin/changesets/${CS}`,
       host("open", (call) =>
-        pathOf(call) === `${BASE}/changesets/${CS}/diff` ? { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: 1, next: null, entries: [changed] } } : undefined,
+        pathOf(call) === `${BASE}/changesets/${CS}/diff` ? { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: 2, next: null, entries: [changed, { entry: E2, type: "article", title: "Bulbs for autumn", created: true, parts: [], changes: [], visibility: null }] } } : undefined,
       ),
     );
     const text = await screen.findByTestId("compare-diff");
@@ -215,7 +227,7 @@ describe("a changeset under review", () => {
     expect(tick.checked).toBe(false);
     fireEvent.click(tick);
     await waitFor(() => expect(tick.checked).toBe(true));
-    // The diff lists no changes for the second: it changes no field.
+    // The second changes no field.
     await select("Bulbs for autumn");
     expect(within(await screen.findByTestId("compare-diff")).getByText("No field changes.")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
@@ -242,7 +254,7 @@ describe("a changeset under review", () => {
     expect(await screen.findByText("Published.")).toBeTruthy();
   });
 
-  it("says plainly when publishing needs approval, and leads with asking for it", async () => {
+  it("offers asking for an approval beside Publish, and in the publish dialog when the core wants one", async () => {
     const fake = host("open", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("open", { conflicts: 0 }) };
       if (pathOf(call) === `${BASE}/changesets/${CS}/publish`) return problem(403, "refused", "approvalRequired", "This changeset needs an approval before it publishes.", "Request a review.");
@@ -250,10 +262,13 @@ describe("a changeset under review", () => {
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    expect((await screen.findByTestId("manage-publish-blocked")).getAttribute("data-reason")).toBe("approvalRequired");
-    const ask = screen.getByTestId("manage-request-review");
-    expect(ask.className).toContain("button-primary");
-    fireEvent.click(ask);
+    await act("manage-publish");
+    const publish = await screen.findByTestId("publish-changeset");
+    expect((await within(publish).findByTestId("publish-approval")).getAttribute("data-reason")).toBe("approvalRequired");
+    expect(within(publish).getByTestId("publish-request-review")).toBeTruthy();
+    fireEvent.click(within(publish).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("manage-request-review"));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ask for approval" }));
     expect((await screen.findByTestId("compare-done")).textContent).toBe("Approval asked for.");
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/request-review`)!.body).toEqual({ version: 4 });
@@ -317,20 +332,17 @@ describe("a changeset under review", () => {
     expect(await screen.findByText(/hadn't signed in through their identity provider lately/)).toBeTruthy();
   });
 
-  it("holds Publish… back and says why while the core would refuse it for want of a new approval", async () => {
+  it("says that an edit dropped the approval, and why publishing is refused when the person goes for it", async () => {
     const fake = host("in_review", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("in_review", { review: { ...(review() as { [key: string]: Json }), approvalStale: true } }) };
       if (pathOf(call) === `${BASE}/changesets/${CS}/publish`) return problem(409, "conflict", "approvalStale", "It was approved, but it changed since.", "Request a review again.");
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    const note = await screen.findByTestId("manage-publish-blocked");
-    expect(note.textContent).toContain("edited after it was approved");
-    // The bar offers nothing that would be refused; in the menu Publish… is off.
-    fireEvent.click(await screen.findByTestId("review-more"));
-    expect((await screen.findByTestId("manage-publish")).getAttribute("aria-disabled")).toBe("true");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".badge-stale")).toBeTruthy());
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`)).toBe(false);
+    await act("manage-publish");
+    expect((await screen.findByTestId("publish-approval")).textContent).toContain("it changed since");
     // Only a dry run asked.
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`).every(isDry)).toBe(true);
     expect(await axeViolations()).toEqual([]);

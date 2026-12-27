@@ -207,12 +207,13 @@ export interface ReviewMainInput {
   canReject: boolean;
   /** The core's validation found something, or a field has a conflict. */
   stopped: boolean;
-  /** The core's dry run said publishing needs an approval. */
-  blocked: boolean;
 }
 
-/** The action that fits the changeset's state and the person. A hint, as `changesetOffers` is: the core answers every call. */
-export function reviewMain({ state, approved, entries, offers, canApprove, canReject, stopped, blocked }: ReviewMainInput): ReviewMain {
+/**
+ * The action that fits the changeset's state and the person. A hint, as `changesetOffers` is: the core answers every call.
+ * Whether publishing needs an approval is known only to a dry run, which the publish dialog makes when the person goes for it.
+ */
+export function reviewMain({ state, approved, entries, offers, canApprove, canReject, stopped }: ReviewMainInput): ReviewMain {
   const only = (says: PlainKey, beside: ReviewStep | null = null): ReviewMain => ({ main: null, beside, says });
   const does = (main: ReviewStep, beside: ReviewStep | null = null): ReviewMain => ({ main, beside, says: null });
   if (state === "published") return only("state.published");
@@ -223,7 +224,9 @@ export function reviewMain({ state, approved, entries, offers, canApprove, canRe
   if (entries === 0) return offers.addEntry ? does("addEntry") : only("review.bar.empty");
   if (canApprove && !approved) return does("approve", canReject ? "reject" : null);
   if (stopped) return does("fix");
-  if (offers.publish && !blocked) return does("publish", approved ? (offers.schedule ? "schedule" : null) : offers.requestReview ? "requestReview" : null);
+  // Someone asked for an approval and it isn't there: that is what it waits for, whoever may publish.
+  if (state === "in_review") return only("review.bar.waiting", offers.publish ? "publish" : null);
+  if (offers.publish) return does("publish", approved ? (offers.schedule ? "schedule" : null) : offers.requestReview ? "requestReview" : null);
   if (offers.requestReview) return does("requestReview");
   return only(approved ? "state.approved" : state === "open" ? "review.bar.open" : "review.bar.waiting");
 }

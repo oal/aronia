@@ -24,8 +24,6 @@ export interface ReviewPanelProps {
   contentHash: string;
   /** Why it can't be published or approved here, in sentences. */
   notes: readonly string[];
-  /** Publishing waits for an approval: why. */
-  blocked: "approvalRequired" | "approvalStale" | null;
   /** The entries read so far, while the changes are still being read. */
   progress: { loaded: number; total: number } | null;
   problems: ReactNode;
@@ -41,7 +39,7 @@ export interface ReviewPanelProps {
   onShowWording: (shows: boolean) => void;
 }
 
-export function ReviewPanel({ ref, view, published, contentHash, notes, blocked, progress, problems, entries, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
+export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const kindLabel = useKindLabel();
@@ -89,11 +87,6 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, blocked,
         {view.state === "published" && at ? (
           <p className="review-when" data-testid="compare-published">
             {by ? t("compare.published.meta", { when: i18n.dateTime(at), who: actorName(by, i18n) }) : t("compare.published.metaWhen", { when: i18n.dateTime(at) })}
-          </p>
-        ) : null}
-        {blocked !== null ? (
-          <p data-testid="manage-publish-blocked" data-reason={blocked}>
-            {t(blocked === "approvalStale" ? "manage.publishBlocked.stale" : "manage.publishBlocked.approval")}
           </p>
         ) : null}
         {notes.map((note) => (

@@ -1,12 +1,14 @@
-// A changeset's entries as its review lists them, from changesets.get (an open one) or changesets.compare (a published one),
-// with the ticks this person keeps in this browser: Reviewed, or Checked for a published one. Holds no rule.
+// A changeset's entries as its review lists them, with the ticks this person keeps in this browser: Reviewed, or Checked for a
+// published one. A published one's come from changesets.compare. An open one's come from its diff, which also has the hash an
+// approval is sent with: what is listed, what is ticked, what the Approve dialog names and what is approved are one reading,
+// and changesets.get, read at another moment, can't disagree with it. Holds no rule.
 import { useMemo } from "react";
 import type { ChangesetRecord } from "../../app.js";
 import { useSessionInfo } from "../../app.js";
 import type { Tone } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
-import type { LoadedDiff } from "../changeset/decision.js";
+import type { EntryDiff, LoadedDiff } from "../changeset/decision.js";
 import { isTakenDown, publishedFingerprint, type ComparedEntry } from "../compare/published.js";
 import { entryFingerprint, isReviewed, useReviewed } from "../compare/reviewed.js";
 
@@ -20,7 +22,9 @@ export interface ReviewRow {
   created: boolean;
   /** The changeset takes (or took) its page down: there is none after. */
   down: boolean;
-  /** As changesets.get has it; null for a published changeset's, and for one only the diff lists yet. */
+  /** What the changeset does to it, as the diff says; null for a published changeset's, and until its page of the diff is read. */
+  diff: EntryDiff | null;
+  /** As changesets.get has it, for what can be done with the entry; null for a published changeset's, and for one it doesn't list yet. */
   held: HeldEntry | null;
   /** As changesets.compare has it: a published changeset's. */
   compared: ComparedEntry | null;
@@ -53,19 +57,24 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
       return published.map((e) => {
         const created = e.kind === "created";
         const down = isTakenDown(e);
-        return { id: e.entry, ...named(e.title, e.type), created, down, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
+        return { id: e.entry, ...named(e.title, e.type), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
       });
     }
     const has = (changes: readonly { kind: string }[], ...kinds: string[]) => changes.some((c) => kinds.includes(c.kind));
     const badges = (created: boolean, changes: readonly { kind: string }[]) =>
       badgesOf({ created, down: has(changes, "delete", "unpublish"), moved: has(changes, "move"), visibility: has(changes, "visibility"), again: false }, t);
-    const listed = new Set(changeset.entries.map((e) => e.id));
+    const held = new Map(changeset.entries.map((e) => [e.id, e]));
+    const read = (diff?.entries ?? []).map(
+      (e): ReviewRow => ({ id: e.entry, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: e, held: held.get(e.entry) ?? null, compared: null, badges: badges(e.created, e.changes), fingerprint: entryFingerprint(e) }),
+    );
+    if (diff?.complete) return read;
+    // Until every page of the diff is read, the entries still to come are named from changesets.get. They can't be ticked yet.
+    const listed = new Set(read.map((r) => r.id));
     return [
-      ...changeset.entries.map((e): ReviewRow => ({ id: e.id, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), held: e, compared: null, badges: badges(e.created, e.changes), fingerprint: entryFingerprint(e) })),
-      // The two reads are a moment apart: an entry only the diff has yet is shown from it alone.
-      ...(diff?.entries ?? [])
-        .filter((e) => !listed.has(e.entry))
-        .map((e): ReviewRow => ({ id: e.entry, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), held: null, compared: null, badges: badges(e.created, e.changes), fingerprint: null })),
+      ...read,
+      ...changeset.entries
+        .filter((e) => !listed.has(e.id))
+        .map((e): ReviewRow => ({ id: e.id, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: null, held: e, compared: null, badges: badges(e.created, e.changes), fingerprint: null })),
     ];
   }, [changeset.entries, published, diff, model, t]);
 }

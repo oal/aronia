@@ -519,12 +519,15 @@ describe("the site's preview package", () => {
 describe("the Reviewed ticks", () => {
   const USER = "ola@example.com";
   it("keeps a tick only while the entry is as it was ticked, for this person and changeset, and forgets them on sign-out", () => {
-    const garden = { parts: [{ locale: "en", revision: 9 }, { locale: "nb", revision: 5 }], changes: [] };
+    const edited = (after: string) => ({ created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Old", after }], conflicts: [] }], changes: [], visibility: null });
+    const garden = edited("New");
     writeReviewed(USER, CS, ids.gardenTalk, entryFingerprint(garden));
-    writeReviewed(USER, CS, ids.board, entryFingerprint({ parts: [], changes: [{ kind: "move", locale: null }] }));
-    expect(readReviewed(USER, CS)[ids.gardenTalk]).toBe(entryFingerprint(garden));
-    expect(entryFingerprint({ ...garden, parts: [{ locale: "nb", revision: 5 }, { locale: "en", revision: 9 }] })).toBe(entryFingerprint(garden));
-    expect(entryFingerprint({ ...garden, parts: [{ locale: "en", revision: 10 }, { locale: "nb", revision: 5 }] })).not.toBe(entryFingerprint(garden));
+    writeReviewed(USER, CS, ids.board, entryFingerprint({ created: false, parts: [], changes: [{ kind: "move", locale: null }] }));
+    expect(readReviewed(USER, CS)[ids.gardenTalk]).toBe(entryFingerprint(edited("New")));
+    expect(entryFingerprint(edited("Newer"))).not.toBe(entryFingerprint(garden));
+    expect(entryFingerprint({ ...garden, changes: [{ kind: "move", locale: null }] })).not.toBe(entryFingerprint(garden));
+    // A conflict isn't part of what gets approved.
+    expect(entryFingerprint({ ...garden, parts: [{ ...garden.parts[0]!, conflicts: [{}] }] })).toBe(entryFingerprint(garden));
     expect(readReviewed("kari@example.com", CS)).toEqual({});
     expect(readReviewed(USER, changesets.april)).toEqual({});
     localStorage.setItem("aronia:recent:ola@example.com", "[]");
@@ -555,8 +558,8 @@ describe("the Reviewed ticks", () => {
     fireEvent.click(boxes()[2]!);
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 2 of 3"));
     cleanup();
-    // Garden talk was edited in the changeset meanwhile (its English part's revision went up).
-    open(at(), { revision: 10 });
+    // Garden talk was edited in the changeset meanwhile (its heading, in English).
+    open(at(), { edited: true });
     const again = await screen.findByTestId("compare-rail");
     await waitFor(() => expect(within(again).getAllByTestId("compare-entry")).toHaveLength(3));
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 1 of 3"));

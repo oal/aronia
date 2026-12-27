@@ -21,12 +21,12 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
         <header className="text intro">
           <p className="meta">
             <EntryLink to={category} /> · <PostDate value={publishedOn} locale={entry.locale} />
-            {author !== null && <> · {author.sys.title}</>} · {minutes(entry)} min read
+            {author != null && <> · {author.sys.title}</>} · {minutes(entry)} min read
           </p>
           <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
           <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
         </header>
-        {hero !== null && (
+        {hero != null && (
           <figure className="wrap hero" {...editable(entry, "hero")}>
             <Image asset={hero} preset={presets.photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
             {beside.credit !== null && <figcaption>Photo: {beside.credit}</figcaption>}
