@@ -1,5 +1,5 @@
 // After a change to a changeset or to what is published (an entry added, removed or published, a changeset scheduled,
-// published or abandoned), every query that shows it is read again: the changeset's page, the lists, Home's cards, the
+// published or abandoned), every query that shows it is read again: the changeset's page, the lists, the Today tab, the
 // banner, the content lists, the library, the tree's keyed lists, open pickers and the open editor.
 import type { QueryClient } from "@tanstack/react-query";
 

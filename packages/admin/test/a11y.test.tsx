@@ -122,7 +122,7 @@ function host() {
 }
 
 const pages: [string, string, string][] = [
-  ["Home", "/admin/", "Planning a spring garden"],
+  ["the welcome", "/admin/", "Hello, Ola"],
   ["the changeset list", "/admin/changesets", "Autumn newsletter"],
   ["a changeset's review page", `/admin/changesets/${ID}`, "Ready to publish — no errors found."],
   ["a schema plan", "/admin/schema/plans/p1", "Remove the field 'teaser' from article"],

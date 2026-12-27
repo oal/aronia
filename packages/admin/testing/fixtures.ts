@@ -47,6 +47,8 @@ export const changesets = {
   newsletter: "0195f3b0-1a2b-7c3d-8e4f-00000000c003",
   summer: "0195f3b0-1a2b-7c3d-8e4f-00000000c004",
   published: "0195f3b0-1a2b-7c3d-8e4f-00000000c005",
+  readingHour: "0195f3b0-1a2b-7c3d-8e4f-00000000c006",
+  children: "0195f3b0-1a2b-7c3d-8e4f-00000000c007",
 } as const;
 
 const page = (key: string, label: string, extra: { [key: string]: Json } = {}): Json => ({
@@ -227,7 +229,33 @@ export const changesetRecords: { [id: string]: { [key: string]: Json } } = {
   [changesets.published]: changeset(changesets.published, "Holiday closing", people.kari, "published", { publishedAt: ago(20) }),
 };
 
-/** The entries Ola edited last (Home's Recently edited). */
+/** What Ola asked others to look at (`withEditor`): one nobody has looked at yet, and one Nora sent back. */
+const withEditor: typeof changesetRecords = {
+  [changesets.readingHour]: changeset(changesets.readingHour, "Reading hour for families", people.ola, "in_review", { reviewRequestedAt: ago(180) }),
+  [changesets.children]: changeset(changesets.children, "The children's corner", people.ola, "open", { reviewRequestedAt: ago(60 * 26) }),
+};
+
+/** What changesets.get says beyond the list of one that was asked about: who asked, what came back, and how many entries. */
+function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
+  if (!record["reviewRequestedAt"]) return record;
+  const step = (by: Json, at: Json, comment: string | null): Json => ({ by, at, contentHash: "h", comment });
+  return {
+    ...record,
+    entries: [ids.hours, ids.springHours, ids.contact].map((entry) => ({ entry, change: "update" })),
+    review: {
+      requested: step(record["owner"]!, record["reviewRequestedAt"]!, null),
+      approvals: [],
+      rejected: record["id"] === changesets.children ? step(people.nora, ago(90), "Say which days the corner is staffed, then it is ready.") : null,
+      approved: false,
+      approvalStale: false,
+      approvalPath: `/admin/changesets/${record["id"] as string}`,
+      history: [],
+      authors: [],
+    },
+  };
+}
+
+/** The entries Ola edited last (Today's Carry on writing has those with edits that aren't published). */
 function recent(changeset: string | null): Json[] {
   const entry = (id: string, type: string, title: string, status: Status, minutes: number, site: string | null = "main"): Json => ({
     id,
@@ -242,6 +270,7 @@ function recent(changeset: string | null): Json[] {
     updatedAt: ago(minutes),
     statuses: [{ locale: "en", status }],
     lastEdit: { at: ago(minutes), by: people.ola },
+    hasDraftChanges: status !== "published",
     leases: [],
   });
   return [
@@ -304,9 +333,11 @@ export interface LibraryOptions {
   noEventsOrigin?: boolean;
   /** A third site (the journal) with each locale on its own host, nb's origin missing (Settings → Sites warns). */
   hostPerLocale?: boolean;
-  /** Ola may approve (Home's Waiting for your review). Default true. */
+  /** Ola may approve (Today's Waiting for you). Default true. */
   approve?: boolean;
-  /** Nothing in any list (Home's empty states). */
+  /** Changesets Ola asked others to look at (Today's With an editor). */
+  withEditor?: boolean;
+  /** Nothing in any list (Today's first day). */
   empty?: boolean;
   /** With two sites, the events site has no pages yet (Content's overview says it has no root page). */
   eventsWithoutRoot?: boolean;
@@ -316,7 +347,7 @@ export interface LibraryOptions {
   museum?: boolean;
   /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
   limitedTo?: string;
-  /** Ola may make preview tokens (Home's Recently published, with a preview site). */
+  /** Ola may make preview tokens (Today's Compare, with a preview site). */
   previews?: boolean;
 }
 
@@ -474,25 +505,30 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       return ok({ site: "main", changeset: layer, items: items.map((n) => ({ ...(n as { [key: string]: Json }), rights: rights(n) })), next: null });
     }
     if (path.startsWith(`${BASE}/changesets/`) && call.method === "GET") {
-      const record = changesetRecords[path.split("/")[5] ?? ""];
-      return record ? ok(record) : undefined;
+      const id = path.split("/")[5] ?? "";
+      const record = changesetRecords[id] ?? (options.withEditor ? withEditor[id] : undefined);
+      return record ? ok(reviewed(record)) : undefined;
     }
     if (path === `${BASE}/changesets`) {
       if (options.empty) return ok({ items: [], next: null });
-      const all = Object.values(changesetRecords);
+      const all = Object.values(options.withEditor ? { ...changesetRecords, ...withEditor } : changesetRecords);
       // changesets.list's `site`: those that touch it.
       const site = q.get("site");
       const pick = (keep: (c: { [key: string]: Json }) => boolean) =>
-        ok({ items: all.filter((c) => keep(c) && (site === null || (c["sites"] as string[]).includes(site)) && !(options.nothingInReview && c["state"] === "in_review")), next: null });
-      if (q.get("awaitingMyReview")) return pick((c) => c["state"] === "in_review");
+        ok({ items: all.filter((c) => keep(c) && !(q.get("finished") === "false" && c["state"] === "published") && (site === null || (c["sites"] as string[]).includes(site)) && !(options.nothingInReview && c["state"] === "in_review")), next: null });
+      if (q.get("awaitingMyReview")) return pick((c) => c["state"] === "in_review" && (c["owner"] as { id: string }).id !== people.ola.id);
       if (q.get("kind") === "agent") return pick((c) => c["kind"] === "agent" && (q.get("state") === null || c["state"] === q.get("state")));
-      if (q.get("owner") === "me") return pick((c) => (c["owner"] as { id: string }).id === people.ola.id && c["state"] === q.get("state"));
+      if (q.get("owner") === "me" || q.get("author") === "me") return pick((c) => (c["owner"] as { id: string }).id === people.ola.id && (q.get("state") === null || c["state"] === q.get("state")));
       if (q.get("state")) return pick((c) => c["state"] === q.get("state"));
       return pick(() => true);
     }
     if (path === `${BASE}/entries`) {
       if (options.empty) return ok({ items: [], next: null });
-      if (q.get("editedBy") === "me") return ok({ items: recent(layer), next: null });
+      if (q.get("editedBy") === "me") {
+        // entries.find's `status`: `draft` isn't on the site, `changed` is, with edits.
+        const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
+        return ok({ items: recent(layer).filter((e) => status === null || (e as { status: string }).status === status), next: null });
+      }
       const types = q.getAll("type");
       if (types.includes("menu"))
         return ok({

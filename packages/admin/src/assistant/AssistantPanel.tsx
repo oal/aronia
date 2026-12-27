@@ -442,33 +442,33 @@ function PanelBody({ assistant, active, variant, context, banner, onFinished, on
         <label className="visually-hidden" htmlFor={`${titleId}-box`}>
           {t("assistant.message")}
         </label>
-        <textarea
-          ref={box}
-          id={`${titleId}-box`}
-          className="assistant-box"
-          rows={3}
-          value={assistant.draft}
-          placeholder={waiting ? t("assistant.answerFirst") : t("assistant.placeholder")}
-          onChange={(e) => assistant.setDraft(e.target.value)}
-          onKeyDown={onBoxKey}
-          disabled={blocked}
-          aria-describedby={`${titleId}-keys`}
-          data-testid="assistant-box"
-        />
-        <div className="assistant-compose-row">
-          <span id={`${titleId}-keys`} className="assistant-keys">
-            {budget && !spent ? t("assistant.budget.left", { percent: Math.max(0, Math.min(100, Math.round((budget.remaining / Math.max(1, budget.daily)) * 100))) }) : t("assistant.keys")}
-          </span>
+        <div className="assistant-field">
+          <textarea
+            ref={box}
+            id={`${titleId}-box`}
+            className="assistant-box"
+            rows={3}
+            value={assistant.draft}
+            placeholder={waiting ? t("assistant.answerFirst") : t(pointed !== null ? "assistant.placeholderPointed" : "assistant.placeholder")}
+            onChange={(e) => assistant.setDraft(e.target.value)}
+            onKeyDown={onBoxKey}
+            disabled={blocked}
+            aria-describedby={`${titleId}-keys`}
+            data-testid="assistant-box"
+          />
           {running ? (
-            <Button size="sm" icon="close" onPress={assistant.stop} data-testid="assistant-stop">
-              {t("assistant.stop")}
+            <Button icon="close" className="assistant-send" onPress={assistant.stop} data-testid="assistant-stop">
+              <span className="visually-hidden">{t("assistant.stop")}</span>
             </Button>
           ) : (
-            <Button variant="primary" size="sm" type="submit" isDisabled={blocked || assistant.draft.trim().length === 0} data-testid="assistant-send">
-              {t("assistant.send")}
+            <Button variant="primary" icon="arrowUp" className="assistant-send" type="submit" isDisabled={blocked || assistant.draft.trim().length === 0} data-testid="assistant-send">
+              <span className="visually-hidden">{t("assistant.send")}</span>
             </Button>
           )}
         </div>
+        <span id={`${titleId}-keys`} className="assistant-keys">
+          {budget && !spent ? t("assistant.budget.left", { percent: Math.max(0, Math.min(100, Math.round((budget.remaining / Math.max(1, budget.daily)) * 100))) }) : t("assistant.keys")}
+        </span>
       </form>
         </>
       )}

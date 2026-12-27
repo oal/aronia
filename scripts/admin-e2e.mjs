@@ -229,7 +229,7 @@ try {
 
   // 1b. Realistic work for the shell's pages, written as Ola (her session's token), Kari, and a writing assistant.
   await page.goto(`${host}/admin/`);
-  await page.getByRole("heading", { level: 1, name: /Hello, Ola/ }).waitFor({ timeout: 15_000 });
+  await page.getByTestId("today").waitFor({ timeout: 15_000 });
   if ((await page.evaluate(() => document.documentElement.lang)) !== "en") fail("<html lang> isn't en for an English browser");
   const seeded = await seed({ host, ola: await sessionToken(page), kari: kariToken, dev: devToken });
   // A part without the story only needs what the flows after it see: the sign-in and the seed, and Claude's edit published.
@@ -239,10 +239,10 @@ try {
   let second;
   if (story) {
     await page.reload();
-    await expectText('[aria-labelledby="home-review"]', "Autumn newsletter");
-    await expectText('[aria-labelledby="home-recent"]', "Planning a spring garden");
-    await expectText('[aria-labelledby="home-agents"]', "Writing assistant");
-    ok("signing in lands on Home: waiting for review, recent entries and the agent's changeset show");
+    await expectText('[data-testid="today-section-waiting"]', "Autumn newsletter");
+    await expectText('[data-testid="today-section-writing"]', "Planning a spring garden");
+    await expectText('[data-testid="today-section-progress"]', "Writing assistant");
+    ok("signing in lands on the site's first page with Today beside it: the review, the person's edits and the agent's changeset show");
 
     // 2. The approval URL Claude got: the review page with the rendered diff.
     const title = (await api("GET", `changesets/${changeset}`, devToken)).json.title;

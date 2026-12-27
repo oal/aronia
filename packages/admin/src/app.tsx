@@ -154,7 +154,7 @@ export interface SiteChoice {
    */
   site: string | null;
   /**
-   * What lists follow (Home's panels, the Changesets list, the palette's search): the chosen site, or null for "All
+   * What lists follow (the Today tab, the Changesets list, Find): the chosen site, or null for "All
    * sites" (and with one site, whose lists need no filter, unless the host serves others the person's grants don't reach).
    */
   scope: string | null;
