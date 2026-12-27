@@ -36,6 +36,10 @@ internal static class GeneratorHarness
     public static Run RunGeneratorInAssembly(string assemblyName, IIncrementalGenerator generator, params string[] sources) =>
         RunGeneratorCore(assemblyName, generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
 
+    /// <summary>Runs the generator for an assembly with additional files (a package's <c>Labels.{language}.resx</c>).</summary>
+    public static Run RunGeneratorInAssembly(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources) =>
+        RunGeneratorCore(assemblyName, generator, additionalFiles, Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
+
     /// <summary>Runs the generator for a test that expects the model's C# itself not to compile (an error the C# compiler leaves).</summary>
     public static Run RunGeneratorAllowingCompileErrors(IIncrementalGenerator generator, params string[] sources) =>
         RunGenerator(generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: true, sources);
@@ -51,6 +55,11 @@ internal static class GeneratorHarness
     /// <summary>Runs the generator with additional metadata references (a compiled package assembly).</summary>
     public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
         RunGenerator(generator, Array.Empty<(string Path, string Text)>(), extraReferences, allowCompileErrors: false, sources);
+
+    /// <summary>Runs the generator with additional files and metadata references.</summary>
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
+        IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
+        RunGenerator(generator, additionalFiles, extraReferences, allowCompileErrors: false, sources);
 
     private static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
         IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, params string[] sources) =>
@@ -101,12 +110,19 @@ internal static class GeneratorHarness
     public static MetadataReference CompileAssembly(string name, params string[] sources) =>
         CompileAssemblyImage(name, sources).Reference;
 
-    public static CompiledAssembly CompileAssemblyImage(string name, params string[] sources)
+    /// <summary>Compiles an assembly with additional references (a package that uses another package's types).</summary>
+    public static MetadataReference CompileAssembly(string name, IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
+        CompileAssemblyImage(name, extraReferences, sources).Reference;
+
+    public static CompiledAssembly CompileAssemblyImage(string name, params string[] sources) =>
+        CompileAssemblyImage(name, Array.Empty<MetadataReference>(), sources);
+
+    public static CompiledAssembly CompileAssemblyImage(string name, IReadOnlyList<MetadataReference> extraReferences, params string[] sources)
     {
         var compilation = CSharpCompilation.Create(
             name,
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"{name}{i}.cs")),
-            References,
+            [.. References, .. extraReferences],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var stream = new MemoryStream();
         var emit = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);

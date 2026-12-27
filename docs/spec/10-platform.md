@@ -1130,6 +1130,98 @@ await catalog.AppendAsync(session, FormEvents.Submitted, null, null,
     context.Clock.GetUtcNow(), cancellationToken: ct);
 ```
 
+## Writing a content package
+
+A NuGet package can bring entry and component types to a site's model without changing the site's own C# types
+([04](04-schema.md#content-types-from-packages), [ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)).
+The package builds like any library; it declares what it is and its prefix, and a site names it. It writes no manifest
+and has no host. `Aronia.Forms` is this kind of package.
+
+**The project.** Reference `Aronia.Abstractions`, which carries the attributes, the source generator and its build
+target. Mark the project packable, and pack the labels and the targets file that adds them to a consuming site:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Aronia.Abstractions" Version="0.1.0" />
+    <None Include="buildTransitive/My.Forms.targets" Pack="true" PackagePath="buildTransitive" />
+    <None Include="Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels" />
+  </ItemGroup>
+</Project>
+```
+
+In this repository a package project sets `<AroniaModelProject>true</AroniaModelProject>` instead of the package
+reference (see `tests/Aronia.TestPackage`). A project here that references such a project imports the same
+`buildTransitive` targets file explicitly, because a `ProjectReference` does not import NuGet's build assets.
+
+**The assembly and its types.** `[assembly: ContentPackage("form")]` declares the package and the prefix its type keys
+start with: the prefix itself, or the prefix followed by an uppercase letter (`form`, `formEmailInput`). The package's
+build refuses what a compiled assembly can't express and anything unsafe in a stored field: page types, starting
+content, computed values with a `[Visibility]`, visibility groups, non-public types, properties and constructors, keys
+without the prefix and field initializers that don't match what the site records ([04](04-schema.md#content-types-from-packages)).
+Entry and component types are public records or classes with the compiler's parameterless constructor, public auto-property
+fields, and `[Default(…)]` where the default isn't what the C# default or initializer states. A package can't declare a
+visibility group; declare it in the site's model assembly.
+
+**What the site chooses.** The site names the package with `[ContentModel(Include = typeof(…))]` and can't change the
+package's types. It can:
+
+- limit a package's entry type to some sites with `[AllowedIn(typeof(FormEntry), typeof(MainSite))]` on the model
+  class (without it, every site allows the type);
+- leave component types out with `[ContentModel(Include = typeof(…), Except = [typeof(EmailInput)])]`, for example
+  because it has an input of its own. A field that names a left-out type directly is an error, and an
+  interface field loses it from its list.
+
+**Labels.** The package ships `Labels.{language}.resx` files beside its types, in the model's key form (`{type}`,
+`{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)). `buildTransitive/My.Forms.targets` (named
+after the package assembly) adds them to the consuming site's build as additional files, copied under
+`obj/aronia-package-labels/<AssemblyName>/`:
+
+```xml
+<Project>
+  <PropertyGroup>
+    <_MyLabelDir Condition="Exists('$(MSBuildThisFileDirectory)labels')">$(MSBuildThisFileDirectory)labels</_MyLabelDir>
+    <_MyLabelDir Condition="'$(_MyLabelDir)' == ''">$(MSBuildThisFileDirectory)..</_MyLabelDir>
+  </PropertyGroup>
+  <Target Name="MyFormsAddLabels" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_MyLabel Include="$(_MyLabelDir)/Labels.*.resx" />
+      <_MyLabelCopy Include="@(_MyLabel->'$(MSBuildProjectDirectory)/$(IntermediateOutputPath)aronia-package-labels/$(MSBuildThisFileName)/%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_MyLabel)" DestinationFiles="@(_MyLabelCopy)" SkipUnchangedFiles="true" Condition="'@(_MyLabel)' != ''" />
+    <ItemGroup>
+      <AdditionalFiles Include="@(_MyLabelCopy)" Visible="false" />
+      <EmbeddedResource Remove="@(_MyLabelCopy)" />
+    </ItemGroup>
+  </Target>
+</Project>
+```
+
+The site's own label for the same key wins, key by key and language by language; two packages giving one key different
+text in a language is an error until the site's own file chooses. A language the package has no file for falls back to
+the default text. A label in a package's file for a key the package doesn't have fails the package's own build
+(`ARN0031`); labels of a package a model doesn't include are ignored.
+
+**Testing it.** A test model that includes only the package and a site writes the package's manifest, committed beside
+the package's test model (in this repository `tests/Aronia.TestPackageModel`). Commit the manifest of the latest release
+beside it and test that `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is empty; removing a field or
+type that the released manifest hadn't marked `[Retired]` fails. **At a release, move the committed baseline**: copy the
+current manifest over the released one in the release commit, after the package's changes are final, never earlier; the
+next change is then measured against what users of that release have. Use `ContentPackageDefaults.Compare` in the same
+tests as a backstop that a new C# instance has the defaults the manifest records. Test the packed package from a local
+NuGet feed too: its labels and targets must arrive in a site's build and show in the running admin's model, with the
+site's own label replacing one of them.
+
+**Changing it between releases.** Updating a package is an ordinary schema plan on the site ([04](04-schema.md#schema-migrations)):
+a renamed field names its earlier key with `[RenamedFrom]`, a field or type being removed is marked `[Retired]` for at
+least one release first, and removing a package whose content is stored is refused as removing the site's own type is.
+The package builds and the site's build check the same rules from the same package metadata.
+
 ## EF Core beside Aronia
 
 A host keeps its own tables beside Aronia's, often with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The

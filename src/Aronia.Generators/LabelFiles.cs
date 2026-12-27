@@ -14,7 +14,7 @@ namespace Aronia.Generators;
 internal sealed record LabelEntry(string Key, string Value, LocationInfo? Location);
 
 /// <summary>A <c>Labels.{language}.resx</c> file as read: its language, its translations, and what was wrong with it.</summary>
-internal sealed record LabelFile(string Language, string Path, EquatableArray<LabelEntry> Entries, EquatableArray<DiagnosticInfo> Diagnostics);
+internal sealed record LabelFile(string Language, string Path, EquatableArray<LabelEntry> Entries, EquatableArray<DiagnosticInfo> Diagnostics, string? Package = null);
 
 /// <summary>
 /// The model's label translations (docs/spec/13-admin.md#languages): <c>Labels.{language}.resx</c> files in the model
@@ -60,6 +60,20 @@ internal static class LabelFiles
         return slash < 0 ? path : path.Substring(slash + 1);
     }
 
+    /// <summary>The package whose build files copied the file into the model project's intermediate folder, or null for the model's own file.</summary>
+    public static string? PackageOf(string path)
+    {
+        var segments = path.Replace('\\', '/').Split('/');
+        for (var i = 0; i + 1 < segments.Length; i++)
+        {
+            if (segments[i] == "aronia-package-labels" && segments[i + 1].Length > 0)
+            {
+                return segments[i + 1];
+            }
+        }
+        return null;
+    }
+
     public static LabelFile Parse(AdditionalText file, CancellationToken cancellationToken)
     {
         var name = FileName(file.Path);
@@ -71,13 +85,13 @@ internal static class LabelFiles
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, fileLocation,
                 new[] { name, $"'{language}' isn't a language code (such as nb or pt-BR); name the file Labels.{{language}}.resx" }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray());
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
         }
         var text = file.GetText(cancellationToken);
         if (text is null)
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, fileLocation, new[] { name, "the file can't be read" }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray());
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
         }
         XDocument document;
         try
@@ -88,7 +102,7 @@ internal static class LabelFiles
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, At(file.Path, text, ex.LineNumber, ex.LinePosition) ?? fileLocation,
                 new[] { name, "it isn't a valid .resx file: " + ex.Message }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray());
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -121,8 +135,11 @@ internal static class LabelFiles
             }
             entries.Add(new LabelEntry(key, value, location));
         }
-        return new LabelFile(language, file.Path, entries.ToEquatableArray(), diagnostics.ToEquatableArray());
+        return new LabelFile(language, file.Path, entries.ToEquatableArray(), diagnostics.ToEquatableArray(), PackageOf(file.Path));
     }
+
+    private static string UnknownKeyMessage(string key) =>
+        $"the model has nothing the key '{key}' names (keys: {{type}}, {{type}}:description, {{type}}.{{field}}, {{type}}.{{field}}:description, {{object}}.{{field}}, group:{{name}}, {{enum}}.{{member}}, site:{{id}})";
 
     private static LocationInfo? At(string path, SourceText text, int line, int column)
     {
@@ -245,34 +262,67 @@ internal static class LabelFiles
         var result = new JObject();
         foreach (var group in files.GroupBy(f => f.Language, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            var list = group.ToList();
-            foreach (var extra in list.Skip(1))
+            var list = group.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+            var own = list.Where(f => f.Package is null).ToList();
+            var packageFiles = list.Where(f => f.Package is not null).ToList();
+            foreach (var extra in own.Skip(1))
             {
                 diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, Location.Create(extra.Path, new TextSpan(0, 0), new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 0))),
-                    FileName(extra.Path), $"the language '{group.Key}' already has {FileName(list[0].Path)}"));
+                    FileName(extra.Path), $"the language '{group.Key}' already has {FileName(own[0].Path)}"));
             }
-            var file = list[0];
-            var translations = new JObject();
-            foreach (var entry in file.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+            var translations = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var packages = new Dictionary<string, string>(StringComparer.Ordinal);
+            var ownKeys = new HashSet<string>(own.Take(1).SelectMany(f => f.Entries).Select(e => e.Key), StringComparer.Ordinal);
+            foreach (var file in packageFiles)
+            {
+                foreach (var entry in file.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    if (!known.Contains(entry.Key))
+                    {
+                        diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path), UnknownKeyMessage(entry.Key)));
+                        continue;
+                    }
+                    if (packages.TryGetValue(entry.Key, out var previousPackage))
+                    {
+                        if (translations[entry.Key] != entry.Value && !ownKeys.Contains(entry.Key))
+                        {
+                            diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path),
+                                $"'{entry.Key}' is translated as '{translations[entry.Key]}' by package '{previousPackage}' and as '{entry.Value}' by package '{file.Package}'; add your own label for it in Labels.{group.Key}.resx to choose"));
+                        }
+                        continue;
+                    }
+                    translations[entry.Key] = entry.Value;
+                    packages[entry.Key] = file.Package!;
+                }
+            }
+            var fileForKeys = own.FirstOrDefault() ?? packageFiles[0];
+            foreach (var entry in fileForKeys.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
                 if (!known.Contains(entry.Key))
                 {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path),
-                        $"the model has nothing the key '{entry.Key}' names (keys: {{type}}, {{type}}:description, {{type}}.{{field}}, {{type}}.{{field}}:description, {{object}}.{{field}}, group:{{name}}, {{enum}}.{{member}}, site:{{id}})"));
+                    diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(fileForKeys.Path), UnknownKeyMessage(entry.Key)));
                     continue;
                 }
-                translations.Add(entry.Key, entry.Value);
+                translations[entry.Key] = entry.Value;
             }
-            var missing = defaults.Where(d => file.Entries.All(e => e.Key != d)).ToList();
-            if (missing.Count > 0)
+            if (own.Count > 0)
             {
-                diagnostics.Add(Diagnostic.Create(Diagnostics.MissingLabels, Location.Create(file.Path, new TextSpan(0, 0), new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 0))),
-                    FileName(file.Path), missing.Count == 1 ? "1 default text" : $"{missing.Count} default texts",
-                    string.Join(", ", missing.Take(10)) + (missing.Count > 10 ? $" and {missing.Count - 10} more" : "")));
+                var missing = defaults.Where(d => !translations.ContainsKey(d)).ToList();
+                if (missing.Count > 0)
+                {
+                    diagnostics.Add(Diagnostic.Create(Diagnostics.MissingLabels, Location.Create(own[0].Path, new TextSpan(0, 0), new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 0))),
+                        FileName(own[0].Path), missing.Count == 1 ? "1 default text" : $"{missing.Count} default texts",
+                        string.Join(", ", missing.Take(10)) + (missing.Count > 10 ? $" and {missing.Count - 10} more" : "")));
+                }
             }
-            if (!translations.IsEmpty)
+            if (translations.Count > 0)
             {
-                result.Add(group.Key, translations);
+                var nodes = new JObject();
+                foreach (var pair in translations.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    nodes.Add(pair.Key, pair.Value);
+                }
+                result.Add(group.Key, nodes);
             }
         }
         return result.IsEmpty ? null : result;

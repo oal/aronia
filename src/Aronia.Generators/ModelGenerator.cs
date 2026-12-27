@@ -75,16 +75,21 @@ public sealed class ModelGenerator : IIncrementalGenerator
         // The packages are read in their own incremental step, keyed on the Include markers and the metadata references;
         // its output holds equatable models, never a Compilation or a symbol.
         var packageIncludes = allMarkers
-            .Select(static (markers, _) => markers.Count == 1 ? markers[0].Includes : default)
+            .Select(static (markers, _) => markers.Count == 1
+                ? new PackageInput(markers[0].Includes, markers[0].Excludes, markers[0].Allowed)
+                : default)
             .WithTrackingName("PackageIncludes");
         var packages = packageIncludes.Combine(context.MetadataReferencesProvider.Collect())
             .Select(static (input, _) =>
             {
+                if (input.Left is null || input.Left.Includes.Count == 0 && input.Left.Excludes.Count == 0 && input.Left.Allowed.Count == 0)
+                {
+                    return new PackageReadResult(default, default);
+                }
                 var diagnostics = new List<DiagnosticInfo>();
-                var packageTypes = input.Left.Count == 0
-                    ? default(EquatableArray<TypeModel>)
-                    : ModelParser.ReadIncludedPackages(input.Left.Items, input.Right, diagnostics);
-                return new PackageReadResult(packageTypes, diagnostics.ToEquatableArray());
+                var read = ModelParser.ReadIncludedPackages(input.Left.Includes.Items, input.Left.Excludes.Items, input.Left.Allowed.Items,
+                    input.Right, diagnostics);
+                return new PackageReadResult(read.Types, diagnostics.ToEquatableArray(), read.Assemblies, read.Excluded);
             })
             .WithTrackingName("Packages");
         var sourcePackage = context.CompilationProvider
@@ -109,7 +114,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
     {
         if (sourcePackage is not null)
         {
-            EmitPackage(context, declared, sites, sourcePackage, sourcePackageChecks);
+            EmitPackage(context, declared, sites, labelFiles, sourcePackage, sourcePackageChecks);
             return;
         }
         var declaredAll = declared;
@@ -117,8 +122,35 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             declaredAll = declared.Concat(packages.Types).ToEquatableArray();
         }
-        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics));
-        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items);
+        var excludedNames = new HashSet<string>(packages.Excluded.Items, StringComparer.Ordinal);
+        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics)).ToList();
+        if (excludedNames.Count > 0)
+        {
+            var excludeLocations = markers.SelectMany(m => m.Excludes).GroupBy(e => e.FullName).ToDictionary(g => g.Key, g => g.First().Location, StringComparer.Ordinal);
+            foreach (var type in declaredAll)
+            {
+                foreach (var field in type.Fields)
+                {
+                    var directly = field.TargetSymbols.Items.Concat(field.TypeArgument is null ? [] : new[] { field.TypeArgument })
+                        .FirstOrDefault(excludedNames.Contains);
+                    if (directly is null)
+                    {
+                        continue;
+                    }
+                    var leftOut = markers.SelectMany(m => m.Excludes).FirstOrDefault(e => e.FullName == directly);
+                    LocationInfo? directLocation = type.Location;
+                    if (directLocation is null && excludeLocations.TryGetValue(directly, out var location))
+                    {
+                        directLocation = location;
+                    }
+                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting,
+                        directLocation?.ToLocation(),
+                        $"[ContentModel(Except = [typeof({leftOut?.TypeName ?? directly})])]",
+                        $"the field '{type.Name}.{field.PropertyName}' names the left-out component type '{leftOut?.TypeName ?? directly}' directly; put the type in an interface or keep it included"));
+                }
+            }
+        }
+        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items, excludedNames.Count > 0 ? excludedNames : null);
         var types = resolved.Types;
         var hasErrors = false;
         foreach (var diagnostic in ModelParser.CheckVisibility(declaredAll, groups))
@@ -193,7 +225,9 @@ public sealed class ModelGenerator : IIncrementalGenerator
             return;
         }
 
-        foreach (var diagnostic in labelFiles.SelectMany(f => f.Diagnostics))
+        var siteLabelFiles = labelFiles.Where(f => f.Package is null || packages.Assemblies.Items.Contains(f.Package, StringComparer.OrdinalIgnoreCase));
+        var labelList = siteLabelFiles.ToList();
+        foreach (var diagnostic in labelList.SelectMany(f => f.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors = true;
@@ -202,7 +236,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         if (!hasErrors)
         {
             var labelDiagnostics = new List<Diagnostic>();
-            labels = LabelFiles.Build(labelFiles.Items, types, resolved.Objects, resolved.Enums, labelDiagnostics, groups.Groups.Items, sites.Items);
+            labels = LabelFiles.Build(labelList, types, resolved.Objects, resolved.Enums, labelDiagnostics, groups.Groups.Items, sites.Items);
             foreach (var diagnostic in labelDiagnostics)
             {
                 context.ReportDiagnostic(diagnostic);
@@ -246,12 +280,14 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
     /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
     private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites,
-        PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks)
+        EquatableArray<LabelFile> labelFiles, PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks)
     {
+        var hasErrors = false;
         if (!ModelParser.IsValidPackagePrefix(package.Prefix))
         {
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, package.PrefixLocation?.ToLocation(), "[assembly: ContentPackage]", package.AssemblyName,
                 $"its prefix '{package.Prefix}' isn't a valid key (start with a lowercase letter, then letters and digits)"));
+            hasErrors = true;
         }
         var seen = new HashSet<DiagnosticInfo>();
         foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(packageChecks))
@@ -260,12 +296,14 @@ public sealed class ModelGenerator : IIncrementalGenerator
             {
                 context.ReportDiagnostic(diagnostic.ToDiagnostic());
             }
+            hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
         }
         foreach (var diagnostic in ModelResolver.RetiredDiagnostics(declared.Items))
         {
             context.ReportDiagnostic(diagnostic);
         }
         var packageObjects = declared.SelectMany(t => t.Objects).GroupBy(o => o.FullName, StringComparer.Ordinal).Select(g => g.First()).ToList();
+        var packageEnums = declared.SelectMany(t => t.Enums).GroupBy(e => e.FullName, StringComparer.Ordinal).Select(g => g.First()).ToList();
         var matchedDiagnostics = new List<Diagnostic>();
         ModelResolver.CheckMatched(declared.Items, packageObjects, matchedDiagnostics, package.AssemblyName, packageBuild: true);
         foreach (var diagnostic in matchedDiagnostics)
@@ -277,6 +315,21 @@ public sealed class ModelGenerator : IIncrementalGenerator
             foreach (var type in group)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+            }
+            hasErrors = true;
+        }
+        foreach (var diagnostic in labelFiles.SelectMany(f => f.Diagnostics))
+        {
+            context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            hasErrors = true;
+        }
+        if (!hasErrors)
+        {
+            var labelDiagnostics = new List<Diagnostic>();
+            LabelFiles.Build(labelFiles.Items, declared.Items, packageObjects, packageEnums, labelDiagnostics);
+            foreach (var diagnostic in labelDiagnostics)
+            {
+                context.ReportDiagnostic(diagnostic);
             }
         }
     }

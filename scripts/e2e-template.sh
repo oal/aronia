@@ -38,7 +38,8 @@
 #  12. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Parts. ARONIA_E2E_TPL_ONLY runs one part of this (PARTS below): tanstack (2 to 7, with the dotted name and the skills),
-# astro (8), razor (9), blog-razor, blog-tanstack, blog-astro or blog-none (10), and blog all four of those. Parts run at the
+# astro (8), razor (9), blog-razor, blog-tanstack, blog-astro or blog-none (10), package (11, a packed content package's
+# labels in a running model), and blog all four of those. Parts run at the
 # same time as each other and as e2e-efcore.sh: each has its own work folder (artifacts/e2e-template-parts/<part>), ports,
 # volumes, containers and NuGet package folder. Without it everything runs, one pass after the other, in
 # artifacts/e2e-template. ARONIA_E2E_PACKED=<folder> takes the packages scripts/e2e-pack.sh made there (from the same
@@ -71,8 +72,9 @@ PARTS=(
   "blog-tanstack 4 pass_blog:tanstack"
   "blog-astro    5 pass_blog:astro"
   "blog-none     6 pass_blog:none"
+  "package       7 pass_package"
 )
-SELECTED=() BLOCK=7
+SELECTED=() BLOCK=8
 for row in "${PARTS[@]}"; do
   read -r part block pass <<<"$row"
   if [[ -z "$ONLY" || "$ONLY" == "$part" || ( "$ONLY" == blog && "$part" == blog-* ) ]]; then SELECTED+=("$pass"); fi
@@ -393,7 +395,7 @@ prepare() {
 
   step "The NuGet packages and the npm packages (scripts/e2e-pack.sh)"
   npm_needed=(--npm) no_npm=()
-  [[ "$ONLY" != razor && "$ONLY" != blog-razor ]] || npm_needed=() no_npm=(--no-npm)
+  [[ "$ONLY" != razor && "$ONLY" != blog-razor && "$ONLY" != package ]] || npm_needed=() no_npm=(--no-npm)
   if [[ -z "$PACKED" ]]; then
     PACKED="$WORK/packed"
     "$ROOT/scripts/e2e-pack.sh" "${no_npm[@]}" "$PACKED" >"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing failed"; }
@@ -447,6 +449,63 @@ path_without_node() {
     out="$out${out:+:}$dir"
   done
   printf '%s' "$out"
+}
+
+pass_package() {
+  step "dotnet new aronia: the packed test content package's labels in the model, one replaced by the site"
+  local project="$WORK/Acme.Package" schema
+  dotnet new aronia -n Acme.Package --frontend none --storage sqlite --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-package.log" 2>&1 \
+    || { cat "$WORK/new-package.log" >&2; fail "dotnet new aronia for the content package failed"; }
+  cp "$WORK/nuget.config" "$project/nuget.config"
+  sed -i 's|<PackageVersion Include="Aronia.Testing" |<PackageVersion Include="Aronia.TestPackage" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.Testing" |' "$project/Directory.Packages.props"
+  sed -i 's|<PackageReference Include="Aronia.Abstractions" />|<PackageReference Include="Aronia.Abstractions" />\n    <PackageReference Include="Aronia.TestPackage" />|' "$project/Acme.Package.Model/Acme.Package.Model.csproj"
+  python3 - "$project/Acme.Package.Model/StarterModel.cs" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text()
+text = text.replace("using Aronia;\n", "using Aronia;\nusing Aronia.TestPackage;\n", 1)
+text = text.replace("public sealed partial class StarterModel : IContentModel;", "[ContentModel(Include = typeof(SurveyForm))]\npublic sealed partial class StarterModel : IContentModel;", 1)
+path.write_text(text)
+PY
+  cat > "$project/Acme.Package.Model/Labels.en.resx" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="surveyForm"><value>Site survey</value></data>
+  <data name="page.heading:placeholder"><value>Give it a heading</value></data>
+  <data name="page.summary:placeholder"><value>Say what it is about in a sentence or two</value></data>
+  <data name="page.body:placeholder"><value>Start writing, or type / for headings, lists and quotes</value></data>
+</root>
+XML
+  build_in "$project" "$WORK/build-package-model.log" Acme.Package.Model -nologo -p:AroniaVerifyManifest=false || { tail -60 "$WORK/build-package-model.log" >&2; fail "the model with the packed content package didn't build"; }
+  build_in "$project" "$WORK/build-package.log" Acme.Package.slnx -nologo -p:AroniaVerifyManifest=true || { tail -60 "$WORK/build-package.log" >&2; fail "the project with the packed content package didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build-package.log" || { grep -i "warning" "$WORK/build-package.log" | sort -u >&2; fail "the packed content package's build has warnings"; }
+  grep -q '"surveyForm": "Site survey"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the site's own label didn't replace the package's in the manifest"
+  grep -q '"surveyForm.name": "Name"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the package's English label isn't in the manifest"
+  grep -q '"surveyForm.name": "Navn"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the package's Norwegian label isn't in the manifest"
+  ok "the packed package's buildTransitive labels reach the site's manifest, and the site replaced the survey's English name"
+
+  (cd "$project/Acme.Package.Cms" && exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://localhost:$CMS_PORT" dotnet bin/Debug/net10.0/Acme.Package.Cms.dll) >"$WORK/package-host.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/package-host.log" >&2; fail "the content package host exited"; }
+    sleep 0.2
+  done
+  curl -fsS -o /dev/null "$CMS/health/ready" || fail "the content package host didn't become ready"
+  curl -fsS "$CMS/api/query/v1/schema" -o "$WORK/package-schema.json" || fail "the running admin's model wasn't served"
+  schema="$WORK/package-schema.json"
+  [[ "$(json '$.labels.en.surveyForm' <"$schema")" == "Site survey" ]] || fail "the running admin's model doesn't show the site's label"
+  [[ "$(json '$.labels.en["surveyForm.name"]' <"$schema")" == "Name" ]] || fail "the running admin's model doesn't show the package's English label"
+  [[ "$(json '$.labels.nb["surveyForm.name"]' <"$schema")" == "Navn" ]] || fail "the running admin's model doesn't show the package's Norwegian label"
+  [[ "$(json '$.labels.nb.surveyForm' <"$schema")" == "Skjema" ]] || fail "the running admin's model doesn't show the package's Norwegian type label"
+  [[ "$(json '$.types.some(t => t.key === "surveyForm")' <"$schema")" == "true" ]] || fail "the package's type isn't in the running admin's model"
+  curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the admin isn't served beside the content package"
+  ok "the running admin's model has the package's English and Norwegian labels, one replaced by the site"
+  stop_pid "the content package host" "$DEV_PID"
+  DEV_PID=""
+  free_after "the content package host" "$CMS_PORT"
+  ! grep -qE "(^| )(fail|crit): " "$WORK/package-host.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/package-host.log" | head -40 >&2; fail "the content package host logged errors"; }
 }
 
 pass_razor() {

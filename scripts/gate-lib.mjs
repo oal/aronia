@@ -31,7 +31,7 @@ const PACK_COMMAND = `mkdir -p ${ASPIRE} && { [ -x ${ASPIRE}/aspire ] || dotnet 
   + `&& { scripts/e2e-pack.sh --check --npm ${PACKED} || scripts/e2e-pack.sh ${PACKED}; }`;
 const TEMPLATE_COMMAND = `ARONIA_E2E_ASPIRE="$PWD/${ASPIRE}/aspire" ARONIA_E2E_PACKED="$PWD/${PACKED}" scripts/e2e-template.sh`;
 /** The parts of e2e-template.sh (its PARTS; gate.test.mjs holds the two together) and their seconds. */
-export const TEMPLATE_PARTS = { tanstack: 100, astro: 80, razor: 100, "blog-razor": 90, "blog-tanstack": 90, "blog-astro": 90, "blog-none": 40 };
+export const TEMPLATE_PARTS = { tanstack: 100, astro: 80, razor: 100, "blog-razor": 90, "blog-tanstack": 90, "blog-astro": 90, "blog-none": 40, package: 40 };
 const TEMPLATE_STEPS = Object.keys(TEMPLATE_PARTS).map((part) => `e2e-template-${part}`);
 const TEST_PROJECTS = ["Aronia.Cli.IntegrationTests", "Aronia.Cli.Tests", "Aronia.Core.Tests", "Aronia.Generators.Tests",
   "Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Sqlite.Tests"];

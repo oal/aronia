@@ -2,5 +2,11 @@
   <!-- A package of content types: the site's model names its types and reads them from this compiled assembly. -->
   <PropertyGroup>
     <AroniaModelProject>true</AroniaModelProject>
+    <IsPackable>true</IsPackable>
+    <Description>A content package of survey types, used by Aronia's tests.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="buildTransitive/Aronia.TestPackage.targets" Pack="true" PackagePath="buildTransitive" />
+    <None Include="Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels" />
+  </ItemGroup>
 </Project>

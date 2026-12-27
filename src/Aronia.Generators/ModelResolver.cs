@@ -38,7 +38,7 @@ internal static class ModelResolver
             properties: null, owner ?? "?", package, message);
     }
 
-    public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns)
+    public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns, ISet<string>? excludedTypes = null)
     {
         var diagnostics = new List<Diagnostic>();
         var objects = new Dictionary<string, ObjectModel>(StringComparer.Ordinal);
@@ -62,9 +62,9 @@ internal static class ModelResolver
             .ToList();
         var candidates = declared.Concat(included).ToList();
 
-        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics, t.PackageAssembly, t.Name) }, candidates, diagnostics)).ToList();
+        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics, t.PackageAssembly, t.Name, excludedTypes) }, candidates, diagnostics)).ToList();
         var resolvedObjects = objects.Values
-            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics, o.PackageAssembly, o.Name) })
+            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics, o.PackageAssembly, o.Name, excludedTypes) })
             .OrderBy(o => o.Name, StringComparer.Ordinal)
             .ToList();
 
@@ -578,14 +578,19 @@ internal static class ModelResolver
     }
 
     private static EquatableArray<FieldModel> ResolveFields(EquatableArray<FieldModel> fields, List<TypeModel> candidates, List<Diagnostic> diagnostics,
-        string? packageAssembly, string? owner) =>
-        fields.Select(f => Resolve(f, candidates, diagnostics, packageAssembly, owner)).ToEquatableArray();
+        string? packageAssembly, string? owner, ISet<string>? excludedTypes = null) =>
+        fields.Select(f => Resolve(f, candidates, diagnostics, packageAssembly, owner, excludedTypes)).ToEquatableArray();
 
-    private static FieldModel Resolve(FieldModel field, List<TypeModel> candidates, List<Diagnostic> diagnostics, string? packageAssembly, string? owner)
+    private static FieldModel Resolve(FieldModel field, List<TypeModel> candidates, List<Diagnostic> diagnostics, string? packageAssembly, string? owner,
+        ISet<string>? excludedTypes = null)
     {
         if (field.BuiltIn)
         {
             return field;
+        }
+        if (excludedTypes is not null && (field.TargetSymbols.Items.Any(excludedTypes.Contains) || (field.TypeArgument is { } excludedArgument && excludedTypes.Contains(excludedArgument))))
+        {
+            return field with { TargetKeys = default, Interface = null };
         }
         if (field.Kind == "richText" && field.TargetSymbols.Count == 0)
         {
@@ -642,8 +647,18 @@ internal static class ModelResolver
                 }
                 if (allowed.Count == 0)
                 {
-                    diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.EmptyComponentUnion, field.PropertyName,
-                        $"no component type implements '{Short(field.TypeArgument)}'"));
+                    if (excludedTypes is { Count: > 0 })
+                    {
+                        var wanted = field.TypeArgument is { } typeArgument ? Short(typeArgument) : string.Join(", ", field.TargetSymbols.Items.Select(Short));
+                        diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidContentPackageSetting, field.Location?.ToLocation(),
+                            "[ContentModel(Except = …)]",
+                            $"leaving component types out leaves the field '{owner}.{field.PropertyName}' with no component types implementing '{wanted}'; keep one of the left-out component types, or add a component type of your own that implements it"));
+                    }
+                    else
+                    {
+                        diagnostics.Add(Error(packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.EmptyComponentUnion, field.PropertyName,
+                            $"no component type implements '{Short(field.TypeArgument)}'"));
+                    }
                 }
                 // Components<ISection> (not an explicit set, nor IComponent itself): the manifest names the interface.
                 var named = field.Kind != "richText" && !explicitSet && field.TypeArgument is { } argument && argument != "global::Aronia.IComponent"

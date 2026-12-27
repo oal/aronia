@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    The package's labels (Labels.*.resx) are added to a site's build as additional files the generator reads. They are
+    copied under obj/aronia-package-labels/<PackageId>/ so the generator knows which package each file belongs to and
+    can let the site's own labels win key by key and language by language.
+  -->
+  <PropertyGroup>
+    <_AroniaTestPackageLabelDir Condition="Exists('$(MSBuildThisFileDirectory)labels')">$(MSBuildThisFileDirectory)labels</_AroniaTestPackageLabelDir>
+    <_AroniaTestPackageLabelDir Condition="'$(_AroniaTestPackageLabelDir)' == ''">$(MSBuildThisFileDirectory)..</_AroniaTestPackageLabelDir>
+  </PropertyGroup>
+  <Target Name="AroniaTestPackageAddLabels" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_AroniaTestPackageLabel Include="$(_AroniaTestPackageLabelDir)/Labels.*.resx" />
+      <_AroniaTestPackageLabelCopy Include="@(_AroniaTestPackageLabel->'$(MSBuildProjectDirectory)/$(IntermediateOutputPath)aronia-package-labels/$(MSBuildThisFileName)/%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AroniaTestPackageLabel)" DestinationFiles="@(_AroniaTestPackageLabelCopy)" SkipUnchangedFiles="true" Condition="'@(_AroniaTestPackageLabel)' != ''" />
+    <ItemGroup>
+      <AdditionalFiles Include="@(_AroniaTestPackageLabelCopy)" Visible="false" />
+      <EmbeddedResource Remove="@(_AroniaTestPackageLabelCopy)" />
+    </ItemGroup>
+  </Target>
+</Project>

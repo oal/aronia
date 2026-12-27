@@ -25,7 +25,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   not an edit.
 - An entry is either **site-scoped** (belongs to one site) or **shared** (usable from every site). Pages are always
   site-scoped. Content types can restrict which they allow: `[AllowedIn<TSite…>]` limits entries of a type to those
-  sites (so they can't be shared either), checked at create.
+  sites (so they can't be shared either), checked at create. For a package's type the site's model says it instead
+  with `[AllowedIn(typeof(T), typeof(Site)…)]` ([04](04-schema.md#content-types-from-packages)).
 - An entry's **lifecycle** is `active` or `deleted`. Deleting unpublishes every part and sets `deleted`, and
   restoring reverses it. Deleting never moves the entry anywhere, so restoring needs no "original parent"
   bookkeeping (a recycle bin that is a tree move makes restoring painful).
