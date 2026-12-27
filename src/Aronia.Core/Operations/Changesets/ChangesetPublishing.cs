@@ -42,15 +42,19 @@ internal static class ChangesetPublishing
             var loaded = inputs.TryGetValue(id, out var input)
                 ? EntryLoader.Load(ctx, input, changeset.Id)
                 : throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
+            var changesFor = byEntry[id].ToList();
+            var untilChanges = changesFor.Where(c => c.Kind == ChangeKinds.PublishUntil)
+                .GroupBy(c => c.Locale ?? PartRow.Invariant, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => EntryLoader.ParsePublishUntil(g.Last().Payload), StringComparer.Ordinal);
             if (over?.Get(id) is { } future)
             {
-                loaded = Overlay(loaded, future, ctx.Now, at ?? over.At);
+                loaded = Overlay(loaded, future, ctx.Now);
             }
             if ((at ?? over?.At) is { } moment)
             {
-                loaded = PublishUntilRules.Ended(loaded, moment);
+                loaded = TimelineAt(loaded, moment);
             }
-            plans.Add(Plan(loaded, [.. byEntry[id]]));
+            plans.Add(Plan(loaded, changesFor));
         }
         return plans;
     }
@@ -84,16 +88,31 @@ internal static class ChangesetPublishing
     }
 
     /// <summary>
+    /// The entry at <paramref name="moment"/>: stored end times at or before it have ended their parts, except that a
+    /// changeset due at the same moment as a part's old end time that sets or clears that time is the later will and
+    /// keeps the part up. An end-time change due after the old end doesn't bring the part back.
+    /// </summary>
+    private static LoadedEntry TimelineAt(LoadedEntry loaded, DateTimeOffset moment)
+    {
+        PartState Decide(PartState part) =>
+            part.PublishUntilChanged && part.Part.PublishUntil != moment
+                ? part with { PublishUntilChanged = false, PublishUntilChange = null }
+                : part;
+        loaded = loaded with
+        {
+            Invariant = Decide(loaded.Invariant),
+            Variants = loaded.Variants.ToDictionary(v => v.Key, v => Decide(v.Value), StringComparer.Ordinal),
+        };
+        return PublishUntilRules.Ended(loaded, moment);
+    }
+
+    /// <summary>
     /// An entry loaded in a changeset's layer, read over a future state: its published facts are the future state's,
     /// and each of its drafts is rebased onto it with the same function a publish uses to rebase other drafts
     /// (<see cref="Conflicts.Rebase"/>), so the simulation and the write path agree.
     /// </summary>
-    private static LoadedEntry Overlay(LoadedEntry loaded, LoadedEntry future, DateTimeOffset now, DateTimeOffset? at = null)
+    private static LoadedEntry Overlay(LoadedEntry loaded, LoadedEntry future, DateTimeOffset now)
     {
-        if (at is { } moment)
-        {
-            future = PublishUntilRules.Ended(future, moment);
-        }
         PartState Rebase(PartState part, PartState? futurePart)
         {
             var row = part.Part with
@@ -480,7 +499,7 @@ internal static class ChangesetPublishing
     public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
         bool publishing = false, ICollection<ChangesetProblem>? problems = null, DateTimeOffset? at = null, IDictionary<Guid, EntryPlan>? merge = null)
     {
-        var moment = at ?? changeset.PublishAt;
+        var moment = at ?? (changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : ctx.Now);
         var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: null).ConfigureAwait(false);
         if (merge is not null)
         {

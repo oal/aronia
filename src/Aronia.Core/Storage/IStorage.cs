@@ -431,9 +431,6 @@ public interface IContentStore
     /// <summary>Whether any published part is due to be taken down at its end time at <paramref name="now"/> (an unlocked check).</summary>
     ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
-    /// <summary>The first entry with a published part due at its end time at <paramref name="now"/> (the caller holds the publish lock).</summary>
-    ValueTask<Guid?> ClaimDuePublishUntilEntryAsync(DateTimeOffset now, CancellationToken cancellationToken);
-
     /// <summary>All of an entry's shared drafts.</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken cancellationToken);
 

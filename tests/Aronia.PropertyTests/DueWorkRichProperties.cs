@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.PropertyTests;
 
@@ -81,6 +82,17 @@ public sealed class DueWorkRichProperties(ITestOutputHelper output)
         await PostAsync(s.Host.Authoring, $"entries/{entry}/publish-until",
             new JsonObject { ["publishUntil"] = until.ToString("O"), ["target"] = "shared" }, HttpStatusCode.OK);
 
+    /// <summary>Stores an end time directly, as a later deploy can leave something the rules would have refused.</summary>
+    private static async Task StoreUntilDirectlyAsync(Setup s, string entry, DateTimeOffset until, string locale = "")
+    {
+        await using var connection = await TestDb.OpenAsync(s.Host.ConnectionString);
+        await using var command = connection.Command("UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = $3");
+        command.Bind(until);
+        command.Bind(Guid.Parse(entry));
+        command.Bind(locale);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
     private static async Task<string> NewChangesetAsync(Setup s) =>
         (string)(await PostAsync(s.Host.Authoring, "changesets", new JsonObject { ["title"] = "At the end" }, HttpStatusCode.Created))["id"]!;
 
@@ -98,14 +110,19 @@ public sealed class DueWorkRichProperties(ITestOutputHelper output)
             var suffixLength = random.Next(1, 4);
             var changedAtMoment = template switch
             {
-                0 => false,
+                0 => random.Next(4) != 0,
                 1 => true,
-                _ => random.Next(2) == 0,
+                _ => random.Next(4) != 0,
             };
+            var storyEnds = template == 1 && random.Next(2) == 0;
             Count(template switch { 0 => "treeSuffix", 1 => "mountSwap", _ => "treeSuffixRandom" });
             if (changedAtMoment)
             {
                 Count("vsChangesetAtMoment");
+            }
+            if (template == 1)
+            {
+                Count(storyEnds ? "mountStoryEnds" : "mountStoryStays");
             }
 
             async Task<Outcome> RunAsync(Setup s, bool stepByStep)
@@ -125,8 +142,15 @@ public sealed class DueWorkRichProperties(ITestOutputHelper output)
                         ["type"] = "story", ["site"] = "main",
                         ["fields"] = new JsonObject { ["slug"] = "story", ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
                     });
-                    await SetUntilAsync(s, story, s.At(momentSeconds));
-                    await SetUntilAsync(s, news, s.At(momentSeconds));
+                    if (storyEnds)
+                    {
+                        await SetUntilAsync(s, story, s.At(momentSeconds));
+                        await SetUntilAsync(s, news, s.At(momentSeconds));
+                    }
+                    else
+                    {
+                        await StoreUntilDirectlyAsync(s, news, s.At(momentSeconds));
+                    }
                     var cs = await NewChangesetAsync(s);
                     var replacement = (string)(await PostAsync(s.Host.Authoring, "entries",
                         WithKey(Page("news", root), "changeset", cs), HttpStatusCode.Created))["entry"]!["id"]!;
@@ -138,10 +162,17 @@ public sealed class DueWorkRichProperties(ITestOutputHelper output)
                     var liveNews = await ResolveAsync(s.Host, "/news");
                     var liveStory = await ResolveAsync(s.Host, "/news/2027/story");
                     var state = (string?)(await GetAsync(s.Host.Authoring, $"changesets/{cs}", HttpStatusCode.OK))["state"];
+                    if (storyEnds)
+                    {
+                        return new Outcome(
+                            [liveNews == replacement ? "replacement" : "missing-news"],
+                            [liveNews == replacement ? "old-news-down" : "old-news-still", liveStory == story ? "story-still-live" : "story-down"],
+                            [liveNews == replacement ? "replacement" : "missing-news", liveStory == story ? "story-still-live" : "story-down", state ?? "null"]);
+                    }
                     return new Outcome(
-                        [liveNews == replacement ? "replacement" : "missing-news"],
-                        [liveNews == replacement ? "old-news-down" : "old-news-still", liveStory == story ? "story-still-live" : "story-down"],
-                        [liveNews == replacement ? "replacement" : "missing-news", liveStory == story ? "story-still-live" : "story-down", state ?? "null"]);
+                        [liveNews == replacement ? "replacement" : "missing-news", liveStory == story ? "story" : "missing-story"],
+                        [liveNews == replacement ? "old-news-down" : "old-news-still", liveStory == story ? "story" : "story-down"],
+                        [liveNews == replacement ? "replacement" : "missing-news", liveStory == story ? "story" : "story-down", state ?? "null"]);
                 }
 
                 var early = await s.CreateAndPublishAsync(Page("early", root));

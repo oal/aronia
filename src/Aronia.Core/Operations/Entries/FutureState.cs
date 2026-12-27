@@ -1105,6 +1105,15 @@ internal sealed class FutureState
         {
             return false;
         }
+        if (_entries.TryGetValue(entryId, out var overlaid))
+        {
+            return PublishUntilRules.Effective(overlaid, locale) is { } overlayEnd && overlayEnd <= at;
+        }
+        // An unread time must not pass as "never ends": every caller reads the entry's times first.
+        if (!_stored.PublishUntil.ContainsKey(entryId))
+        {
+            throw new InvalidOperationException($"The end time of entry '{entryId}' wasn't read before the state asked for it at {at:O}.");
+        }
         var invariant = StoredPublishUntil(entryId, PartRow.Invariant);
         if (invariant is { } whole && whole <= at)
         {
@@ -1459,6 +1468,7 @@ internal sealed class FutureState
         var children = stored.Where(id => !_entries.ContainsKey(id)).ToList();
         if (At is not null && children.Count > 0)
         {
+            await PrefetchPublishUntilAsync(children, ct).ConfigureAwait(false);
             children = [.. children.Where(id => !EndedAt(id, locale))];
         }
         if (OverlaidChildren().GetValueOrDefault(entryId) is { } overlaid)

@@ -184,7 +184,11 @@ internal static class PublishUntilRules
                 }
             }
         }
-        await CheckLaterPublishAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
+        // Rule 8 guards publishing and setting an end time; a takedown alone removes content and can't make an end time impossible.
+        if (outcome.Plan.Publish.Count > 0 || outcome.Plan.PublishUntilChanges.Count > 0 || outcome.Plan.Move is not null)
+        {
+            await CheckLaterPublishAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
+        }
     }
 
     private static ProblemException Passed(EntryRow entry, string? locale, DateTimeOffset end, DateTimeOffset at) =>

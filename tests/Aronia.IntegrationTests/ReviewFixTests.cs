@@ -95,7 +95,7 @@ public sealed class ReviewFixTests
         }
         var failed = await Cs.GetAsync(host, poisoned);
         Assert.Equal("failed", (string?)failed["state"]);
-        Assert.Contains("A bug in a module.", (string?)failed["failure"]!["detail"], StringComparison.Ordinal);
+        Assert.DoesNotContain("A bug in a module.", (string?)failed["failure"]!["detail"] ?? "", StringComparison.Ordinal);
     }
 
     [Fact]

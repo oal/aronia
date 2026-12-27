@@ -478,12 +478,14 @@ A small scheduler kept in the database, with no external dependency.
   publishing, runs and the search indexer stay their own loops: they are state machines over their own tables and
   must run whether or not jobs are enabled.
 - **Scheduled publishing is not a job.** It is changeset state, processed by a dedicated worker loop that is always
-  on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). As built: `ScheduledPublisher` in
-  the domain core, run by a hosted service in processes with the `worker` role every
+  on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). As built: `DueWorkPublisher` in
+  the domain core, run through `ScheduledPublisher` by a hosted service in processes with the `worker` role every
   `Aronia:Worker:ScheduledPublishingInterval` (default 5 s) on the host's `TimeProvider`. An unlocked check comes
-  first, so an idle worker never takes the publish lock; then, under the publish lock, it claims the first due
-  changeset with `FOR UPDATE SKIP LOCKED`, publishes it as the actor who scheduled it (whose rights are checked again),
-  or records it as `failed`.
+  first, so an idle worker never takes the publish lock. It then processes due end times and changesets in time order:
+  each due changeset tries the joint plan with the takedowns due at its moment, under the publish lock and its own lock,
+  as the actor who scheduled it (whose rights are checked again); what remains due comes down in bounded batches, and
+  changesets whose joint plan was refused are validated alone on what is stored, failing with a generic problem when
+  the database refuses the data.
 
 ### Jobs with input (M18-A)
 

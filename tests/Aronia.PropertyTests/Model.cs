@@ -355,9 +355,9 @@ public sealed class NoteModel
         }
     }
 
-    public Entry[] Entries { get; }
+    public Entry[] Entries { get; private set; }
 
-    public Slot[] Slots { get; }
+    public Slot[] Slots { get; private set; }
 
     /// <summary>The entry indexes in id order: the order a changeset publish checks entries in.</summary>
     public IReadOnlyList<int> IdOrder { get; }
@@ -954,7 +954,11 @@ public sealed class NoteModel
                     return "publishUntilPassed";
                 }
             }
-            if (trial.PublishUntilConflictProblem(entry) is { } conflict)
+            // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have); an entry the
+            // changeset only holds without changing its published fields doesn't gain a conflict.
+            var changesetPublish = ChangesetPending(entry, slot);
+            var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
+            if ((changesetPublish.Count > 0 || changesetTime) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
                 return conflict;
@@ -1040,8 +1044,12 @@ public sealed class NoteModel
     private IEnumerable<int> ScheduledInOrder() =>
         Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled).OrderBy(s => Slots[s].DueTime).ThenBy(s => s);
 
-    /// <summary>Takes down the parts whose end time has passed at <paramref name="at"/>, clearing their times.</summary>
-    public void EndTimesAt(int at)
+    /// <summary>
+    /// Takes down the parts whose end time has passed at <paramref name="at"/>, clearing their times. With
+    /// <paramref name="changingSlot"/>, a part whose end is exactly at <paramref name="at"/> and whose end time that
+    /// changeset sets or clears is the later will and stays up.
+    /// </summary>
+    public void EndTimesAt(int at, int? changingSlot = null)
     {
         foreach (var e in Entries)
         {
@@ -1049,14 +1057,18 @@ public sealed class NoteModel
             {
                 continue;
             }
-            var whole = e.Parts[0].Published is not null && e.Parts[0].PublishUntil is { } w && w <= at;
-            foreach (var part in e.Parts)
+            var whole = e.Parts[0].Published is not null && e.Parts[0].PublishUntil is { } w && w <= at
+                && !(changingSlot is { } wholeSlot && e.Parts[0].PublishUntilIn.ContainsKey(wholeSlot) && w == at);
+            for (var i = 0; i < e.Parts.Length; i++)
             {
+                var part = e.Parts[i];
                 if (part.Published is null)
                 {
                     continue;
                 }
-                if (whole || (part.PublishUntil is { } own && own <= at))
+                var own = i > 0 && part.PublishUntil is { } ownEnd && ownEnd <= at
+                    && !(changingSlot is { } ownSlot && e.Parts[i].PublishUntilIn.ContainsKey(ownSlot) && ownEnd == at);
+                if (whole || own)
                 {
                     part.LastPublished = part.Published;
                     part.Published = null;
@@ -1094,10 +1106,10 @@ public sealed class NoteModel
         return at <= now ? at : null;
     }
 
-    /// <summary>The parts due at or before <paramref name="moment"/>: invariant time ends every live part, a variant's only itself.</summary>
-    private HashSet<(int Entry, int Part)> DuePartsAt(int moment, int now)
+    /// <summary>The due rows at or before <paramref name="moment"/>, one per part whose own time is due (empty locale is the invariant part).</summary>
+    private List<(int Entry, string Locale)> DueRowsAt(int moment, int now)
     {
-        var due = new HashSet<(int, int)>();
+        var due = new List<(int, string)>();
         for (var e = 0; e < Entries.Length; e++)
         {
             if (Entries[e].Deleted)
@@ -1105,21 +1117,51 @@ public sealed class NoteModel
                 continue;
             }
             var parts = Entries[e].Parts;
-            var whole = DueMoment(parts[0], now) is { } invariant && invariant <= moment;
             for (var i = 0; i < 3; i++)
             {
-                if (parts[i].Published is null)
+                if (parts[i].Published is not null && DueMoment(parts[i], now) is { } at && at <= moment)
                 {
-                    continue;
-                }
-                if (whole || (i > 0 && DueMoment(parts[i], now) is { } own && own <= moment))
-                {
-                    due.Add((e, i));
+                    due.Add((e, PartLocales[i]));
                 }
             }
         }
         return due;
     }
+
+    /// <summary>Expands due rows to the parts that come down: an invariant row ends every live part, a variant row only itself.</summary>
+    private HashSet<(int Entry, int Part)> ExpandDueRows(IEnumerable<(int Entry, string Locale)> rows)
+    {
+        var due = new HashSet<(int, int)>();
+        foreach (var group in rows.GroupBy(r => r.Entry))
+        {
+            var parts = Entries[group.Key].Parts;
+            if (group.Any(r => r.Locale == ""))
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    if (parts[i].Published is not null)
+                    {
+                        due.Add((group.Key, i));
+                    }
+                }
+            }
+            else
+            {
+                foreach (var row in group)
+                {
+                    var index = Array.IndexOf(PartLocales, row.Locale);
+                    if (index > 0 && parts[index].Published is not null)
+                    {
+                        due.Add((group.Key, index));
+                    }
+                }
+            }
+        }
+        return due;
+    }
+
+    private bool ChangesetChangesLocale(int entry, string locale, int slot) =>
+        Array.IndexOf(PartLocales, locale) is var index and >= 0 && Entries[entry].Parts[index].PublishUntilIn.ContainsKey(slot);
 
     /// <summary>Takes down exactly the due parts at a moment, clearing their times: the worker's candidate, before keeping what live content needs.</summary>
     private void EndDueAt(IReadOnlySet<(int Entry, int Part)> due)
@@ -1272,9 +1314,10 @@ public sealed class NoteModel
 
     private void ProcessMoment(int moment, int now, Dictionary<(int Entry, int Part), string> refusedAt)
     {
-        var due = DuePartsAt(moment, now);
-        var dueEntries = due.Select(k => k.Entry).Distinct().ToList();
+        var rawRows = DueRowsAt(moment, now);
         var slots = Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled && Slots[s].DueTime == moment).OrderBy(s => s).ToList();
+        var allDue = ExpandDueRows(rawRows);
+        var dueEntries = allDue.Select(k => k.Entry).Distinct().ToList();
         if (dueEntries.Count > 1)
         {
             Counts["sameMomentEntries"] = Counts.GetValueOrDefault("sameMomentEntries") + 1;
@@ -1284,42 +1327,84 @@ public sealed class NoteModel
                 Counts["sameMomentMutualRequirements"] = Counts.GetValueOrDefault("sameMomentMutualRequirements") + 1;
             }
         }
-        if (due.GroupBy(k => k.Entry).Any(g => g.Count() > 1 && g.Any(x => x.Part > 0 && g.Any(y => y.Part > 0 && x.Part != y.Part))))
+        if (allDue.GroupBy(k => k.Entry).Any(g => g.Count() > 1 && g.Any(x => x.Part > 0 && g.Any(y => y.Part > 0 && x.Part != y.Part))))
         {
             Counts["sameMomentLanguages"] = Counts.GetValueOrDefault("sameMomentLanguages") + 1;
         }
-        if (slots.Count > 0 && due.Count > 0)
+        if (slots.Count > 0 && allDue.Count > 0)
         {
             Counts["sameMomentChangeset"] = Counts.GetValueOrDefault("sameMomentChangeset") + 1;
         }
-        if (due.Count == 0 && slots.Count == 0)
+        if (allDue.Count == 0 && slots.Count == 0)
         {
             return;
         }
-        var before = Clone();
-        EndDueAt(due);
-        foreach (var slot in slots)
+        var original = Clone();
+        var failed = new HashSet<int>();
+        while (true)
         {
-            if (ValidateChangeset(slot, moment) is null)
+            var work = original.Clone();
+            var savers = rawRows.Select(row => slots.Where(s => !failed.Contains(s) && ChangesetChangesLocale(row.Entry, row.Locale, s)).ToList()).ToList();
+            var due = ExpandDueRows(rawRows.Where((row, i) => savers[i].Count == 0));
+            var before = work.Clone();
+            work.EndDueAt(due);
+            var succeeded = new List<int>();
+            var touchedBySlot = new Dictionary<int, List<int>>();
+            foreach (var slot in slots)
             {
-                ApplyChangeset(slot);
+                if (failed.Contains(slot))
+                {
+                    work.Slots[slot].State = SlotState.Failed;
+                    continue;
+                }
+                var touched = Enumerable.Range(0, Entries.Length).Where(e => work.ChangesetTouches(e, slot)).ToList();
+                if (work.ValidateChangeset(slot, moment) is null)
+                {
+                    work.ApplyChangeset(slot);
+                    succeeded.Add(slot);
+                    touchedBySlot[slot] = touched;
+                }
+                else
+                {
+                    work.Slots[slot].State = SlotState.Failed;
+                }
             }
-            else
+            // A changeset that failed didn't set or clear the end time, so what it would have saved still comes down.
+            var failedSaved = ExpandDueRows(rawRows.Where((row, i) => savers[i].Count > 0 && !savers[i].Any(succeeded.Contains)));
+            if (failedSaved.Count > 0)
             {
-                Slots[slot].State = SlotState.Failed;
+                work.EndDueAt(failedSaved);
+                due.UnionWith(failedSaved);
             }
-        }
-        var refused = new Dictionary<(int Entry, int Part), string>();
-        KeepWhatLiveNeeds(before, due, refused);
-        foreach (var (key, reason) in refused)
-        {
-            refusedAt[key] = reason;
-        }
-        var after = due.Where(k => !refused.ContainsKey(k)).Select(k => k.Entry).Distinct().Count();
-        Counts["takedown"] = Counts.GetValueOrDefault("takedown") + after;
-        if (refused.Count > 0)
-        {
-            Counts["partialLanguages"] = Counts.GetValueOrDefault("partialLanguages") + (refused.Keys.Select(k => k.Entry).Distinct().Count(e => due.Any(d => d.Entry == e && d.Part > 0)));
+            var refused = new Dictionary<(int Entry, int Part), string>();
+            work.KeepWhatLiveNeeds(before, due, refused);
+            // The changeset is judged on the state after the takedowns that stay and what still-live content needs kept up.
+            var violating = succeeded.FirstOrDefault(slot =>
+                touchedBySlot[slot].Any(entry => !work.Entries[entry].Deleted &&
+                    Enumerable.Range(1, 2).Any(part => work.LiveIn(entry, part) && work.EffectiveEnd(entry, part) is { } end && end <= moment)), -1);
+            if (violating >= 0)
+            {
+                failed.Add(violating);
+                AddCount("publishUntilPassed");
+                continue;
+            }
+            foreach (var (key, value) in work.Counts)
+            {
+                Counts[key] = Counts.GetValueOrDefault(key) + value;
+            }
+            Entries = work.Entries;
+            Slots = work.Slots;
+            foreach (var (key, reason) in refused)
+            {
+                refusedAt[key] = reason;
+            }
+            var after = due.Where(k => !refused.ContainsKey(k)).Select(k => k.Entry).Distinct().Count();
+            Counts["takedown"] = Counts.GetValueOrDefault("takedown") + after;
+            if (refused.Count > 0)
+            {
+                Counts["partialLanguages"] = Counts.GetValueOrDefault("partialLanguages") + (refused.Keys.Select(k => k.Entry).Distinct().Count(e => due.Any(d => d.Entry == e && d.Part > 0)));
+            }
+            return;
         }
     }
 
@@ -1333,8 +1418,8 @@ public sealed class NoteModel
     {
         foreach (var slot in scheduled)
         {
-            with.EndTimesAt(Slots[slot].DueTime);
-            without.EndTimesAt(Slots[slot].DueTime);
+            with.EndTimesAt(Slots[slot].DueTime, slot);
+            without.EndTimesAt(Slots[slot].DueTime, slot);
             var problem = with.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true);
             var before = without.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true);
             if (problem is not null && before is null)
@@ -1539,6 +1624,66 @@ public sealed class NoteModel
         e.Parts[part].PublishUntilFailure = null;
         e.Parts[part].PublishUntilAttempts = 0;
         e.Parts[part].PublishUntilRetryAt = null;
+        return null;
+    }
+
+    /// <summary>Stores an end time directly in the parts, bypassing the rules, as a later deploy can leave the database.</summary>
+    public void DirectUntil(int entry, int part, int offset)
+    {
+        var p = Entries[entry].Parts[part];
+        if (!p.Exists)
+        {
+            return;
+        }
+        p.PublishUntil = Now + offset;
+        p.PublishUntilFailure = null;
+        p.PublishUntilAttempts = 0;
+        p.PublishUntilRetryAt = null;
+    }
+
+    /// <summary>changesets.schedule at an exact offset from the clock, to share a moment with a takedown.</summary>
+    public string? ScheduleMoment(int slot, int offset)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (offset <= 0)
+        {
+            return "badInput";
+        }
+        if (HoldsForeign(slot))
+        {
+            return Limited;
+        }
+        var dueTime = Now + offset;
+        var future = Clone();
+        foreach (var earlier in ScheduledInOrder())
+        {
+            future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
+            if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
+            {
+                future.ApplyChangeset(earlier);
+            }
+        }
+        future.EndTimesAt(dueTime, slot);
+        foreach (var e in future.Entries)
+        {
+            foreach (var part in e.Parts)
+            {
+                if (part.PublishUntilIn.TryGetValue(slot, out var until) && until is { } at && at <= dueTime)
+                {
+                    return "badInput";
+                }
+            }
+        }
+        if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
+        {
+            return problem;
+        }
+        Slots[slot].State = SlotState.Scheduled;
+        Slots[slot].Due = ++_nextDue;
+        Slots[slot].DueTime = dueTime;
         return null;
     }
 
@@ -1782,13 +1927,13 @@ public sealed class NoteModel
         var future = Clone();
         foreach (var earlier in ScheduledInOrder())
         {
-            future.EndTimesAt(future.Slots[earlier].DueTime);
+            future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
             if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
             {
                 future.ApplyChangeset(earlier);
             }
         }
-        future.EndTimesAt(dueTime);
+        future.EndTimesAt(dueTime, slot);
         // Rule 5: an end time the changeset sets must be after publishAt.
         foreach (var e in future.Entries)
         {
@@ -1824,14 +1969,14 @@ public sealed class NoteModel
             var earlier = ScheduledInOrder().TakeWhile(s => s != slot).ToList();
             foreach (var e in earlier)
             {
-                before.EndTimesAt(Slots[e].DueTime);
+                before.EndTimesAt(Slots[e].DueTime, e);
                 if (before.ValidateChangeset(e, Slots[e].DueTime, timeline: true) is null)
                 {
                     before.ApplyChangeset(e);
                 }
             }
             var withIt = before.Clone();
-            withIt.EndTimesAt(Slots[slot].DueTime);
+            withIt.EndTimesAt(Slots[slot].DueTime, slot);
             if (withIt.ValidateChangeset(slot, Slots[slot].DueTime, timeline: true) is null)
             {
                 withIt.ApplyChangeset(slot);

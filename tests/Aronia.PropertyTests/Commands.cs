@@ -116,6 +116,15 @@ public sealed record SetPublishUntil(int? Slot, int Entry, int Part, int? Offset
 /// <summary>entries.publish with a publishUntil offset in seconds from the clock (for the whole entry).</summary>
 public sealed record PublishEntryUntil(int Entry, int Offset) : Command;
 
+/// <summary>
+/// Stores an end time directly in the parts table, bypassing every rule (a later deploy can cause a reference to become
+/// required or a mount to change): an offset from the clock in seconds for part 0 (the whole entry) or a variant.
+/// </summary>
+public sealed record DirectUntil(int Entry, int Part, int Offset) : Command;
+
+/// <summary>changesets.schedule at an exact offset from the clock, so it shares a moment with a takedown.</summary>
+public sealed record ScheduleMoment(int Slot, int Offset) : Command;
+
 /// <summary>Advances the clock past every scheduled changeset and runs the worker.</summary>
 public sealed record Tick : Command;
 
@@ -355,11 +364,63 @@ public static class Programs
             new PublishChangeset(0),
         ])));
 
-    public static readonly Gen<Command[]> Program = Gen.Frequency(
-        (6, Command.Array[1, 24]),
-        (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
-        (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
-        (8, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest])));
+    /// <summary>
+    /// Stored end times and changesets at the same moment: every generated program starts with one of these, so
+    /// refusals, partial languages, failures, and a changeset joining a takedown are reached often.
+    /// </summary>
+    private static readonly Gen<Command[]> DirectScenario = Gen.Frequency(
+        (1, Gen.Const((Command[])
+            [
+                new Set(null, 0, 2, "heading", "Norsk"),
+                new PublishEntry(0),
+                new DirectUntil(0, 1, 600),
+                new DirectUntil(0, 2, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new Set(null, 1, 2, "heading", "Norsk"),
+                new PublishEntry(1),
+                new DirectUntil(0, 1, 600),
+                new DirectUntil(1, 2, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(0, 1, 600),
+                new UnpublishIn(0, 1),
+                new ScheduleMoment(0, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(0, 0, 600),
+                new SetTarget(0, 1, 1),
+                new ScheduleMoment(0, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(1, 1, 600),
+                new SetPublishUntil(0, 1, 1, 30000),
+                new ScheduleMoment(0, 600),
+                new Tick(),
+            ])),
+        (1, Gen.Const((Command[])
+            [
+                new DirectUntil(1, 1, 600),
+                new SetPublishUntil(0, 1, 1, null),
+                new ScheduleMoment(0, 600),
+                new Tick(),
+            ])));
+
+    public static readonly Gen<Command[]> Program = Gen.Select(DirectScenario,
+        Gen.Frequency(
+            (6, Command.Array[0, 16]),
+            (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
+            (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
+            (8, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest]))),
+        (direct, rest) => (Command[])[.. direct, .. rest]);
 
     /// <summary>
     /// A command a round runs on its own: anything but a restore, whose version is read before it runs, a write with a base
@@ -367,7 +428,7 @@ public static class Programs
     /// commands (the sequential programs cover leases; rounds run as the writer only) and the shared-draft-only notes
     /// (the sequential programs check their summaries).
     /// </summary>
-    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
+    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or BasedSet or TakeLease or ReleaseLease or LapseLeases or SharedOnly or DirectUntil or ScheduleMoment));
 
     /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
     private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(

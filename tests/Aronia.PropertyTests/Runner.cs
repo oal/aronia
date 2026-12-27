@@ -64,6 +64,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
     private int _scheduled;
 
+    /// <summary>The host clock when the current model run started (model Now 0), to compare stored end times.</summary>
+    private DateTimeOffset _clockStart;
+
     private HttpClient? _other;
 
     /// <summary>Each actor's id as lease answers name it, once seen holding one.</summary>
@@ -98,6 +101,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     {
         _sharedOnly.Clear();
         _revisions = null;
+        _scheduled = 0;
         _tag = NewTag();
         var writer = await WriterAsync();
         var entries = Enumerable.Range(0, Programs.Entries).Select(_ => Guid.CreateVersion7()).ToArray();
@@ -121,6 +125,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK, client);
         }
         var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i].ToString(), StringComparer.Ordinal).ToList();
+        _clockStart = host.Clock.GetUtcNow();
         var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign, AssistantWriter = assistantWriter };
         foreach (var e in foreign)
         {
@@ -179,6 +184,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     public async Task RunConcurrentAsync(IReadOnlyList<Command[]> rounds)
     {
         _revisions = null;
+        _scheduled = 0;
         var entries = Enumerable.Range(0, Programs.Entries).Select(_ => Guid.CreateVersion7()).ToArray();
         for (var e = 0; e < entries.Length; e++)
         {
@@ -198,6 +204,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         }
         // Every model state that explains what happened so far. Two orders of a round can both match every outcome and
         // every observed value, yet differ in what isn't observed; the next rounds tell them apart.
+        _clockStart = host.Clock.GetUtcNow();
         List<NoteModel> models = [new NoteModel(Programs.Entries, Programs.Changesets, [.. Enumerable.Range(0, entries.Length).OrderBy(i => entries[i].ToString(), StringComparer.Ordinal)])];
         var changesets = new Guid[Programs.Changesets];
         for (var c = 0; c < changesets.Length; c++)
@@ -831,11 +838,30 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", body, model.PublishEntryWithUntil(p.Entry, p.Offset));
                 break;
             }
+            case DirectUntil d:
+            {
+                var at = host.Clock.GetUtcNow().AddSeconds(d.Offset);
+                await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+                await using var update = connection.Command(
+                    "UPDATE aronia.parts SET publish_until = $1, publish_until_failure = NULL, publish_until_attempts = 0, publish_until_retry_at = NULL WHERE entry_id = $2 AND locale = $3");
+                update.Bind(at);
+                update.Bind(entries[d.Entry]);
+                update.Bind(NoteModel.PartLocales[d.Part]);
+                await update.ExecuteNonQueryAsync();
+                model.DirectUntil(d.Entry, d.Part, d.Offset);
+                break;
+            }
             case Schedule s:
             {
                 // Strictly later than every changeset scheduled before, so the due order is the scheduling order.
                 var at = host.Clock.GetUtcNow().AddHours(1).AddSeconds(++_scheduled);
                 await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") }, model.Schedule(s.Slot));
+                break;
+            }
+            case ScheduleMoment s:
+            {
+                var at = host.Clock.GetUtcNow().AddSeconds(s.Offset);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") }, model.ScheduleMoment(s.Slot, s.Offset));
                 break;
             }
             case Unschedule u:
@@ -1220,17 +1246,23 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             for (var part = 0; part < 3; part++)
             {
                 var p = model.Entries[e].Parts[part];
-                var until = await QueryAsync("SELECT publish_until IS NOT NULL FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
-                var stored = until is "1" or "True" or "t";
-                if (stored != (p.PublishUntil is not null))
+                var until = await QueryAsync("SELECT publish_until::text FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
+                var actualUntil = until is null ? (DateTimeOffset?)null : DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture);
+                var wantedUntil = p.PublishUntil is { } modelUntil ? _clockStart.AddSeconds(modelUntil) : (DateTimeOffset?)null;
+                if (actualUntil != wantedUntil)
                 {
-                    throw new PropertyFailure($"Entry {e} part {part} has {(stored ? "an end time" : "no end time")}; the model says it {(p.PublishUntil is not null ? "has one" : "has none")}.");
+                    throw new PropertyFailure($"Entry {e} part {part} has end time {actualUntil?.ToString("O") ?? "none"}; the model says {wantedUntil?.ToString("O") ?? "none"}.");
                 }
                 var failure = await QueryAsync("SELECT publish_until_failure IS NOT NULL FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
                 var failed = failure is "1" or "True" or "t";
                 if (failed != (p.PublishUntilFailure is not null))
                 {
                     throw new PropertyFailure($"Entry {e} part {part} {(failed ? "has" : "has no")} end-time failure; the model says {(p.PublishUntilFailure is not null ? "it has" : "it has none")}.");
+                }
+                var attempts = await QueryAsync("SELECT publish_until_attempts FROM aronia.parts WHERE entry_id = $1 AND locale = $2", entries[e], NoteModel.PartLocales[part]);
+                if (int.Parse(attempts ?? "0", System.Globalization.CultureInfo.InvariantCulture) != p.PublishUntilAttempts)
+                {
+                    throw new PropertyFailure($"Entry {e} part {part} has {attempts} end-time attempts; the model says {p.PublishUntilAttempts}.");
                 }
                 await AssertConflictsAsync($"shared draft of entry {e} part {part}", p.Shared, entries[e], NoteModel.PartLocales[part], null);
                 for (var c = 0; c < changesets.Length; c++)

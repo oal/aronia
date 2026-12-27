@@ -530,12 +530,6 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    public async ValueTask<Guid?> ClaimDuePublishUntilEntryAsync(DateTimeOffset now, CancellationToken ct) =>
-        (await ListAsync(
-            "SELECT entry_id FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
-            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) ORDER BY publish_until, entry_id, locale LIMIT 1",
-            r => r.GetGuid(0), ct, Sql.Time(now)).ConfigureAwait(false)).SingleOrDefault();
-
     private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
 
     private static DraftRow MapDraft(NpgsqlDataReader r) =>
