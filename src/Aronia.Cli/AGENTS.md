@@ -1,0 +1,46 @@
+# The CLI and codegen
+
+- `src/Aronia.Cli` is the `aronia` .NET tool. It references no other Aronia assembly ("protocol only"; it has its
+  own copy of the manifest's wire shape). It must stay trim-safe: `IsAotCompatible` turns the trim, AOT and
+  single-file analyzers on, warnings are errors, and JSON goes through `CliJsonContext` only.
+- A native AOT publish (`dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true`, the v1
+  distribution) restores against its own `packages.aot.lock.json`, which covers every RID the CLI ships for. After
+  a dependency change, refresh it with that publish (not `dotnet restore -r`) and commit it.
+- Run it from the repository with `dotnet run --project src/Aronia.Cli -- <args>`. It finds `aronia.json` in the
+  working directory or a parent; the sample's is `samples/aronia.json`.
+- Every command prints through `CliOutput` (the envelope and exit codes in
+  [08 Agents](../../docs/spec/08-agents.md#output-contract)) and fails by throwing `CliProblemException`.
+- Commands live in `src/Aronia.Cli/Commands` (one file per area), each a thin layer over an operation run through
+  `Exec.RunAsync` (sign-in, the catalog from `GET /operations`, confirmations, the envelope's meta). Never hand-write an
+  operation's input shape: bind it from the catalog. `Host/` is the HTTP side (`Connection`, `OperationCaller`,
+  credentials), `Plans/` the YAML reader and writer, plan files and export, `Mcp/` the stdio MCP server, `Skill/` the
+  skill and the CLI reference generators.
+- `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model
+  (`CliSession`: its own config folder and environment variables, none of the machine's), and `aronia mcp` as a process
+  against a host started with `listen: true`. After changing commands, options or descriptions, regenerate
+  `docs/reference/cli.md` and the sample's skill (`samples/.claude/skills/aronia/`) with `ARONIA_UPDATE_SNAPSHOTS=1`
+  and commit them; tests fail while they are stale.
+- Commands the CLI prints for someone to run (fixes, the confirm flow's command line, hints) go through `Invocation`
+  (`Invocation.Fix("login")`, `{Invocation.Prefix} login` in prose), never a literal `aronia …`: it prints `dotnet
+  aronia` under the `dotnet` host, `npx aronia-cms` from the npm wrapper, `ARONIA_COMMAND` when set. Test contexts set
+  `ProcessPath` to a native binary, so tests see `aronia …`.
+- The CLI keeps credentials in `$ARONIA_CONFIG_DIR` (else `$XDG_CONFIG_HOME/aronia`); tests and scripts set
+  `ARONIA_CONFIG_DIR` so they never touch yours (a named config folder also keeps token secrets out of the OS
+  keychain unless `ARONIA_KEYCHAIN=1`; tests replace `CliContext.OpenKeychain` with one in memory, never the machine's). Under Claude Code `CLAUDECODE` is set, so the CLI acts as an agent
+  (agent token, per-client changeset, no prompts); `ARONIA_AGENT=0` turns that off.
+- The CLI's browser sign-in (`src/Aronia.Cli/Host/BrowserSignIn.cs`) talks to `Aronia.Identity` as the first-party CLI
+  client (`AuthorizationServer.CliClientId`); its tokens are the person's and may mint only the agent token (the rule is
+  in `CreateTokenHandler`). Tests script the browser through `CliSession.Browser` (`CliContext.OpenBrowser`); never let
+  a test open a real one. The device sign-in (`aronia login --device`, or when no browser opens) prints the link with
+  the code: tests read it with `CliSession.ErrorSoFar()`, approve it with `SignInBrowser.ApproveDeviceAsync`, and set
+  `CliSession.Delay` to advance the host's clock (polling waits use `CliContext.Delay`).
+- To use the stdio MCP from Claude Code in a project (the sample: `samples/`), put a `.mcp.json` beside `aronia.json`
+  and sign in once (`aronia login`); the server signs in with the agent token itself:
+
+  ```json
+  { "mcpServers": { "aronia": { "command": "aronia", "args": ["mcp", "--env", "local"] } } }
+  ```
+
+  From this repository without installing the tool, use `"command": "dotnet"` with
+  `"args": ["run", "--project", "../src/Aronia.Cli", "--", "mcp", "--env", "local"]`. Don't add it to anyone's own
+  configuration for them.

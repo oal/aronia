@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// A typed list of entries with large rich-text bodies (docs/perf/typed-reads.md): <c>ARONIA_PERF_ENTRIES</c> entries
+/// A typed list of entries with large rich-text bodies: <c>ARONIA_PERF_ENTRIES</c> entries
 /// (default 66), each with an ~11 KB rich-text body, read whole, projected to a summary with a typed selector, and read
 /// through REST with <c>select=summary</c>. Reports median allocated bytes and elapsed time over
 /// <c>ARONIA_PERF_RUNS</c> (default 5) runs after two warm-ups. Runs only with <c>ARONIA_PERF=1</c>.
@@ -24,7 +24,7 @@ public sealed class TypedReadBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task A_list_of_large_rich_text_entries_reads_only_what_it_asks_for()
     {
-        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the typed read benchmark (docs/perf/typed-reads.md).");
+        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the typed read benchmark.");
         var count = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var n) && n > 0 ? n : 66;
         var runs = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_RUNS"), out var r) && r > 0 ? r : 5;
         await using var host = await Hosts.StartAsync();

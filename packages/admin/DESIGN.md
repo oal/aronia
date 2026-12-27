@@ -600,9 +600,8 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   Norwegian): previous / *Change n of m* / next; the view segment (`.compare-views`, hidden for an entry without a page);
   Side by side / Flip or the Before/After toggle (`.preview-devices`); then, pushed right in `.compare-toolbar-end`, a
   **Display** button opening a `.menu-popover` with Desktop/Phone (a single-choice section) and Outline changes / Scroll
-  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (marked
-  `aria-disabled`, still focusable and inert, and explaining through `aria-describedby` when every entry is ticked). Key hints are not text in the bar: they are the buttons' native `title`
-  tooltips and `aria-keyshortcuts` (`K`, `J`, `F`), set on the elements through a ref because React Aria filters them, and
+  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (still
+  focusable, and saying why, when every entry is ticked). Key hints are the buttons' tooltips, not text in the bar, and
   left out on touch. The unsynced note in `--attn` takes a line of its own. A skip to the drawer (`.compare-skip`,
   `--accent-solid`) shows only while focused, before the frames.
 - **Change by change**: the text column or drawer marks the current change at `[data-change-key]`; in the text view every
@@ -663,8 +662,6 @@ the publish dialog is done: that it is live, or which changeset the work went to
   deleted and inserted with both addresses), and shown in paired cells and list items and on whole blocks, rows and items too.
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
   (`.diff-asset`).
-- **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link
-  (`.entry-compare`).
 
 ## Do's and Don'ts
 

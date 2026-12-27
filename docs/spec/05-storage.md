@@ -106,15 +106,13 @@ A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
   window over them), then filters and sorts, and reads every match. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2)
   … OR (… AND id > last)` with Postgres's null placement. Counts always read every match. On Postgres a listing whose filter has an
   `ancestor` term, its count and its preview-stack form run without JIT (`set_config('jit', 'off', true)` in the same batch, local to the
-  batch's transaction), since from two ancestor terms the estimate can jump past `jit_above_cost`
-  ([docs/perf/listing-ranges.md](../perf/listing-ranges.md#listings-filtered-by-ancestor-710)). `entries/counts` runs without JIT always.
+  batch's transaction), since from two ancestor terms the estimate can jump past `jit_above_cost`. `entries/counts` runs without JIT always.
 
 **What a merged page costs** is its ranges times the page, when the site is read in its own order. The worst case is a
 range that gives few rows of what it holds: a later locale whose entries have a variant earlier in the chain that the
 reader doesn't see or the filter doesn't match, or one translated whole but published long after the translation. It is
 read once to its end, with one key probe for each row the filter and reader keep: never more than the listing's matches
-once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor);
-what a large one gains is measured in [docs/perf/listing-ranges.md](../perf/listing-ranges.md).
+once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor).
 
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
@@ -145,8 +143,7 @@ excerpted from the text kept with the search document ([10](10-platform.md#searc
 excerpts from the whole stored document in SQL and, when the cut leaves out a rich-text searchable field, sends a document cut to the
 searchable fields for the snippet's section; SQLite reads the document for both. Neither is ever returned in the hit's `fields`. Reference
 stubs are already cut to what they show (`ReferencedRow.Whole`); whole documents of expanded references are still read
-whole. A `*` or absent selection returns documents unchanged. Measured in
-[docs/perf/typed-reads.md](../perf/typed-reads.md) and [docs/perf/storage-cut.md](../perf/storage-cut.md).
+whole. A `*` or absent selection returns documents unchanged.
 
 As built (M4-B), `QuerySql.Relation(StackSource)` reads the published documents no layer of the stack has a row for
 (`NOT EXISTS` against `draft_documents`), `UNION ALL` the layers' rows, `DISTINCT ON (site_id, entry_id, locale, type)`
@@ -199,7 +196,7 @@ schema hash no longer applied is refused with `conflict`/`previewOutdated`, and 
 `overlay_documents` and `overlay_routes` (with their indexes in SQLite's `Statistics.cs`);
 the stored overlay is `StackOverlay.Stored` on a `StackSource` with `Versions`, which Postgres reads through a relation on the layer
 id and SQLite copies into the stack's temporary tables with one `INSERT … SELECT` each. The builder is `VersionOverlayBuilder`, the
-sides `PublicationHistory`. Measured in [docs/perf/m24-overlay.md](../perf/m24-overlay.md): on Postgres a read through it costs what
+sides `PublicationHistory`. On Postgres a read through it costs what
 a stack's does at 1, 50 and 500 entries, and building takes about 0.1 ms an entry.
 
 A published-only preview reads the published source, not a stack with no layers: the stack's statement keeps Postgres from using the

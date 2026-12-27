@@ -13,7 +13,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The Query API latency harness (docs/perf/m4.md, docs/spec/01-vision-scope.md#quality-bars). It seeds a realistic
+/// The Query API latency harness (docs/spec/01-vision-scope.md#quality-bars). It seeds a realistic
 /// read model (ARONIA_PERF_ENTRIES landing pages, default 100 000, under 100 section pages, with published documents,
 /// routes, placements and search documents written directly in SQL), drafts a few pages in the shared drafts, and
 /// measures server time in process (the HTTP pipeline, the engine and Postgres; no network, no CDN) for resolve,
@@ -34,7 +34,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task Query_api_latency()
     {
-        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the latency harness (docs/perf/m4.md).");
+        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the latency harness.");
         var ct = TestContext.Current.CancellationToken;
         await using var host = await AroniaTestHost.StartAsync<BilingualTestModel>(cms => cms.AddSite<BilingualMainSite>().AddSite<DocsSite>());
         var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
@@ -262,7 +262,7 @@ internal sealed class BilingualMainSite : ISite
 }
 
 /// <summary>
-/// How a preview stack's read time grows with its overlap (docs/perf/m4.md, ADR 0013): N pages drafted in both the
+/// How a preview stack's read time grows with its overlap (ADR 0013): N pages drafted in both the
 /// shared drafts and a changeset (ARONIA_PERF_OVERLAPS, default 5,100,500), each read with the default overlay limit
 /// and (above it) with the limit raised past N. Reports the median of resolve "/" and of a listing. Runs only with
 /// ARONIA_PERF=1.
@@ -272,7 +272,7 @@ public sealed class OverlayBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task Overlay_latency_by_overlap()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the overlay benchmark (docs/perf/m4.md).");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the overlay benchmark.");
         var sizes = (Environment.GetEnvironmentVariable("ARONIA_PERF_OVERLAPS") ?? "5,100,500").Split(',').Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToList();
         var report = new StringBuilder("| overlapping entries | overlay limit | resolve / (median ms) | listing (median ms) |\n|---|---|---|---|\n");
         foreach (var size in sizes)

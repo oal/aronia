@@ -1,4 +1,4 @@
-// Several sites in one install (docs/plans/multi-site.md, docs/spec/13-admin.md#the-admin-follows-the-chosen-site): the
+// Several sites in one install (docs/spec/13-admin.md#the-admin-follows-the-chosen-site): the
 // switcher names sites by their labels and offers All sites (the default for someone who reads several); Home, the
 // Changesets list and the palette's search follow the choice; lists and the review name the sites a changeset touches;
 // preview goes by each site's own address and says when a site has none; a shared entry the person's grants don't cover

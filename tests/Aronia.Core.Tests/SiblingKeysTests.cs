@@ -6,7 +6,7 @@ using Aronia.Storage;
 
 namespace Aronia.Core.Tests;
 
-/// <summary>Siblings never share a sort key (docs/spec/03-content-model.md#entries; docs/perf/v1-readiness.md, finding 21).</summary>
+/// <summary>Siblings never share a sort key (docs/spec/03-content-model.md#entries).</summary>
 public sealed class SiblingKeysTests
 {
     private static readonly Guid Parent = Guid.CreateVersion7();
