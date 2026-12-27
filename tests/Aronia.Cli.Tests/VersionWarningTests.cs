@@ -174,6 +174,7 @@ public sealed class VersionWarningTests : IDisposable
 
     [Theory]
     [InlineData("""{ "formatVersion": 2, "hash": "sha256:0" }""", true)]
+    [InlineData("""{ "formatVersion": 1, "hash": "sha256:0", "types": [ { "key": "page", "name": "Page", "kind": "page", "fields": [ { "key": "where", "kind": "vector" } ] } ] }""", true)]
     [InlineData("not json", false)]
     public async Task Doctor_says_to_update_the_cli_for_a_manifest_it_is_too_old_to_read(string manifest, bool update)
     {
@@ -218,6 +219,7 @@ public sealed class VersionWarningTests : IDisposable
 
     private Task<JsonNode> DoctorVersionFindingAsync() => DoctorFindingAsync("version");
 
+    // A manifest doctor can load but not generate types from has two findings: read, then not supported.
     private async Task<JsonNode> DoctorFindingAsync(string check)
     {
         using var output = new StringWriter();
@@ -226,7 +228,7 @@ public sealed class VersionWarningTests : IDisposable
         // The fake host has no operations, so doctor's schema check is an error and its exit code is 5; the version finding is already there.
         Assert.True(exit is 0 or 5, $"exit {exit}\nstdout: {output}\nerror: {error}");
         var json = (JsonObject)JsonNode.Parse(output.ToString())!;
-        return json["data"]!["findings"]!.AsArray().Single(f => (string?)f!["check"] == check)!;
+        return json["data"]!["findings"]!.AsArray().Last(f => (string?)f!["check"] == check)!;
     }
 
     private CliContext Context(TextWriter output, TextWriter error) => new()
