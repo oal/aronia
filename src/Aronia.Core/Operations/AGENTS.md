@@ -56,3 +56,5 @@ Schema plans have their notes in [Schema](../Schema/AGENTS.md). Read [ADR 0022](
   treats it as transient. Lock many entries with one `LockEntriesAsync`, never in a loop,
   and take no other advisory lock per entry (Postgres' lock table would run out). Take the publish lock before entry locks: the store throws otherwise. `ManyEntryLocksTests` runs
   on a server of its own with a tiny lock table; its `A_plan_moves_40000_pages` (`ARONIA_PERF=1`) measures a plan over many pages.
+- Some readers don't get personal data (`Actor.WithholdsPersonalData`; the admin's assistant is one): the executor runs `EntryLoader.Withhold` on every result, replay and
+  thrown problem. A new result type that carries field values, or text from an exception or a receiver, gets a case there and a line in `WithheldResultTests`.

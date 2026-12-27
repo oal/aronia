@@ -21,7 +21,7 @@ Aronia is built in two cuts ([12 Roadmap](12-roadmap.md)):
 - **v1 is the production cut.** It adds the surfaces and hardening v0 leaves out: built-in users and passkeys,
   approvals and a review UI, GraphQL, sync and the rest of the [scope below](#scope-v1-core).
 
-This page describes v1. The roadmap lists what v0 leaves out.
+Both are built; the [roadmap](12-roadmap.md) says what is left.
 
 ## Who it's for
 

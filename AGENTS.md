@@ -57,7 +57,7 @@ a phase of M22) are listed in the [roadmap](docs/spec/12-roadmap.md#milestones).
 
 ## What to write down, and where
 
-- **The spec changes only when an invariant, an intended behaviour or a decision does.** Write the rule and, where it isn't obvious, the reason. Leave out how
+- **The spec changes only when an invariant, an intended behaviour or a decision does**, and then in the same pull request as the code. Write the rule and, where it isn't obvious, the reason. Leave out how
   the code does it, what a phase built, "as built" notes, test names and measurements. When you change a section that has those, take them out.
 - **What users see** (a feature, an option, a command) is documented on the website, in the `aronia-website` repository's `seed/docs`.
 - **A trap for the next agent** goes into the area's `AGENTS.md`: what to do, in a line or two. This file takes only what holds everywhere.
@@ -105,7 +105,7 @@ Each of these has several implementations on purpose, held together by shared ca
   `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
 - A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;
   CI builds (`ContinuousIntegrationBuild=true`) fail on a stale manifest and restore in locked mode.
-- Committed files that are generated: snapshots, OpenAPI, `docs/perf/releases.md` and `trend.md`, `authoring.gen.ts`, the CLI reference, the sample's skill and codegen output. Never edit them by hand:
+- Committed files that are generated: snapshots, OpenAPI, what `scripts/perf` writes under `docs/perf`, `authoring.gen.ts`, the CLI reference, the sample's skill and codegen output. Never edit them by hand:
   regenerate them (`ARONIA_UPDATE_SNAPSHOTS=1` on their tests, or the command the area's notes name), review the diff and commit it.
 - On some Linux setups (rootless Podman, a source-built SDK), set `MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0` in shells that run dotnet (the
   E2E script does), and run `dotnet build-server shutdown` when done.

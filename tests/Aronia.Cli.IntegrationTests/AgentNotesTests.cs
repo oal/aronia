@@ -22,7 +22,7 @@ public sealed partial class AgentNotesTests
 
     /// <summary>
     /// Files over their default when the limits were made (2026-12-27). An entry goes down as its file shrinks, and leaves once the
-    /// file is within the default. Only the maintainer raises one or adds one: make room in the file instead.
+    /// file is within its default, if it has one. Only the maintainer raises one or adds one: make room in the file instead.
     /// </summary>
     private static readonly Dictionary<string, int> Larger = new(StringComparer.Ordinal)
     {
@@ -114,7 +114,7 @@ public sealed partial class AgentNotesTests
             }
             if ((Larger.ContainsKey(file) ? larger : normal) is not { } limit)
             {
-                problems.Add($"{file} has no place: docs/ holds adr, plans, reference and spec. Measurements and research go in the pull request or the issue (AGENTS.md, What to write down).");
+                problems.Add($"{file} has no place: docs/ holds adr, plans, reference, spec and what scripts/perf writes in perf. Other measurements and research go in the pull request or the issue (AGENTS.md, What to write down).");
             }
             else if (size > limit * 1000)
             {
