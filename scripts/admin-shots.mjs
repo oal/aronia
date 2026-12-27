@@ -553,8 +553,8 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.locator('[data-path="heading"] input').waitFor({ timeout: 10_000 });
     } else if (v.view === "page" && (await page.getByTestId("editor-drawer").isVisible())) await page.getByTestId("editor-drawer-close").click();
     if (stage === "page") {
-      // The page fills the window down to the bar, and nothing scrolls behind it.
-      const fills = await page.evaluate(() => ({ top: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().top, bottom: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().bottom, bar: document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
+      // The page fills the window down to the bar, or to the strip of text tools over it, and nothing scrolls behind it.
+      const fills = await page.evaluate(() => ({ top: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().top, bottom: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().bottom, bar: (document.querySelector('[data-testid="text-tools"]') ?? document.querySelector('[data-testid="bar"]')).getBoundingClientRect().top || document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
       if (Math.abs(fills.top) > 1 || Math.abs(fills.bottom - fills.bar) > 1 || fills.scrolls > 0) fail(`${label}: the page doesn't fill the window down to the bar: ${JSON.stringify(fills)}`);
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
       if (v.device === "desktop" && v.view === "fields") {
@@ -9031,7 +9031,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
 
   // 12. Waiting for approval: who asked and the way to the review, over the bar; editing goes on.
   const changeset = (await asDev("POST", "changesets", { title: "Soup for the winter" })).id;
-  const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", body: md("Soup keeps well.") } })).entry.id;
+  const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", publishedOn: "2026-12-14", body: md("Soup keeps well.") } })).entry.id;
   await asDev("POST", `changesets/${changeset}/request-review`, {});
   for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
     const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
