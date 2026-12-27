@@ -68,14 +68,19 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }) {
     const el = bar.current;
     if (!el) return;
     const root = document.documentElement;
+    const modes = el.querySelector(".bar-modes");
     const measure = () => {
-      el.dataset["size"] = barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16));
+      const size = barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16));
+      // Modes that say they are many (a review's steps and views) take their own row earlier.
+      el.dataset["size"] = size === "medium" && modes?.querySelector("[data-bar-row]") ? "rows" : size;
       const height = el.getBoundingClientRect().height - (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0);
       if (height > 0) root.style.setProperty("--bar-height", `${Math.ceil(height)}px`);
     };
     measure();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(el, { box: "border-box" });
+    // What a page puts there comes after the bar.
+    if (modes) observer?.observe(modes);
     return () => {
       observer?.disconnect();
       root.style.removeProperty("--bar-height");

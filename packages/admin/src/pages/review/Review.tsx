@@ -335,7 +335,7 @@ export function Review({ view, published, loaded, complete, fetching, error, val
     <div className="review-stage" aria-busy={busy} data-view={shows ?? undefined} data-testid="compare">
       <BarSlot place="modes">
         {rows.length > 0 ? (
-          <span className="review-bar">
+          <span className="review-bar" data-bar-row="">
             <ChangeSteps index={Math.max(0, steps.index)} count={changes.length} before={before} after={after} onMove={steps.move} hints={hints} />
             {pages.none === null && shows !== null ? <ViewControl views={views} view={shows} onView={(next) => replace({ ...searchRef.current, view: next })} /> : null}
             {showsPage ? (

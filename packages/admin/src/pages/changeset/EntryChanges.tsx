@@ -1,6 +1,5 @@
 // An entry's changes in a changeset (docs/spec/13-admin.md#changesets): its structural changes, a visibility change, and its
-// field changes per variant, as its review shows them on the stage and in the panel, the
-// selected one. Holds no rule: what changed is changesets.diff's.
+// field changes per variant, as its review shows them on the stage and in the panel. Holds no rule: what changed is changesets.diff's.
 import { DiffChanges, DiffReads, FieldChanges, type Titles } from "../../components/FieldDiff.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
