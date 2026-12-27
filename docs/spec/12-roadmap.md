@@ -291,7 +291,7 @@ phases are built. Each phase covers both storages, the three front ends and the 
 
 Later, when asked for: fully static sites, and checking bots by their operators' published addresses.
 
-### The admin on one stage
+## The admin on one stage
 
 Under way ([plan](../plans/admin-redesign.md), [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md)): the
 site's own page fills the admin, with one panel to pick in and one bar for the place and the action, in place of three editors and two
