@@ -134,7 +134,7 @@ describe("global search", () => {
     expect(isPaletteKey(key({ metaKey: true, altKey: true }), true)).toBe(false);
   });
 
-  it("leaves Ctrl-K to a shortcut handled below it (the rich-text editor's link dialog)", async () => {
+  it("leaves Ctrl-K to a shortcut handled below it (the rich-text editor's link picker)", async () => {
     renderAt("/admin/", host());
     await screen.findByRole("navigation", { name: "Sections" });
     const taken = (event: KeyboardEvent) => event.preventDefault();

@@ -545,6 +545,16 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   menu also holds its own state lines: loading, including a pending link's waiting line (`.slash-none`,
   `role="status"`), no match (`.slash-none`), and a failed search or refused add (`.slash-error` in `--danger`,
   `role="alert"`). z-index 60, over a chip's popover.
+- **The link picker** (`.link-picker-place`, every layout): the popover's surface, border, radius and shadow, 400 px, under the chosen
+  words or over them where there is no room. Its heading (`--text-md`) names the words, or where the link leads in bold.
+  Then one box, the pages found (rows of at least 44 px, the active one on `--accent-soft`) and **Options**, closed at first. Where the
+  field over the page is a drawer, it is a sheet from the bottom like it: 16 px top corners, 44 px controls, inputs
+  16 px. The page scrolls the words to just over the sheet, and what is under the box scrolls inside it. Under 400 px (the keyboard is up,
+  or the screen is low) the sheet is compact (`data-compact`): a heading of one line with **Remove link** in it, no label to be seen, and the box and two
+  results in view. When someone else changed the words, a message and **Close** take the box's place. z-index 50.
+- **The chosen words** (`.rt-chosen`) keep a mark while the picker is open and has the focus; a bare caret shows as a line.
+- **The text's tools** (`.rt-toolbar`) are in the text's field, or in the slot a parent gives. On a phone, or under a finger, they are 44 px on one
+  row that scrolls sideways.
 - **Insert points** between list items: a hairline with a round plus at its middle, shown on hover only; from the
   keyboard, the item's More menu (Add above, Add below).
 

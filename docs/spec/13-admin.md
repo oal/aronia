@@ -52,7 +52,7 @@ Sections, actions and fields the actor may not use are hidden or disabled, from 
 `entries.search`), takes a path or URL (which names an entry wherever an operation takes one), and jumps to sections.
 
 *As built (M14-B)*: the Search button in the panel's Site tab (its shortcut shown, except on a phone) or Ctrl/Cmd-K anywhere
-(except where something below takes the key first: in rich text it is the link dialog) opens a command palette (`components/CommandPalette.tsx`): a combobox over a listbox in groups (WAI-ARIA; the arrows move
+(except where something below takes the key first: in rich text it is the link picker) opens a command palette (`components/CommandPalette.tsx`): a combobox over a listbox in groups (WAI-ARIA; the arrows move
 the active option through `aria-activedescendant`, Enter takes it, Escape closes; a live region says how many entries
 matched). Typing searches `entries.search` in the tab's layer (eight results, after 200 ms), each with its type's
 label, status and address. Text that is a path (`/about`) or an `http(s)` URL offers only **Open the page at …**:
@@ -531,7 +531,7 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
 - The toolbar and keyboard shortcuts offer only what the field's `allow` (nodes and marks) permits.
 - **Components** are TipTap nodes at the top level of the document. Each renders its component type's form, built by the
   same field editors; shared components show their entry and open it.
-- Internal links use the entry picker, with an optional anchor; a query is kept but not shown (as in the `Link` field's
+- Internal links are found in the link picker, with an optional anchor; a query is kept but not shown (as in the `Link` field's
   editor). External links are checked with `isSafeHref`.
 - Pasted Markdown is read with `fromMarkdown`, directives included. Pasted HTML is reduced to the allowed nodes and
   marks.
@@ -545,7 +545,7 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
   focusing the field or leaving it moves nothing below (#757), and a click there puts the caret at the end of the text. In write mode the menu also
   offers other places ([Write mode](#write-mode)).
 - **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (across formatted
-  runs too; never inside an email address) opens a menu of the entries the field may link to: the link dialog's types
+  runs too; never inside an email address) opens a menu of the entries the field may link to: the link picker's types
   with an address, in the field's site and layer, searched as the person types (spaces included) with the picker's own
   operation and including drafts they can read. It opens only on a typed change: moving the caret into old text,
   pasting or an external change never opens it, so Enter in old text makes a new line. Each entry shows its title and,
@@ -608,11 +608,19 @@ Decisions the bullets above leave open:
   Alt+Arrow keys, and removed from their header. A key stays with its component through moves; a pasted or duplicated
   component that brings a key the document already has gets a new one, and pasted types the field doesn't allow go.
   A shared component shows its entry's title, read-only, with a link that opens it.
-- **Links**: a dialog (the toolbar, Mod-K) for internal links (the entry picker over types with an address, Create new
-  included, with an optional anchor; an existing query is kept, not shown) or external ones (`isSafeHref` before Apply),
-  with an optional title and **Open in a new tab** (`newTab: true`, stored only when true); a link bar under the toolbar
-  names the link the cursor is in (anchor and query included), says when it opens in a new tab, and edits or removes
-  it. Copying and pasting links in the editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/
+- **Links**: the toolbar's Link and Mod-K open the link picker (`LinkPicker.tsx`) beside the words. They stay marked in the
+  text while it is open (`chosenWords.ts`: a decoration, so no `style` attribute), and its heading says which words it
+  links. One box finds a page or takes an address. Choosing a page (the types with an address, Create new included) or
+  an address (`isSafeHref` first) makes the link at once: exactly the marked words, or the page's title at a bare caret.
+  With the caret in a link the picker takes the whole link, says where it leads, and changes or removes it. Removing it keeps the
+  words. **Options** holds **Open in a new tab** (`newTab: true`, stored only when true), the anchor and the title; an
+  existing query is kept, not shown. However it closes, the text has its caret or selection back. A link chosen with the
+  space after it is that link, and only spaces are no words: the title goes in after them. Enter pressed while it searches
+  takes the first page found when the answer comes, unless the box has changed since. The words follow
+  another person's change that arrives meanwhile. If it changed the words, a link on them, or the caret's place, the picker says so and
+  links nothing. It closes when the field turns read-only, as the `/` menu does. On a phone it is a sheet from the bottom, above the
+  keyboard, no higher than leaves the words in view over it. A field's drawer is lifted over the sheet. Nothing is added under the toolbar while the caret is in a link: a line there moved
+  the text under the mouse. Copying and pasting links in the editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/
   `data-aronia-query`, and the editor's own `data-aronia-new-tab` marker); pasted HTML keeps `newTab` only from that
   marker, never from a foreign `target="_blank"` (the admin's own external links carry `target` in reviews, read-only
   fields and assistant answers). The schema has no free `target`. The review diff marks a link that opens in a new
@@ -620,11 +628,15 @@ Decisions the bullets above leave open:
 - **Paste**: plain text that reads as Markdown (a block marker at a line's start, emphasis, code or a link, decided in
   linear time) and comes without structured HTML goes through `fromMarkdown`, and directives become components (their
   attributes as fields over the type's defaults, the directive's content into the type's first rich-text field); the
-  result is reduced to the field's `allow`. HTML is reduced by the schema; other text becomes paragraphs. A paste that
+  result is reduced to the field's `allow`. HTML is reduced by the schema; other text becomes paragraphs. A pasted `style`
+  is renamed to `data-rt-style` before the HTML is parsed (the CSP reports it otherwise), and the marks read their bold, italic,
+  underline and strike from it, so a word processor's `<b style="font-weight:normal">` isn't bold. A paste that
   starts and ends with paragraphs joins the text around the cursor; anything else goes in as whole blocks.
 - **Saving** is the field set whole through the edit buffer, debounced as any field, and flushed when focus leaves the
-  field (the toolbar, the link bar and a component's form count as inside). A value from outside (Take theirs, a
-  restore, another person's save taken in) replaces the content without an undo step; the editor's own value coming
+  field (the toolbar, the link picker and a component's form count as inside). A value from outside (Take theirs, a
+  restore, another person's save taken in) changes the text in one step between the first and the last difference (`takeIn.ts`),
+  so the caret, the link picker's words and a pending `@` link keep their place outside it. Words between two changes lie inside that step, and
+  count as changed. It isn't an undo step, and what was typed before it can't be undone after it. The editor's own value coming
   back (normalised, or with a link's title read) is compared by identity and leaves the text and the cursor alone.
   Refusals (the node limit, nesting, allowed nodes) show on the field with the text held, as any field's. Undo is
   TipTap's (`UndoRedo`). Conflicts and diffs render both sides as rich text; translation mode shows the other locale's
@@ -636,7 +648,10 @@ Decisions the bullets above leave open:
   `aria-describedby` its description and problems; the toolbar (`aria-controls` the editor) has one tab stop with a
   roving tabindex (arrows, Home, End; Escape back to the text; Alt+F10 from the text to the toolbar), toggles with
   `aria-pressed` and `aria-keyshortcuts`, and React Aria menus for the block type, Insert and table rows and columns.
+  Its tools are at least 24 px, and 44 px on one row that scrolls sideways on a phone or under a finger.
   A component is a group named by its type and summary; moves and removals are announced.
+- **Where the tools stand** is their parent's choice (`toolsSlot.tsx`): in the text's own field, or, inside a
+  `TextToolsSlot`, in the element it names, for the text that has the focus. Nothing in the admin gives a slot yet.
 - **Left for later**: a "/" menu, problems inside a component's fields shown on that field (they show on the rich-text
   field), merging and splitting table cells, and Firefox's handling of inputs inside a draggable node (untested).
 
@@ -2685,6 +2700,9 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   restricted note (its toolbar, a Markdown paste reduced to paragraphs and italic), a rich-text conflict with Take
   theirs, and translation mode beside the editor, each step with axe and the CSP check. Vitest adds
   `test/richtext-editor.test.tsx` and `test/richtext-roundtrip.test.ts`.
+- *Writing with a mouse and keys*: `stageFlow` (`E2E_ONLY=stage`) writes to `artifacts/admin-shots/stage/`: on a desktop and
+  an emulated phone, words chosen and linked in the picker, bold with and without a choice, undo of changes inside and before a link,
+  a paragraph split and undone, and four paragraphs pasted as text and as HTML. Vitest adds `test/text-tools.test.tsx`.
 - *As built (M13-B)*: `e2e-admin.sh` builds the sample front end and serves it on `http://localhost` as the host's
   preview site (`Aronia:Sites:main:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
   only, and `m13bFlow` writes to `artifacts/admin-shots/m13-b/`: the article's page beside its form (the link's token

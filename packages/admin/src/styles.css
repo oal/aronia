@@ -4585,29 +4585,6 @@ img.ProseMirror-separator {
 .rt-menu-h6 {
   font-size: var(--text-sm);
 }
-.rt-linkbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  background: var(--info-soft);
-  font-size: var(--text-sm);
-}
-.rt-linkbar > .icon {
-  width: 16px;
-  height: 16px;
-  color: var(--text-2);
-}
-.rt-linkbar-target {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.rt-linkbar-note {
-  white-space: nowrap;
-}
 .rt-content {
   min-width: 0;
 }
@@ -4925,12 +4902,280 @@ img.ProseMirror-separator {
   width: 14px;
   height: 14px;
 }
-.rt-link-form {
+/* The words the link picker is about, while it has the focus and the browser draws no selection in the text. */
+.rt-chosen {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 3px 0 0 var(--accent);
+}
+.rt-chosen-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  box-shadow: none;
+}
+/* The link picker: beside the words it links, on a phone a sheet from the bottom. Nothing dims the text behind it. */
+.link-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.link-picker-place {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+}
+.link-picker {
+  overflow-y: auto;
+  min-height: 0;
+  outline: none;
+}
+.link-picker form,
+.link-picker-rest,
+.link-picker-gone {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
-.rt-link-form .dialog-actions {
-  margin-top: var(--space-2);
+.link-picker form,
+.link-picker-gone {
+  padding: var(--space-4);
+}
+.link-picker-gone {
+  justify-items: start;
+}
+.link-picker-gone p {
+  margin: 0;
+}
+.link-picker-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+}
+.link-picker-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.link-picker-title strong {
+  font-weight: var(--weight-bold);
+}
+.link-picker-close {
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0;
+}
+.link-picker-remove,
+.link-picker-create,
+.link-picker-save {
+  justify-self: start;
+  align-self: start;
+}
+.link-picker-remove .icon {
+  width: 16px;
+  height: 16px;
+}
+.link-picker-note {
+  margin: 0;
+  color: var(--text-2);
+}
+.link-picker-find {
+  display: grid;
+  gap: var(--space-1);
+}
+.link-picker-status {
+  margin: 0;
+  color: var(--text-2);
+}
+.link-picker-status:not([data-shown]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.link-picker-list {
+  max-height: 208px;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.link-picker-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.link-picker-choice .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
+}
+.link-picker-choice:hover {
+  background: var(--surface-2);
+}
+.link-picker-choice[data-active] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.link-picker-name {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.link-picker-where,
+.link-picker-badges {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.link-picker-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.link-picker-choice[data-active] :is(.link-picker-where, .icon) {
+  color: inherit;
+}
+.link-picker-options > summary {
+  width: fit-content;
+  min-height: 24px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.link-picker-fields {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+.link-picker-overlay[data-sheet] .link-picker-place {
+  width: auto;
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  animation: field-drawer-in 0.2s ease-out;
+}
+.link-picker-overlay[data-sheet] form {
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+}
+.link-picker-overlay[data-sheet] :is(.button, .input, summary, .radio) {
+  min-height: 44px;
+}
+.link-picker-overlay[data-sheet] summary {
+  align-content: center;
+}
+.link-picker-overlay[data-sheet] .link-picker-close {
+  min-width: 44px;
+}
+.link-picker-overlay[data-sheet] .link-picker-title {
+  align-self: center;
+}
+/* The box stays in place: what is under it scrolls where the sheet has no room for it all. */
+.link-picker-overlay[data-sheet] :is(.link-picker, .link-picker-inner, form) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.link-picker-overlay[data-sheet] .link-picker {
+  overflow: hidden;
+}
+.link-picker-overlay[data-sheet] :is(.link-picker-head, .link-picker-find) {
+  flex: none;
+}
+.link-picker-overlay[data-sheet] .link-picker-rest {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  overflow-y: auto;
+}
+/* A list that scrolls would give up its own height first. */
+.link-picker-overlay[data-sheet] .link-picker-rest > * {
+  flex: none;
+}
+/* With the keyboard up, or on a low screen: the box and what it found, and the words in the text over it. */
+.link-picker-place[data-compact] form {
+  gap: var(--space-2);
+  padding-block: var(--space-1) env(safe-area-inset-bottom, 0px);
+}
+.link-picker-place[data-compact] .link-picker-head {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.link-picker-place[data-compact] .link-picker-remove {
+  grid-row: 1;
+  grid-column: 2;
+}
+.link-picker-place[data-compact] .link-picker-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-picker-place[data-compact] .link-picker-close {
+  margin-block: 0;
+}
+.link-picker-place[data-compact] .link-picker-find .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.link-picker-place[data-compact] .link-picker-list {
+  max-height: none;
+  overflow: visible;
+}
+/* What a page is, and its badges, on one line. */
+.link-picker-place[data-compact] .link-picker-choice {
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+}
+.link-picker-place[data-compact] .link-picker-name {
+  grid-column: 2 / -1;
+}
+.link-picker-place[data-compact] .link-picker-badges {
+  grid-column: 3;
+}
+/* iOS zooms the page in on an input whose text is smaller. */
+.link-picker-overlay[data-sheet] .input {
+  font-size: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .link-picker-overlay[data-sheet] .link-picker-place {
+    animation: none;
+  }
+}
+/* Under a finger the tools are 44 px, on one row that scrolls sideways: wrapped, they would take a third of a phone. */
+@media (max-width: 759px), (pointer: coarse) {
+  .rt-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .rt-toolbar .rt-group {
+    flex: none;
+    flex-wrap: nowrap;
+    max-width: none;
+  }
+  .rt-toolbar .rt-tool {
+    flex: none;
+    min-width: 44px;
+    height: 44px;
+  }
 }
 .rt-readonly .rt-editor {
   min-height: 0;
