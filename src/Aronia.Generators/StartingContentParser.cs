@@ -65,7 +65,7 @@ internal static class StartingContentParser
             return new ParsedStartingContent(null, LocationInfo.From(memberLocation), default);
         }
         var settingsLocation = LocationInfo.From(property.Locations.FirstOrDefault() ?? memberLocation);
-        var syntax = metadata ? null : property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var syntax = metadata ? null : ModelParser.SyntaxIn<PropertyDeclarationSyntax>(compilation, property.DeclaringSyntaxReferences);
         if (syntax is not null && !compilation.SyntaxTrees.Contains(syntax.SyntaxTree))
         {
             syntax = null;
@@ -78,7 +78,13 @@ internal static class StartingContentParser
                 $"the starting content of '{type.Name}' must be initialized with StartingContent.For<{type.Name}>()"));
             return new ParsedStartingContent(null, settingsLocation, default);
         }
-        var model = compilation.GetSemanticModel(expression.SyntaxTree);
+        var model = ModelParser.SemanticModelOf(compilation, expression);
+        if (model is null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, property.Locations.FirstOrDefault() ?? memberLocation, type.Name,
+                $"the starting content of '{type.Name}' can't be read from another compilation"));
+            return new ParsedStartingContent(null, settingsLocation, default);
+        }
         var steps = new List<(string Name, InvocationExpressionSyntax Invocation)>();
         var current = expression;
         var sawFor = false;

@@ -32,78 +32,6 @@ public sealed class PackageStructureTests
         [Entry("formEntry")]
         public sealed record FormEntry : IEntry
         {
-            [Title] public string Name { get; init; } = "";
-            public bool On { get; init; } = false;
-            public FormEntry() { On = true; }
-        }
-        """, "FormEntry")]
-    [InlineData("""
-        [Component("formInput")]
-        public sealed record FormInput : IComponent
-        {
-            public bool On { get; init; } = false;
-            public FormInput() { On = true; }
-        }
-        """, "FormInput")]
-    [InlineData("""
-        public sealed record FormMeta
-        {
-            public bool On { get; init; } = false;
-            public FormMeta() { On = true; }
-        }
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public string Name { get; init; } = "";
-            public FormMeta Meta { get; init; } = new();
-        }
-        """, "FormMeta")]
-    public void A_package_refuses_a_parameterless_constructor_with_a_body(string declarations, string typeName)
-    {
-        var message = PackageError(RunPackage(declarations));
-        Assert.Contains($"{typeName}.On", message, StringComparison.Ordinal);
-        Assert.Contains("parameterless constructor has a body", message, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", message, StringComparison.Ordinal);
-        Assert.Contains("remove it", message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_package_refuses_a_parameterless_constructor_with_a_this_or_base_argument()
-    {
-        var thisMessage = PackageError(RunPackage("""
-            [Entry("formEntry")]
-            public sealed record FormEntry(bool On) : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public FormEntry() : this(true) { }
-            }
-            """));
-        Assert.Contains("FormEntry.On", thisMessage, StringComparison.Ordinal);
-        Assert.Contains("calls this(…)", thisMessage, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", thisMessage, StringComparison.Ordinal);
-
-        var baseMessage = PackageError(RunPackage("""
-            public abstract record BaseEntry : IEntry
-            {
-                public bool On { get; init; } = false;
-            }
-            [Entry("formEntry")]
-            public sealed record FormEntry : BaseEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public FormEntry() : base() { }
-            }
-            """));
-        Assert.Contains("FormEntry.On", baseMessage, StringComparison.Ordinal);
-        Assert.Contains("calls base(…)", baseMessage, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", baseMessage, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("""
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
             private bool _on = true;
             [Title] public string Name { get; init; } = "";
             public bool On { get => _on; init => _on = value; }
@@ -199,42 +127,6 @@ public sealed class PackageStructureTests
     }
 
     [Fact]
-    public void A_package_checks_the_whole_base_chain_for_constructors_and_initializers()
-    {
-        var constructor = PackageError(RunPackage("""
-            public abstract record BaseEntry : IEntry
-            {
-                public bool On { get; init; } = false;
-                protected BaseEntry() { On = true; }
-            }
-            [Entry("formEntry")]
-            public sealed record FormEntry : BaseEntry
-            {
-                [Title] public string Name { get; init; } = "";
-            }
-            """));
-        Assert.Contains("BaseEntry()", constructor, StringComparison.Ordinal);
-        Assert.Contains("FormEntry.On", constructor, StringComparison.Ordinal);
-        Assert.Contains("parameterless constructor has a body", constructor, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", constructor, StringComparison.Ordinal);
-
-        var initializer = PackageError(RunPackage("""
-            public abstract record BaseEntry : IEntry
-            {
-                public bool On { get; init; } = true;
-            }
-            [Entry("formEntry")]
-            public sealed record FormEntry : BaseEntry
-            {
-                [Title] public string Name { get; init; } = "";
-            }
-            """));
-        Assert.Contains("BaseEntry.On", initializer, StringComparison.Ordinal);
-        Assert.Contains("initializer", initializer, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", initializer, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void A_computed_value_is_nothing_stored_and_stays_allowed_in_a_package()
     {
         var run = RunPackage("""
@@ -263,51 +155,6 @@ public sealed class PackageStructureTests
             }
             """);
         Assert.Empty(run.GeneratorDiagnostics);
-    }
-
-    [Fact]
-    public void A_package_refuses_sets_required_members_a_nonconstant_field_initializer_and_a_record_copy_constructor()
-    {
-        var setsRequired = PackageError(RunPackage("""
-            [Entry("formEntry")]
-            public sealed record FormEntry : IEntry
-            {
-                [Title] public required string Name { get; init; } = "";
-                public bool On { get; init; } = false;
-                [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
-                public FormEntry() { }
-            }
-            """));
-        Assert.Contains("SetsRequiredMembers", setsRequired, StringComparison.Ordinal);
-        Assert.Contains("FormEntry.On", setsRequired, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", setsRequired, StringComparison.Ordinal);
-
-        var initializer = PackageError(RunPackage("""
-            [Entry("formEntry")]
-            public sealed record FormEntry : IEntry
-            {
-                private static bool DefaultOn = true;
-                [Title] public string Name { get; init; } = "";
-                public bool On { get; init; } = DefaultOn;
-            }
-            """));
-        Assert.Contains("FormEntry.On", initializer, StringComparison.Ordinal);
-        Assert.Contains("initializer", initializer, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", initializer, StringComparison.Ordinal);
-
-        var copy = PackageError(RunPackage("""
-            [Entry("formEntry")]
-            public record FormEntry : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public bool On { get; init; } = false;
-                protected FormEntry(FormEntry original) { On = !original.On; }
-            }
-            """));
-        Assert.Contains("FormEntry()", copy, StringComparison.Ordinal);
-        Assert.Contains("copy constructor", copy, StringComparison.Ordinal);
-        Assert.Contains("FormEntry.On", copy, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", copy, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -449,6 +296,110 @@ public sealed class PackageStructureTests
         Assert.Equal(
             emitted.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order(),
             reference.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order());
+    }
+
+    [Fact]
+    public void A_package_inheriting_a_field_from_another_project_gives_the_same_result_from_both_references()
+    {
+        var external = GeneratorHarness.CompileAssemblyImage("External.Base", """
+            using Aronia;
+            namespace External.Base;
+            public abstract record BaseForm : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool On { get; init; } = true;
+            }
+            """);
+        const string package = """
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Sample.Package;
+            [Entry("formEntry")]
+            public sealed record FormEntry : External.Base.BaseForm
+            {
+                public bool Other { get; init; } = false;
+            }
+            """;
+        var emitted = GeneratorHarness.RunGenerator(new ModelGenerator(), [external.Reference], package);
+        var reference = GeneratorHarness.RunGenerator(new ModelGenerator(), [external.CompilationReference], package);
+        var messages = emitted.GeneratorDiagnostics.Where(d => d.Id == "ARN0044")
+            .Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        Assert.Contains(messages, m => m.Contains("FormEntry.On", StringComparison.Ordinal) && m.Contains("External.Base", StringComparison.Ordinal));
+        Assert.Equal(
+            emitted.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order(),
+            reference.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order());
+    }
+
+    [Fact]
+    public void A_package_field_of_another_projects_plain_object_gives_the_same_result_from_both_references()
+    {
+        var external = GeneratorHarness.CompileAssemblyImage("External.Meta", """
+            namespace External.Meta;
+            public sealed record BaseMeta
+            {
+                public string Label { get; init; } = "x";
+            }
+            """);
+        const string package = """
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Sample.Package;
+            [Entry("formEntry")]
+            public sealed record FormEntry : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public External.Meta.BaseMeta Meta { get; init; } = new();
+            }
+            """;
+        var emitted = GeneratorHarness.RunGenerator(new ModelGenerator(), [external.Reference], package);
+        var reference = GeneratorHarness.RunGenerator(new ModelGenerator(), [external.CompilationReference], package);
+        Assert.Equal(
+            emitted.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order(),
+            reference.GeneratorDiagnostics.Select(d => (d.Id, d.GetMessage(CultureInfo.InvariantCulture))).Order());
+    }
+
+    [Fact]
+    public void A_site_component_deriving_from_a_package_base_and_using_a_package_plain_object_gives_the_same_result_from_both_references()
+    {
+        var package = GeneratorHarness.CompileAssemblyImage("Site.Package", """
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Sample.Package;
+            public abstract record PackageBase
+            {
+                public bool On { get; init; } = false;
+            }
+            public sealed record PackageMeta
+            {
+                public string Label { get; init; } = "";
+            }
+            """);
+        const string site = """
+            using Aronia;
+            using Sample.Package;
+            namespace Sample.Model;
+            [ContentModel(Include = typeof(PackageBase))]
+            public sealed partial class PackageModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Component("siteInput")]
+            public sealed record SiteInput : PackageBase, IComponent
+            {
+                [Title] public string Name { get; init; } = "";
+                public PackageMeta Meta { get; init; } = new();
+            }
+            """;
+        var emitted = GeneratorHarness.RunGenerator(new ModelGenerator(), [package.Reference], site);
+        var reference = GeneratorHarness.RunGenerator(new ModelGenerator(), [package.CompilationReference], site);
+        foreach (var run in new[] { emitted, reference })
+        {
+            Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Empty(run.CompileErrors);
+        }
+        Assert.Equal(emitted.Source("aronia.schema.g.cs"), reference.Source("aronia.schema.g.cs"));
+        var manifest = JsonNode.Parse(emitted.Source("aronia.schema.g.cs").Split("\"\"\"\"")[1])!.AsObject();
+        var type = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "siteInput")!;
+        Assert.Equal(["on", "name", "meta"], type["fields"]!.AsArray().Select(f => (string?)f!["key"]));
+        Assert.Contains(manifest["objects"]!.AsArray(), o => (string?)o!["name"] == "PackageMeta");
     }
 
     [Fact]

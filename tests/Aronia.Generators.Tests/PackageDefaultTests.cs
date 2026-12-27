@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
@@ -6,8 +7,9 @@ using Microsoft.CodeAnalysis;
 namespace Aronia.Generators.Tests;
 
 /// <summary>
-/// A package's defaults must equal what a new C# instance of its type has (docs/spec/04-schema.md#content-types-from-packages):
-/// nullable fields start null, enum defaults are the member whose value is 0, and [Default] agrees with the initializer.
+/// A package's stored fields must start with the value the site records from metadata: the package's own build accepts a
+/// short list of initializer and constructor forms, refuses everything else, and checks its public base records whether
+/// or not a type in the package derives from them (docs/spec/04-schema.md#content-types-from-packages).
 /// </summary>
 public sealed class PackageDefaultTests
 {
@@ -28,7 +30,7 @@ public sealed class PackageDefaultTests
         """;
 
     private const string RowMeta = """
-        public sealed record RowMeta
+        public record RowMeta
         {
             public string Label { get; init; } = "";
         }
@@ -43,10 +45,52 @@ public sealed class PackageDefaultTests
         }
         """;
 
-    public static IEnumerable<object[]> Kinds()
+    private const string Header = """
+        using System;
+        using System.Collections.Generic;
+        using Aronia;
+        [assembly: ContentPackage("row")]
+        namespace Sample.Package;
+        """;
+
+    private static string PackageSource(string definitions, string baseType, string members, string declaration = "") => $$"""
+        {{Header}}
+        {{definitions}}
+        [Entry("rowThing")]
+        public record RowThing{{declaration}} : {{baseType}}
+        {
+            [Title] public string Name { get; init; } = "";
+            {{members}}
+        }
+        """;
+
+    private static string RawSource(string body) => Header + "\n" + body;
+
+    private static string SiteFor(string typeName) => $$"""
+        using Aronia;
+        using Sample.Package;
+        namespace Sample.Model;
+        [ContentModel(Include = typeof({{typeName}}))]
+        public sealed partial class PackageModel : IContentModel;
+        [Site("main", "en")] public sealed partial class MainSite : ISite;
+        """;
+
+    private static string CheckKeyFor(string compareKey) => compareKey == "rowFile" ? "RowFile" : "RowThing";
+
+    private static JsonObject ManifestJson(GeneratorHarness.Run run)
     {
-        static object[] Row(string kind, string definitions, string field, string compareKey = "rowThing", bool accepted = true) =>
-            [kind, definitions, field, compareKey, accepted];
+        var source = run.Source("aronia.schema.g.cs");
+        var start = source.IndexOf("\"\"\"\"", StringComparison.Ordinal);
+        var end = source.IndexOf("\"\"\"\"", start + 4, StringComparison.Ordinal);
+        return JsonNode.Parse(source[(start + 4)..end])!.AsObject();
+    }
+
+    public static IEnumerable<object[]> AcceptedForms()
+    {
+        static object[] Row(string label, string definitions, string members, string fieldKey = "value", string baseType = "IEntry", string compareKey = "rowThing", string declaration = "") =>
+            [label, definitions, baseType, members, fieldKey, compareKey, declaration];
+
+        // Every field kind has an accepted row here.
         yield return Row("text empty", "", """public string Value { get; init; } = "";""");
         yield return Row("text default", "", """[Default("Hello")] public string Value { get; init; } = "Hello";""");
         yield return Row("int32 zero", "", "public int Value { get; init; } = 0;");
@@ -57,14 +101,16 @@ public sealed class PackageDefaultTests
         yield return Row("boolean false", "", "public bool Value { get; init; } = false;");
         yield return Row("boolean default", "", "[Default(true)] public bool Value { get; init; } = true;");
         yield return Row("enum zero member without initializer", "public enum RowKind { Plain = 5, Friendly = 0 }", "public RowKind Value { get; init; }");
+        yield return Row("enum zero member constant", "public enum RowKind { Plain = 5, Friendly = 0 }",
+            "public RowKind Value { get; init; } = RowKind.Friendly;");
         yield return Row("enum zero member with default", "public enum RowKind { Plain = 5, Friendly = 0 }",
             "[Default(RowKind.Plain)] public RowKind Value { get; init; } = RowKind.Plain;");
         yield return Row("enum no zero member with default", "public enum RowKind { First = 1, Second = 2 }",
             "[Default(RowKind.Second)] public RowKind Value { get; init; } = RowKind.Second;");
         yield return Row("enum nullable", "public enum RowKind { First = 1, Second = 2 }", "public RowKind? Value { get; init; }");
         yield return Row("slug default", "", """[Default("hello-world")] public Slug Value { get; init; } = "hello-world";""");
-        yield return Row("rich text empty", "", "public RichText Value { get; init; } = RichText.Empty;");
-        yield return Row("rich text component empty", RowComponent, "public RichText<RowComponent> Value { get; init; } = RichText<RowComponent>.Empty;");
+        yield return Row("rich text nullable", "", "public RichText? Value { get; init; }");
+        yield return Row("rich text component nullable", RowComponent, "public RichText<RowComponent>? Value { get; init; }");
         yield return Row("list text empty", "", "public IReadOnlyList<string> Value { get; init; } = [];");
         yield return Row("list text default", "", """[Default("a", "b")] public IReadOnlyList<string> Value { get; init; } = ["a", "b"];""");
         yield return Row("list int default", "", "[Default(1, 2)] public IReadOnlyList<int> Value { get; init; } = [1, 2];");
@@ -76,9 +122,9 @@ public sealed class PackageDefaultTests
         yield return Row("list bool default", "", "[Default(true)] public IReadOnlyList<bool> Value { get; init; } = [true];");
         yield return Row("list long default", "", "[Default(7L)] public IReadOnlyList<long> Value { get; init; } = [7L];");
         yield return Row("object new", RowMeta, "public RowMeta Value { get; init; } = new();");
+        yield return Row("object new named", RowMeta, "public RowMeta Value { get; init; } = new RowMeta();");
         yield return Row("object nullable", RowMeta, "public RowMeta? Value { get; init; }");
         yield return Row("objects empty", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; } = [];");
-        yield return Row("objects without initializer", RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; }", accepted: false);
         yield return Row("link nullable", "", "public Link? Value { get; init; }");
         yield return Row("ref nullable", RowOther, "public Ref<RowOther>? Value { get; init; }");
         yield return Row("refs empty", RowOther, "public Refs<RowOther> Value { get; init; } = [];");
@@ -90,82 +136,286 @@ public sealed class PackageDefaultTests
         yield return Row("instant nullable", "", "public DateTimeOffset? Value { get; init; }");
         yield return Row("geo nullable", "", "public GeoPoint? Value { get; init; }");
         yield return Row("json nullable", "", "public System.Text.Json.JsonElement? Value { get; init; }");
-        yield return Row("blob nullable", RowFile, "", "rowFile");
+        yield return Row("blob nullable", RowFile, "", "blob", compareKey: "rowFile");
+
+        // Initializer and constructor forms.
+        yield return Row("constant folded", "", "[Default(3)] public int Value { get; init; } = 1 + 2;");
+        yield return Row("null initializer", "", "public string? Value { get; init; } = null;");
+        yield return Row("default initializer", "", "public int Value { get; init; } = default;");
+        yield return Row("default nullable initializer", "", "public string? Value { get; init; } = default;");
+        yield return Row("empty constructor", "", "public bool Value { get; init; } = false; public RowThing() { }");
+        yield return Row("empty primary constructor", "", "public bool Value { get; init; } = false;", declaration: "()");
+        yield return Row("plain base constructor initializer", """
+            public abstract record RowBase : IEntry;
+            """,
+            "public bool Value { get; init; } = false; public RowThing() : base() { }", baseType: "RowBase");
+        yield return Row("plain this constructor initializer on another constructor", "",
+            "public bool Value { get; init; } = false; public RowThing() { } public RowThing(int value) : this() { Value = value > 0; }");
+        yield return Row("sets required members empty constructor", "",
+            "public bool Value { get; init; } = false; [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public RowThing() { }");
+        yield return Row("other constructors ignored", "",
+            "public bool Value { get; init; } = false; public RowThing(int value) { Value = value > 0; } public RowThing() { }");
+        yield return Row("record copy constructor ignored", "",
+            "public bool Value { get; init; } = false; protected RowThing(RowThing original) { Value = !original.Value; }");
+        yield return Row("abstract get-only override", """
+            public abstract record RowBase : IEntry
+            {
+                public abstract string Kind { get; }
+            }
+            """,
+            """public bool Value { get; init; } = false; public override string Kind => "x";""", baseType: "RowBase");
     }
 
-    public static IEnumerable<object[]> Lists()
+    public static IEnumerable<object[]> RefusedForms()
     {
-        yield return ["", "public IReadOnlyList<string> Value { get; init; }"];
-        yield return ["", """public IReadOnlyList<string> Value { get; init; } = ["x"];"""];
-        yield return ["public enum RowKind { First = 1, Second = 2 }", "public IReadOnlyList<RowKind> Value { get; init; }"];
-        yield return ["public enum RowKind { First = 1, Second = 2 }", "public IReadOnlyList<RowKind> Value { get; init; } = [RowKind.First];"];
-        yield return [RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; }"];
-        yield return [RowMeta, "public IReadOnlyList<RowMeta> Value { get; init; } = [new RowMeta()];"];
-        yield return [RowOther, "public Refs<RowOther> Value { get; init; }"];
-        yield return [RowOther, "public Refs<RowOther> Value { get; init; } = [new Ref<RowOther>(Guid.Empty)];"];
-        yield return [RowFile, "public Refs<RowFile> Value { get; init; }"];
-        yield return [RowFile, "public Refs<RowFile> Value { get; init; } = [new Ref<RowFile>(Guid.Empty)];"];
-        yield return [RowComponent, "public Components<RowComponent> Value { get; init; }"];
-        yield return [RowComponent, "public Components<RowComponent> Value { get; init; } = [new Component<RowComponent>(new RowComponent())];"];
-    }
+        static object[] Row(string label, string definitions, string baseType, string members, string typeName, string member, string suggestion) =>
+            [label, PackageSource(definitions, baseType, members), typeName, member, suggestion];
 
-    private const string Site = """
-        using Aronia;
-        using Sample.Package;
-        namespace Sample.Model;
-        [ContentModel(Include = typeof(RowThing))]
-        public sealed partial class PackageModel : IContentModel;
-        [Site("main", "en")] public sealed partial class MainSite : ISite;
-        """;
+        static object[] Raw(string label, string body, string typeName, string member, string suggestion) =>
+            [label, RawSource(body), typeName, member, suggestion];
 
-    private static string PackageSource(string definitions, string field) => $$"""
-        using System;
-        using System.Collections.Generic;
-        using Aronia;
-        [assembly: ContentPackage("row")]
-        namespace Sample.Package;
-        {{definitions}}
-        [Entry("rowThing")]
-        public sealed record RowThing : IEntry
-        {
-            [Title] public string Name { get; init; } = "";
-            {{field}}
-        }
-        """;
+        // Initializer forms.
+        yield return Row("list without initializer", "", "IEntry", "public IReadOnlyList<string> Value { get; init; }",
+            "RowThing", "Value", "= []");
+        yield return Row("list new List", "", "IEntry", "public IReadOnlyList<string> Value { get; init; } = new List<string>();",
+            "RowThing", "Value", "= []");
+        yield return Row("list nonempty constants without default", "", "IEntry", """public IReadOnlyList<string> Value { get; init; } = ["a"];""",
+            "RowThing", "Value", "= []");
+        yield return Row("list new List with default", """
+            public static class Seed
+            {
+                public static string[] All { get; } = ["x"];
+            }
+            """, "IEntry", """[Default("a")] public IReadOnlyList<string> Value { get; init; } = new List<string>(Seed.All) { "a" };""",
+            "RowThing", "Value", "= []");
+        yield return Row("list nonempty plain objects", RowMeta, "IEntry",
+            "public IReadOnlyList<RowMeta> Value { get; init; } = [new RowMeta()];", "RowThing", "Value", "= []");
+        yield return Row("list mismatch default", "", "IEntry", """[Default("a")] public IReadOnlyList<string> Value { get; init; } = ["b"];""",
+            "RowThing", "Value", "= []");
+        yield return Row("object subclass", RowMeta + """
+            public sealed record SpecialMeta : RowMeta;
+            """, "IEntry", "public RowMeta Value { get; init; } = new SpecialMeta();",
+            "RowThing", "Value", "= new RowMeta()");
+        yield return Row("object new with arguments", """
+            public sealed record RowArgs
+            {
+                public string Text { get; init; } = "";
+                public RowArgs() { }
+                public RowArgs(string text) { Text = text; }
+            }
+            """, "IEntry", """public RowArgs Value { get; init; } = new RowArgs("x");""",
+            "RowThing", "Value", "new()");
+        yield return Row("object new with initializer", RowMeta, "IEntry",
+            """public RowMeta Value { get; init; } = new RowMeta { Label = "x" };""", "RowThing", "Value", "new()");
+        yield return Row("implicit new with initializer", RowMeta, "IEntry",
+            """public RowMeta Value { get; init; } = new() { Label = "x" };""", "RowThing", "Value", "new()");
+        yield return Row("object new with invalid object", """
+            public sealed record RowMeta
+            {
+                public bool On { get; init; } = true;
+            }
+            """, "IEntry", "public RowMeta Value { get; init; } = new();",
+            "RowMeta", "On", "match the default the site records");
+        yield return Row("nonnullable default initializer", "", "IEntry", "public string Value { get; init; } = default;",
+            "RowThing", "Value", "nullable or required");
+        yield return Row("static field initializer", "", "IEntry",
+            "public bool Value { get; init; } = DefaultOn; private static bool DefaultOn = true;", "RowThing", "Value", "constant");
+        yield return Row("method call initializer", "", "IEntry",
+            "public bool Value { get; init; } = Make(); private static bool Make() => true;", "RowThing", "Value", "constant");
+        yield return Row("rich text empty property", "", "IEntry", "public RichText Value { get; init; } = RichText.Empty;",
+            "RowThing", "Value", "required or nullable");
+        yield return Row("nullable non-null initializer", "", "IEntry", """public string? Value { get; init; } = "";""",
+            "RowThing", "Value", "= null");
+        yield return Row("default mismatch", "", "IEntry", "[Default(true)] public bool Value { get; init; } = false;",
+            "RowThing", "Value", "match [Default");
+        yield return Row("missing default", "", "IEntry", "public string Value { get; init; }",
+            "RowThing", "Value", "make it nullable or required");
+        yield return Row("enum nonzero initializer", "public enum RowKind { Plain = 5, Friendly = 0 }", "IEntry",
+            "public RowKind Value { get; init; } = RowKind.Plain;", "RowThing", "Value", "enum member with value 0");
+        yield return Row("enum without zero member", "public enum RowKind { First = 1, Second = 2 }", "IEntry",
+            "public RowKind Value { get; init; }", "RowThing", "Value", "no member with value 0");
 
-    private static JsonObject ManifestJson(GeneratorHarness.Run run)
-    {
-        var source = run.Source("aronia.schema.g.cs");
-        var start = source.IndexOf("\"\"\"\"", StringComparison.Ordinal);
-        var end = source.IndexOf("\"\"\"\"", start + 4, StringComparison.Ordinal);
-        return JsonNode.Parse(source[(start + 4)..end])!.AsObject();
+        // Constructor and base-chain forms.
+        yield return Row("abstract stored property", """
+            public abstract record RowBase : IEntry
+            {
+                public abstract bool On { get; init; }
+            }
+            """, "IEntry", "public bool Value { get; init; } = false;",
+            "RowBase", "On", "abstract property");
+        yield return Row("public base record without a derived type", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = true;
+            }
+            """, "IEntry", "public bool Value { get; init; } = false;",
+            "RowBase", "On", "match the default the site records");
+        yield return Row("override field", """
+            public abstract record RowBase : IEntry
+            {
+                public virtual bool On { get; init; } = false;
+            }
+            """, "RowBase", "public bool Value { get; init; } = false; public override bool On { get; init; } = false;",
+            "RowThing", "On", "redeclared");
+        yield return Row("new field", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+            }
+            """, "RowBase", "public bool Value { get; init; } = false; public new bool On { get; init; } = false;",
+            "RowThing", "On", "redeclared");
+        yield return Row("hand-written accessor", "", "IEntry",
+            "private bool _on = true; public bool On { get => _on; init => _on = value; } public bool Value { get; init; } = false;",
+            "RowThing", "On", "auto-property");
+        yield return Row("constructor body statements", "", "IEntry",
+            "public bool Value { get; init; } = false; public RowThing() { Value = true; }",
+            "RowThing", "Value", "remove it");
+        yield return Row("component constructor body statements", """
+            [Component("rowComponent")]
+            public sealed record RowComponent : IComponent
+            {
+                public bool On { get; init; } = false;
+                public RowComponent() { On = true; }
+            }
+            """, "IEntry", "public bool Value { get; init; } = false;",
+            "RowComponent", "On", "remove it");
+        yield return Row("plain object constructor body statements", """
+            public sealed record RowMeta
+            {
+                public bool On { get; init; } = false;
+                public RowMeta() { On = true; }
+            }
+            """, "IEntry", "public RowMeta Value { get; init; } = new();",
+            "RowMeta", "On", "remove it");
+        yield return Row("constructor expression body", "", "IEntry",
+            "public bool Value { get; init; } = false; public RowThing() => Value = true;",
+            "RowThing", "Value", "expression body");
+        yield return Row("arguments to this", "", "IEntry",
+            "public bool Value { get; init; } = false; public RowThing() : this(true) { } public RowThing(bool value) { Value = value; }",
+            "RowThing", "Value", "': this()'");
+        yield return Row("arguments to base", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                protected RowBase(bool on) { On = on; }
+            }
+            """, "RowBase", "public bool Value { get; init; } = false; public RowThing() : base(true) { }",
+            "RowThing", "Value", "plain ': base()'");
+        yield return Row("base optional parameter", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                protected RowBase(bool on = true) { On = on; }
+            }
+            """, "RowBase", "public bool Value { get; init; } = false; public RowThing() { }",
+            "RowBase", "On", "optional or 'params' parameters");
+        yield return Row("base params parameter", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                protected RowBase(params string[] x) { On = true; }
+            }
+            """, "RowBase", "public bool Value { get; init; } = false; public RowThing() { }",
+            "RowBase", "On", "optional or 'params' parameters");
+        yield return Row("base initializer mismatch", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = true;
+            }
+            """, "RowBase", "public bool Value { get; init; } = false;",
+            "RowBase", "On", "match the default the site records");
+        yield return Row("base parameterless body statements", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                protected RowBase() { On = true; }
+            }
+            """, "RowBase", "public bool Value { get; init; } = false;",
+            "RowBase", "On", "remove it");
+        yield return Raw("public base record without a derived type", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                protected RowBase(bool on = true) { On = on; }
+            }
+            """, "RowBase", "On", "optional or 'params' parameters");
+        yield return Raw("private base constructor with nested derived", """
+            public abstract record RowBase : IEntry
+            {
+                public bool On { get; init; } = false;
+                private RowBase() { On = true; }
+                [Entry("rowThing")]
+                public sealed record RowThing : RowBase
+                {
+                    [Title] public string Name { get; init; } = "";
+                    public bool Value { get; init; } = false;
+                }
+            }
+            """, "RowBase", "On", "remove it");
+        yield return Raw("positional record entry", """
+            [Entry("rowThing")]
+            public sealed record RowThing(bool On = true) : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowThing", "On", "declare");
+        yield return Raw("positional base record", """
+            public abstract record RowBase(bool On = true) : IEntry;
+            [Entry("rowThing")]
+            public sealed record RowThing : RowBase
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowBase", "On", "declare");
+        yield return Raw("positional base record through middle", """
+            public abstract record RowBase(bool On = true) : IEntry;
+            public abstract record RowMiddle : RowBase;
+            [Entry("rowThing")]
+            public sealed record RowThing : RowMiddle
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowBase", "On", "declare");
+        yield return Raw("positional base record with primary constructor", """
+            public abstract record RowBase(bool On = true) : IEntry;
+            [Entry("rowThing")]
+            public sealed record RowThing() : RowBase
+            {
+                [Title] public string Name { get; init; } = "";
+                public bool Value { get; init; } = false;
+            }
+            """, "RowBase", "On", "declare");
     }
 
     [Fact]
-    public void Every_field_kind_has_a_row_in_Kinds()
+    public void Every_field_kind_has_a_row_in_AcceptedForms()
     {
         var covered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in Kinds())
+        foreach (var row in AcceptedForms())
         {
             var label = (string)row[0];
             var definitions = (string)row[1];
-            var field = (string)row[2];
-            var compareKey = (string)row[3];
-            var accepted = (bool)row[4];
-            if (!accepted)
+            var baseType = (string)row[2];
+            var members = (string)row[3];
+            var fieldKey = (string)row[4];
+            var compareKey = (string)row[5];
+            var declaration = (string)row[6];
+            if (fieldKey.Length == 0)
             {
                 continue;
             }
-            var packageSource = PackageSource(definitions, field);
+            var packageSource = PackageSource(definitions, baseType, members, declaration);
             var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
             Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
-                $"{label}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))}");
+                $"{label}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
             var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Package." + Guid.NewGuid().ToString("N"), packageSource);
-            var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Site);
+            var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], SiteFor(CheckKeyFor(compareKey)));
             Assert.DoesNotContain(siteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
             var manifest = ManifestJson(siteRun);
             var type = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == compareKey)!;
-            var fieldKey = compareKey == "rowFile" ? "blob" : "value";
             var actual = (string)type["fields"]!.AsArray().Single(f => (string?)f!["key"] == fieldKey)!["kind"]!;
             covered.Add(actual);
         }
@@ -187,50 +437,25 @@ public sealed class PackageDefaultTests
         public Assembly LoadSite(byte[] image) => LoadFromStream(new MemoryStream(image));
     }
 
-    [Theory]
-    [MemberData(nameof(Kinds))]
-    public void Whatever_a_package_build_accepts_the_site_records_what_a_new_instance_has(string kind, string definitions, string field, string compareKey, bool accepted)
+    private static void CompareNewInstance(GeneratorHarness.Run siteRun, string packageName, byte[] packageImage, string compareKey, string label)
     {
-        var packageName = "Sample.Package." + Guid.NewGuid().ToString("N");
-        var packageSource = PackageSource(definitions, field);
-        var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
-        if (!accepted)
-        {
-            var error = Assert.Single(packageRun.GeneratorDiagnostics, d => d.Id == "ARN0044");
-            var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-            Assert.Contains("RowThing.Value", message, StringComparison.Ordinal);
-            Assert.Contains("Sample.Model", message, StringComparison.Ordinal);
-            return;
-        }
-        Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
-            $"{kind}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))}");
-
-        var compiled = GeneratorHarness.CompileAssemblyImage(packageName, packageSource);
-        var siteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Site);
-        Assert.DoesNotContain(siteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        Assert.Empty(siteRun.CompileErrors);
-        var compilationSiteRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.CompilationReference], Site);
-        Assert.DoesNotContain(compilationSiteRun.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        Assert.Empty(compilationSiteRun.CompileErrors);
-        Assert.Equal(siteRun.Source("aronia.schema.g.cs"), compilationSiteRun.Source("aronia.schema.g.cs"));
-
         using var stream = new MemoryStream();
         var emitted = siteRun.Output.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
-        var context = new RowContext(packageName, compiled.Image);
+        var context = new RowContext(packageName, packageImage);
         try
         {
             var packageAssembly = context.LoadPackage();
             var siteAssembly = context.LoadSite(stream.ToArray());
             var modelType = siteAssembly.GetType("Sample.Model.PackageModel")!;
             var model = (Aronia.ContentModel)modelType.GetProperty("Model")!.GetValue(null)!;
-            var info = model.Types.Single(t => t.Key == compareKey);
-            var typeName = compareKey == "rowFile" ? "RowFile" : "RowThing";
+            var typeName = CheckKeyFor(compareKey);
             var packageType = packageAssembly.GetType("Sample.Package." + typeName)!;
             var instance = Activator.CreateInstance(packageType)!;
+            var info = model.Types.Single(t => t.Key == compareKey);
             var fresh = info.ToFields(instance);
             var recorded = info.ToFields(info.FromFields(new JsonObject()));
-            Assert.True(JsonNode.DeepEquals(fresh, recorded), $"{kind}: a new instance has {fresh.ToJsonString()}, and the site records {recorded.ToJsonString()}");
+            Assert.True(JsonNode.DeepEquals(fresh, recorded), $"{label}: a new instance has {fresh.ToJsonString()}, and the site records {recorded.ToJsonString()}");
         }
         finally
         {
@@ -239,48 +464,82 @@ public sealed class PackageDefaultTests
     }
 
     [Theory]
-    [MemberData(nameof(Lists))]
-    public void A_package_refuses_every_list_without_an_initializer_or_with_a_non_empty_one(string definitions, string field)
+    [MemberData(nameof(AcceptedForms))]
+    public void An_accepted_package_form_has_the_value_the_site_records(string label, string definitions, string baseType, string members, string fieldKey, string compareKey, string declaration)
     {
-        var source = $$"""
-            using System;
-            using System.Collections.Generic;
-            using Aronia;
-            [assembly: ContentPackage("row")]
-            namespace Sample.Package;
-            {{definitions}}
-            [Entry("rowListThing")]
-            public sealed record ListThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                {{field}}
-            }
-            """;
+        _ = fieldKey;
+        var packageName = "Sample.Package." + Guid.NewGuid().ToString("N");
+        var packageSource = PackageSource(definitions, baseType, members, declaration);
+        var packageRun = GeneratorHarness.RunGenerator(new ModelGenerator(), packageSource);
+        Assert.True(packageRun.GeneratorDiagnostics.All(d => d.Severity != DiagnosticSeverity.Error),
+            $"{label}: the package build refused it: {string.Join("; ", packageRun.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
+
+        var compiled = GeneratorHarness.CompileAssemblyImage(packageName, packageSource);
+        var site = SiteFor(CheckKeyFor(compareKey));
+        var emittedRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], site);
+        var referenceRun = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.CompilationReference], site);
+        foreach (var run in new[] { emittedRun, referenceRun })
+        {
+            Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Empty(run.CompileErrors);
+        }
+        Assert.Equal(emittedRun.Source("aronia.schema.g.cs"), referenceRun.Source("aronia.schema.g.cs"));
+
+        CompareNewInstance(emittedRun, packageName, compiled.Image, compareKey, $"{label} (emitted)");
+        CompareNewInstance(referenceRun, packageName, compiled.Image, compareKey, $"{label} (compilation reference)");
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedForms))]
+    public void A_refused_package_form_names_the_type_and_member_and_says_what_to_write(string label, string source, string typeName, string member, string suggestion)
+    {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
-        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Contains("ListThing.Value", message, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", message, StringComparison.Ordinal);
+        var errors = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0044").ToList();
+        Assert.True(errors.Count > 0, $"{label}: expected ARN0044, got: {string.Join(" | ", run.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)))}");
+        var messages = errors.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        Assert.Contains(messages, message =>
+            message.Contains(typeName, StringComparison.Ordinal) &&
+            message.Contains(member, StringComparison.Ordinal) &&
+            message.Contains(suggestion, StringComparison.Ordinal));
     }
 
     [Fact]
-    public void A_package_names_its_type_and_assembly_when_a_field_has_no_default()
+    public void An_abstract_stored_property_gives_one_error_without_suggesting_an_initializer()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
             using Aronia;
-            [assembly: ContentPackage("missing")]
+            [assembly: ContentPackage("row")]
             namespace Sample.Package;
-            [Entry("missingThing")]
-            public sealed record MissingThing : IEntry
+            public abstract record RowBase : IEntry
             {
-                [Title] public string Name { get; init; } = "";
-                public string Label { get; init; }
+                public abstract bool On { get; init; }
             }
             """);
         var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Contains("MissingThing.Label", message, StringComparison.Ordinal);
-        Assert.Contains("Sample.Model", message, StringComparison.Ordinal);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("RowBase.On", message, StringComparison.Ordinal);
+        Assert.Contains("abstract property", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("initializer", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_package_allows_an_enum_without_a_zero_member_when_required_nullable_or_default()
+    {
+        var allowed = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            [assembly: ContentPackage("tone")]
+            namespace Sample.Package;
+            public enum Tone { First = 1, Second = 2 }
+            [Entry("toneThing")]
+            public sealed record ToneThing : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public required Tone Required { get; init; }
+                public Tone? Nullable { get; init; }
+                [Default(Tone.Second)] public Tone Defaulted { get; init; } = Tone.Second;
+            }
+            """);
+        Assert.Empty(allowed.GeneratorDiagnostics);
     }
 
     [Fact]
@@ -316,127 +575,7 @@ public sealed class PackageDefaultTests
             """);
         var error = Assert.Single(missing.GeneratorDiagnostics);
         Assert.Equal("ARN0012", error.Id);
-        Assert.Equal("The property 'Values' is optional but has no default the manifest can record: mark it 'required', make it nullable, or give it a constant initializer", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
-    }
-
-    [Theory]
-    [InlineData("public string? Value { get; init; } = \"\";")]
-    [InlineData("public int? Value { get; init; } = 0;")]
-    [InlineData("public bool? Value { get; init; } = false;")]
-    [InlineData("public RowMeta? Value { get; init; } = new();")]
-    public void A_nullable_package_field_cannot_have_a_non_null_initializer(string field)
-    {
-        var source = $$"""
-            using Aronia;
-            [assembly: ContentPackage("nullable")]
-            namespace Sample.Package;
-            {{RowMeta}}
-            [Entry("nullableThing")]
-            public sealed record NullableThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                {{field}}
-            }
-            """;
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
-        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
-        Assert.True(message.Contains("nullable field's initializer must be null", StringComparison.Ordinal), message);
-    }
-
-    [Theory]
-    [InlineData("public string? Value { get; init; }")]
-    [InlineData("public string? Value { get; init; } = null;")]
-    [InlineData("public int? Value { get; init; } = null;")]
-    [InlineData("public RowMeta? Value { get; init; } = null;")]
-    public void A_nullable_package_field_that_is_null_builds(string field)
-    {
-        var source = $$"""
-            using Aronia;
-            [assembly: ContentPackage("nullable")]
-            namespace Sample.Package;
-            {{RowMeta}}
-            [Entry("nullableThing")]
-            public sealed record NullableThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                {{field}}
-            }
-            """;
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
-        Assert.Empty(run.GeneratorDiagnostics);
-    }
-
-    [Fact]
-    public void A_package_refuses_an_enum_initializer_that_isnt_the_member_with_value_zero()
-    {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using Aronia;
-            [assembly: ContentPackage("tone")]
-            namespace Sample.Package;
-            public enum Tone { Plain = 5, Friendly = 0 }
-            [Entry("toneThing")]
-            public sealed record ToneThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public Tone Value { get; init; } = Tone.Plain;
-            }
-            """);
-        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        Assert.Contains("enum member with value 0", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_package_refuses_an_enum_without_a_zero_member_unless_required_nullable_or_default()
-    {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using Aronia;
-            [assembly: ContentPackage("tone")]
-            namespace Sample.Package;
-            public enum Tone { First = 1, Second = 2 }
-            [Entry("toneThing")]
-            public sealed record ToneThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public Tone Value { get; init; }
-            }
-            """);
-        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        Assert.Contains("no member with value 0", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
-        var allowed = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using Aronia;
-            [assembly: ContentPackage("tone")]
-            namespace Sample.Package;
-            public enum Tone { First = 1, Second = 2 }
-            [Entry("toneThing")]
-            public sealed record ToneThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                public required Tone Required { get; init; }
-                public Tone? Nullable { get; init; }
-                [Default(Tone.Second)] public Tone Defaulted { get; init; } = Tone.Second;
-            }
-            """);
-        Assert.Empty(allowed.GeneratorDiagnostics);
-    }
-
-    [Fact]
-    public void A_package_refuses_a_default_that_doesnt_match_the_initializer()
-    {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
-            using Aronia;
-            [assembly: ContentPackage("mismatch")]
-            namespace Sample.Package;
-            [Entry("mismatchThing")]
-            public sealed record MismatchThing : IEntry
-            {
-                [Title] public string Name { get; init; } = "";
-                [Default(true)] public bool Value { get; init; } = false;
-            }
-            """);
-        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0044");
-        Assert.Contains("doesn't match [Default", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("The property 'Values' is optional but has no default the manifest can record: mark it 'required', make it nullable, or give it a constant initializer", error.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Theory]
@@ -459,6 +598,6 @@ public sealed class PackageDefaultTests
             """;
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
         var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
-        Assert.Contains("an enum field wants a member of Tone", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("an enum field wants a member of Tone", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 }

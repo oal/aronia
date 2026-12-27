@@ -263,7 +263,7 @@ internal static class ModelParser
         }
         if (package is not null)
         {
-            CheckPackageType(type, package, diagnostics, location);
+            CheckPackageType(type, compilation, package, diagnostics, location);
             if (kind == "page")
             {
                 ReportPackage(diagnostics, location, type.Name, package, "page types can't come from a package");
@@ -309,7 +309,7 @@ internal static class ModelParser
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotConstructible, location, type.Name));
         }
-        else if (package is not null && (!constructible || !hasPublicParameterless))
+        else if (package is not null && (!constructible || !hasPublicParameterless) && !IsPositionalRecord(type, compilation))
         {
             ReportPackage(diagnostics, location, type.Name, package,
                 "it needs a public parameterless constructor: the site's generated code constructs it");
@@ -1050,6 +1050,69 @@ internal static class ModelParser
     internal static bool IsPackageKey(string prefix, string key) =>
         key == prefix || (key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal) && key[prefix.Length] is >= 'A' and <= 'Z');
 
+    /// <summary>A syntax node in this compilation, and no syntax for a tree that belongs to another compilation (a compilation reference).</summary>
+    internal static T? SyntaxIn<T>(Compilation compilation, IEnumerable<SyntaxReference> references) where T : SyntaxNode
+    {
+        foreach (var reference in references)
+        {
+            var node = reference.GetSyntax();
+            if (node is T typed && compilation.SyntaxTrees.Contains(node.SyntaxTree))
+            {
+                return typed;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Syntax nodes of a kind in this compilation; nodes from another compilation (a compilation reference) are left out.</summary>
+    internal static IEnumerable<T> SyntaxesIn<T>(Compilation compilation, IEnumerable<SyntaxReference> references) where T : SyntaxNode
+    {
+        foreach (var reference in references)
+        {
+            var node = reference.GetSyntax();
+            if (node is T typed && compilation.SyntaxTrees.Contains(node.SyntaxTree))
+            {
+                yield return typed;
+            }
+        }
+    }
+
+    /// <summary>The semantic model for a node's tree when the tree belongs to this compilation; null otherwise.</summary>
+    internal static SemanticModel? SemanticModelOf(Compilation compilation, SyntaxNode node) =>
+        compilation.SyntaxTrees.Contains(node.SyntaxTree) ? compilation.GetSemanticModel(node.SyntaxTree) : null;
+
+    private static bool HasContentPackage(IAssemblySymbol? assembly) =>
+        assembly is not null && assembly.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute);
+
+    private static bool IsAroniaAssembly(IAssemblySymbol? assembly) =>
+        assembly is null || assembly.Name == "Aronia" || assembly.Name.StartsWith("Aronia.", StringComparison.Ordinal);
+
+    private static bool IsPositionalRecord(INamedTypeSymbol type, Compilation compilation) =>
+        SyntaxesIn<RecordDeclarationSyntax>(compilation, type.DeclaringSyntaxReferences).Any(record => record.ParameterList is { Parameters.Count: > 0 });
+
+    /// <summary>
+    /// Whether a field is read from a package's compiled assembly: there is no initializer syntax in this compilation, so the
+    /// value the site records is the package's canonical one (or its <c>[Default]</c>).
+    /// </summary>
+    private static bool UsesPackageMetadata(IPropertySymbol property, FieldContext context, PropertyDeclarationSyntax? syntax)
+    {
+        if (context.Package is { Metadata: true })
+        {
+            return true;
+        }
+        if (syntax is not null)
+        {
+            return false;
+        }
+        if (HasContentPackage(property.ContainingAssembly))
+        {
+            return true;
+        }
+        return context.Package is { Metadata: false } &&
+            property.ContainingAssembly is { } assembly &&
+            !string.Equals(assembly.Name, context.Package.AssemblyName, StringComparison.Ordinal);
+    }
+
     private static void ReportPackage(List<DiagnosticInfo> diagnostics, Location? location, string type, PackageInfo package, string reason) =>
         diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, type, package.AssemblyName, reason));
 
@@ -1157,6 +1220,75 @@ internal static class ModelParser
         }
     }
 
+    /// <summary>
+    /// Checks the public types of a package that no content type in the package derives from: a site may derive from a
+    /// package's base record or use its plain object, and the package's own build is where the rules for those types hold.
+    /// Returns only equatable diagnostics, never a symbol or a compilation.
+    /// </summary>
+    public static EquatableArray<DiagnosticInfo> CheckPackageAssembly(Compilation compilation)
+    {
+        var package = ReadPackage(compilation.Assembly, metadata: false);
+        if (package is null)
+        {
+            return default;
+        }
+        var diagnostics = new List<DiagnosticInfo>();
+        var content = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var classes = new List<INamedTypeSymbol>();
+        foreach (var type in AllTypes(compilation.Assembly.GlobalNamespace).Where(t => t.TypeKind == TypeKind.Class).OrderBy(MetadataName, StringComparer.Ordinal))
+        {
+            if (type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute))
+            {
+                content.Add(type);
+            }
+            else
+            {
+                classes.Add(type);
+            }
+        }
+        var bases = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in content)
+        {
+            for (var current = type.BaseType; current is not null && current.SpecialType != SpecialType.System_Object && !IsAroniaAssembly(current.ContainingAssembly); current = current.BaseType)
+            {
+                bases.Add(current);
+            }
+        }
+        var candidates = classes
+            .Where(type => IsPubliclyAccessible(type) && !type.IsStatic && !type.IsGenericType && FieldProperties(type).Any())
+            .ToList();
+        foreach (var type in candidates)
+        {
+            for (var current = type.BaseType; current is not null && current.SpecialType != SpecialType.System_Object && !IsAroniaAssembly(current.ContainingAssembly); current = current.BaseType)
+            {
+                bases.Add(current);
+            }
+        }
+        foreach (var type in candidates)
+        {
+            if (bases.Contains(type))
+            {
+                continue;
+            }
+            var location = type.Locations.FirstOrDefault();
+            CheckPackageMembers(type, package, diagnostics, location);
+            CheckPackageShape(type, compilation, package, diagnostics, location);
+            var fields = FieldProperties(type).ToList();
+            var allowed = new HashSet<string>(StringComparer.Ordinal) { compilation.Assembly.Name };
+            var objects = new Dictionary<string, ObjectModel>(StringComparer.Ordinal);
+            var enums = new Dictionary<string, EnumModel>(StringComparer.Ordinal);
+            var isEntry = Implements(type, "Aronia.IEntry") || Implements(type, "Aronia.IPage");
+            var context = new FieldContext(compilation, diagnostics, objects, isEntry ? false : (bool?)null,
+                ImmutableStack<string>.Empty, InComponent: Implements(type, "Aronia.IComponent"), Enums: enums,
+                AllowedAssemblies: allowed, Package: package, DeclaringTypeName: type.Name);
+            foreach (var property in fields)
+            {
+                ParseField(property, context);
+            }
+        }
+        return diagnostics.ToEquatableArray();
+    }
+
     /// <summary>Whether a type and every type containing it are public (the site's generated code uses it directly).</summary>
     private static bool IsPubliclyAccessible(INamedTypeSymbol type)
     {
@@ -1175,7 +1307,7 @@ internal static class ModelParser
     /// public types, members and constructors; no page types, starting content or computed values with a visibility;
     /// and stored fields whose defaults a new C# instance reliably has.
     /// </summary>
-    private static void CheckPackageType(INamedTypeSymbol type, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
+    private static void CheckPackageType(INamedTypeSymbol type, Compilation compilation, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
     {
         if (!IsPubliclyAccessible(type))
         {
@@ -1183,7 +1315,7 @@ internal static class ModelParser
                 "the type isn't public (its containing types must be public too); the site's generated code uses it directly");
         }
         CheckPackageMembers(type, package, diagnostics, location);
-        CheckPackageShape(type, package, diagnostics, location);
+        CheckPackageShape(type, compilation, package, diagnostics, location);
     }
 
     private static bool IsFieldProperty(IPropertySymbol property) =>
@@ -1218,7 +1350,7 @@ internal static class ModelParser
 
     private static bool IsAutoProperty(IPropertySymbol property, PackageInfo package)
     {
-        if (!package.Metadata && IsPartialProperty(property))
+        if (property.IsAbstract || (!package.Metadata && IsPartialProperty(property)))
         {
             return false;
         }
@@ -1236,7 +1368,7 @@ internal static class ModelParser
 
     private static void CheckPackageMembers(INamedTypeSymbol type, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
     {
-        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object && !IsAroniaAssembly(current.ContainingAssembly); current = current.BaseType)
         {
             foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
             {
@@ -1269,15 +1401,15 @@ internal static class ModelParser
     }
 
     /// <summary>
-    /// What a package's stored fields need for a new C# instance to have the values the site records: auto-properties
-    /// declared in the package (not inherited from another assembly or redeclared), a parameterless constructor without
-    /// a body or an initializer that can set values, no <c>[SetsRequiredMembers]</c> constructor and no record copy
-    /// constructor. The whole base chain in the package is checked; computed values aren't stored fields and stay allowed.
+    /// The shape of a package's stored fields and the constructors a new C# instance runs: auto-properties declared in the
+    /// package (not inherited from another assembly, redeclared or abstract), an empty constructor or a plain chain of
+    /// parameterless ones, and no positional record parameters. The whole base chain is followed; computed values aren't
+    /// stored fields and stay allowed.
     /// </summary>
-    private static void CheckPackageShape(INamedTypeSymbol type, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
+    private static void CheckPackageShape(INamedTypeSymbol type, Compilation compilation, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
     {
         var chain = new List<INamedTypeSymbol>();
-        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object && !IsAroniaAssembly(current.ContainingAssembly); current = current.BaseType)
         {
             chain.Insert(0, current);
         }
@@ -1313,7 +1445,12 @@ internal static class ModelParser
                 }
                 if (isField)
                 {
-                    if (!IsAutoProperty(property, package))
+                    if (property.IsAbstract)
+                    {
+                        ReportPackage(diagnostics, property.Locations.FirstOrDefault() ?? location, $"{current.Name}.{property.Name}", package,
+                            "an abstract property can't be stored as a field: give it a concrete getter and setter, or make it a get-only computed helper");
+                    }
+                    else if (!IsAutoProperty(property, package))
                     {
                         ReportPackage(diagnostics, property.Locations.FirstOrDefault() ?? location, $"{current.Name}.{property.Name}", package,
                             "a package field must be an auto-property with an initializer and no accessor body, backing field or partial declaration (write 'public bool On { get; init; } = false;', or mark it [Default(…)] instead)");
@@ -1326,71 +1463,123 @@ internal static class ModelParser
         {
             return;
         }
-        foreach (var current in chain)
+        CheckPackageConstructors(type, compilation, package, diagnostics, location, fieldNote);
+    }
+
+    private static IMethodSymbol? SelectConstructor(INamedTypeSymbol type)
+    {
+        var constructors = type.InstanceConstructors.Where(c => !c.IsStatic).ToList();
+        var parameterless = constructors.FirstOrDefault(c => c.Parameters.Length == 0);
+        if (parameterless is not null)
         {
-            if (!string.Equals(current.ContainingAssembly?.Name, package.AssemblyName, StringComparison.Ordinal))
+            return parameterless;
+        }
+        return constructors
+            .Where(c => c.Parameters.Length > 0 && c.Parameters.All(p => p.IsOptional || p.IsParams))
+            .OrderBy(c => c.Parameters.Length)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Follows the constructors a new C# instance of <paramref name="type"/> runs, through base types until object or a
+    /// type of Aronia's own. Only compiler-made or empty parameterless constructors (or a plain <c>base()</c>/<c>this()</c>
+    /// call) are accepted; bodies, expression bodies, arguments, optional or params parameters and positional record
+    /// parameters are refused. Only the constructor the instance runs is checked, not the type's other constructors.
+    /// </summary>
+    private static void CheckPackageConstructors(INamedTypeSymbol type, Compilation compilation, PackageInfo package,
+        List<DiagnosticInfo> diagnostics, Location? location, string fieldNote)
+    {
+        var currentType = type;
+        while (currentType is not null && currentType.SpecialType != SpecialType.System_Object && !IsAroniaAssembly(currentType.ContainingAssembly))
+        {
+            var constructor = SelectConstructor(currentType);
+            if (constructor is null)
             {
-                continue;
+                return;
             }
-            foreach (var constructor in current.InstanceConstructors)
+            var inPackage = string.Equals(currentType.ContainingAssembly?.Name, package.AssemblyName, StringComparison.Ordinal);
+            if (inPackage)
             {
-                var syntax = constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<ConstructorDeclarationSyntax>().FirstOrDefault();
-                var setsRequired = HasAttribute(constructor, "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
-                if (syntax is null && !setsRequired)
+                var positional = SyntaxesIn<RecordDeclarationSyntax>(compilation, currentType.DeclaringSyntaxReferences)
+                    .FirstOrDefault(record => record.ParameterList is { Parameters.Count: > 0 });
+                if (positional?.ParameterList is { } parameters)
                 {
-                    continue;
+                    var names = parameters.Parameters.Select(p => p.Identifier.ValueText).ToList();
+                    ReportPackage(diagnostics, parameters.GetLocation(), $"{currentType.Name}.{names[0]}", package,
+                        $"a record with positional parameters can't be a package type: declare {string.Join(", ", names.Select(n => $"'{n}'"))} as properties on '{currentType.Name}' instead (write 'public bool On {{ get; init; }} = …;')");
+                    return;
                 }
-                var parameterless = constructor.Parameters.Length == 0;
-                var isTarget = SymbolEqualityComparer.Default.Equals(current, type);
-                if (parameterless && ((isTarget && constructor.DeclaredAccessibility != Accessibility.Public) ||
-                    (!isTarget && constructor.DeclaredAccessibility == Accessibility.Private)))
-                {
-                    continue;
-                }
-                var copy = syntax is not null && current.IsRecord && constructor.Parameters.Length == 1 &&
-                    SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, current);
+            }
+            if (constructor.Parameters.Length > 0)
+            {
+                var syntax = SyntaxIn<ConstructorDeclarationSyntax>(compilation, constructor.DeclaringSyntaxReferences) as SyntaxNode ??
+                    SyntaxIn<TypeDeclarationSyntax>(compilation, constructor.DeclaringSyntaxReferences);
+                ReportPackage(diagnostics, syntax?.GetLocation() ?? constructor.Locations.FirstOrDefault() ?? location, $"{currentType.Name}()", package,
+                    inPackage
+                        ? $"its constructor takes optional or 'params' parameters, which can set fields: remove the parameters and any body, and give each field its auto-property initializer or [Default(…)]{fieldNote}"
+                        : $"the base type '{currentType.Name}' has only a constructor with optional or 'params' parameters: remove its parameters, or declare the stored fields on the type itself{fieldNote}");
+                return;
+            }
+            if (!inPackage)
+            {
+                return;
+            }
+            if (!constructor.IsImplicitlyDeclared)
+            {
                 var problems = new List<string>();
-                if (parameterless)
+                var constructorSyntax = SyntaxIn<ConstructorDeclarationSyntax>(compilation, constructor.DeclaringSyntaxReferences);
+                if (constructorSyntax is null)
                 {
-                    if (syntax?.Initializer is { } initializer)
+                    var primary = SyntaxIn<TypeDeclarationSyntax>(compilation, constructor.DeclaringSyntaxReferences);
+                    if (primary is null)
                     {
-                        problems.Add($"its parameterless constructor calls {initializer.ThisOrBaseKeyword.Text}(…), which can set fields");
+                        ReportPackage(diagnostics, constructor.Locations.FirstOrDefault() ?? location, $"{currentType.Name}()", package,
+                            $"its constructor can't be checked: remove it and give each field its auto-property initializer or [Default(…)]{fieldNote}");
+                        return;
                     }
-                    if (syntax is not null && (syntax.Body is not null || syntax.ExpressionBody is not null))
+                    foreach (var baseCall in primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>() ?? Enumerable.Empty<PrimaryConstructorBaseTypeSyntax>())
                     {
-                        problems.Add("its parameterless constructor has a body, which can set fields");
+                        if (baseCall.ArgumentList.Arguments.Count > 0)
+                        {
+                            problems.Add("its primary constructor calls base(…) with arguments");
+                            break;
+                        }
+                    }
+                    if (problems.Count > 0)
+                    {
+                        ReportPackage(diagnostics, primary.GetLocation(), $"{currentType.Name}()", package,
+                            $"{string.Join("; ", problems)}, which can set fields: remove the arguments or use a plain ': base()', and give each field its auto-property initializer or [Default(…)]{fieldNote}");
+                        return;
                     }
                 }
-                if (setsRequired)
+                else
                 {
-                    problems.Add("[SetsRequiredMembers] lets a constructor set required fields");
-                }
-                if (copy)
-                {
-                    problems.Add("its record copy constructor can change a copied instance's fields");
-                }
-                if (problems.Count > 0)
-                {
-                    ReportPackage(diagnostics, syntax?.GetLocation() ?? constructor.Locations.FirstOrDefault() ?? location, $"{current.Name}()", package,
-                        $"{string.Join("; ", problems)}: remove it and give each field its auto-property initializer or [Default(…)]{fieldNote}");
+                    if (constructorSyntax.ExpressionBody is not null)
+                    {
+                        problems.Add("its constructor has an expression body");
+                    }
+                    if (constructorSyntax.Body is not null && constructorSyntax.Body.Statements.Count > 0)
+                    {
+                        problems.Add("its constructor has a body with statements");
+                    }
+                    if (constructorSyntax.Initializer is { } initializer && initializer.ArgumentList.Arguments.Count > 0)
+                    {
+                        problems.Add($"its constructor calls {initializer.ThisOrBaseKeyword.Text}(…) with arguments");
+                    }
+                    if (problems.Count > 0)
+                    {
+                        ReportPackage(diagnostics, constructorSyntax.GetLocation(), $"{currentType.Name}()", package,
+                            $"{string.Join("; ", problems)}, which can set fields: remove it or make it empty with a plain ': base()' or ': this()', and give each field its auto-property initializer or [Default(…)]{fieldNote}");
+                        return;
+                    }
                 }
             }
-            foreach (var declaration in current.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<TypeDeclarationSyntax>())
+            var baseType = currentType.BaseType;
+            if (baseType is null || baseType.SpecialType == SpecialType.System_Object || IsAroniaAssembly(baseType.ContainingAssembly))
             {
-                var parameters = declaration switch
-                {
-                    RecordDeclarationSyntax record => record.ParameterList,
-                    ClassDeclarationSyntax @class => @class.ParameterList,
-                    _ => null,
-                };
-                if (parameters is not { Parameters.Count: 0 } ||
-                    declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault() is not { } baseType)
-                {
-                    continue;
-                }
-                ReportPackage(diagnostics, baseType.GetLocation(), $"{current.Name}()", package,
-                    $"its parameterless primary constructor calls base(…), which can set fields: use auto-property initializers or [Default(…)] instead{fieldNote}");
+                return;
             }
+            currentType = baseType;
         }
     }
 
@@ -1652,11 +1841,17 @@ internal static class ModelParser
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
                 }
                 else if (context.Package is { Metadata: false } failedPackage &&
-                    property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().Any(s => s.Initializer?.Value is not null))
+                    SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences)?.Initializer?.Value is not null)
                 {
                     var owner = $"{property.ContainingType.Name}.{property.Name}";
-                    ReportPackage(diagnostics, location, owner, failedPackage,
-                        "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
+                    var reason = kind is "list" or "refs" or "components" or "objects"
+                        ? "a list's initializer must be a collection expression of constants: write '= []', or the values [Default] names"
+                        : kind == "object"
+                            ? "a plain object starts with '= new()' or '= new X()' of its own type, with no arguments or object or collection initializer"
+                            : kind == "richText"
+                                ? "rich text has no constant initializer: make the field required or nullable"
+                                : "its initializer must be a constant of the field's own type, or you can choose the value with [Default(…)] instead of an expression the compiler doesn't fold; if the value is null, make the field nullable or required";
+                    ReportPackage(diagnostics, location, owner, failedPackage, reason);
                 }
                 else if (context.Package is { } enumPackage && kind == "enum")
                 {
@@ -1668,7 +1863,9 @@ internal static class ModelParser
                 {
                     var owner = $"{property.ContainingType.Name}.{property.Name}";
                     ReportPackage(diagnostics, location, owner, missingDefaultPackage,
-                        "its default is missing: a new C# instance has no value the site can record here; add an initializer, or make it nullable or required");
+                        kind is "list" or "refs" or "components" or "objects"
+                            ? "a list field needs an initializer: a new C# instance has null, while the site records [] (write '= []')"
+                            : "its default is missing: a new C# instance has no value the site can record here; write an initializer matching what the site records, or make it nullable or required");
                 }
                 else
                 {
@@ -2169,10 +2366,11 @@ internal static class ModelParser
         return model;
     }
 
-    /// <summary>Whether a type may be read: source types, and metadata types of the model's own assembly or a named package assembly.</summary>
+    /// <summary>Whether a type may be read: source types of this compilation, or types of a named package assembly.</summary>
     private static bool IsReadable(ITypeSymbol type, FieldContext context) =>
-        type.Locations.Any(l => l.IsInSource) ||
-        (context.AllowedAssemblies is not null && type.ContainingAssembly is { } assembly && context.AllowedAssemblies.Contains(assembly.Name));
+        type.Locations.Any(l => l.IsInSource && l.SourceTree is { } tree && context.Compilation.SyntaxTrees.Contains(tree)) ||
+        (context.AllowedAssemblies is not null && type.ContainingAssembly is { } assembly && context.AllowedAssemblies.Contains(assembly.Name)) ||
+        HasContentPackage(type.ContainingAssembly);
 
     /// <summary>A plain record declared in the model: a class or record from source or a named package assembly that isn't a content or component type.</summary>
     private static bool IsPlainObject(ITypeSymbol type, FieldContext context) =>
@@ -2211,7 +2409,7 @@ internal static class ModelParser
                     "the plain object type isn't public (its containing types must be public too); the site's generated code uses it directly");
             }
             CheckPackageMembers(type, package, context.Diagnostics, type.Locations.FirstOrDefault());
-            CheckPackageShape(type, package, context.Diagnostics, type.Locations.FirstOrDefault());
+            CheckPackageShape(type, context.Compilation, package, context.Diagnostics, type.Locations.FirstOrDefault());
             if (!hasPublicParameterless)
             {
                 ReportPackage(context.Diagnostics, usedAt, type.Name, package,
@@ -2264,14 +2462,15 @@ internal static class ModelParser
             return ResolveDefaultAttribute(property, defaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
         }
 
-        if (context.Package is { Metadata: true })
+        var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
+        if (UsesPackageMetadata(property, context, syntax))
         {
             // A package read from metadata (or a compilation reference) takes the metadata path whether or not its
-            // symbols carry syntax: the package's build has already refused anything other than the canonical default
-            // (empty, zero, false or the enum member whose value is zero), or [Default] was read above.
+            // symbols carry syntax: the package's build has already refused anything other than a constant or [Default]
+            // initializer that matches what the site records.
             return accessor switch
             {
-                "refs" or "components" or "list" => FieldDefault.EmptyList,
+                "refs" or "components" or "list" or "objects" => FieldDefault.EmptyList,
                 "string" or "slug" => new FieldDefault("string", ""),
                 "bool" => new FieldDefault("bool", "false"),
                 "int32" or "int64" or "double" => new FieldDefault("number", "0"),
@@ -2282,7 +2481,6 @@ internal static class ModelParser
                 _ => null,
             };
         }
-        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
         var initializer = syntax?.Initializer?.Value;
         if (syntax is null && accessor is "refs" or "components" or "list")
         {
@@ -2319,7 +2517,11 @@ internal static class ModelParser
             return isNew && objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null;
         }
 
-        var model = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
+        var model = SemanticModelOf(context.Compilation, initializer);
+        if (model is null)
+        {
+            return null;
+        }
         var constant = model.GetConstantValue(initializer);
         if (constant.HasValue)
         {
@@ -2582,10 +2784,10 @@ internal static class ModelParser
     }
 
     /// <summary>
-    /// A package's fields must start with the value the site records: the build refuses an initializer the site can't read
-    /// from metadata, a nullable field whose initializer isn't null, an enum initializer that isn't the member with value
-    /// 0, a [Default] that disagrees with the initializer (or with the default of no initializer), and an enum with no
-    /// member of value 0 unless the field is required, nullable or has [Default].
+    /// A package's stored fields must start with the value the site records from metadata. The build accepts only the short
+    /// list of forms that can express that value: a constant of the field's own type as the compiler folds it, null or
+    /// default, an empty collection expression or a collection of constants that <c>[Default]</c> names, or new()/new X()
+    /// of the field's exact plain-object type. Everything else is refused.
     /// </summary>
     private static void CheckPackageInitializer(IPropertySymbol property, FieldModel field, FieldContext context, PackageInfo package, List<DiagnosticInfo> diagnostics)
     {
@@ -2593,17 +2795,26 @@ internal static class ModelParser
         {
             return;
         }
-        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
-        var initializer = syntax?.Initializer?.Value;
+        if (property.IsAbstract)
+        {
+            return;
+        }
+        var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
+        if (syntax is null)
+        {
+            return;
+        }
+        var initializer = syntax.Initializer?.Value;
         var hasDefault = HasAttribute(property, DefaultAttribute);
         var owner = $"{property.ContainingType.Name}.{property.Name}";
-        void Fail(string reason) => ReportPackage(diagnostics, property.Locations.FirstOrDefault(), owner, package, reason);
+        void Fail(string reason) => ReportPackage(diagnostics, property.Locations.FirstOrDefault() ?? syntax.GetLocation(), owner, package, reason);
+        var listField = field.Kind is "list" or "refs" or "components" or "objects";
 
         if (initializer is null)
         {
-            if (field.Kind is "list" or "refs" or "components" or "objects")
+            if (listField)
             {
-                Fail("a list field needs an initializer: a new C# instance has null, while the site records [] (initialize it to [])");
+                Fail("a list field needs an initializer: a new C# instance has null, while the site records [] (write '= []')");
                 return;
             }
             if (field.ClrNullable || field.Required)
@@ -2618,7 +2829,7 @@ internal static class ModelParser
             var defaultActual = CSharpDefaultValue(property, field, context, out var defaultProblem);
             if (defaultActual is null)
             {
-                Fail(defaultProblem ?? "the field's [Default] needs an initializer: a new C# instance starts with a different value");
+                Fail($"{defaultProblem ?? "a new C# instance has a different value"}: write an initializer matching [Default(…)] or change [Default]");
             }
             else if (!defaultActual.Equals(field.Default))
             {
@@ -2627,40 +2838,226 @@ internal static class ModelParser
             return;
         }
 
+        var semantic = SemanticModelOf(context.Compilation, initializer);
+        if (semantic is null)
+        {
+            Fail("its initializer's syntax isn't part of this compilation: write a constant of the field's own type, or use [Default(…)]");
+            return;
+        }
         if (field.ClrNullable)
         {
-            var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
-            var constant = semantic.GetConstantValue(initializer);
-            if (constant.HasValue && constant.Value is null)
+            if (!IsNullOrDefault(initializer, semantic))
             {
-                return;
+                Fail("a nullable field's initializer must be null: the site records null, so write '= null' or '= default'");
             }
-            Fail("a nullable field's initializer must be null: the site records null, so a new C# instance must be null too");
             return;
         }
 
-        var actual = EvaluatePackageInitializer(property, field, context, initializer, out var problem);
+        var actual = PackageInitializerValue(property, field, context, initializer, semantic, out var problem);
         if (actual is null)
         {
-            Fail(problem ?? "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
+            var message = problem ?? "its initializer isn't a form the site can record";
+            if (!message.Contains("write", StringComparison.Ordinal) && !message.Contains("make", StringComparison.Ordinal) && !message.Contains("mark", StringComparison.Ordinal))
+            {
+                message += ": write a constant of the field's own type, or mark the value with [Default(…)]";
+            }
+            Fail(message);
             return;
         }
+        if (field.Required)
+        {
+            // A required field is always present in a stored value; the manifest records no default for it.
+            return;
+        }
+        FieldDefault? recorded;
         if (hasDefault)
         {
-            if (!actual.Equals(field.Default))
+            recorded = field.Default;
+        }
+        else
+        {
+            recorded = PackageRecordedDefault(property, field, context, out var missing);
+            if (recorded is null)
             {
-                Fail("its initializer doesn't match [Default(…)]: the site records the attribute's value, so a new C# instance must have the same value");
+                Fail(field.Kind == "enum"
+                    ? "the enum has no member with value 0, so the site records no default: make the field required or nullable, or mark it [Default(…)]"
+                    : field.Kind == "object"
+                        ? "the plain object has required fields, so the site records no default for it: make those fields optional, or make this field required or nullable"
+                        : missing ?? "the site can't record a default for this field: make it required or nullable, or mark it [Default(…)]");
+                return;
             }
+        }
+        if (actual.Equals(recorded))
+        {
             return;
         }
-        if (!IsCanonicalPackageInitializer(property, field, initializer, context))
+        if (listField)
         {
-            Fail("its initializer can't be read from a compiled assembly; use an empty value, 0, false, the enum member with value 0, or [Default(…)]");
-            return;
+            Fail(hasDefault
+                ? "its initializer doesn't match [Default(…)]: write the collection expression [Default] names, or remove [Default] and write '= []'"
+                : "its initializer doesn't match the default the site records: write '= []'");
         }
-        if (!field.Required && !actual.Equals(field.Default))
+        else if (actual.Equals(FieldDefault.None))
         {
-            Fail("its initializer doesn't match the default the site records");
+            Fail("a new C# instance has null for this field, while the site records a default: write the default value or make the field nullable or required");
+        }
+        else if (hasDefault)
+        {
+            Fail("its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]");
+        }
+        else if (field.Kind == "enum")
+        {
+            Fail("its initializer isn't the enum member with value 0, which is what the site records: write [Default(…)] for this member or initialize it to the member with value 0");
+        }
+        else
+        {
+            Fail("its initializer doesn't match the default the site records: write [Default(…)] with this value, or initialize it to the default the site records");
+        }
+    }
+
+    private static bool IsNullOrDefault(ExpressionSyntax initializer, SemanticModel semantic)
+    {
+        if (initializer is DefaultExpressionSyntax ||
+            initializer is LiteralExpressionSyntax literal && (literal.IsKind(SyntaxKind.NullLiteralExpression) || literal.IsKind(SyntaxKind.DefaultLiteralExpression)))
+        {
+            return true;
+        }
+        if (initializer is ParenthesizedExpressionSyntax parenthesized)
+        {
+            return IsNullOrDefault(parenthesized.Expression, semantic);
+        }
+        var constant = semantic.GetConstantValue(initializer);
+        return constant.HasValue && constant.Value is null;
+    }
+
+    private static FieldDefault? PackageInitializerValue(IPropertySymbol property, FieldModel field, FieldContext context, ExpressionSyntax initializer,
+        SemanticModel semantic, out string? problem)
+    {
+        problem = null;
+        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var foundEnum) ? foundEnum : null;
+        if (field.Kind is "list" or "refs" or "components" or "objects")
+        {
+            if (initializer is not CollectionExpressionSyntax collection)
+            {
+                problem = "a list's initializer must be a collection expression: write '= []', or the constants [Default] names";
+                return null;
+            }
+            if (field.Kind != "list" && collection.Elements.Count > 0)
+            {
+                problem = "a list of references, components or plain objects starts empty: write '= []'";
+                return null;
+            }
+            var items = new List<FieldDefault>();
+            foreach (var element in collection.Elements)
+            {
+                if (element is not ExpressionElementSyntax expression)
+                {
+                    problem = "a list's items must be constants: write '= []', or constants matching [Default]";
+                    return null;
+                }
+                var itemConstant = semantic.GetConstantValue(expression.Expression);
+                if (!itemConstant.HasValue || itemConstant.Value is null)
+                {
+                    problem = "each item of a list must be a constant of its item type: write '= []', or constants matching [Default]";
+                    return null;
+                }
+                var item = DefaultFromValue(field.ItemAccessor ?? "", itemConstant.Value, property.Type, enumModel, fromList: true, out var itemProblem);
+                if (item is null)
+                {
+                    problem = $"{itemProblem ?? "an item has no default the manifest can record"}: write '= []', or constants matching [Default]";
+                    return null;
+                }
+                items.Add(item);
+            }
+            return FieldDefault.List(items.ToEquatableArray());
+        }
+        if (field.Kind == "richText")
+        {
+            problem = "rich text can't be initialized by a constant: make the field required or nullable";
+            return null;
+        }
+        if (field.Kind == "object")
+        {
+            switch (initializer)
+            {
+                case ImplicitObjectCreationExpressionSyntax implicitNew:
+                    if (implicitNew.ArgumentList.Arguments.Count > 0)
+                    {
+                        problem = "a plain object starts with no arguments: write '= new()'";
+                        return null;
+                    }
+                    if (implicitNew.Initializer is not null)
+                    {
+                        problem = "a plain object starts without an object or collection initializer: write '= new()'";
+                        return null;
+                    }
+                    return field.ObjectName is null ? null : FieldDefault.Object(field.ObjectName);
+                case ObjectCreationExpressionSyntax created:
+                    if (created.ArgumentList is { Arguments.Count: > 0 })
+                    {
+                        problem = "a plain object starts with no arguments: write '= new()' or '= new X()'";
+                        return null;
+                    }
+                    if (created.Initializer is not null)
+                    {
+                        problem = "a plain object starts without an object or collection initializer: write '= new()' or '= new X()'";
+                        return null;
+                    }
+                    var createdType = semantic.GetTypeInfo(created).Type;
+                    if (createdType is null || !SymbolEqualityComparer.Default.Equals(createdType, property.Type))
+                    {
+                        var ownType = property.Type.Name;
+                        problem = $"a plain object field must be created with its own type '{ownType}': write '= new {ownType}()' or '= new()'";
+                        return null;
+                    }
+                    return field.ObjectName is null ? null : FieldDefault.Object(field.ObjectName);
+                default:
+                    problem = "a plain object starts with '= new()' or '= new X()' of its own type: write '= new()' or '= new X()'";
+                    return null;
+            }
+        }
+        var constant = semantic.GetConstantValue(initializer);
+        if (constant.HasValue)
+        {
+            return constant.Value is null
+                ? FieldDefault.None
+                : DefaultFromValue(field.Accessor, constant.Value, property.Type, enumModel, fromList: false, out problem);
+        }
+        problem = "its initializer must be a constant of the field's own type, null or default: write one of those, or mark the value with [Default(…)]";
+        return null;
+    }
+
+    private static FieldDefault? PackageRecordedDefault(IPropertySymbol property, FieldModel field, FieldContext context, out string? problem)
+    {
+        problem = null;
+        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var foundEnum) ? foundEnum : null;
+        switch (field.Accessor)
+        {
+            case "refs" or "components" or "list" or "objects":
+                return FieldDefault.EmptyList;
+            case "string" or "slug":
+                return new FieldDefault("string", "");
+            case "bool":
+                return new FieldDefault("bool", "false");
+            case "int32" or "int64" or "double":
+                return new FieldDefault("number", "0");
+            case "decimal":
+                return new FieldDefault("decimal", "0");
+            case "enum":
+                return EnumDefault(property.Type, enumModel, 0m);
+            case "richText":
+                return FieldDefault.EmptyRichText;
+            case "object":
+                var objectModel = field.ObjectName is not null && context.Objects.TryGetValue(field.ObjectName, out var foundObject) ? foundObject : null;
+                if (objectModel is not null && objectModel.Fields.All(f => !f.Required))
+                {
+                    return FieldDefault.Object(objectModel.FullName);
+                }
+                problem = "the plain object has required fields, so the site records no default for it: make those fields optional, or make this field required or nullable";
+                return null;
+            default:
+                problem = "the site can't record a default for this field: make it required or nullable, or mark it [Default(…)]";
+                return null;
         }
     }
 
@@ -2694,196 +3091,6 @@ internal static class ModelParser
                 problem = "a new C# instance's value can't be recorded as the field's default";
                 return null;
         }
-    }
-
-    private static FieldDefault? EvaluatePackageInitializer(IPropertySymbol property, FieldModel field, FieldContext context, ExpressionSyntax initializer, out string? problem)
-    {
-        problem = null;
-        var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
-        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
-        if (field.Kind is "objects" or "list" or "refs" or "components")
-        {
-            if (!TryListElements(initializer, out var elements))
-            {
-                problem = "a list's initializer must be a list of constants";
-                return null;
-            }
-            if (elements.Count == 0)
-            {
-                return FieldDefault.EmptyList;
-            }
-            if (field.Kind != "list")
-            {
-                problem = "a list of references, components or plain objects can only start empty";
-                return null;
-            }
-            var items = new List<FieldDefault>();
-            foreach (var element in elements)
-            {
-                if (DefaultFromExpression(element, semantic, field.ItemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
-                {
-                    problem = itemProblem ?? "an item of the list has no default the manifest can record";
-                    return null;
-                }
-                items.Add(item);
-            }
-            return FieldDefault.List(items.ToEquatableArray());
-        }
-        if (field.Kind == "richText")
-        {
-            var symbolName = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
-            if (symbolName == "Aronia.RichText.Empty" ||
-                (symbolName is { } generic && generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal)))
-            {
-                return FieldDefault.EmptyRichText;
-            }
-            problem = "rich text starts as RichText.Empty";
-            return null;
-        }
-        if (field.Kind == "object")
-        {
-            var isNew = initializer switch
-            {
-                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
-                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
-                _ => false,
-            };
-            if (isNew && field.ObjectName is not null)
-            {
-                return FieldDefault.Object(field.ObjectName);
-            }
-            problem = "a plain object starts from new()";
-            return null;
-        }
-        var constant = semantic.GetConstantValue(initializer);
-        if (constant.HasValue && constant.Value is not null)
-        {
-            return DefaultFromValue(field.Accessor, constant.Value, property.Type, enumModel, fromList: false, out problem);
-        }
-        var symbol = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
-        if (field.Accessor is "string" or "slug" && symbol == "string.Empty")
-        {
-            return new FieldDefault("string", "");
-        }
-        problem = constant.HasValue
-            ? "null isn't a default the manifest can record for this field"
-            : "its initializer isn't a constant the manifest can record";
-        return null;
-    }
-
-    private static FieldDefault? DefaultFromExpression(ExpressionSyntax expression, SemanticModel semantic, string accessor, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
-    {
-        problem = null;
-        var constant = semantic.GetConstantValue(expression);
-        if (constant.HasValue && constant.Value is not null)
-        {
-            return DefaultFromValue(accessor, constant.Value, fieldType, enumModel, fromList, out problem);
-        }
-        var symbol = semantic.GetSymbolInfo(expression).Symbol?.ToDisplayString();
-        if (accessor is "string" or "slug" && symbol == "string.Empty")
-        {
-            return new FieldDefault("string", "");
-        }
-        problem = constant.HasValue
-            ? "null isn't a value for an item of this list"
-            : "an item isn't a constant the manifest can record";
-        return null;
-    }
-
-    private static bool TryListElements(ExpressionSyntax initializer, out List<ExpressionSyntax> elements)
-    {
-        elements = [];
-        switch (initializer)
-        {
-            case CollectionExpressionSyntax collection:
-                foreach (var element in collection.Elements)
-                {
-                    if (element is not ExpressionElementSyntax expression)
-                    {
-                        return false;
-                    }
-                    elements.Add(expression.Expression);
-                }
-                return true;
-            case ArrayCreationExpressionSyntax { Initializer: { } array }:
-                elements.AddRange(array.Expressions);
-                return true;
-            case ImplicitArrayCreationExpressionSyntax implicitArray:
-                elements.AddRange(implicitArray.Initializer.Expressions);
-                return true;
-            case ObjectCreationExpressionSyntax { Initializer: { } created }:
-                elements.AddRange(created.Expressions);
-                return true;
-            case ImplicitObjectCreationExpressionSyntax { Initializer: { } implicitCreated }:
-                elements.AddRange(implicitCreated.Expressions);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static bool IsCanonicalPackageInitializer(IPropertySymbol property, FieldModel field, ExpressionSyntax initializer, FieldContext context)
-    {
-        var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
-        var constant = semantic.GetConstantValue(initializer);
-        if (field.Kind is "objects" or "list" or "refs" or "components")
-        {
-            return TryListElements(initializer, out var elements) && elements.Count == 0;
-        }
-        if (field.Kind == "richText")
-        {
-            var symbolName = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
-            return symbolName == "Aronia.RichText.Empty" ||
-                (symbolName is { } generic && generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal));
-        }
-        if (field.Kind == "object")
-        {
-            return initializer switch
-            {
-                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
-                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
-                _ => false,
-            };
-        }
-        if (field.Kind == "boolean")
-        {
-            return constant.HasValue && constant.Value is false;
-        }
-        if (field.Kind is "text" or "slug")
-        {
-            if (constant.HasValue && constant.Value is string text)
-            {
-                return text.Length == 0;
-            }
-            return semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString() == "string.Empty";
-        }
-        if (field.Kind == "number")
-        {
-            if (!constant.HasValue || constant.Value is null)
-            {
-                return false;
-            }
-            return TryDouble(constant.Value, out var number) && number == 0;
-        }
-        if (field.Kind == "decimal")
-        {
-            if (!constant.HasValue || constant.Value is null)
-            {
-                return false;
-            }
-            return TryDecimal(constant.Value, out var decimalValue) && decimalValue == 0;
-        }
-        if (field.Kind == "enum")
-        {
-            if (!constant.HasValue || constant.Value is null)
-            {
-                return false;
-            }
-            var enumType = EnumTypeOf(property.Type, fromList: false);
-            var zero = enumType?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(m => m.IsConst && m.HasConstantValue && EnumValue(m.ConstantValue) == 0m);
-            return zero is not null && EnumValue(zero.ConstantValue) == EnumValue(constant.Value);
-        }
-        return false;
     }
 
     /// <summary>A decimal in the wire's canonical form: invariant culture, no exponent, no trailing zeros.</summary>
@@ -2937,7 +3144,7 @@ internal static class ModelParser
         var location = route.Locations.FirstOrDefault();
         void Report(string message) => diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedRoutePattern, location, type.Name, message));
 
-        var syntax = metadata ? null : route.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var syntax = metadata ? null : SyntaxIn<PropertyDeclarationSyntax>(compilation, route.DeclaringSyntaxReferences);
         var expression = syntax?.Initializer?.Value ?? syntax?.ExpressionBody?.Expression;
         var steps = new List<(string Name, InvocationExpressionSyntax Invocation)>();
         var sawFor = false;
@@ -2958,7 +3165,12 @@ internal static class ModelParser
             return tree;
         }
 
-        var model = compilation.GetSemanticModel(syntax.SyntaxTree);
+        var model = SemanticModelOf(compilation, syntax);
+        if (model is null)
+        {
+            Report("declare it as RoutePattern.For<T>() followed by builder steps");
+            return tree;
+        }
         var tokens = new List<string>();
         foreach (var (name, invocation) in steps)
         {

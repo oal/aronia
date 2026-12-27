@@ -90,22 +90,26 @@ public sealed class ModelGenerator : IIncrementalGenerator
         var sourcePackage = context.CompilationProvider
             .Select(static (compilation, _) => ModelParser.ReadPackage(compilation.Assembly, metadata: false))
             .WithTrackingName("SourcePackage");
+        var sourcePackageChecks = context.CompilationProvider
+            .Combine(sourcePackage)
+            .Select(static (input, _) => input.Right is null ? default(EquatableArray<DiagnosticInfo>) : ModelParser.CheckPackageAssembly(input.Left))
+            .WithTrackingName("SourcePackageChecks");
 
-        var emitInput = types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(packages).Combine(sourcePackage)
+        var emitInput = types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(packages).Combine(sourcePackage).Combine(sourcePackageChecks)
             .WithTrackingName("EmitInput");
         context.RegisterSourceOutput(emitInput, static (spc, input) =>
         {
-            var (((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), packageModels), sourcePackageModel) = input;
-            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, packageModels, sourcePackageModel);
+            var ((((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), packageModels), sourcePackageModel), packageCheckModels) = input;
+            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, packageModels, sourcePackageModel, packageCheckModels);
         });
     }
 
     private static void Emit(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<TypeModel> builtIns, EquatableArray<SiteModel> sites, EquatableArray<ModelMarker> markers,
-        EquatableArray<LabelFile> labelFiles, GroupsModel groups, PackageReadResult packages, PackageInfo? sourcePackage)
+        EquatableArray<LabelFile> labelFiles, GroupsModel groups, PackageReadResult packages, PackageInfo? sourcePackage, EquatableArray<DiagnosticInfo> sourcePackageChecks)
     {
         if (sourcePackage is not null)
         {
-            EmitPackage(context, declared, sites, sourcePackage);
+            EmitPackage(context, declared, sites, sourcePackage, sourcePackageChecks);
             return;
         }
         var declaredAll = declared;
@@ -241,16 +245,21 @@ public sealed class ModelGenerator : IIncrementalGenerator
     }
 
     /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
-    private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites, PackageInfo package)
+    private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites,
+        PackageInfo package, EquatableArray<DiagnosticInfo> packageChecks)
     {
         if (!ModelParser.IsValidPackagePrefix(package.Prefix))
         {
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, package.PrefixLocation?.ToLocation(), "[assembly: ContentPackage]", package.AssemblyName,
                 $"its prefix '{package.Prefix}' isn't a valid key (start with a lowercase letter, then letters and digits)"));
         }
-        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)))
+        var seen = new HashSet<DiagnosticInfo>();
+        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(packageChecks))
         {
-            context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            if (seen.Add(diagnostic))
+            {
+                context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            }
         }
         foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {

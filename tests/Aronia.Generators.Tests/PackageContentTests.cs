@@ -291,49 +291,6 @@ public sealed class PackageContentTests
             [Title] public required string Name { get; init; }
         }
         """, "doesn't start with the package prefix")]
-    [InlineData("""
-        public enum FormKind { First = 0, Second = 1 }
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public required string Name { get; init; }
-            public bool Flag { get; init; } = true;
-        }
-        """, "initializer can't be read")]
-    [InlineData("""
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public required string Name { get; init; }
-            public int Number { get; init; } = 5;
-        }
-        """, "initializer can't be read")]
-    [InlineData("""
-        public enum FormKind { First = 0, Second = 1 }
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public required string Name { get; init; }
-            public FormKind Kind { get; init; } = FormKind.Second;
-        }
-        """, "initializer can't be read")]
-    [InlineData("""
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public required string Name { get; init; }
-            public string Label { get; init; } = "not empty";
-        }
-        """, "initializer can't be read")]
-    [InlineData("""
-        using System.Collections.Generic;
-        [Entry("formEntry")]
-        public sealed record FormEntry : IEntry
-        {
-            [Title] public required string Name { get; init; }
-            public IReadOnlyList<string> Tags { get; init; } = ["one"];
-        }
-        """, "initializer can't be read")]
     public void A_package_build_refuses_what_a_compiled_assembly_cant_express(string type, string message)
     {
         var source = $$"""
