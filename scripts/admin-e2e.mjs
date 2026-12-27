@@ -66,12 +66,13 @@ const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
 const m22bOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-b-live" : "artifacts/admin-shots/m22-b");
 // M22-C's flow (E2E_ONLY=m22): the assistant pointing at the page on the stage, in the same phase.
 const m22cOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-c-live" : "artifacts/admin-shots/m22-c");
+// The phone flow, also there: the assistant asks it a question.
+const phoneOut = join(repo, "artifacts/admin-shots/phone");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, m23, m24, multisite, writemode, stage, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
-const phoneOut = join(repo, "artifacts/admin-shots/phone");
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
 // ARONIA_E2E_ADMIN_SHARD: one part of the run (E2E_PARTS in admin-shots.mjs), on a host and database of its own.
