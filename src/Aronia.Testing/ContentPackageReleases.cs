@@ -4,14 +4,14 @@ using Aronia.Schema;
 namespace Aronia.Testing;
 
 /// <summary>
-/// The check between releases of a content package (docs/spec/10-platform.md#writing-a-content-package): a test model
-/// that includes only the package keeps the current manifest, and its committed copy from the latest release is the
-/// baseline. The check plans the two manifests with <see cref="SchemaPlanner"/> and reports unsupported, destructive,
-/// required, singleton and narrowing changes, plus a new required field without a default. Destructive pruning of what
-/// the released manifest had already retired is allowed, as is narrowing caused only by removing retired component types.
+/// The release check for a content package (docs/spec/10-platform.md#writing-a-content-package): plan the released and
+/// current manifests, report refused, destructive, required and singleton steps, then report narrowing and new required
+/// fields. Dropping what the release marked retired and narrowing only by removing a retired type are allowed.
 /// </summary>
 public static class ContentPackageReleases
 {
+    private const string KeepNarrowed = "Keep the released accepted values, or add a new field or type and migrate the content at the site; a renamed enum member needs [RenamedFrom] on its replacement.";
+
     /// <summary>
     /// Compares the manifest of the latest release with the current one. Returns one text per difference; an empty list
     /// means the package only made changes a site's schema plan can apply safely. For a first release, commit the current
@@ -41,7 +41,6 @@ public static class ContentPackageReleases
             current = ContentSchema.Parse(edited.ToJsonString());
         }
         var differences = new List<string>();
-        var reported = new HashSet<string>(StringComparer.Ordinal);
         foreach (var step in SchemaPlanner.Plan(released, current).Steps)
         {
             if (step.Kind == SchemaStepKind.Prune && step.Destructive && RetiredIn(released, current, step))
@@ -50,30 +49,32 @@ public static class ContentPackageReleases
             }
             if (!step.Supported)
             {
-                differences.Add($"{Where(step)}: unsupported change. {step.Description} Keep the released shape, or add a new field or type and migrate the content at the site.");
-                Cover(step, reported);
-                continue;
+                Add(differences, $"{Where(step)}: unsupported change. {step.Description} Keep the released shape, or add a new field or type and migrate the content at the site.");
             }
-            if (step.Destructive)
+            else if (step.Destructive)
             {
-                differences.Add($"{Where(step)}: destructive change. {step.Description} If the break is intended, move the baseline by hand and say so in the package's release notes.");
-                Cover(step, reported);
-                continue;
+                Add(differences, $"{Where(step)}: destructive change. {step.Description} If the break is intended, move the baseline by hand and say so in the package's release notes.");
             }
-            if (step.Kind == SchemaStepKind.Require)
+            else if (step.Kind == SchemaStepKind.Require)
             {
-                differences.Add($"{Where(step)}: required change. {step.Description} Keep the field optional, or add a new field with a default and retire this one.");
-                Cover(step, reported);
-                continue;
+                Add(differences, $"{Where(step)}: required change. {step.Description} Keep the field optional, or add a new field with a default and retire this one.");
             }
-            if (step.Actions.Any(a => a.Kind == SchemaActionKind.SetSingletonKeys))
+            else if (step.Actions.Any(a => a.Kind == SchemaActionKind.SetSingletonKeys))
             {
-                differences.Add($"{Where(step)}: singleton change. {step.Description} Keep the type an entry type, or add a new singleton type and move the content at the site.");
+                Add(differences, $"{Where(step)}: singleton change. {step.Description} Keep the type an entry type, or add a new singleton type and move the content at the site.");
             }
         }
-        ReportNarrowing(released, current, differences, reported);
-        ReportNewRequiredFields(released, current, differences, MatchObjects(released, current));
+        ReportNarrowing(released, current, differences);
+        ReportNewRequiredFields(released, current, differences);
         return differences;
+    }
+
+    private static void Add(List<string> differences, string difference)
+    {
+        if (!differences.Contains(difference, StringComparer.Ordinal))
+        {
+            differences.Add(difference);
+        }
     }
 
     /// <summary>Whether a prune step removes a field or type the released manifest had already marked retired.</summary>
@@ -87,161 +88,69 @@ public static class ContentPackageReleases
             {
                 return false;
             }
-            if (step.Field is { } fieldKey)
-            {
-                var field = type.FindField(fieldKey) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(fieldKey, StringComparer.Ordinal));
-                return field?.Retired == true;
-            }
-            return type.Retired;
+            return step.Field is { } fieldKey
+                ? (type.FindField(fieldKey) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(fieldKey, StringComparer.Ordinal)))?.Retired == true
+                : type.Retired;
         }
-        if (step.Object is { } objectName && step.Field is { } objectField)
-        {
-            return released.Objects.FirstOrDefault(o => o.Name == objectName)?.FindField(objectField)?.Retired == true;
-        }
-        return false;
+        return step.Object is { } objectName && step.Field is { } objectField &&
+            released.Objects.FirstOrDefault(o => o.Name == objectName)?.FindField(objectField)?.Retired == true;
     }
 
-    /// <summary>Marks the entity a reported step already names, so the narrowing comparison doesn't repeat it.</summary>
-    private static void Cover(SchemaStep step, HashSet<string> reported)
-    {
-        if (step.Type is { } type)
-        {
-            reported.Add($"T:{type}");
-            if (step.Field is { } field)
-            {
-                reported.Add($"T:{type}:{field}");
-            }
-        }
-        if (step.Object is { } obj)
-        {
-            reported.Add($"O:{obj}");
-            if (step.Field is { } field)
-            {
-                reported.Add($"O:{obj}:{field}");
-            }
-        }
-    }
-
-    private static bool Covered(HashSet<string> reported, string kind, string currentSet, string releasedSet, string currentField, string releasedField) =>
-        reported.Contains($"{kind}:{currentSet}") || reported.Contains($"{kind}:{releasedSet}") ||
-        reported.Contains($"{kind}:{currentSet}:{currentField}") || reported.Contains($"{kind}:{currentSet}:{releasedField}") ||
-        reported.Contains($"{kind}:{releasedSet}:{currentField}") || reported.Contains($"{kind}:{releasedSet}:{releasedField}");
-
-    private static ContentTypeSchema? EarlierType(ContentSchema released, ContentSchema current, ContentTypeSchema type) =>
-        released.FindType(type.Key)
-        ?? type.RenamedFrom.Where(k => current.FindType(k) is null).Select(released.FindType).FirstOrDefault(t => t is not null);
-
-    private static FieldSchema? EarlierField(IFieldSet currentSet, IFieldSet releasedSet, FieldSchema field) =>
-        releasedSet.FindField(field.Key)
-        ?? field.RenamedFrom.Where(k => currentSet.FindField(k) is null).Select(releasedSet.FindField).FirstOrDefault(f => f is not null);
-
-    /// <summary>
-    /// The current plain object classes paired with the released ones their values come from: through the fields that
-    /// hold them, following renamed types and fields, else the same name.
-    /// </summary>
-    private static Dictionary<ObjectSchema, ObjectSchema> MatchObjects(ContentSchema released, ContentSchema current)
-    {
-        var matches = new Dictionary<ObjectSchema, ObjectSchema>();
-        var pending = new Queue<(IFieldSet Current, IFieldSet Released)>();
-        void Add(ObjectSchema? now, ObjectSchema? earlier)
-        {
-            if (now is null || earlier is null || matches.ContainsKey(now))
-            {
-                return;
-            }
-            matches[now] = earlier;
-            pending.Enqueue((now, earlier));
-        }
-        void LinkFields(IFieldSet now, IFieldSet earlier)
-        {
-            foreach (var field in now.Fields)
-            {
-                if (EarlierField(now, earlier, field) is { } oldField)
-                {
-                    Add(field.Object, oldField.Object);
-                }
-            }
-        }
-        foreach (var type in current.Types)
-        {
-            if (EarlierType(released, current, type) is { } oldType)
-            {
-                LinkFields(type, oldType);
-            }
-        }
-        foreach (var obj in current.Objects)
-        {
-            if (!matches.ContainsKey(obj) && released.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } sameName)
-            {
-                Add(obj, sameName);
-            }
-        }
-        while (pending.TryDequeue(out var pair))
-        {
-            LinkFields(pair.Current, pair.Released);
-        }
-        return matches;
-    }
-
-    private static void ReportNarrowing(ContentSchema released, ContentSchema current, List<string> differences, HashSet<string> reported)
+    private static void ReportNarrowing(ContentSchema released, ContentSchema current, List<string> differences)
     {
         foreach (var type in current.Types)
         {
-            if (EarlierType(released, current, type) is not { } oldType ||
-                reported.Contains($"T:{type.Key}") || reported.Contains($"T:{oldType.Key}"))
+            if (current.EarlierType(type, released) is not { } oldType)
             {
                 continue;
             }
             foreach (var field in type.Fields)
             {
-                if (EarlierField(type, oldType, field) is not { } oldField ||
-                    Covered(reported, "T", type.Key, oldType.Key, field.Key, oldField.Key) ||
-                    Narrowing(oldField, field, released, current) is not { } narrowing)
+                if (type.EarlierField(field, oldType) is { } oldField && Narrowing(oldField, field, released, current) is { Count: > 0 } reasons)
                 {
-                    continue;
+                    Add(differences, NarrowingText($"{type.Key}.{field.Key}", reasons));
                 }
-                differences.Add($"field '{type.Key}.{field.Key}': narrowing change. {narrowing} Keep the released accepted values, or add a new field or type and migrate the content at the site; a renamed enum member needs [RenamedFrom] on its replacement.");
             }
         }
-        foreach (var (obj, oldObj) in MatchObjects(released, current))
+        foreach (var (obj, oldObjects) in current.EarlierObjects(released))
         {
-            if (reported.Contains($"O:{obj.Name}") || reported.Contains($"O:{oldObj.Name}"))
-            {
-                continue;
-            }
             foreach (var field in obj.Fields)
             {
-                if (EarlierField(obj, oldObj, field) is not { } oldField ||
-                    Covered(reported, "O", obj.Name, oldObj.Name, field.Key, oldField.Key) ||
-                    Narrowing(oldField, field, released, current) is not { } narrowing)
+                var reasons = new List<string>();
+                foreach (var oldObj in oldObjects)
                 {
-                    continue;
+                    if (obj.EarlierField(field, oldObj) is not { } oldField)
+                    {
+                        continue;
+                    }
+                    foreach (var reason in Narrowing(oldField, field, released, current))
+                    {
+                        if (!reasons.Contains(reason, StringComparer.Ordinal))
+                        {
+                            reasons.Add(reason);
+                        }
+                    }
                 }
-                differences.Add($"field '{obj.Name}.{field.Key}': narrowing change. {narrowing} Keep the released accepted values, or add a new field or type and migrate the content at the site; a renamed enum member needs [RenamedFrom] on its replacement.");
+                if (reasons.Count > 0)
+                {
+                    Add(differences, NarrowingText($"{obj.Name}.{field.Key}", reasons));
+                }
             }
         }
     }
 
-    /// <summary>What a field stops accepting, apart from changes already reported by an unsupported, destructive or required step.</summary>
-    private static string? Narrowing(FieldSchema old, FieldSchema field, ContentSchema released, ContentSchema current)
+    private static string NarrowingText(string path, List<string> reasons) =>
+        $"field '{path}': narrowing change. {string.Join(" ", reasons)} {KeepNarrowed}";
+
+    private static List<string> Narrowing(FieldSchema old, FieldSchema field, ContentSchema released, ContentSchema current)
     {
         var reasons = new List<string>();
-        var acceptedComponents = field.Components.Select(k => current.FindTypeOrAlias(k)?.Key ?? k).ToHashSet(StringComparer.Ordinal);
-        var stoppedComponents = old.Components
-            .Where(k => released.FindType(k)?.Retired != true)
-            .Where(k => !acceptedComponents.Contains(current.FindTypeOrAlias(k)?.Key ?? k))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var stoppedComponents = Stopped(old.Components, field.Components, released, current);
         if (stoppedComponents.Count > 0)
         {
             reasons.Add($"It stops accepting the component type(s) {string.Join(", ", stoppedComponents)}.");
         }
-        var acceptedTargets = field.Targets.Select(k => current.FindTypeOrAlias(k)?.Key ?? k).ToHashSet(StringComparer.Ordinal);
-        var stoppedTargets = old.Targets
-            .Where(k => released.FindType(k)?.Retired != true)
-            .Where(k => !acceptedTargets.Contains(current.FindTypeOrAlias(k)?.Key ?? k))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var stoppedTargets = Stopped(old.Targets, field.Targets, released, current);
         if (stoppedTargets.Count > 0)
         {
             reasons.Add($"It stops accepting the reference target(s) {string.Join(", ", stoppedTargets)}.");
@@ -259,11 +168,20 @@ public static class ContentPackageReleases
                 reasons.Add($"It stops accepting the enum member(s) {string.Join(", ", removedMembers)}.");
             }
         }
-        if (old.Nullable && !field.Nullable)
+        var becomesRequired = !old.Required && field.Required;
+        if (!becomesRequired && old.Nullable && !field.Nullable)
         {
             reasons.Add("It no longer allows null.");
         }
-        return reasons.Count == 0 ? null : string.Join(" ", reasons);
+        return reasons;
+    }
+
+    private static List<string> Stopped(IReadOnlyList<string> before, IReadOnlyList<string> after, ContentSchema released, ContentSchema current)
+    {
+        var accepted = after.Select(k => current.FindTypeOrAlias(k)?.Key ?? k).ToHashSet(StringComparer.Ordinal);
+        return [.. before
+            .Where(k => released.FindType(k)?.Retired != true && !accepted.Contains(current.FindTypeOrAlias(k)?.Key ?? k))
+            .Distinct(StringComparer.Ordinal)];
     }
 
     private static string Where(SchemaStep step) =>
@@ -276,31 +194,26 @@ public static class ContentPackageReleases
         : step.Site is { } site ? $"site '{site}'"
         : "model";
 
-    private static void ReportNewRequiredFields(ContentSchema released, ContentSchema current, List<string> differences, Dictionary<ObjectSchema, ObjectSchema> objects)
+    private static void ReportNewRequiredFields(ContentSchema released, ContentSchema current, List<string> differences)
     {
+        static bool NewRequired(IFieldSet set, FieldSchema field, IEnumerable<IFieldSet> before) =>
+            before.Any(old => set.EarlierField(field, old) is null) && field.Manifest.Required && field.Manifest.Default is null;
         foreach (var type in current.Types)
         {
-            var before = EarlierType(released, current, type);
-            if (before is null)
+            if (current.EarlierType(type, released) is not { } oldType)
             {
                 continue;
             }
-            foreach (var field in type.Fields)
+            foreach (var field in type.Fields.Where(f => NewRequired(type, f, [oldType])))
             {
-                if (EarlierField(type, before, field) is null && field.Manifest.Required && field.Manifest.Default is null)
-                {
-                    differences.Add($"field '{type.Key}.{field.Key}' is new and required without a default; give it a default or make it optional.");
-                }
+                Add(differences, $"field '{type.Key}.{field.Key}' is new and required without a default; give it a default or make it optional.");
             }
         }
-        foreach (var (obj, before) in objects)
+        foreach (var (obj, oldObjects) in current.EarlierObjects(released))
         {
-            foreach (var field in obj.Fields)
+            foreach (var field in obj.Fields.Where(f => NewRequired(obj, f, oldObjects)))
             {
-                if (EarlierField(obj, before, field) is null && field.Manifest.Required && field.Manifest.Default is null)
-                {
-                    differences.Add($"field '{obj.Name}.{field.Key}' is new and required without a default; give it a default or make it optional.");
-                }
+                Add(differences, $"field '{obj.Name}.{field.Key}' is new and required without a default; give it a default or make it optional.");
             }
         }
     }

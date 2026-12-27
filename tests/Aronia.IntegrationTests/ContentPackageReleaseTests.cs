@@ -519,4 +519,130 @@ public sealed class ContentPackageReleaseTests
         ((JsonObject)fields.Single(f => (string?)f!["key"] == "extra")!)["default"] = "x";
         Assert.Empty(Compare(Clone(Released), current));
     }
+
+    private static string ObjectField(string key, string objectName) => $$"""
+        {
+          "key": "{{key}}", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false,
+          "default": null, "constraints": {}, "builtIn": false, "object": "{{objectName}}"
+        }
+        """;
+
+    private static (JsonObject Released, JsonObject Current) TwoObjectsBecomeOne(string alphaFields, string betaFields, string? enums = null)
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        if (enums is not null)
+        {
+            released["enums"] = JsonNode.Parse(enums)!;
+            current["enums"] = JsonNode.Parse(enums)!;
+        }
+        foreach (var manifest in new[] { released, current })
+        {
+            AddField(manifest, "surveyForm", ObjectField("one", "Alpha"));
+            manifest["objects"]!.AsArray().Add(JsonNode.Parse($$"""
+                { "name": "Alpha", "fields": [{{alphaFields}}] }
+                """)!);
+        }
+        AddField(released, "surveyForm", ObjectField("two", "Beta"));
+        AddField(current, "surveyForm", ObjectField("two", "Alpha"));
+        released["objects"]!.AsArray().Add(JsonNode.Parse($$"""
+            { "name": "Beta", "fields": [{{betaFields}}] }
+            """)!);
+        return (released, current);
+    }
+
+    [Fact]
+    public void A_required_field_on_a_merged_plain_object_missing_from_the_other_class_is_reported()
+    {
+        var (released, current) = TwoObjectsBecomeOne("""
+            { "key": "extra", "kind": "text", "format": null, "required": true, "nullable": false, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """, "");
+        var difference = Assert.Single(Compare(released, current));
+        Assert.Contains("field 'Alpha.extra' is new and required without a default", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_enum_member_on_a_merged_plain_object_missing_from_the_other_class_is_reported()
+    {
+        var (released, current) = TwoObjectsBecomeOne("""
+            { "key": "tone", "kind": "enum", "format": null, "required": false, "nullable": false, "localized": false, "default": "friendly", "constraints": {}, "builtIn": false, "enum": "AlphaTone" }
+            """, """
+            { "key": "tone", "kind": "enum", "format": null, "required": false, "nullable": false, "localized": false, "default": "friendly", "constraints": {}, "builtIn": false, "enum": "BetaTone" }
+            """, """
+            [
+              { "name": "SurveyTone", "values": ["plain", "friendly"] },
+              { "name": "AlphaTone", "values": ["friendly"] },
+              { "name": "BetaTone", "values": ["friendly", "plain"] }
+            ]
+            """);
+        var difference = Assert.Single(Compare(released, current));
+        Assert.Contains("field 'Alpha.tone'", difference, StringComparison.Ordinal);
+        Assert.Contains("plain", difference, StringComparison.Ordinal);
+        Assert.Contains("narrowing", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_nullable_field_on_a_merged_plain_object_disallowed_by_the_other_class_is_reported()
+    {
+        var (released, current) = TwoObjectsBecomeOne("""
+            { "key": "note", "kind": "text", "format": null, "required": false, "nullable": false, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """, """
+            { "key": "note", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+            """);
+        var difference = Assert.Single(Compare(released, current));
+        Assert.Contains("field 'Alpha.note'", difference, StringComparison.Ordinal);
+        Assert.Contains("null", difference, StringComparison.Ordinal);
+        Assert.Contains("narrowing", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_reported_field_doesnt_hide_narrowing_on_another_field_of_the_same_type()
+    {
+        var current = Clone(Current);
+        Field(current, "surveyForm", "hint")["required"] = true;
+        current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!["values"] = new JsonArray("friendly");
+        var differences = Compare(Clone(Released), current);
+        Assert.Equal(2, differences.Count);
+        Assert.Contains(differences, d => d.Contains("surveyForm.hint", StringComparison.Ordinal) && d.Contains("required", StringComparison.Ordinal));
+        Assert.Contains(differences, d => d.Contains("surveyForm.tone", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal) && d.Contains("plain", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void One_reported_field_doesnt_hide_narrowing_on_another_field_of_the_same_plain_object()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        foreach (var manifest in new[] { released, current })
+        {
+            manifest["enums"]!.AsArray().Add(JsonNode.Parse("""{ "name": "ObjectTone", "values": ["plain", "friendly"] }""")!);
+            var fields = manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SurveyMeta")!["fields"]!.AsArray();
+            fields.Add(JsonNode.Parse("""
+                { "key": "tone", "kind": "enum", "format": null, "required": false, "nullable": false, "localized": false, "default": "friendly", "constraints": {}, "builtIn": false, "enum": "ObjectTone" }
+                """)!);
+        }
+        var metaFields = current["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SurveyMeta")!["fields"]!.AsArray();
+        ((JsonObject)metaFields.Single(f => (string?)f!["key"] == "source")!)["required"] = true;
+        ((JsonObject)metaFields.Single(f => (string?)f!["key"] == "source")!)["nullable"] = false;
+        current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "ObjectTone")!["values"] = new JsonArray("friendly");
+        var differences = Compare(released, current);
+        Assert.Equal(2, differences.Count);
+        Assert.Contains(differences, d => d.Contains("SurveyMeta.source", StringComparison.Ordinal) && d.Contains("required", StringComparison.Ordinal));
+        Assert.Contains(differences, d => d.Contains("SurveyMeta.tone", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal) && d.Contains("plain", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_required_step_leaves_out_only_the_null_change_on_the_same_field()
+    {
+        var released = Clone(Current);
+        Field(released, "surveyForm", "tone")["nullable"] = true;
+        var current = released.DeepClone().AsObject();
+        Field(current, "surveyForm", "tone")["required"] = true;
+        Field(current, "surveyForm", "tone")["nullable"] = false;
+        current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!["values"] = new JsonArray("friendly");
+        var differences = Compare(released, current);
+        Assert.Equal(2, differences.Count);
+        Assert.Contains(differences, d => d.Contains("surveyForm.tone", StringComparison.Ordinal) && d.Contains("required", StringComparison.Ordinal));
+        Assert.Contains(differences, d => d.Contains("surveyForm.tone", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal) && d.Contains("plain", StringComparison.Ordinal));
+        Assert.DoesNotContain(differences, d => d.Contains("no longer allows null", StringComparison.Ordinal));
+    }
 }
