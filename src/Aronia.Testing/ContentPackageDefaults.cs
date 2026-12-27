@@ -21,7 +21,7 @@ public static class ContentPackageDefaults
         var differences = new List<string>();
         var manifest = JsonNode.Parse(model.ManifestJson)!.AsObject();
         var contentTypes = model.Types.Where(t => t.ClrType.Assembly == package).ToList();
-        var objects = model.Objects.Where(o => o.ClrType.Assembly == package).ToList();
+        var objects = model.PackageObjects.Where(o => o.ClrType.Assembly == package).ToList();
         if (contentTypes.Count == 0 && objects.Count == 0)
         {
             throw new ArgumentException(

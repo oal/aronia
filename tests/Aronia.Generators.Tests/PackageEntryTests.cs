@@ -222,9 +222,61 @@ public sealed class PackageEntryTests
         }
     }
 
+    [Fact]
+    public void An_unchecked_declaring_type_refuses_nullable_and_list_object_fields_once_each()
+    {
+        var packageSource = PackageHeader + """
+            public sealed record FormMark;
+            public sealed record FormMeta
+            {
+                public string? Label { get; init; }
+            }
+            [Entry("formEntry")]
+            public sealed record FormEntry : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public FormMeta Meta { get; init; } = new();
+            }
+            public record FormSettings
+            {
+                public bool? On { get; init; } = true;
+                public IReadOnlyList<FormMeta> Items { get; init; } = [];
+            }
+            """;
+        var site = SiteSource("FormMark", """
+            public sealed record SiteSettings : FormSettings;
+            [Entry("siteEntry")]
+            public sealed record SiteEntry : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public SiteSettings Settings { get; init; } = new();
+            }
+            """);
+        foreach (var name in PackageNames)
+        {
+            AssertPackageBuildClean(packageSource, name);
+            var compiled = GeneratorHarness.CompileAssemblyImage(name, packageSource);
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], site);
+                var errors = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0044" && d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+                foreach (var field in new[] { "On", "Items" })
+                {
+                    Assert.Equal(1, errors.Count(message => message.Contains($"the field '{field}' is declared on a type outside the package's model scope", StringComparison.Ordinal)));
+                }
+                Assert.Contains(errors, message => message.Contains("FormSettings", StringComparison.Ordinal) && message.Contains(name, StringComparison.Ordinal));
+                Assert.DoesNotContain("aronia.schema.g.cs", run.HintNames);
+                _ = kind;
+            }
+        }
+    }
+
     [Theory]
     [InlineData("new", "public new bool On { get; init; } = true;")]
     [InlineData("override", "public override bool On { get; init; } = true;")]
+    [InlineData("new get-only", "public new bool On => true;")]
+    [InlineData("override get-only", "public override bool On => true;")]
     public void A_site_type_cant_redeclare_a_field_of_a_package_base(string kind, string member)
     {
         _ = kind;
@@ -273,6 +325,68 @@ public sealed class PackageEntryTests
                     message.Contains("redeclared from package base type 'FormBase'", StringComparison.Ordinal) &&
                     message.Contains(name, StringComparison.Ordinal));
                 _ = referenceKind;
+            }
+        }
+    }
+
+    [Fact]
+    public void Properties_that_may_share_a_package_base_name_still_build()
+    {
+        var packageSource = PackageHeader + """
+            public interface IOtherForm
+            {
+                bool On { get; }
+            }
+            public abstract record FormBase
+            {
+                public virtual bool On { get; init; } = false;
+                [Computed] public virtual bool Flag => false;
+                [Computed] public abstract bool More { get; }
+            }
+            [Entry("formEntry")]
+            public sealed record FormEntry : FormBase, IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                [Computed] public override bool More => false;
+            }
+            """;
+        var site = SiteSource("FormEntry", """
+            [Component("siteInterface")]
+            public sealed partial record SiteInterface : FormBase, IComponent, IOtherForm
+            {
+                bool IOtherForm.On => true;
+                public override bool More => true;
+            }
+            [Component("siteToString")]
+            public sealed partial record SiteToString : FormBase, IComponent
+            {
+                public override string ToString() => "x";
+                public override bool More => true;
+            }
+            [Component("siteStatic")]
+            public sealed partial record SiteStatic : FormBase, IComponent
+            {
+                public static new bool Flag => true;
+                public override bool More => true;
+            }
+            [Entry("siteComputed")]
+            public sealed record SiteComputed : FormBase, IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                [Computed] public override bool Flag => true;
+                [Computed] public override bool More => true;
+            }
+            """);
+        foreach (var name in PackageNames)
+        {
+            AssertPackageBuildClean(packageSource, name);
+            var compiled = GeneratorHarness.CompileAssemblyImage(name, packageSource);
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], site);
+                Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+                Assert.Empty(run.CompileErrors);
+                _ = kind;
             }
         }
     }

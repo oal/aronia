@@ -400,6 +400,26 @@ public sealed class PackageContentTests
     }
 
     [Fact]
+    public void A_sites_own_constant_list_initializer_records_its_default_without_a_default_attribute()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public IReadOnlyList<string> Tags { get; init; } = ["b", "c"];
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Contains("\"default\": [\"b\", \"c\"]", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_sites_own_default_attribute_must_match_a_constant_collection()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """

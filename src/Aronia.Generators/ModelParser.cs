@@ -1310,18 +1310,18 @@ internal static class ModelParser
     private static void CheckPackageFieldRedeclarations(INamedTypeSymbol type, Compilation compilation, List<DiagnosticInfo> diagnostics, Location? location)
     {
         var aronia = AroniaAssemblies(compilation);
-        var packageFields = new Dictionary<string, (INamedTypeSymbol Declaring, IAssemblySymbol Assembly)>(StringComparer.Ordinal);
+        var packageFields = new Dictionary<string, (INamedTypeSymbol Declaring, IPropertySymbol Property, IAssemblySymbol Assembly)>(StringComparer.Ordinal);
         for (var current = type.BaseType; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
         {
             if (current.ContainingAssembly is not { } assembly || !HasContentPackage(assembly) || aronia.Contains(assembly))
             {
                 continue;
             }
-            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsFieldProperty))
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsRedeclarableProperty))
             {
                 if (!packageFields.ContainsKey(property.Name))
                 {
-                    packageFields[property.Name] = (current, assembly);
+                    packageFields[property.Name] = (current, property, assembly);
                 }
             }
         }
@@ -1335,10 +1335,15 @@ internal static class ModelParser
             {
                 break;
             }
-            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsFieldProperty))
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>().Where(IsRedeclarableProperty))
             {
                 if (packageFields.TryGetValue(property.Name, out var packageField))
                 {
+                    if (HasAttribute(packageField.Property, "Aronia.ComputedAttribute") &&
+                        (HasAttribute(property, "Aronia.ComputedAttribute") || property.OverriddenProperty is not null))
+                    {
+                        continue;
+                    }
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, property.Locations.FirstOrDefault() ?? location,
                         $"{current.Name}.{property.Name}", packageField.Assembly.Name,
                         $"the field is redeclared from package base type '{packageField.Declaring.Name}'; package fields can't be overridden or hidden, rename or remove it"));
@@ -1346,6 +1351,10 @@ internal static class ModelParser
             }
         }
     }
+
+    private static bool IsRedeclarableProperty(IPropertySymbol property) =>
+        !property.IsStatic && !property.IsIndexer && property.Name != "EqualityContract" &&
+        property.ExplicitInterfaceImplementations.Length == 0;
 
     private static bool IsPropertyOutsidePackageScope(IPropertySymbol property, FieldContext context)
     {
@@ -1825,6 +1834,14 @@ internal static class ModelParser
     {
         var diagnostics = context.Diagnostics;
         var location = property.Locations.FirstOrDefault();
+        if (IsPropertyOutsidePackageScope(property, context))
+        {
+            var assembly = property.ContainingAssembly!;
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location,
+                property.ContainingType.Name, assembly.Name,
+                $"the field '{property.Name}' is declared on a type outside the package's model scope, so its default can't be read from metadata"));
+            return null;
+        }
         if (!CheckFieldPackageTypes(property.Type, property.Name, location, context))
         {
             return null;
@@ -2073,13 +2090,9 @@ internal static class ModelParser
         if (!required && !clrNullable)
         {
             var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
-            var resolved = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType, out var defaultProblem, out var defaultRefused);
+            var resolved = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType, out var defaultProblem);
             if (resolved is null)
             {
-                if (defaultRefused)
-                {
-                    return null;
-                }
                 if (defaultProblem is not null)
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
@@ -2707,21 +2720,11 @@ internal static class ModelParser
     }
 
     private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem, out bool refused)
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem)
     {
         problem = null;
-        refused = false;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
         var fromMetadata = UsesPackageMetadata(property, context, syntax);
-        if (fromMetadata && IsPropertyOutsidePackageScope(property, context))
-        {
-            var assembly = property.ContainingAssembly!;
-            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, property.Locations.FirstOrDefault(),
-                property.ContainingType.Name, assembly.Name,
-                $"the field '{property.Name}' is declared on a type outside the package's model scope, so its default can't be read from metadata"));
-            refused = true;
-            return null;
-        }
         var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
         if (defaultAttribute is not null)
         {

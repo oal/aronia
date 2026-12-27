@@ -498,7 +498,8 @@ makes its own gate script or lock.
 - `ContentPackageDefaults.Compare(packageAssembly, model)` is the backstop for a package's content types and plain
   objects ([04](04-schema.md#content-types-from-packages)): a new C# instance of each is serialized and compared with
   the defaults in the site model's manifest. It throws when the model has no content type or plain object from that
-  assembly. `ContentModel.Objects` gives it the package plain objects' generated serializers.
+  assembly. `ContentModel.PackageObjects` gives it only the plain objects that come from packages, through their
+  generated serializers.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and

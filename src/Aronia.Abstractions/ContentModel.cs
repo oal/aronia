@@ -23,8 +23,8 @@ public sealed class ContentModel(
 
     public IReadOnlyList<SiteDefinition> Sites { get; } = sites;
 
-    /// <summary>The package plain objects' serializers, by CLR type.</summary>
-    public IReadOnlyList<IObjectTypeInfo> Objects { get; } = objects ?? [];
+    /// <summary>The serializers of the plain objects that come from packages, by CLR type.</summary>
+    public IReadOnlyList<IObjectTypeInfo> PackageObjects { get; } = objects ?? [];
 
     /// <summary>Finds the generated type info for a content type's CLR type.</summary>
     public ContentTypeInfo<T>? Find<T>() where T : class
