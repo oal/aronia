@@ -5,7 +5,9 @@ admin does today is in [13](../spec/13-admin.md); each step below changes that p
 the tests in the same pull request. The one hard decision is [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md).
 
 **Status.** A1 is built: the panel, the stage and the bar are around every page, with today's pages on the stage. The assistant is
-already in its tab, which is part of A4. Nothing else is built.
+already in its tab, which is part of A4. B1 is built: an entry's page, document or form has the stage, with Browse, Edit and Translate in the
+bar and **All fields** as a drawer. Until B2 a region of the page opens its field in the drawer, and the full screen is in the bar's view
+menu. A `[WriteMode]` type's page can't be edited in place on the stage, since Edit shows its document.
 
 ## Why
 
@@ -114,7 +116,7 @@ time once what they need is in.
 
 | Step | What | Needs |
 |---|---|---|
-| **B1** | The entry on the stage: the preview at full size, Browse, Edit and Translate, the form as a drawer (**All fields**), history, problems and details in it. The bar takes over the editor's two header rows | A1 |
+| **B1** | The entry on the stage: the preview at full size, Browse, Edit and Translate, the form as a drawer (**All fields**), history, problems and details in it. The bar takes over the editor's two header rows. **Built** | A1 |
 | **B2** | A field over the page on the editor's session. `/admin/preview` leads to the stage, and the full screen's own sessions and bar are removed. An address that is no entry still shows | B1 |
 | **B3** | Writing: the `[WriteMode]` document on the stage in Edit, the strip of tools over the bar in every rich text, the picker of links that keeps the chosen words lit, says where a link leads and can remove it | B1 |
 | **B4** | The phone: the bar's small form, the panel over the page, the field drawer with the bar | B2, A2 |

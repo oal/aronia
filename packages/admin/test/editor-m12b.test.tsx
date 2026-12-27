@@ -4,11 +4,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 const BASE = "/api/authoring/v1";
@@ -223,14 +224,14 @@ describe("translation mode", () => {
     await open(h, `/admin/entries/${ID}?locale=nb`);
     expect(screen.getByTestId("locale-switcher")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hei");
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"])).toContain("summary"));
   });
 
   it("shows the other locale beside each localized field (nested ones by key), never beside shared fields, and Copy writes a patch", async () => {
     const h = host();
     await open(h, `/admin/entries/${ID}?locale=nb`);
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     // The site's default locale is the other one by default.
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").length).toBeGreaterThan(0));
     const asides = screen.getAllByTestId("translation-aside");
@@ -283,7 +284,7 @@ describe("history", () => {
       }),
     );
     await open(h);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     expect(within(list).getByText(/Kari Nordmann/)).toBeTruthy();
@@ -321,7 +322,7 @@ describe("history in a changeset", () => {
       return undefined;
     }));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     expect(await within(await screen.findByTestId("history-diff")).findByText("Ingrid Berg")).toBeTruthy();
     // The entry wasn't created in the changeset: its versions are asked by id alone, so shared versions aren't filtered out.
     expect(calls(h, "GET", `${BASE}/entries/${ID}/versions`).map((c) => url(c).searchParams.get("changeset"))).toEqual([null]);
@@ -357,7 +358,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
@@ -396,7 +397,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const drawer = await screen.findByTestId("history");
     const list = await within(drawer).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
@@ -432,7 +433,7 @@ describe("history in a changeset", () => {
       return undefined;
     });
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await openDrawer("history");
     const list = await within(await screen.findByTestId("history")).findByTestId("history-versions");
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
     // The entry is found by id alone, so the changeset's checkpoint filter never hides its shared versions.
@@ -909,6 +910,8 @@ describe("creating references to types limited to sites", () => {
       resolveSites = resolve;
     });
     const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    // What has the stage isn't known without the sites: the fields are in the drawer meanwhile.
+    keepDrawer();
     renderAt(`/admin/entries/${ID}?locale=en`, h);
     await screen.findByRole("textbox", { name: /^Heading/ });
     choose("Author");
@@ -972,6 +975,8 @@ describe("creating references to types limited to sites", () => {
       resolveSites = resolve;
     });
     const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    // What has the stage isn't known without the sites: the fields are in the drawer meanwhile.
+    keepDrawer();
     renderAt(`/admin/entries/${ID}?locale=en`, h);
     await screen.findByRole("textbox", { name: /^Heading/ });
     choose("Author");

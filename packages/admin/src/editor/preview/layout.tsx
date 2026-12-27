@@ -1,8 +1,6 @@
-// The entry editor's arrangement (docs/spec/13-admin.md#layout): the Canvas layout on a wide screen (the preview the
-// main area, the form an inspector column on the right), else the narrow arrangement (the form a centred column, the
-// preview a sheet over the page), and the tab bars the inspector uses: one tab stop, the arrow keys, Home and End move
-// along it and select (the WAI-ARIA tabs pattern), each panel kept in the page while another shows (`hidden`), so the
-// form keeps what is typed.
+// Whether a media query matches, and the tab bars of the frame's panel and the entry's drawer: one tab stop, the arrow keys,
+// Home and End move along it and select (the WAI-ARIA tabs pattern), each panel kept in the page while another shows
+// (`hidden`), so the form keeps what is typed.
 import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../components/icons.js";
 
@@ -18,48 +16,6 @@ export function useMediaQuery(query: string): boolean {
     () => (typeof window.matchMedia === "function" ? window.matchMedia(query).matches : false),
     () => false,
   );
-}
-
-/** The width from which the editor uses the Canvas layout. */
-export const CANVAS_MIN_WIDTH = 1180;
-export const CANVAS_QUERY = `(min-width: ${CANVAS_MIN_WIDTH}px)`;
-
-/**
- * How the editor arranges the form and the preview: `canvas` (wide, with a preview, not translating: the preview the
- * main area, the form the inspector beside it), `write` (the same, for an entry written in write mode: the document the
- * main area, the preview and the entry's panels beside it), `narrow` (the form centred, the preview a sheet it opens),
- * or `plain` (no preview to show: the form centred alone). Translation mode needs two columns of form, so it is never
- * `canvas` or `write` (and lays out the form, not the document).
- */
-export type Arrangement = "canvas" | "write" | "narrow" | "plain";
-
-export function editorArrangement({ preview, wide, translating, write = false }: { preview: boolean; wide: boolean; translating: boolean; write?: boolean }): Arrangement {
-  if (!preview) return "plain";
-  if (!wide || translating) return "narrow";
-  return write ? "write" : "canvas";
-}
-
-/** The two arrangements of a `[WriteMode]` type the person chooses between (the header's switch). */
-export type WriteChoice = "write" | "canvas";
-
-const choiceKey = (user: string | null, type: string) => `aronia:arrangement:${user ?? "-"}:${type}`;
-
-/** The arrangement the person last chose for a type, Write unless they chose Canvas. */
-export function readWriteChoice(user: string | null, type: string): WriteChoice {
-  try {
-    return localStorage.getItem(choiceKey(user, type)) === "canvas" ? "canvas" : "write";
-  } catch {
-    return "write";
-  }
-}
-
-export function storeWriteChoice(user: string | null, type: string, choice: WriteChoice): void {
-  try {
-    if (choice === "write") localStorage.removeItem(choiceKey(user, type));
-    else localStorage.setItem(choiceKey(user, type), choice);
-  } catch {
-    // Without storage, the choice lasts as long as the form.
-  }
 }
 
 export interface TabItem<T extends string> {

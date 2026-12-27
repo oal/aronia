@@ -37,6 +37,7 @@
   --surface-2: #f7f7fc;
   --surface-3: #eaeaf4;
   --hover: #efeff7;
+  --raised: #ffffff;
   --border: #e1e1ee;
   --border-strong: #cfcfe1;
   --control-border: #7a7a98;
@@ -172,6 +173,7 @@
   --surface-2: #1b1931;
   --surface-3: #231f3b;
   --hover: #201d37;
+  --raised: #37325a;
   --border: #2b2747;
   --border-strong: #3a3558;
   --control-border: #8486a8;
@@ -248,6 +250,7 @@
     --surface-2: #1b1931;
     --surface-3: #231f3b;
     --hover: #201d37;
+    --raised: #37325a;
     --border: #2b2747;
     --border-strong: #3a3558;
     --control-border: #8486a8;
@@ -555,7 +558,7 @@ html:has(.bar) {
   color: var(--text);
 }
 .panel-tabs .split-tab[aria-selected="true"] {
-  background: var(--surface);
+  background: var(--raised);
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
@@ -974,22 +977,21 @@ html:has(.bar) {
   flex: 0 1 auto;
   min-width: 0;
 }
-/* Beside a page's modes there is less room: the switch keeps the layer's name, and "Edits go to" for assistive technology. */
-@media (max-width: 1179px) {
-  .bar-modes:not(:empty) + .bar-end .working-goes {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .bar-modes:not(:empty) + .bar-end .working-button {
-    max-width: 240px;
-  }
+/* Beside a page's modes there is less room: the switch keeps the layer's name, and "Edits go to" for assistive technology.
+   `data-size` is how much text fits beside each other in the bar (Bar.tsx), so larger text counts as a narrower window. */
+.bar:not([data-size="wide"]) .bar-modes:has(button) + .bar-end .working-goes {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.bar:not([data-size="wide"]) .bar-modes:has(button) + .bar-end .working-button {
+  max-width: 200px;
 }
 /* The page's name gives way before the layer's. */
-.crumbs:has(+ .bar-modes:not(:empty)) {
+.crumbs:has(+ .bar-modes:has(button)) {
   flex-shrink: 20;
 }
 .crumbs-list {
@@ -1044,7 +1046,7 @@ html:has(.bar) {
   align-items: center;
   gap: var(--space-2);
 }
-.bar-slot:empty {
+.bar-slot:not(:has(*:not(.bar-part))) {
   display: none;
 }
 .bar-end {
@@ -1075,6 +1077,180 @@ html:has(.bar) {
 .bar-state .icon {
   width: 16px;
   height: 16px;
+}
+/* A place in the bar that one part of a page fills. */
+.bar-part {
+  display: contents;
+}
+/* A page's modes, as one control: the chosen one is raised out of it. */
+.bar-segments {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--bar-2);
+}
+.bar-segment {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--bar-ink);
+  font: inherit;
+  font-size: 0.90625rem;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bar-segment-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bar-segment .icon {
+  width: 17px;
+  height: 17px;
+}
+.bar-segment[data-hovered]:not([data-selected]) {
+  background: var(--bar-line);
+}
+.bar-segment[data-selected] {
+  background: var(--bar-ink);
+  color: var(--bar);
+  font-weight: var(--weight-semibold);
+}
+.bar-segment[data-focus-visible] {
+  outline: 2px solid var(--bar-focus);
+  outline-offset: 2px;
+}
+/* A quiet button in the bar: how the page is shown, the language, the drawer, the rest. */
+.bar-button,
+.bar .locale-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  min-height: 0;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--bar-ink);
+  font: inherit;
+  font-size: 0.90625rem;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bar-icon-button {
+  width: 40px;
+  padding: 0;
+}
+:is(.bar-button, .bar .locale-button):is(:hover, [data-hovered], [aria-expanded="true"]) {
+  background: var(--bar-2);
+}
+.bar-button[aria-expanded="true"] {
+  border-color: var(--bar-line);
+}
+:is(.bar-button, .bar .locale-button):is(:focus-visible, [data-focus-visible]) {
+  outline: 2px solid var(--bar-focus);
+  outline-offset: 2px;
+}
+.locale-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.bar .locale-button > .icon:first-child {
+  display: none;
+}
+.bar-state[data-state="unsaved"],
+.bar-state[data-state="attention"] {
+  color: var(--bar-attn);
+  font-weight: var(--weight-semibold);
+}
+/* Who else is editing: their marks. */
+.bar-others,
+.bar-avatars {
+  display: inline-flex;
+  align-items: center;
+}
+.bar-avatars .avatar + .avatar {
+  margin-left: -6px;
+}
+.bar-avatars .avatar {
+  box-shadow: 0 0 0 2px var(--bar);
+}
+.bar-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+.bar-short {
+  display: none;
+}
+/* Nothing new to publish: a fact, not a button. */
+.bar-nothing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  color: var(--bar-dim);
+  font-size: 0.90625rem;
+  white-space: nowrap;
+}
+.bar-nothing .icon {
+  width: 17px;
+  height: 17px;
+}
+/* Something stops the entry from publishing. */
+.bar .button.bar-fix {
+  border-color: var(--bar-attn);
+  background: var(--bar-attn);
+  color: var(--bar);
+}
+.bar .button.bar-fix[data-hovered] {
+  border-color: var(--bar-attn-ink);
+  background: var(--bar-attn-ink);
+}
+/* Too little room for the drawer's button in words: its icon, with the words for assistive technology and as a tooltip. */
+.bar:not([data-size="wide"]) .bar-drawer {
+  width: 40px;
+  padding: 0;
+}
+.bar:not([data-size="wide"]) .bar-button-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Too narrow for a page's modes beside the rest: they get a row of their own over it. */
+.bar[data-size="rows"]:has(> .bar-modes button) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.bar[data-size="rows"] > .bar-modes {
+  order: -1;
+  flex: 1 0 100%;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--bar-2);
+}
+/* The row under them is as high as the bar is without them, and keeps to one line: the names give way. */
+.bar[data-size="rows"] > .bar-modes:has(button) ~ .bar-end {
+  flex: 0 1 auto;
+  min-height: var(--bar-row);
+}
+.bar[data-size="rows"]:has(> .bar-modes button) > .crumbs {
+  flex: 1 1 0;
 }
 .header-problem {
   position: fixed;
@@ -1206,26 +1382,26 @@ html:has(.bar) {
   gap: var(--space-2);
   padding: var(--space-4) var(--space-7) 0;
 }
-/* An editor that fills the window (the canvas and write arrangements): the frame is as high as the window, and the page gets
-   what the bar and the notes leave. */
-.app:has(.editor:is([data-layout="canvas"], [data-layout="write"])) {
+/* An entry fills the window: the frame is as high as the window, and the stage gets what the bar and the notes leave. */
+.app:has(.editor) {
   height: 100vh;
+  height: 100dvh;
 }
-.app:has(.editor:is([data-layout="canvas"], [data-layout="write"])) .app-body {
+.app:has(.editor) .app-body {
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
-.app-main:has(> .editor:is([data-layout="canvas"], [data-layout="write"])) {
+.app-main:has(> .editor) {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
 /* Under a notice about roles it keeps the window's height, so the window scrolls past the notice. */
-.app:has(.roles-notice):has(.editor:is([data-layout="canvas"], [data-layout="write"])) {
+.app:has(.roles-notice):has(.editor) {
   height: auto;
 }
-.roles-notice + .app-main:has(> .editor:is([data-layout="canvas"], [data-layout="write"])) {
+.roles-notice + .app-main:has(> .editor) {
   flex: none;
   height: calc(100vh - var(--bar-height));
 }
@@ -2986,36 +3162,18 @@ table.list tbody tr:hover td {
 /* ---------- Narrower screens ---------- */
 /* The frame on a phone: the page first, the panel over it down to the bar, and the bar with the page's name and where
    edits go, both cut to what fits. */
-/* Too narrow for a page's modes beside the rest: they get a row of their own over it. */
-@media (min-width: 821px) and (max-width: 1023px) {
-  .bar:has(> .bar-modes:not(:empty)) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .bar > .bar-modes {
-    order: -1;
-    flex: 1 0 100%;
-    padding-block: 6px;
-    border-bottom: 1px solid var(--bar-2);
-  }
-  /* The row under them is as high as the bar is without them. */
-  .bar > .bar-modes:not(:empty) ~ .bar-end {
-    min-height: var(--bar-row);
-  }
-}
-@media (max-width: 820px) {
-  /* The page's name over where edits go, between the panel's button and the main action; a page's modes are a row over
-     them. */
-  .bar {
-    display: grid;
-    grid-template-areas: "modes modes modes" "panel name action" "panel layer action";
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: auto auto auto;
-    align-content: center;
-    gap: 0 var(--space-2);
-    padding-right: max(10px, env(safe-area-inset-right, 0px));
-    padding-left: max(10px, env(safe-area-inset-left, 0px));
-  }
+/* The page's name over where edits go, between the panel's button and the main action; a page's modes are a row over
+   them. */
+.bar:is([data-size="phone"], [data-size="tight"]) {
+  display: grid;
+  grid-template-areas: "modes modes modes" "panel name action" "panel layer action";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  align-content: center;
+  gap: 0 var(--space-2);
+  padding-right: max(10px, env(safe-area-inset-right, 0px));
+  padding-left: max(10px, env(safe-area-inset-left, 0px));
+
   .bar-modes {
     grid-area: modes;
     flex-wrap: wrap;
@@ -3042,12 +3200,31 @@ table.list tbody tr:hover td {
   .bar-action {
     grid-area: action;
     align-self: center;
+    gap: 2px;
   }
   .bar-layer {
     grid-area: layer;
     align-self: start;
     gap: 6px;
     padding-bottom: 6px;
+  }
+  .bar-segment {
+    height: 38px;
+  }
+  .bar-segment .icon,
+  .bar-action > .button .icon {
+    display: none;
+  }
+  .bar-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .bar-short {
+    display: inline;
   }
   /* The state's icon alone; its word stays for assistive technology. */
   .bar-state > span {
@@ -3057,6 +3234,11 @@ table.list tbody tr:hover td {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .bar-avatars .avatar {
+    width: 20px;
+    height: 20px;
+    font-size: 0.625rem;
   }
   /* The way back is its arrow, with the section's name for assistive technology. */
   .crumb-link {
@@ -3092,6 +3274,7 @@ table.list tbody tr:hover td {
   .working-button {
     position: relative;
     gap: 4px;
+    max-width: 100%;
     height: 24px;
     padding: 0 6px;
     border-radius: var(--radius-sm);
@@ -3111,6 +3294,37 @@ table.list tbody tr:hover td {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+/* Very large text on a phone: the main action has a row of its own under the page's name. */
+.bar[data-size="tight"] {
+  grid-template-areas: "modes modes" "panel name" "panel layer" "action action";
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto;
+
+  .bar-action {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    justify-self: stretch;
+    min-width: 0;
+    padding-bottom: 6px;
+  }
+  .button {
+    height: auto;
+    min-height: 40px;
+    white-space: normal;
+  }
+  .bar-segment {
+    height: auto;
+    min-height: 38px;
+    white-space: normal;
+  }
+  .bar-segments {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}
+@media (max-width: 820px) {
   .nav-link,
   .panel-nav-foot .nav-link {
     min-height: 44px;
@@ -4211,23 +4425,6 @@ select.input {
   box-shadow: var(--shadow-lg);
   overflow: auto;
 }
-.drawer-dialog {
-  display: grid;
-  align-content: start;
-  gap: var(--space-4);
-  min-height: 100%;
-  padding: var(--space-5) var(--space-6) var(--space-7);
-  outline: none;
-}
-.drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.drawer-header .dialog-title {
-  margin: 0;
-}
 .drawer-tabs {
   display: grid;
   gap: var(--space-4);
@@ -4407,9 +4604,6 @@ a.tab:focus-visible {
 @media (max-width: 760px) {
   .history-compare-pick {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .drawer-dialog {
-    padding: var(--space-4);
   }
 }
 
@@ -5181,10 +5375,9 @@ img.ProseMirror-separator {
   min-height: 0;
 }
 
-/* ---------- The entry editor (M16-C): the Canvas layout and the narrow arrangement ----------
-   A two-row header over the body. Canvas (1180 px and up, with a preview, not translating): the preview is the main
-   area and the form an inspector column on the right, each scrolling on its own, the page itself still. Narrow (below
-   that, or translating): the form a centred column, the preview a sheet over the page. Plain: no preview to show. */
+/* ---------- The entry on the stage ----------
+   The page, the write document or the form fills the stage, from the window's top to the bar; the drawer stands on its
+   right, or lies over it on a phone; the strip over the bar has what the person must know now. Each scrolls on its own. */
 .editor [hidden] {
   display: none !important;
 }
@@ -5194,57 +5387,55 @@ img.ProseMirror-separator {
 }
 .editor {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
-}
-.editor[data-layout="canvas"] {
-  flex: 1 1 auto;
   min-height: 0;
 }
-/* The header's slot (the frame outlives the form, which renders its header into it): no box of its own. */
+/* A place of the frame's that the form draws into: no box of its own. */
 .editor-slot {
   display: contents;
 }
-.editor-body {
-  min-width: 0;
-}
-.editor[data-layout="canvas"] .editor-body {
-  display: grid;
+.editor-main {
+  position: relative;
+  display: flex;
   flex: 1 1 auto;
-  grid-template-columns: minmax(0, 1fr) clamp(380px, 42%, 460px);
-  grid-template-areas: "canvas inspector";
+  min-width: 0;
   min-height: 0;
 }
-.editor[data-layout="canvas"] .editor-inspector {
-  grid-area: inspector;
-  overflow-y: auto;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
-}
-.editor[data-layout="canvas"] .editor-canvas {
-  grid-area: canvas;
-}
-
-/* The header: the title and the actions, then where edits go, the type, the locales, Translate, who else has it open
-   and the problems the last check found. */
-.editor-header {
-  display: grid;
-  gap: 6px;
-  padding: var(--space-4) var(--space-7) 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-.editor-row {
+.editor-stage {
+  /* The containing block of what's absolutely placed inside it (visually hidden text): otherwise that sits outside the
+     scrolling stage and makes the whole page scroll to the form's height. */
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
+  flex: 1 1 auto;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
-.editor-title {
-  flex: 1 1 320px;
+.editor[data-stage="page"] .editor-stage {
+  overflow: hidden;
+}
+.editor[data-stage="document"] .editor-stage {
+  background: var(--surface);
+}
+.editor-canvas {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-width: 0;
-  margin: 0;
+  min-height: 0;
+  container-type: inline-size;
+  background: var(--canvas);
+}
+/* The entry's name over its form; over the page and the document, which show it themselves, for assistive technology. */
+.editor-title {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: var(--space-7) var(--space-6) 0;
   font-size: 1.75rem;
   font-weight: var(--weight-bold);
   letter-spacing: -0.015em;
@@ -5254,217 +5445,125 @@ img.ProseMirror-separator {
 .editor-title:focus {
   outline: none;
 }
-.editor-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
+.editor[data-mode="translate"] .editor-title {
+  max-width: 1080px;
 }
-.editor-more {
-  width: 40px;
-  padding: 0;
-  justify-content: center;
-}
-.save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  margin-right: var(--space-1);
-  color: var(--text-2);
-  font-size: var(--text-base);
-}
-.save-state-saved .icon {
-  color: var(--accent);
-}
-.save-state-unsaved {
-  color: var(--danger);
-  font-weight: var(--weight-medium);
-}
-.save-state-unsaved .button {
-  margin-left: var(--space-1);
-}
-.editor-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  min-width: 0;
-  color: var(--text-2);
-  font-size: var(--text-base);
-}
-.editor-layer {
-  min-height: 24px;
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 0.78125rem;
-  text-overflow: ellipsis;
-  text-decoration: none;
-}
-a.editor-layer:hover {
-  text-decoration: underline;
-}
-.editor-layer .agent-spark {
-  width: 14px;
-  height: 14px;
-}
-.editor-dot {
-  flex: none;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--control-border);
-}
-.editor-sub .locale-button {
-  min-height: 32px;
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
-.editor-sub .locale-button > .icon:first-child {
-  display: none;
-}
-.locale-chevron {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-2);
-}
-.editor-sub .locale-button[data-hovered] {
-  background: var(--hover);
-}
-.editor-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  cursor: pointer;
-}
-.editor-link .icon {
-  width: 16px;
-  height: 16px;
-}
-.editor-link[data-hovered] {
-  color: var(--text);
-  text-decoration: underline;
-}
-.editor-link[data-selected] {
-  color: var(--accent);
-  font-weight: var(--weight-semibold);
-}
-.editor-link[data-focus-visible] {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-/* On a phone Translation mode is its globe (named for assistive technology and as a tooltip), so it shares the meta
-   row with where edits go, the type and the locale. */
-@media (max-width: 560px) {
-  .editor-sub {
-    gap: 6px 10px;
-  }
-  .editor-sub .toggle-link {
-    min-width: 32px;
-    justify-content: center;
-  }
-  .editor-sub .toggle-link .editor-link-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-.editor-others {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  font-size: var(--text-sm);
-}
-.editor-avatars {
-  display: inline-flex;
-}
-.editor-todo {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  margin-left: auto;
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--attn);
-  font: inherit;
-  font-weight: var(--weight-semibold);
-  cursor: pointer;
-}
-.editor-todo:hover {
-  text-decoration: underline;
-}
-.editor-todo .icon {
-  width: 16px;
-  height: 16px;
-}
-
-/* The inspector: the form, the problems and the details as tabs (one tab stop; the panels stay in the page). */
-.editor-inspector {
-  container-type: inline-size;
-  min-width: 0;
-  /* The containing block of what's absolutely placed inside it (visually hidden text): otherwise that sits outside the
-     scrolling inspector and makes the whole page scroll to the form's height. */
-  position: relative;
-}
-.editor:not([data-layout="canvas"]) .editor-inspector {
+.editor-document {
+  flex: 1 0 auto;
   width: 100%;
   max-width: 780px;
   margin: 0 auto;
-  padding: 0 var(--space-6) var(--space-9);
+  padding: var(--space-4) var(--space-6) var(--space-9);
 }
-.editor-translating .editor-inspector {
+.editor[data-stage="document"] .editor-document {
+  max-width: 808px;
+}
+.editor[data-mode="translate"] .editor-document {
   max-width: 1080px;
 }
-.inspector-tabs {
-  border-bottom: 1px solid var(--border);
+.editor-form-host {
+  container-type: inline-size;
+  min-width: 0;
 }
-.editor[data-layout="canvas"] .inspector-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  padding: 0 var(--space-4);
-  background: var(--surface);
-}
-.inspector-panel {
+.editor-form-body {
   display: grid;
   align-content: start;
   gap: var(--space-4);
   min-width: 0;
-  padding-top: var(--space-4);
 }
-.editor[data-layout="canvas"] .inspector-panel {
-  padding: var(--space-4) var(--space-6) var(--space-8);
+
+/* The drawer: every field, the problems, the details and the history. */
+.editor-drawer {
+  position: relative;
+  display: flex;
+  flex: 0 0 clamp(380px, 36%, 460px);
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  scroll-padding-top: 130px;
 }
-.inspector-panel > .panel {
+.editor-drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.editor-drawer-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-drawer-type {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.split-tabs.editor-drawer-tabs {
+  grid-column: 1 / -1;
+  margin-top: var(--space-3);
+  padding: 0;
+}
+.editor-drawer-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-8);
+}
+.editor-drawer-panel > .panel {
   border: 0;
   box-shadow: none;
   background: transparent;
 }
-.inspector-panel > .panel > .panel-header,
-.inspector-panel > .panel > .panel-body {
+.editor-drawer-panel > .panel > .panel-header,
+.editor-drawer-panel > .panel > .panel-body {
   padding-left: 0;
   padding-right: 0;
+}
+/* On a phone it lies over the whole stage, down to the bar. */
+@media (max-width: 820px) {
+  .editor-drawer {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border-left: 0;
+  }
+  .editor-drawer-panel {
+    padding-inline: var(--space-4);
+  }
+  .editor-title {
+    padding: var(--space-5) var(--space-4) 0;
+    font-size: 1.5rem;
+  }
+  .editor-document {
+    padding: var(--space-4) var(--space-4) var(--space-8);
+  }
+}
+/* The strip over the bar: notes about now. Several, or a long one, scroll. */
+.editor-strip {
+  display: grid;
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  background: var(--surface);
+}
+.editor-strip > .editor-slot > *,
+.editor-strip > .notice {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 .problems-check {
   margin-left: auto;
@@ -5473,17 +5572,15 @@ a.editor-layer:hover {
 .editor-note {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-1) 0 var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border: 0 solid var(--border);
   color: var(--text-2);
 }
 .editor-note > .icon {
   flex: none;
   width: 20px;
   height: 20px;
-  margin-top: 2px;
 }
 .editor-note-text {
   display: grid;
@@ -5724,85 +5821,14 @@ a.editor-layer:hover {
 }
 
 /* ---------- Write mode (docs/spec/13-admin.md#write-mode) ----------
-   The write arrangement: the document the main area, scrolling on its own; beside it a column with the preview and the
-   entry's panels as tabs (the preview is the canvas, under the column's tabs), which Preview in the header folds away.
-   Narrow and plain write mode keep the inspector's tabs, the document in the first. */
-.editor[data-layout="write"] {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.editor[data-layout="write"] .editor-body {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-columns: minmax(0, 1fr) minmax(400px, 44%);
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas:
-    "doc side"
-    "doc canvas";
-  min-height: 0;
-}
-.editor[data-layout="write"][data-side="closed"] .editor-body {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "doc";
-}
-.editor[data-layout="write"] .editor-inspector {
-  grid-area: doc;
-  grid-row: 1 / -1;
-  max-width: none;
-  margin: 0;
-  padding: 0 var(--space-7) var(--space-9);
-  overflow-y: auto;
-  background: var(--surface);
-}
-.editor[data-layout="write"] .editor-side {
-  grid-area: side;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
-}
-.editor[data-layout="write"][data-side="panel"] .editor-side {
-  grid-row: 1 / -1;
-  overflow-y: auto;
-}
-.editor[data-layout="write"] .editor-side .inspector-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  padding: 0 var(--space-4);
-  background: var(--surface);
-}
-.editor[data-layout="write"] .editor-side .inspector-panel {
-  padding: var(--space-4) var(--space-6) var(--space-8);
-}
-.editor[data-layout="write"] .editor-canvas {
-  grid-area: canvas;
-  border-left: 1px solid var(--border);
-}
-.write-panel {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-}
+   The document has the stage: the paper is the stage itself, the text a column in the middle. */
 .write-doc {
   display: grid;
+  /* No wider than the stage, whatever is in it (the text's tools scroll in their own row). */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
   padding-top: var(--space-6);
-}
-/* Narrow and plain: the document a page on the editor's background. */
-.editor:not([data-layout="write"]) .write-doc {
-  margin-top: var(--space-2);
-  padding: var(--space-6) var(--space-7) var(--space-7);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-@media (max-width: 640px) {
-  .editor:not([data-layout="write"]) .write-doc {
-    padding: var(--space-4);
-  }
 }
 .write-doc .form-field-unlabelled {
   gap: 0;
@@ -6057,7 +6083,7 @@ a.editor-layer:hover {
 /* Back to where you were: a pill at the foot of the document while there is somewhere to go back to. */
 .write-back {
   position: sticky;
-  bottom: calc(var(--bar-height) + var(--space-5));
+  bottom: var(--space-5);
   z-index: 5;
   justify-self: center;
   display: inline-flex;
@@ -6073,10 +6099,6 @@ a.editor-layer:hover {
   font-size: var(--text-sm);
   box-shadow: var(--shadow-lg);
   cursor: pointer;
-}
-/* The write arrangement scrolls in its own column, over the bar already. */
-.editor[data-layout="write"] .write-back {
-  bottom: var(--space-5);
 }
 .write-back:focus-visible {
   outline: 2px solid var(--focus);
@@ -6099,14 +6121,6 @@ a.editor-layer:hover {
 }
 
 /* The preview: the site at a real device width, scaled to fit the canvas, as tall as the canvas. */
-.editor-canvas {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  container-type: inline-size;
-  background: var(--canvas);
-}
 .preview-pane {
   display: flex;
   flex: 1 1 auto;
@@ -6114,57 +6128,15 @@ a.editor-layer:hover {
   min-width: 0;
   min-height: 0;
 }
-.preview-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: 10px var(--space-4);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-.preview-where {
-  display: flex;
-  flex: 1 1 200px;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-.preview-heading {
-  color: var(--text);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  white-space: nowrap;
-}
 /* The path gives way first, then a changeset's long name: the header and the bar have it whole. */
 .preview-layer {
   flex-shrink: 0;
-}
-.preview-where .preview-layer {
-  flex-shrink: 1;
-  min-width: 0;
 }
 .preview-layer-name {
   min-width: 0;
   overflow: hidden;
   line-height: 1.5;
   text-overflow: ellipsis;
-}
-.preview-path {
-  flex-shrink: 100;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-2);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.preview-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
 }
 .preview-devices {
   display: inline-flex;
@@ -6212,15 +6184,16 @@ a.editor-layer:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.preview-page-select {
-  min-width: 160px;
-}
 .preview-stage {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  padding: var(--space-5);
+  padding: var(--space-5) var(--space-5) 0;
+}
+/* At a desktop's width the page is the stage, from edge to edge. */
+.preview-stage-desktop {
+  padding: 0;
 }
 .preview-viewport {
   position: relative;
@@ -6228,9 +6201,38 @@ a.editor-layer:hover {
   height: var(--preview-box-height, 100%);
   margin: 0 auto;
   overflow: hidden;
-  border-radius: var(--radius-sm);
   background: #ffffff;
+}
+.preview-stage:not(.preview-stage-desktop) .preview-viewport {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 8px 30px rgb(0 0 0 / 0.1);
+}
+/* Over the page until it answers. */
+.preview-opening {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) var(--space-3);
+  max-width: calc(100% - 2 * var(--space-4));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+}
+.preview-opening[data-slow] {
+  width: max-content;
+}
+.preview-opening p {
+  margin: 0;
 }
 .preview-sizer {
   position: absolute;
@@ -6248,9 +6250,9 @@ a.editor-layer:hover {
   border: none;
   background: #ffffff;
 }
-/* The frame takes a Tab stop, and its own outline is cut off by the viewport: the ring is drawn on the viewport, over
+/* The frame takes a Tab stop (`data-focus-ring` once the focus is on something in its page), and its own outline is cut off by the viewport: the ring is drawn on the viewport, over
    the frame, which the viewport's size follows (WCAG 2.4.7). */
-.preview-viewport:focus-within::after {
+.preview-viewport:is(:focus-within, [data-focus-ring])::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -6322,12 +6324,6 @@ a.editor-layer:hover {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  .preview-path {
-    display: none;
-  }
-  .preview-stage {
-    padding: var(--space-3);
   }
 }
 
@@ -7674,34 +7670,7 @@ a.published-entry-title:hover {
   }
 }
 
-/* The narrow arrangement's preview sheet: wide, over the page from the right (the whole screen on a phone). */
-.editor[data-layout="narrow"] .editor-canvas {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 41;
-  width: min(1120px, 100vw);
-  border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-}
-.editor-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: var(--overlay);
-}
-@keyframes editor-sheet-in {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-}
-.editor[data-sheet="open"] .editor-canvas {
-  animation: editor-sheet-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-/* The tab bars (the inspector's): one tab stop, the arrow keys move along it. */
+/* The tab bars (the panel's, the drawer's): one tab stop, the arrow keys move along it. */
 .split-tabs {
   display: flex;
   align-items: center;
@@ -7764,21 +7733,17 @@ a.published-entry-title:hover {
   align-items: center;
 }
 
-/* Where the window scrolls, its own scroll-padding keeps what is scrolled to clear of the edges. */
-.editor:not([data-layout="canvas"], [data-layout="write"]) :is(.form-field, .conflict) {
+/* What is scrolled to keeps clear of the stage's edges. */
+.editor :is(.form-field, .conflict) {
   scroll-margin-top: var(--space-4);
 }
 
-/* The rich-text toolbar stays in view under the inspector's tabs (Canvas), at the document's top (write mode, wide), or at the window's top. */
-.editor[data-layout="canvas"] .rt-toolbar {
-  top: 45px;
-}
-.editor:not([data-layout="canvas"]) .rt-toolbar {
+/* The rich-text toolbar stays in view: at the stage's top, or under the drawer's head. */
+.editor-stage .rt-toolbar {
   top: 0;
 }
-/* Write mode on a wide screen: the document scrolls in its own column, so the toolbar sticks to that column's top. */
-.editor[data-layout="write"] .rt-toolbar {
-  top: 0;
+.editor-drawer .rt-toolbar {
+  top: 118px;
 }
 .editor-form .rt-toolbar {
   padding: var(--space-1) 6px;
@@ -7787,36 +7752,6 @@ a.published-entry-title:hover {
   padding: var(--space-4) 18px;
   font-size: 1.03125rem;
   line-height: 1.65;
-}
-
-@media (max-width: 1180px) {
-  .editor-header {
-    padding: var(--space-4) var(--space-6) 14px;
-  }
-}
-@media (max-width: 820px) {
-  .editor[data-layout="narrow"] .editor-canvas {
-    width: 100vw;
-    border-left: 0;
-  }
-  .editor-header {
-    padding: var(--space-3) var(--space-4);
-  }
-  .editor-title {
-    flex-basis: 100%;
-    font-size: 1.5rem;
-  }
-  .editor-actions {
-    justify-content: flex-start;
-    width: 100%;
-  }
-  .editor-todo {
-    width: 100%;
-    margin-left: 0;
-  }
-  .editor:not([data-layout="canvas"]) .editor-inspector {
-    padding: 0 var(--space-4) var(--space-8);
-  }
 }
 
 /* ---------- Content (M14-A) ---------- */
@@ -9030,7 +8965,7 @@ a.asset-card:focus-visible {
 .where-used-fields {
   font-size: var(--text-xs);
 }
-.inspector-panel .where-used {
+.editor-drawer-panel .where-used {
   margin-top: var(--space-4);
 }
 

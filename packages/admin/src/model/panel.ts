@@ -1,6 +1,6 @@
 // The frame's panel as a person left it (docs/spec/13-admin.md#structure): open or closed where it stands beside the
 // page, and its tab, kept in this browser per signed-in user (`aronia:panel:{user}`). It names no content, so signing out
-// keeps it, as it keeps the arrangement of a write mode type.
+// keeps it, as it keeps the drawer's.
 
 export type PanelTab = "site" | "today" | "assistant";
 

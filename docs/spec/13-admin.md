@@ -108,7 +108,7 @@ preview and the compare route.
   (`aria-expanded`). Then come the **address as steps** (a `nav` named "Breadcrumb", the last step `aria-current="page"`: the section by
   default; a page names its own with `useBreadcrumbs`) and, at the end, the working-in switch. A page draws its modes and its one
   main action in the bar with `<BarSlot place="modes">` and `<BarSlot place="action">` (`components/frame.tsx`), and its save
-  state beside the working-in switch with `<BarSlot place="state">`. No page does yet: the entry editor keeps its own header rows.
+  state beside the working-in switch with `<BarSlot place="state">`. The entry editor's are in [The bar](#the-bar).
 - **On a phone** the steps shorten to a back arrow and the page's name. The switch, with the layer's name alone, stands under
   them, after the save state's icon, and the main action is at the end. A page's modes are a row of their own over that. They are
   so up to 1023 px, too.
@@ -246,13 +246,13 @@ published in Docs; screenshots in `artifacts/admin-shots/multisite/`.
 - Where the environment's policy needs approval for direct publishes, the shared draft is still where editing happens;
   publishing goes through a changeset ([Publishing](#publishing)).
 
-*As built (M12-B)*: the **working-in switch** is in the header beside the site switcher (`components/WorkingIn.tsx`),
+*As built (M12-B)*: the **working-in switch** is in the bar (`components/WorkingIn.tsx`),
 shown to an actor who may run `entries.update` and `changesets.list`. Its menu offers the shared draft, the current
 changeset and the open changesets `changesets.list` returns (agents' among them, by their title or the agent's name), and
 **New changeset…** (`changesets.create` with a title and description), which switches to it. The choice is per tab
 (`sessionStorage`, `aronia:working-in`, read and written inside `try`), and the editor's address carries it
 (`?changeset=`): opening an entry while the tab works in a changeset opens it there, a link into a changeset (a
-review's) makes the tab work in it, and switching in the header moves the open form. A banner on every page names the
+review's) makes the tab work in it, and switching in the bar moves the open form. A banner on every page names the
 changeset (a link to it) with **Back to the shared draft**; when the changeset no longer takes edits (not open, in
 review or approved) it says so. Home's recent entries are read in the changeset's view. Which changesets the actor can
 write to stays the core's: a write the core refuses is held in the form as any refusal is.
@@ -318,90 +318,98 @@ refusal's plain words.
 
 ### Layout
 
-The **Canvas** layout ([Look and layout](#look-and-layout), M16): on a wide screen (1180 px and up) the site's
-**preview** ([Preview](#preview)) is the main area and the form generated from the model is an **inspector** column
-on the right (380 to 460 px, by the room the panel leaves). Below that width the form is
-a centred column and the preview opens as a wide sheet over it (Preview in the header); on a phone the sheet takes the
-screen. An entry without a route (an author, a menu) previews through the pages that use it, or, when none does, its
-form takes the page's width. Translation mode needs two columns of form: it uses the narrow arrangement (the form
-centred, the preview as a sheet) at any width. Clicking a region in the preview focuses its field; focusing a field
-outlines its regions in the preview. Navigating inside the preview to another entry's page opens that entry's form
-beside it (the preview stays on the page, without loading it again).
+The entry has the **stage** ([Structure](#structure)): its page, on the real site, from the window's top to the bar. The person
+goes around the site, changes the page or translates it there ([Modes](#modes)). The form generated from the model is in a
+[drawer](#the-drawer) on the right, closed at first. The [bar](#the-bar) says whether what is typed is saved and holds the one main
+action. There is no header and no toolbar over the page.
 
-The editor's header is two rows above both. The first holds the entry's title, the save state and the actions: History
-and Publish (or Request review), with Save version, Duplicate, Unpublish, Discard and Delete in its "…" menu. The
-second, quieter row says where edits go (the changeset or the shared draft), the type, the locale switcher with each
-variant's status (draft, published, changed, scheduled, deleted), Translate, who else has it open
-([Edit leases](#edit-leases)), and at its end how many problems the last check found, which leads to them.
+What has the stage is one of three (`data-stage` on the editor):
 
-*As built (M16-C)*: `editor/EntryEditor.tsx` picks the arrangement with `editorArrangement` (`editor/preview/layout.tsx`:
-`canvas` from 1180 px, `CANVAS_QUERY`, unless translating; `narrow` below it or when translating; `plain` when there is
-nothing to preview: no preview URL, no site, no `preview.createToken`, or an entry without a route that no page uses),
-written on the editor as `data-layout`. **Canvas**: the width is the window's, so opening or closing the panel never changes the arrangement; the header
-(`editor/EditorHeader.tsx`, presentational) spans the width; under it the preview canvas fills the rest of the window
-down to the bar on the left and the inspector (`.editor-inspector`, `clamp(380px, 42%, 460px)`, its own scroll, first in the DOM so Tab reaches the form
-before the frame) sits on the right. The inspector's tabs are **Fields**, **Problems** (with the last check's count)
-and **Details** (the entry panel, and where used for an asset): WAI-ARIA tabs (`TabBar`, a roving tabindex, arrows,
-Home, End), opening on Fields for every form, with every panel kept mounted and `hidden`, so the
-form's state, the problems found and the rich-text editors survive a switch. **Check for problems** is in the "…" menu
-and on the Problems tab; it opens that tab, and **Go to field** (or a region clicked in the preview) goes back to
-Fields. A problem with a list item itself (a component of a type its list doesn't take) is on the item's card, collapsed or
-open, in write mode too and above the item's fields in full screen; Go to field focuses the card's toggle, which it
-describes. **Narrow**: the form is a centred column (780 px, 1080 px in translation mode, where each field shows the
-other locale beside it), and the header's **Preview** (`aria-haspopup="dialog"`, `aria-expanded`) opens the preview as
-a **modal sheet** from the right, `min(1120px, 100vw)` wide (since M16-D; its scrim covers the panel and the bar too) and the whole screen at 820 px and below. It is a
-`role="dialog"` with `aria-modal`, named by the pane's "Preview" heading: opening it moves focus to its **Close the
-preview** button, everything outside it is made `inert` (the siblings of each of its ancestors), Escape, Close or the
-scrim close it and focus goes back to Preview; a region clicked in it closes it and focuses the field. The pane is made
-the first time the sheet opens and then kept (hidden while closed), so reopening shows the page it showed without a
-new token or stream. **The header**: row one is the title (the page's `h1`), the save state, Preview (narrow only),
-History, the primary action (Publish…, Request review, or the changeset's Publish…) and the "…" menu (Check for
-problems, Save a version, Duplicate, then apart Unpublish (a published entry), Discard and Delete), each shown only when
-the actor may run it; row two is where edits go (the changeset's token in its colour, a link to it, an agent's with its
-spark, or a neutral *Shared draft*), the type, the locale switcher, Translate, who else has the entry open (avatars, an
-agent as its spark) and, at its end, the amber "{n} problems to fix", which opens the Problems tab. **The form** takes
-M16's look: flat sections, hairline fields with 6 px radii, a red asterisk after the label of a required field and
-a small grey globe after an invariant one's (both explained by a one-line legend above the form, and said in the field's
-description for screen readers; in a locale other than the site's first, a writable invariant field's globe has
-"Shared by all languages" beside it), help text, the
-slug in a box with the page's place before it (host and parent
-path, hidden from screen readers), the conflict and conflict-marker boxes in amber with the two values side by side
-(stacked in a column under 560 px: the inspector), and leases as neutral notes (an agent's by its spark and name, no
-tinted box). In a changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from
-`entries.diff` (published to the changeset's draft, read again with each revision; nothing for an entry never
-published). Left out: a lease line beside each field (leases are per variant, so there is no field-level presence to
-show) and the prototype's "1 thing to decide before review" wording (the count is the last check's problems).
+- **`page`**: the entry's page ([Preview](#preview)). An entry without a page of its own (an author, a menu) shows the page that uses
+  it. Where several do, the stage lists them.
+- **`document`**: a `[WriteMode]` type in Edit ([Write mode](#write-mode)).
+- **`form`**: the form as a plain document (780 px at most, 1080 px beside another language). This is Translate, an asset, an entry
+  no page uses, a site without a preview address, and a person who can't run `preview.createToken`.
 
-*As built (M16-D)*: the narrow sheet is `min(1120px, 100vw)` with its scrim above the panel and the bar (at 1024 px nothing of
-them shows), and `useSheet` leaves `aria-live` regions out of what it makes inert, so the save state and other
-announcements still speak while it is open. Widening past 1180 px with focus in the sheet moves focus to the Fields tab
-(the sheet and its Close button go). The preview's layer badge keeps its width and only the path ellipsizes. The slug's
-prefix is left out when the entry has no URL yet, and when room is short the host gives way before the parent path. On
-a phone Translate shares the meta row as its globe alone (its name stays for screen readers), so the header is three
-lines. **An asset's form** never takes Canvas: it stays in the centred column at every width, so the focal point picker
-is as large as the column allows (its own preview is the image), and the pages that use it open from Preview as the
-sheet.
+*As built (the redesign's B1)*: `EntryEditor.tsx` holds the form and its session. `EditorStage.tsx`'s `EditorLayout` is the
+frame around it, not keyed by the entry. It renders the stage, the drawer, the strip over the bar and the announcer, and gives the
+form their elements. The form (`Editor`, keyed by entry, locale, layer and reload) draws into them with `createPortal`, and tells
+the frame what has the stage, the modes and what the page previews (`setChrome`). While the pages that use an entry are read it
+says nothing, and the frame keeps what it had. So the page's iframe is never moved or remounted by another entry, mode, drawer, tab,
+width or language (`test/stage.test.tsx`).
 
-*As built (the frame outlives the form)*: `EntryEditor.tsx` splits the editor in two. `EditorLayout`, not keyed by the
-entry, renders the `.editor` element (`data-layout`, `data-sheet`, `editor-translating`), an empty slot for the header
-(`.editor-slot`, `display: contents`), the `.editor-inspector`, the preview canvas with its pane, the sheet's scrim and
-the announcer, and owns the sheet (open, made, `useSheet`, focus back to Preview) and the folded rail. The form
-(`Editor`, keyed by entry, locale, layer and reload) renders its header and inspector into those slots with
-`createPortal` and tells the frame its arrangement, translation mode and what the pane previews (`setChrome`; while the
-pages that use an entry without a route are read it says nothing, so the frame keeps its arrangement and the preview).
-So switching entries never moves or remounts the iframe. The arrangement can change under an open form (those pages or
-the sites read, the window resized), so the form is one element in all of them, never one per arrangement: the field
-`?field=` focused, and the caret, stay while its panel is the one shown (a narrow window opens on the tab the side column
-had). While the next entry is read the previous form stays on screen
-(its header, the frame and the preview), the inspector `aria-busy` with *Loading…* in place of its tabs and panels, and
-its leave check stands down (the address already moved on; the router asked it before). Focus that was in the old form
-goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
-to the new page's heading either).
+The form is one element too. It moves between the stage and the drawer's Fields with its focus and its caret, and is never drawn
+twice. A form that had the focus when the page takes the stage opens the drawer, so the person goes on typing. While the next
+entry is read the previous one stays, the stage `aria-busy`, and the drawer says *Loading…*. Focus that was in the old form goes to
+the new page's heading. Focus in the page's frame stays there. The heading is the page's `h1`, first on the stage. It shows over a
+form and is for screen readers elsewhere.
+
+### Modes
+
+One joined control in the bar (`ModeControl`):
+
+| Mode | What it does |
+|---|---|
+| **Browse** | The page works as on the site. Its links lead to their pages, and the stage follows to those entries. Nothing on it opens a field |
+| **Edit** | Plain text is edited in place, and any other region opens its field in the drawer ([On the page](#on-the-page)). A `[WriteMode]` type shows its document |
+| **Translate** | The form beside another language ([Locales and translation mode](#locales-and-translation-mode)), for a type with languages and a site with more than one |
+
+A page opens in Browse, and an entry just made opens in Edit. A mode that can't be had leaves the control: Browse where there is no
+page, Edit and Translate for a person who may only read. With one mode left there is no control. The mode is in the address
+(`?mode=edit`), which a link to another page keeps, so a reload and Back work. A link to a field (`?field=`) opens in Edit.
+
+The entry's lease is held while the person can change it: in Edit and Translate, and in Browse while the drawer shows the fields
+([Edit leases](#edit-leases)). So looking around the site keeps nobody out. In Browse the frame is told so with `aronia:browse`
+([07](07-frontend.md#browsing-the-page)), only when its overlay named the feature. With an older overlay the regions are still
+outlined, and a click on one does nothing.
+
+### The drawer
+
+**All fields** in the bar opens the drawer (`EditorDrawer.tsx`): the entry's name and type, a close button and four tabs.
+
+- **Fields**: the form, unless it has the stage. The button then reads **Details**.
+- **Problems**: what the last check found, with its count.
+- **Details**: the facts, the page's numbers, visibility, and where used for an asset.
+- **History** ([Saving](#saving)).
+
+They are WAI-ARIA tabs (`TabBar`). The form is always mounted, so autosave, conflicts, leases and problems work while the drawer is
+closed. **Go to field**, a region clicked in Edit, a link to a field and a conflict open the drawer at that field.
+
+From 821 px the drawer stands beside the page (`clamp(380px, 36%, 460px)`), which is scaled to the room that is left. At 820 px and
+below it lies over the page, down to the bar. The page is then `inert`, and Escape closes the drawer. The bar and the panel are
+within reach either way. Whether it is open, and its tab, are remembered per person (`aronia:drawer:{user}` in `localStorage`,
+`model/drawer.ts`). Only the person's own choice is: what the editor opens for them isn't. Over the page it always starts closed.
+Closing it puts the focus back on its button.
+
+### The bar
+
+What the entry adds to the frame's bar (`EditorBar.tsx`), from the left:
+
+- The **modes**.
+- The **view menu** (`preview/ViewMenu.tsx`): the width the page is drawn at and the scale, the pages that use an entry without one,
+  Reload, Open in a new tab and Full screen.
+- The **language**, each with its variant's status.
+- **Who else** has the entry open, and the **save state** as an icon and a word, with **Try again** when saving failed.
+- **All fields**.
+- The **"…" menu**: Check for problems, Save a version and Duplicate, then apart Unpublish, Discard and Delete. Each shows only when
+  the actor may run it.
+- The **main action**, always one: **Publish…**, **Request review** or the changeset's **Publish…**. **3 things to fix** takes its place
+  when the last check found problems or an edit waits for a decision, and goes to the first. **Nothing to publish** is a
+  text with a check mark. A person who may not publish has none.
+
+At 820 px and below the buttons are icons with their names for screen readers, and the main action is a shorter word. With large
+text the parts wrap and never cover each other (`barSize` in `components/Bar.tsx` measures the room in the text's own size).
+
+### Notes
+
+A strip over the bar says what the person must know now, whatever has the stage (`EditorNotices.tsx`): someone else's edits here with
+**Take over**, work that a review request moved into a changeset, conflicts, and a change that isn't saved. What is always so of the
+entry stands at the top of the form: that it can only be read and why, or that its site has no preview.
 
 ### Write mode
 
-A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens as **one document** instead of a form beside the
-preview: for articles, guides and other entries that are mostly writing. The layout comes from the model alone, with no
+A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens in Edit as **one document** instead of its
+page: for articles, guides and other entries that are mostly writing. The layout comes from the model alone, with no
 main field and no per-field roles. A new entry opens with its type's starting content ([03](03-content-model.md#starting-content))
 already in its places, read from the entry like any other value; the admin holds no rule of its own about it:
 
@@ -427,27 +435,34 @@ already in its places, read from the entry like any other value; the admin holds
   **text-like type** when it allows exactly one (a component type whose only visible field is rich text or multi-line
   text), the text moved into it.
 
-The header has a switch, **Write / Canvas**, remembered per person and type in the browser; Write is the default. Canvas is
-the ordinary layout. On a wide screen the document is the main area and the side beside it holds **Preview**, **Problems**
-and **Details** as tabs; the header's Preview opens and closes the side. Below the canvas width the document is a centred
-column and Preview opens the sheet as in the narrow layout. Translation mode, which needs two columns of form, and an
-asset's form never use write mode. Write mode is the form laid out another way: the same rows, rules and writes (conflicts,
-leases, read-only fields, "Changed in", the preview's links both ways, Go to field, which opens a chip when the field is in one).
+Browse shows the entry's page, and Edit the document, on the same stage. There is no other switch. The document is the form laid out
+another way: the same rows, rules and writes (conflicts, leases, read-only fields, "Changed in", Go to field, which opens a chip when
+the field is in one). The drawer has Problems, Details and History beside it. Translate, which needs two columns of form, and an asset
+never use the document. A region of the page can't be edited in place on the stage for these types, since Edit shows the document. The
+[full screen](#full-screen-m22-a) still can.
 
 *As built*: `model/writeMode.ts` is the layout (`writeLayout`: places with their role, chips by group; `opensInWriteMode`).
-`editorArrangement` gains `write`; `EditorLayout` keeps a side slot (`.editor-side`, `data-side` `closed`, `preview` or
-`panel`) before the canvas, and the canvas is the side's Preview panel, so switching never remounts the frame. The form
+The form
 renders `editor/write/WriteDocument.tsx` in place of the sections: each place is a `FieldRow` with an `appearance`
 (`title`, `lede`, `place`, `block`, `chip`; editors may style by it and hold no rule because of it); the chips are a
 group (`About this {type}`) of buttons with `aria-expanded` and `aria-controls` on a `role="dialog"` popover placed by
 `fieldPlacement`'s `placeOn`. "Elsewhere" is a context (`editor/elsewhere.ts`) the document provides and the `/` menu and
 the list line read; going there records where focus was, and Escape (while no menu, chip or dialog is open) or the Back
 pill returns to it. The menu reads the form's values when it opens, and each action checks again before writing (a
-single component that was filled in since is never replaced). The list line (`ListLine.tsx`) is a combobox over the same menu. The choice is
-`aronia:arrangement:{user}:{type}` in `localStorage`. Strings are `write.*`. Tests: `test/write-mode.test.tsx`; the
+single component that was filled in since is never replaced). The list line (`ListLine.tsx`) is a combobox over the same menu. Strings are `write.*`. Tests: `test/write-mode.test.tsx`; the
 browser's is `writemodeFlow` (`E2E_ONLY=writemode`), and the demonstration's `write` scene.
 
 ### The form
+
+Sections are flat, with hairline fields and 6 px radii. A required field has a red asterisk after its label, and an invariant one a small
+grey globe. A one-line legend over the form explains both, and each field's description says it for screen readers. In a locale other
+than the site's first, a writable invariant field's globe has "Shared by all languages" beside it. The slug is in a box with the page's
+place before it (host and parent path, hidden from screen readers), where the host gives way before the parent path, and the place is
+left out while the entry has no URL. Conflict boxes are amber with the two values side by side, stacked in a column under 560 px. In a
+changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from `entries.diff` (published to the
+changeset's draft, read again with each revision; nothing for an entry never published). A problem with a list item itself (a component
+of a type its list doesn't take) is on the item's card, collapsed or open, and Go to field focuses the card's toggle, which it
+describes. An asset's form keeps its centred column at every width, so the focal point picker is as large as the column allows.
 
 Each field shows its label and description from the manifest, falling back to the field's key
 ([Languages](#languages)). Fields are ordered by `[Display(Order)]`, then declaration order, and grouped by
@@ -661,10 +676,6 @@ editor but rich text's, saving, validation and leases; the preview pane, rich-te
 M15, History, Restore, Discard, the locale switcher's Add locale, translation mode and the picker's Create new with
 M12-B (as built below). Decisions the sections here leave open:
 
-- **Layout.** Until the preview pane comes, the side column holds the **problems panel** and an **entry panel** (each
-  locale's status, linked to its form, who has it open, the last edit, when it was published, its address). Below
-  860 px the form is one column, the problems panel above the form and the entry panel below it. Since M13-B these
-  panels share the side column with the preview as tabs (*As built (M13-B)* under [Preview](#preview)).
 - **The registry** is `packages/admin/src/editor/builtins.ts`: `{ kind, format?, component, labelling }`, where
   `labelling` says whether the field's label is a `<label>` for one control or names a group (`fieldset`/`legend`
   semantics through `role="group"`). The form looks every field up there (a format first, then the kind) and falls
@@ -708,7 +719,7 @@ M12-B (as built below). Decisions the sections here leave open:
   shown in the form with the core's message on the field and **Try again** / **Discard yours**, and the rest is sent
   again. A value refused in an item that was also moved holds the value, not the move, so the list keeps the order shown.
   A refusal that names no change (a closed changeset, a blocking lease, a permission) holds the whole batch.
-  The header says **Needs your attention** while anything is held or in a conflict, and a notice above the form lists
+  The bar says **Needs your attention** while anything is held or in a conflict, and a notice above the form lists
   what isn't saved (with conflicts that have no field of their own: a changed item someone removed, or one you removed
   that someone changed). Before holding anything, the form reads the draft again: if it moved since the batch's
   revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
@@ -794,13 +805,12 @@ A type has languages when any of its fields is localized, as the core decides wh
 where it reads the manifest (`readForm`, `model/form.ts`), and the switcher, translation mode, creating, publishing and
 the type lists all follow it. The sample's `author`, with only its `bio` localized, has languages.
 
-*As built (M12-B)*: the **locale switcher** is a menu beside the status in the editor's header
+*As built (M12-B)*: the **locale switcher** is a menu in the editor's bar
 (`editor/locales.tsx`): the site's locales (the entry's own first when it has no site) in the site's order, each
 existing variant with its status in the form's layer, and under "Not translated yet" **Add {language}…** (when the actor
 may run `entries.addLocale` and the form isn't read-only). Add locale asks for a copy of an existing locale (the current
 one by default) or empty fields, writes what was typed first, calls `entries.addLocale` in the form's layer, and opens the
-new variant. The locale is in the address (`?locale=`). **Translation mode** is a toggle in the header (kept per tab,
-`aronia:translation`); a bar picks the other locale, by default the site's default locale when the form is in another
+new variant. The locale is in the address (`?locale=`). **Translation mode** is the bar's **Translate** ([Modes](#modes)); a line over the form picks the other locale, by default the site's default locale when the form is in another
 one, else the locale the person last had open for this entry, else the first other variant. Beside each localized
 field that isn't a container (components, objects and lists are walked into, so nested fields are matched by item key)
 it shows the other locale's value read-only (its draft in the layer, else published, as `entries.get` gives it; read
@@ -812,7 +822,7 @@ again every 30 seconds) with **Copy**, an ordinary `set` of that path; "Same as 
 - **Autosave.** A field's change is written about a second after typing stops, and at once on blur, navigation or
   closing the tab. Each write is `entries.update` with the paths that changed only (`set`, `unset` and `ops`, never
   `replacePart`), the draft revision the form last saw, and an idempotency key, so a retry after a dropped connection
-  writes once. The header shows Saving, Saved or Not saved (with a retry), and leaving the page with unsent changes
+  writes once. The bar shows Saving, Saved or Not saved (with a retry), and leaving the page with unsent changes
   asks first.
 - **Concurrent changes.** A patch applies unless a top-level field it touches changed since its revision
   ([03](03-content-model.md#the-shared-draft-the-everyday-flow)). On a `conflict`, the admin reads the draft again. When
@@ -850,7 +860,7 @@ read, with no extra request per reference; a marker's sides carry the same refer
 (`entries.get` expands them, and `entries.getVersion` for the base side), so both sides show their titles and their
 addresses where two share one. **Restore…** runs `entries.restoreVersion` as a dry
 run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
-gave one. **Discard draft…** (in the header's More menu, for an actor who may run `drafts.discard`) asks for this
+gave one. **Discard draft…** (in the bar's "…" menu, for an actor who may run `drafts.discard`) asks for this
 locale's variant or every part (a localized type), runs the dry run (each part's changed fields and conflicts, plus the
 changes in the form that aren't saved), says the draft is kept in the history, and discards with the confirm token;
 the form then opens afresh (in the entry's language when the variant went with its draft). The typed client passes a
@@ -901,7 +911,7 @@ publishing does.
   confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
   builds a confirmation of its own.
 
-*As built (M15-A)*: the editor's header has **Publish…** (`editor/PublishEntry.tsx`). From the shared draft it writes
+*As built (M15-A)*: the editor's bar has **Publish…** (`editor/PublishEntry.tsx`). From the shared draft it writes
 what the form holds, runs `entries.publish` as a dry run and shows the languages it publishes (the shared fields named as
 such), the fields that change (by their labels, from the result's `changes`), the address, or that there is nothing to
 publish; a refusal shows each error linked to its entry, locale and field, and a `requiredRefNotLive` error names the
@@ -932,8 +942,8 @@ Who may read an entry ([09](09-security.md#visibility-m20)) sits beside its plac
   by everyone").
 - Previewing as a visitor in a given group comes later; a preview shows every visibility.
 
-*As built (M20-D)*: the panel is `editor/VisibilityPanel.tsx`, in the editor's Details tab under the entry's facts (the
-Details tab is where placement lives since M16-C), for every entry type, assets included: that is where an asset's
+*As built (M20-D)*: the panel is `editor/VisibilityPanel.tsx`, in the drawer's Details tab under the entry's facts (where
+placement lives), for every entry type, assets included: that is where an asset's
 visibility is set, from the media library's card. It reads the pages above the entry one `entries.get` at a time in the
 editor's layer (nearest first; a requirement is named once, at the nearest page that sets it, ancestor types' minimums
 included), and shows who reads the entry on the site in the end (own, type minimum and inherited, as words: "Members or
@@ -972,7 +982,7 @@ An open form holds an **edit lease** on the parts it edits, so others see who is
 - **Holding:** `drafts.lease` takes or renews it every 30 seconds while the tab is visible; it lapses 2 minutes after
   the last renewal, and `drafts.releaseLease` gives it up when the form closes. The same person's other tabs share it.
 - **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases (`leases: [{ locale, layer, actor,
-  name, since, expiresAt }]`), so lists and the tree show who is editing, and the form's header shows the holder.
+  name, since, expiresAt }]`), so lists and the tree show who is editing, and the entry's bar shows the holder.
 - **Writing under someone else's lease:** a write to a leased part by another actor (agents and the CLI included) gets
   a `leasedBy` warning naming the holder, shown in the CLI's and MCP's results too. With `Aronia:Leases:Blocking` it is
   `refused`/`draftLeased` instead, for every actor but the holder.
@@ -1043,15 +1053,10 @@ leaves open:
 - Front ends without `editable()` still preview; only the focus and highlight links are missing.
 
 *As built (M13-B)*: the pane is `editor/preview/` (`PreviewPane.tsx`, `link.ts` for the link and the message channel,
-`layout.tsx` for the tab bar). Decisions the points above leave open:
+`ViewMenu.tsx` for the bar's menu). Decisions the points above leave open:
 
-- **Layout.** At 1200 px and wider the editor is the form and a side column whose tabs are **Preview**, **Problems** and
-  **Details** (the entry panel); the column collapses to a rail of the same three (remembered for the tab's session,
-  as is the chosen tab), and the form then takes the width. From 760 to 1199 px the editor has two tabs, **Form** and
-  **Preview**, with the problems and entry panels under the form. Below 760 px there is no pane (the form as before;
-  the site opens in its own tab from a changeset's preview link). The pane shows only when the page has a preview URL,
-  the entry has a site and the actor may run `preview.createToken`. Check for problems opens the Problems tab (or the
-  Form tab).
+- **Place.** The page has the stage in Browse and Edit ([Layout](#layout)). It shows only when the page has a preview URL, the entry has
+  a site and the actor may run `preview.createToken`; otherwise the form has the stage and says why.
 - **The token** is made for the form's layer (`{ site, shared: true }`, or `{ site, changesets: [id] }`) when the pane
   opens, in the admin's shown language (`language`; the query key includes it, so switching the UI language makes a
   token again), and made again 45 seconds before it expires (preview tokens end with the session token that made them, 15
@@ -1068,27 +1073,24 @@ layer's draft route, M15-B). A page
   form's locale (`entries.whereUsed`, the shared draft's or the working changeset's, each page once, only pages with an
   address; of the rows the core gives per referring locale, the form's locale's, else the invariant one, else the
   first; an entry without locales of its own has no form locale, so the locale in its address counts, which a region
-  clicked in the preview puts there, else the site's default), and the pane opens the one chosen, with **Other pages** back to the list. The list is empty-stated when no
-  page uses it. An entry outside any site (an author, a tag) previews on the site chosen in the header.
-- **The device widths** are full width, tablet (768 px) and phone (390 px), a toggle group remembered per browser; a
-  narrower device is drawn at its width and scaled down to fit the pane when the pane is narrower (CSS variables set
-  from a `ResizeObserver`, since the CSP allows no inline style). **Reload** loads the link again.
+  clicked in the preview puts there, else the site's default), and the pane opens the one chosen, or the only one there is. The view menu lists them all. The list is empty-stated when no
+  page uses it. An entry outside any site (an author, a tag) previews on the chosen site.
+- **The device widths** are in the view menu, with **Reload**, which loads the link again (*Real widths* below).
 - **Focus from the preview** (`aronia:focus` from the frame's window and the preview URL's origin, version 2, else
   ignored): the same entry and locale reveals the field (collapsed items opened, scrolled into view, its input, its own rich
   text (never a list item's inside it) or a node view's field focused, or, for an editor that is a group (a list, references, a choice, sections), the
   group itself, named by its label; a path the form has no row for falls back to its closest parent) and marks it, as
   **Go to field** does, with a violet edge and a faint violet wash until focus or a click goes elsewhere; another locale
-  or entry opens that form at the field (`?field=`). The form is shown first: its tab, and the narrow arrangement's sheet
-  closes.
+  or entry opens that form at the field (`?field=`). The drawer opens at the
+  form first. In Browse nothing opens, whatever the overlay sends.
 - **Highlight to the preview**: focusing anything inside a field's row or a list item's header posts
   `aronia:highlight` with that path (an item's whole path for its header); the last one is sent again when the overlay
   says it is ready (a new page, a refresh).
 - **Trust.** Messages are posted with the preview origin as their target and accepted only from the frame's own window
   with that origin; the frame has `referrerpolicy="no-referrer"`. The site's overlay accepts highlights only from the
   admin origin the CMS confirmed in the handshake ([07](07-frontend.md#the-admin-preview-pane)).
-- **Accessibility.** The frame is titled "Preview of {title}"; the toolbar is a labelled `role="toolbar"`; the tab bars
-  are WAI-ARIA tabs with a roving tabindex (arrows, Home, End); every control has a label, and the collapse control
-  says what it hides.
+- **Accessibility.** The frame is titled "Preview of {title}"; every control has a label.
+  Browse is how a keyboard goes through the page as a visitor, and Edit is the drawer's form.
 - **Left for later**: optimistic in-place text updates ([07](07-frontend.md#preview)); since M17-B, [On the page](#on-the-page).
 
 *As built (M14-A)*, the pane's carry-overs:
@@ -1104,9 +1106,7 @@ layer's draft route, M15-B). A page
   duplicate never loads the site with the copied slot before the original could answer; and a tab coming back into
   view claims again, so when the original was frozen in the background (it answered nobody and the duplicate kept the
   slot), the original takes a new one.
-- **Mounted while it shows.** The pane is rendered only while it is visible (the Preview tab, or the side column on
-  its Preview tab), so a hidden pane holds no frame or stream; shown again, it opens the page it showed last. Its token
-  isn't renewed while the admin's tab is in the background (a stale one is fetched when the tab comes back).
+- **Renewing.** The pane's token isn't renewed while the admin's tab is in the background (a stale one is fetched when the tab comes back).
 - The pane follows client-side navigation in the site (`aronia:ready` again), the frame is sandboxed, and a region's
   focus from the site counts only after a person's click or key press there.
 
@@ -1127,25 +1127,21 @@ layer's draft route, M15-B). A page
   frame already shows the new entry's page (paths compared without a trailing slash) or while its page is still being
   read, so nothing loads again. A region clicked for an entry without a route keeps the page it was clicked on (chosen
   in the page picker once the pages that use the entry are read, when it is one of them); a region of another entry
-  with a page opens that page. In the narrow arrangement the sheet stays open on a page followed while the form behind it
-  switches; a region clicked closes it, whichever entry's, since the field it points at is behind it.
+  with a page opens that page.
 
 
-*As built (M16-C)*, the preview in the Canvas layout ([Layout](#layout)):
+*As built (M16-C, on the stage since the redesign's B1)*:
 
-- **Real widths.** The device control is a segmented group of **Desktop** (1280 px), **Tablet** (768 px) and **Phone**
-  (390 px) (`DEVICE_PIXELS` in `link.ts`, remembered per browser): the site is always laid out at that width and scaled
-  with a transform to fit the canvas's width (never above 100 %), and the frame is as tall as the canvas allows (its
-  height is the available height divided by the scale), so a scaled-down desktop still fills the canvas. Beside the
-  control: "1280 px · shown at 68 %" (localized; just "390 px" at full size). Sizes are set as custom properties from a
-  `ResizeObserver` (`--preview-scale`, `--preview-width`, `--preview-height` and the box's), never a `style` attribute;
-  the focus ring is drawn by the viewport around the scaled box, so it lines up with what shows.
-- **The toolbar** names the layer it shows (*Shared drafts*, or the changeset's token) and the page's path, then the
-  device control, the scale, Reload and Open in a new tab; an entry without a route has its page picker there.
-- **Mounted while it shows** (M14-A) is replaced: in the Canvas layout the pane shows whenever the editor does; in the
-  narrow arrangement it is made on the sheet's first opening and kept while the sheet is closed (no stream is lost and
-  the token goes on renewing until the editor closes). M13-B's side column with its collapse rail and the tablet's
-  Form/Preview tabs are gone; below 760 px the preview is the phone's full-screen sheet rather than none.
+- **Real widths.** The view menu has **Desktop** (1280 px), **Tablet** (768 px) and **Phone** (390 px) (`DEVICE_PIXELS` in `link.ts`,
+  remembered per browser). The site is always laid out at that width, and scaled with a transform where the stage is narrower. Where
+  the stage is wider than 1280 px, Desktop is the stage's own width. On a phone the first choice is the phone's own. The menu says
+  "1280 px · shown at 68 %", or just "390 px" at full size. Sizes are set as custom properties from a `ResizeObserver` (`--preview-scale`,
+  `--preview-width`, `--preview-height` and the box's), never a `style` attribute. The focus ring is drawn by the viewport around the
+  scaled box, so it lines up with what shows.
+- **Mounted once.** The page is made the first time it has the stage, then kept, `hidden` while the document or the form has it. No stream
+  is lost, and the token goes on renewing until the editor closes.
+- **Loading and failing.** The stage says that the page is on its way. When it can't be reached or takes too long, it says so with **Try
+  again** and **All fields**.
 - A renewal more than about 24 days away (a far expiry in tests) is capped to the longest timer a browser runs, which
   would otherwise fire at once.
 
@@ -1155,7 +1151,7 @@ layer's draft route, M15-B). A page
 `editable()`, follows the form as an editor types, and takes plain text edits itself.
 
 - **Stega (M17-A).** The pane's reads carry stega marks unless the host or the front end turns them off; nothing in
-  the admin changes for it: a region found from a mark sends `aronia:focus` like any other. The pane's toolbar has no
+  the admin changes for it: a region found from a mark sends `aronia:focus` like any other. The admin has no
   switch for it.
 - **Patches (M17-B).** A field editor that holds plain text (`text` with no `[Format]`, single- or multi-line) posts
   `aronia:patch` with the value it shows as the editor types, at most once per animation frame, through the pane's
@@ -1232,7 +1228,7 @@ visitor sees it, editing on it, and (with the assistant) asking for changes whil
 admin's own, useful without the assistant.
 
 - **Where.** `/admin/preview?site=&layer=&path=&locale=` (the layer `shared` or a changeset id). Opened from the
-  editor's preview toolbar (**Full screen**), a changeset's page (**Preview**, where it opens on the changeset's first
+  editor's view menu (**Full screen**), a changeset's page (**Preview**, where it opens on the changeset's first
   page) and a tree page's menu (**Preview**). The address is the state, so a reload, Back and a shared link land on the
   same page and layer.
 - **The frame** is the pane's (`PreviewPane`'s link, token, slot, device widths and following, [Preview](#preview)) at
@@ -1279,7 +1275,7 @@ admin's own, useful without the assistant.
   resolved entry at the layer. It takes its lease only when an edit on the page starts (reading a page leases nothing);
   while someone else holds the part (the entry's `sys.leases`, or the answer to its own request) the page takes no edits
   and the bar says "{name} is editing this page", until that lease ends. The bar's title follows the edit as the form's
-  heading does (`titleOf`), and shows the session's save state (as the editor's header does) once the page has been
+  heading does (`titleOf`), and shows the session's save state (as the editor's bar does) once the page has been
   edited. The draft is read again on the editor's interval (`REFRESH_MS`), when the page says it is ready and as an edit
   starts, and what is being typed is kept ([On the page](#on-the-page)).
 - **One session per part.** The sessions live above the frame, one for each entry, locale and layer (`partKey`), so a
@@ -1308,7 +1304,7 @@ admin's own, useful without the assistant.
 - **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
   another entry's opens its editor; the page's own opens the editor at that field, or since M23, as **Edit {field}**, the
   field over the page.
-- **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
+- **Entry points**: the editor's view menu (**Full screen**, at the page the stage shows); a changeset's page
   (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
   with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
   site; read five at a time; entries the changeset deletes are left out, and one that can't be read counts as having no
@@ -1505,7 +1501,7 @@ from the above or says more:
   the focus stay. Opening it there moves the focus to its box; a full screen opened while the panel was already open
   (from the editor) leaves the focus on the bar, as M22-A says.
 - **Point** is a button above the box wherever a page with a preview offers a pointer: the full screen, and the editor's
-  pane (whose page the panel can point at while the pane is shown: the narrow arrangement's closed sheet offers none). It turns
+  pane (whose page the panel can point at while it has the stage). It turns
   pointing on through the frame's channel (`PreviewChannel.point`); the panel says what to do and offers **Stop
   pointing**; Escape in the panel ends pointing before it closes the panel, and Escape on the page ends it there. An
   overlay that doesn't name `point` leaves the button disabled with "This page can't be pointed at." While pointing,
@@ -1553,7 +1549,7 @@ from the above or says more:
   regions that aren't an entry's field, the chip and its removal, the reference sent, a nested field and another entry,
   the refused message getting its chip back, following the changeset with its notice and back to the shared drafts, the
   offer when the person chose another layer mid-turn, re-reading the page's entry, Work in, the window's side and fold,
-  Norwegian, the editor's pane saving the form before the turn, and its closed sheet offering no pointer); the host's
+  Norwegian, the editor's pane saving the form before the turn, and a stage without the page offering no pointer); the host's
   side in `AssistantTurnTests` (a value read at the layer shown, personal data withheld, a path inside it, bogus
   pointers, a value over the limit, non-ASCII text, a person who can't read, and chosen changesets that are published,
   abandoned or only readable); stories for the window, pointing, the chip, a page that can't point and a chosen
@@ -1727,7 +1723,7 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
   point is written through the form like any edit: the blob field's value `{ sha256, name, focalPoint: { x, y } }`
   (rounded to thousandths), whose facts (media type, size, dimensions) the host fills in again; until it answers the
   form keeps showing the facts it last read for that file.
-- **Where used** (`editor/WhereUsed.tsx`) is a panel beside an asset's form (the side column, or the Details tab with a
+- **Where used** (`editor/WhereUsed.tsx`) is a panel beside an asset's form (the drawer's Details tab, with a
   preview): `entries.whereUsed` with the form's changeset, 20 references a page with "Show more", each referring entry
   once (its title, type, status, address and the fields it uses the asset in, by their labels; its row in the form's
   locale, chosen as for the preview's pages, else the invariant one, else the first, the fields from every row), linked to its form in the same layer.
@@ -2634,8 +2630,9 @@ list's Add button, so keyboard focus never falls back to the page.
 - **Known gaps**: the iOS scroll lock's `<style>` (above). A disabled Publish… can't take focus; its reason is beside it
   in the panel's text.
 
-*As built (M15-B2)*: the preview pane's frame is a Tab stop whose own outline the viewport cut off: the viewport draws
-a 2 px ring over the frame while focus is in it (the keyboard pass checks the ring there). People's row menu button
+*As built (M15-B2)*: the preview's frame is a Tab stop whose own outline the viewport cut off: the viewport draws
+a 2 px ring over the frame once Tab brings the focus into it (`useFrameFocus`: the browser gives the focus to something in the
+page, so `:focus-within` doesn't match here; the keyboard pass checks the ring there). People's row menu button
 has a border at 3:1 and is 32 px; the "…" icon's dots are filled. Checkboxes are at least 24 px tall, the label
 included (the whole label is the target). The approved state no longer says "Approved" three times: the "Approved as
 it is now" badge shows only when the changeset's state isn't `approved` already.
@@ -2708,8 +2705,8 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   only, and `m13bFlow` writes to `artifacts/admin-shots/m13-b/`: the article's page beside its form (the link's token
   and admin origin checked) in English light and Norwegian dark, the summary focused and outlined in the page, the
   hero's headline clicked in the page and focused in the form, the heading edited and shown after autosave, the
-  phone width, an author's pages that use it, and the preview tab at tablet width (a region clicked there goes back to
-  the form); none at phone width. Axe in the e2e skips the frame (the site is checked by its own tests). Vitest adds
+  phone width, an author's page that uses it, a region clicked at 1024 px (the drawer opens at its field) and a
+  link followed in Browse there, and the drawer over the page on a phone. Axe in the e2e skips the frame (the site is checked by its own tests). Vitest adds
   `test/preview-pane.test.tsx`, where happy-dom loads no page into the frame, so the tests give it a window.
 - *As built (M14-A)*: `m14aFlow` writes to `artifacts/admin-shots/m14-a/`: the tree with statuses and Kari's lease
   (English light, Norwegian dark, phone), Alt+Up, a drag onto another page (shot mid-drag), Move to…, New child page's
@@ -2767,7 +2764,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   `sectionsTour` adds to the m16 tour: a changeset's Schedule and Publish dialogs, the schema plan, the media library
   with an upload, an asset's form, the asset picker, People with the invitation dialog and Connections. `identityShots`
   moved into the tour as `host-…` (sign-in, recovery, the device page, an invitation, step-up, the email), with dark
-  themes and phone widths. `editorTour` checks that the sheet at 1024 px covers the bar, and that the panel and a full-height editor end at the bar.
+  themes and phone widths. `editorTour` checks that the page fills the window down to the bar, and that the panel and the drawer end there.
 - New operations follow the catalog's rules (examples, reasons, write fixtures, OpenAPI, the typed client). Leases join
   the property suite: `NoteModel` predicts `leasedBy` and, with blocking leases, `draftLeased`.
 

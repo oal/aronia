@@ -9,7 +9,7 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { axeViolations, fakeHost, servicesFor, type Call, type Json } from "./harness.js";
+import { axeViolations, fakeHost, keepDrawer, servicesFor, type Call, type Json } from "./harness.js";
 import { accessOf, FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
 import { memoryRouter } from "../src/router.js";
@@ -542,6 +542,8 @@ describe("a focus from the page while not pointing", () => {
 });
 
 describe("pointing beside the editor's pane", () => {
+  beforeEach(() => keepDrawer());
+
   it("points at the page the pane shows, labelled from the form, and saves what is typed before the turn", async () => {
     const { fake } = host({ turn: () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] })) });
     open(fake, `/admin/entries/${ID}?locale=en`);
@@ -586,26 +588,26 @@ describe("pointing beside the editor's pane", () => {
     expect(within(panel).getByTestId("assistant-pointed")).toBeTruthy();
   });
 
-  it("offers no pointer while the narrow arrangement's preview sheet is closed", async () => {
-    (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 900, height: 900 });
+  it("offers no pointer while a phone's drawer lies over the page", async () => {
+    (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 390, height: 844 });
     const { fake } = host();
-    open(fake, `/admin/entries/${ID}?locale=en`);
+    open(fake, `/admin/entries/${ID}?locale=en&mode=edit`);
     await screen.findByTestId("entry-editor");
-    // Opened once, the sheet's pane offers Point; closed (kept, hidden), it doesn't.
-    fireEvent.click(await screen.findByTestId("editor-preview-open"));
     const iframe = await frame();
     fromSite(iframe, ready());
-    fireEvent.click(await screen.findByTestId("preview-close"));
-    await waitFor(() => expect(screen.getByTestId("preview-frame").closest("[hidden]")).not.toBeNull());
-    fireEvent.click(screen.getByTestId("panel-toggle"));
-    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
-    const panel = await screen.findByTestId("assistant-panel");
+    const assistant = async () => {
+      fireEvent.click(screen.getByTestId("panel-toggle"));
+      fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
+      return within(await screen.findByTestId("assistant-panel"));
+    };
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    let panel = await assistant();
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(within(panel).queryByTestId("assistant-point")).toBeNull();
+    expect(panel.queryByTestId("assistant-point")).toBeNull();
     fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
-    fireEvent.click(await screen.findByTestId("editor-preview-open"));
-    fireEvent.click(screen.getByTestId("panel-toggle"));
-    expect(await within(await screen.findByTestId("assistant-panel")).findByTestId("assistant-point")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    panel = await assistant();
+    expect(await panel.findByTestId("assistant-point")).toBeTruthy();
   });
 });
 

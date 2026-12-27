@@ -5,7 +5,7 @@
 // holds no rules: these check what it sends and how it shows what the host answers.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, openDrawer, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
 // The panel stands open beside the page.
 beforeEach(() => sizeWindow());
@@ -457,8 +457,9 @@ describe("an asset's form", () => {
   it("lists where it is used in the form's layer, each entry once with its fields, and pages with Show more", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    // Where used is on the inspector's Details tab.
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    // Where used is on the drawer's Details tab.
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     await within(panel).findByText("Lakes of the north");
     const call = h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!;
@@ -498,7 +499,8 @@ describe("an asset's form", () => {
       return undefined;
     });
     renderAt(`/admin/entries/${IMG}`, h);
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     const link = await within(panel).findByRole("link", { name: "Lakes of the north" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=en`);
@@ -535,7 +537,8 @@ describe("an asset's form", () => {
       return undefined;
     });
     renderAt(`/admin/entries/${IMG}?locale=nb`, h);
-    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    await screen.findByRole("textbox", { name: "Alt text" });
+    await openDrawer("details");
     const panel = await screen.findByTestId("where-used");
     const link = await within(panel).findByRole("link", { name: "Innsjøer i nord" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=nb`);

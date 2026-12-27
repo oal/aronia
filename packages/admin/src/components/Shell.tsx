@@ -62,7 +62,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const barRef = useRef<HTMLElement>(null);
   const firstPath = useRef(pathname);
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
-  usePartKeys([panelRef, mainRef, barRef]);
+  usePartKeys(panelRef, mainRef, barRef);
   useNarrowedPanel(panel, panelRef, toggleRef);
   const controls = useMemo(() => ({ setCrumbs, slots }), [slots]);
   const section = sectionOf(pathname);
@@ -254,24 +254,32 @@ function floats(target: EventTarget | null): boolean {
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
 
+/** The entry's drawer, while it is open: it is inside the page, and a part of its own. */
+const DRAWER = ".editor-drawer:not([hidden])";
+
 /**
- * F6 goes to the frame's next part (the panel, the page, the bar) and Shift+F6 to the one before, past a part that is
- * closed or covered. A part takes the focus where it last had it, else at its first control, the page at its heading.
+ * F6 goes to the frame's next part (the panel, the page, the bar, the entry's drawer) and Shift+F6 to the one before,
+ * past a part that is closed or covered. A part takes the focus where it last had it, else at its first control, the page
+ * at its heading.
  */
-function usePartKeys(parts: readonly RefObject<HTMLElement | null>[]) {
-  const refs = useRef(parts);
+function usePartKeys(panel: RefObject<HTMLElement | null>, main: RefObject<HTMLElement | null>, bar: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const last = new Map<HTMLElement, HTMLElement>();
-    const partOf = (node: EventTarget | null) => refs.current.findIndex((part) => node instanceof Node && part.current?.contains(node));
+    const parts = () => [panel.current, main.current, bar.current, main.current?.querySelector<HTMLElement>(DRAWER) ?? null];
+    // The innermost part a node is in: the drawer's rather than the page's around it.
+    const partOf = (node: EventTarget | null) => parts().findLastIndex((part) => node instanceof Node && part !== null && part.contains(node));
     const onFocus = (event: FocusEvent) => {
-      const part = refs.current[partOf(event.target)]?.current;
+      const part = parts()[partOf(event.target)];
       if (part && event.target instanceof HTMLElement) last.set(part, event.target);
     };
     const focus = (part: HTMLElement): boolean => {
       const before = last.get(part);
       const candidates = [before && part.contains(before) ? before : null, part.querySelector<HTMLElement>("h1[tabindex]"), part.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'), part.matches("main") ? part : null, ...part.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const page = part.matches("main");
+      // The drawer over the page: the page has nothing to give the focus to.
+      if (page && part.querySelector(".editor-stage[inert]") !== null) return false;
       return candidates.some((el) => {
-        if (el === null || el.closest("[hidden]") !== null) return false;
+        if (el === null || el.closest("[hidden], [inert]") !== null || (page && el.closest(DRAWER) !== null)) return false;
         el.focus();
         return document.activeElement === el;
       });
@@ -279,13 +287,13 @@ function usePartKeys(parts: readonly RefObject<HTMLElement | null>[]) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "F6" || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || floats(event.target)) return;
       event.preventDefault();
-      const all = refs.current;
+      const all = parts();
       const step = event.shiftKey ? -1 : 1;
       // From outside every part (the page just loaded): forwards to the first, backwards to the last.
       const from = partOf(document.activeElement);
       const at = from < 0 ? (event.shiftKey ? 0 : -1) : from;
       for (let i = 1; i <= all.length; i++) {
-        const part = all[(at + step * i + all.length * 2) % all.length]?.current;
+        const part = all[(at + step * i + all.length * 2) % all.length];
         if (part && part.closest("[inert]") === null && focus(part)) return;
       }
     };
@@ -295,7 +303,7 @@ function usePartKeys(parts: readonly RefObject<HTMLElement | null>[]) {
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [panel, main, bar]);
 }
 
 /** A path under /admin the router doesn't know. */

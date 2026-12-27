@@ -77,49 +77,8 @@ function stateLabel(state: string, versions: readonly Version[], i18n: I18n): st
   return t("history.state.versionOf", { kind: versionKind(v, i18n), number: v.number, part: v.locale ? i18n.languageName(v.locale) : t("history.sharedFields"), when: i18n.dateTime(v.createdAt) });
 }
 
-export function HistoryDrawer({
-  isOpen,
-  onOpenChange,
-  target,
-  entryType,
-  session,
-  readOnly,
-  onRestored,
-  onReread,
-}: {
-  isOpen: boolean;
-  onOpenChange: (open: boolean) => void;
-  target: EditorTarget;
-  /** The entry's type: the activity tab names changed fields by its labels. */
-  entryType: string;
-  session: EditorSession;
-  readOnly: boolean;
-  onRestored: (version: Version) => void;
-  onReread: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <ModalOverlay className="modal-overlay drawer-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      <Modal className="drawer">
-        <Dialog className="drawer-dialog" data-testid="history">
-          {({ close }) => (
-            <>
-              <header className="drawer-header">
-                <Heading slot="title" className="dialog-title">
-                  {t("history.title")}
-                </Heading>
-                <Button variant="quiet" size="sm" icon="close" aria-label={t("history.close")} onPress={close} />
-              </header>
-              <HistoryBody target={target} entryType={entryType} session={session} readOnly={readOnly} onRestored={onRestored} onReread={onReread} />
-            </>
-          )}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
-  );
-}
-
-function HistoryBody({
+/** The drawer's History tab: the entry's versions and what happened to it. */
+export function HistoryPanel({
   target,
   entryType,
   session,
@@ -185,7 +144,7 @@ function HistoryBody({
   };
   return (
     <>
-    <Tabs className="drawer-tabs">
+    <Tabs className="drawer-tabs" data-testid="history">
       <TabList className="tabs tab-list" aria-label={t("history.title")}>
         <Tab id="versions" className="tab">
           {t("history.versions")}

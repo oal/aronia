@@ -69,7 +69,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Side by side, in the narrow arrangement's column. */
+/** Side by side, in the drawer's column. */
 export const SideBySide: Story = {};
 
 /** Stacked, in the Canvas inspector's column. */

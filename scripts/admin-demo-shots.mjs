@@ -47,13 +47,13 @@ const shots = {
   },
   editor: {
     scene: "editor",
-    alt: "The entry editor on the article “A weekend in Bergen” in the changeset Spring issue, with the live preview beside the form.",
-    pins: { workingIn: "button:has-text('Edits go to')", preview: 'section:has(button[aria-label="Reload the preview"])', fields: '[aria-label="Fields, problems and details"]', history: "header button:has-text('History')", publish: "header button:has-text('Publish changeset')" },
+    alt: "The article “A weekend in Bergen” in the changeset Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the changeset and Publish.",
+    pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
   },
   write: {
     scene: "write",
-    alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and the preview beside it.",
-    pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', arrangement: '[data-testid="editor-arrangement"]', side: '[role="tablist"][aria-label="Preview, problems and details"]' },
+    alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and Edit chosen in the bar.",
+    pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', modes: '[data-testid="editor-mode"]', details: '[data-testid="editor-drawer-toggle"]' },
   },
   compare: {
     scene: "compare",
@@ -83,13 +83,13 @@ const shots = {
   asset: {
     scene: "asset",
     alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
-    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: "header button:has-text('Publish')" },
+    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {
     scene: "redirects",
     alt: "The Redirects view with an address looked up: the two redirects on the way to the page it ends at, above the list of the site's redirects that match.",
     steps: [{ fill: '[data-testid="redirect-search"]', text: "/when-open" }, { wait: '[data-testid="address-trace"]' }],
-    pins: { search: '[data-testid="redirect-search"]', trace: '[data-testid="address-trace"]', chain: '[data-testid="redirect-chain"]', add: "header button:has-text('New redirect')", list: '[data-testid="redirect-list"]' },
+    pins: { search: '[data-testid="redirect-search"]', trace: '[data-testid="address-trace"]', chain: '[data-testid="redirect-chain"]', add: "button:has-text('New redirect')", list: '[data-testid="redirect-list"]' },
   },
   people: {
     scene: "people",
@@ -174,7 +174,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.clock.setFixedTime(NOW);
     await page.goto(`${origin}/index.html?scene=${shot.scene}`);
-    await page.locator("main h1").first().waitFor();
+    await page.locator("main h1").first().waitFor({ state: "attached" });
     if (shot.click) await page.locator(shot.click).first().click();
     for (const step of shot.steps ?? []) {
       if (step.click) await page.locator(step.click).first().click();

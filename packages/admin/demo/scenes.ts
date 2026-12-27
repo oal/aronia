@@ -57,8 +57,6 @@ export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
   path: string;
-  /** How the journal's article is laid out (it opens in write mode unless the scene says Canvas). */
-  arrangement?: "write" | "canvas";
 }
 
 const library = (path: string): Scene => ({ world: "library", path });
@@ -66,8 +64,8 @@ const library = (path: string): Scene => ({ world: "library", path });
 export const scenes = {
   home: library("/"),
   tree: library("/content"),
-  editor: { world: "journal", path: editorPath, arrangement: "canvas" },
-  write: { world: "journal", path: editorPath, arrangement: "write" },
+  editor: { world: "journal", path: `${editorPath}&field=summary` },
+  write: { world: "journal", path: `${editorPath}&mode=edit` },
   compare: { world: "journal", path: comparePath },
   preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/&locale=en&from=/" },
   assistant: { world: "assistant", path: "/" },

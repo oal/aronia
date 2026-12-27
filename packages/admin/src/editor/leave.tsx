@@ -18,6 +18,7 @@ import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { letGo } from "./handOver.js";
+import type { EditorSearch } from "./search.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -80,7 +81,7 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
   }, [guard, form, target.changeset, passed, askSwitch, cancelSwitch]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
   useBlocker({
-    shouldBlockFn: async () => session.unsaved && !(await leaving.ask([form])),
+    shouldBlockFn: async (to) => !samePart(to) && session.unsaved && !(await leaving.ask([form])),
     enableBeforeUnload: () => session.unsaved,
     disabled: passed,
   });
@@ -90,6 +91,15 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
       {switching.dialog}
     </>
   );
+}
+
+/** Whether the person stays with the same entry, language and layer (another mode, or a field of it): the form stays open. */
+function samePart({ current, next }: { current: { pathname: string; search: unknown }; next: { pathname: string; search: unknown } }): boolean {
+  const part = ({ pathname, search }: { pathname: string; search: unknown }) => {
+    const { locale, changeset } = search as EditorSearch;
+    return [pathname, locale ?? "", changeset ?? ""].join("|");
+  };
+  return part(current) === part(next);
 }
 
 /** Whether a value is a rich-text document (the stored format). */
@@ -191,7 +201,8 @@ export function WaitingNotice({ form }: { form: OpenForm }) {
   const { copy, feedback, warning } = useCopyUnsaved(forms);
   const leaving = useLeaveQuestion("leave");
   useBlocker({
-    shouldBlockFn: async () => {
+    shouldBlockFn: async (to) => {
+      if (samePart(to)) return false;
       if (session.unsaved && !(await leaving.ask(forms))) return true;
       letGo(session);
       return false;

@@ -4,7 +4,9 @@ import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.j
 import { ago, inHours, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
-import { EntryPanel, ProblemsPanel, type Check, type FoundProblem } from "./EntryEditor.js";
+import type { Check, FoundProblem } from "./check.js";
+import { EntryPanel } from "./EntryPanel.js";
+import { ProblemsPanel } from "./ProblemsPanel.js";
 import type { Lease } from "./lease.js";
 import { TabBar, tabIds, type TabItem } from "./preview/layout.js";
 

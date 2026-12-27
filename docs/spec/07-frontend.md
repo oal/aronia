@@ -2163,6 +2163,21 @@ a focus, and the admin offers the editor.
 the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
 (`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
 
+### Browsing the page
+
+*The admin redesign's B1.* In the admin's **Browse** mode ([13](13-admin.md#modes)) the previewed page works as it does on the site. The
+admin says so with `{ type: "aronia:browse", version, on }`, and again after every `aronia:ready`. It is the `browse` feature of protocol
+version 2: the admin sends it only to an overlay that named it in `features`.
+
+While `on` is true the overlay outlines no region under the pointer, gives none a pointer cursor and sends no `aronia:focus`. A click does what the page does with it. A region the admin highlights is still outlined. While the person
+points for the assistant (`aronia:point`) the regions are there, whatever the mode.
+
+An overlay without the feature keeps its regions. The admin then ignores its focus messages while the person browses, and sends it no
+fields, so nothing opens and nothing is edited in place.
+
+*As built*: `readBrowse` in `bridge.ts` and `PreviewChannel.browse` in the admin's `editor/preview/link.ts`, which change together;
+`test/browse.test.ts` and the admin's `test/stage.test.tsx`.
+
 ### Field hints
 
 *Preview-only placeholders for empty fields.* A preview read that sends `Aronia-Hints: 1` gets `sys.hints` on each

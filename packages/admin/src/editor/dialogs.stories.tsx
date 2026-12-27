@@ -5,8 +5,8 @@ import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../testing/ed
 import { ago, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { DiscardDialog } from "./Discard.js";
-import { CheckpointDialog } from "./EntryEditor.js";
-import { HistoryDrawer } from "./History.js";
+import { CheckpointDialog } from "./CheckpointDialog.js";
+import { HistoryPanel } from "./History.js";
 import { PublishEntryDialog } from "./PublishEntry.js";
 import { LeaveDialog, WaitingNotice, type OpenForm } from "./leave.js";
 
@@ -99,7 +99,9 @@ function Dialog({ which }: { which: Which }) {
           ) : which === "waiting" ? (
             <Waits form={{ session, model, type, title: "Garden talk in April" }} />
           ) : which === "history" ? (
-            <HistoryDrawer isOpen={open} onOpenChange={setOpen} target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
+            <div className="editor-drawer-panel" data-testid="history">
+              <HistoryPanel target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
+            </div>
           ) : (
             <CheckpointDialog isOpen={open} onOpenChange={setOpen} session={session} onDone={() => setOpen(false)} />
           )
@@ -112,7 +114,8 @@ function Dialog({ which }: { which: Which }) {
 /**
  * The entry editor's dialogs, each over an open form: Publish… (the dry run's changes, then publish), Request review (a
  * site that needs approval: a changeset is made for the request), Discard the draft (what goes, and the version kept),
- * History (versions and checkpoints, compare and restore), Save a version, and leaving with typing that didn't arrive.
+ * Save a version, and leaving with typing that didn't arrive; and the drawer's History (versions and checkpoints, compare
+ * and restore).
  */
 const meta = {
   title: "Editor/Dialogs",

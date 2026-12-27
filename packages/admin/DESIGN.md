@@ -189,8 +189,8 @@ prototype it came from is `.impeccable/prototypes/warm/enamel-v3.html`.
 Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours
 that each have one job, all in the marketing site's midnight berry (getaronia.com, the site's `DESIGN.md`): blue-violet
 neutrals, the site's night for the frame, the berry for the mark. The frame is a light panel on the left and a midnight bar along the foot of the window; pages are quiet lists and
-forms. The entry editor is the **Canvas**: on a wide screen the site's preview is the main area and the form an
-inspector column beside it, so the person edits the page they will publish rather than a form about it.
+forms. An entry's page has the whole **stage**, on the real site, and the form is a drawer the person opens when they want
+it, so they work with the page they will publish rather than a form about it.
 
 Density is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates;
 state is said in words, with colour as a second channel.
@@ -246,6 +246,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 
 ### Neutral
 - **Mist Ground** (`--bg`, #f3f3f9; dark #0f0d1f): the page.
+- **Raised** (`--raised`, #ffffff; dark #37325a): the chosen part of a joined control, lighter than `--surface-3` in both themes.
 - **Panel White** (`--surface`, #ffffff; dark #17152b), with `--surface-2`/`--surface-3` for quiet fills and tokens and
   `--hover` for hovered rows and buttons.
 - **Hairlines** (`--border` #e1e1ee, `--border-strong` #cfcfe1): panel and row lines; **Control Edge**
@@ -296,7 +297,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   switch and its main action. `--bar-height` is the height the bar has now, which `Bar.tsx` measures, without the safe area. The window scrolls; the panel and the bar are fixed, because the browser scrolls the page to a sticky
   control that gets the focus. `.app[data-layer]` is `shared`, `changeset` (a 3 px teal edge on the bar) or `closed` (a 3 px amber edge,
   and an alert line over the bar).
-- **The panel's place:** beside the page from 1180 px (`PANEL_BESIDE`, the Canvas's width too), over it with a scrim below that,
+- **The panel's place:** beside the page from 1180 px (`PANEL_BESIDE`), over it with a scrim below that,
   and over all of it at 820 px. From 1180 to 1339 px with the panel open, pages have 840 to 1000 px and take the smaller window's
   spacing. A page's own two-column layouts go by the room they have (container queries), not by the window.
 - **A page that fills the window** ends at the bar: `100vh` less `--bar-height`. What floats over a page (a menu that opens
@@ -309,8 +310,8 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
 - **A notice about the person** (`.roles-notice`: roles that don't count now) sits above the page and scrolls
-  away with it, since what stays in view takes the page's room in a small window. Where the editor fills the window (canvas,
-  write), it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
+  away with it, since what stays in view takes the page's room in a small window. Where the entry fills the window,
+  it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
   frame, and show it only where they have nothing else to show.
 - **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar, by `--bar-height`.
 - **Phone (820 px and below):** the page first, with the panel closed. The address is a back arrow and the page's name, and
@@ -319,18 +320,17 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   keep clear of the safe areas.
 - **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
   On the site, Open by) in one hairline panel.
-- **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
-  (title, save state, History, the primary action and "…"; then where edits go, type, locale, Translate, who has it
-  open, the problem count) over one of four arrangements on `data-layout`:
-  - **canvas** (1180 px and up, a preview exists, not translating): the preview fills the left, the inspector is a
-    460 px column on the right with tabs Fields, Problems, Details; each scrolls on its own.
-  - **narrow** (below 1180 px, or translating): the form is a centred 780 px column (1080 px translating); Preview opens
-    a modal sheet from the right, `min(1120px, 100vw)`, full screen at 820 px and below.
-  - **plain**: nothing to preview; the form takes the page. An asset's form always stays in the centred column.
-  - **write** (1180 px and up, a `[WriteMode]` type, Write chosen in the header's switch): the document fills the left
-    (760 px at most, centred, on `--surface`), and a side of 44% (at least 400 px) holds Preview, Problems and Details as
-    tabs; the header's Preview closes and opens it. Below 1180 px the document is a card on the ground in the narrow
-    column.
+- **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
+  bar, with no border, header or toolbar. `data-stage` says what is there:
+  - **page**: the site's own page on `--canvas`.
+  - **document**: write mode on `--surface`, 760 px at most, centred.
+  - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
+- **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
+  below. It scrolls on its own; its head (name, type, close, tabs) stays.
+- **The bar's joined control** (`.bar-segments`): one edge around the modes, the chosen one filled with
+  `--bar-ink`, the words in the bar's own colour, so it is the lightest part in dark too. Beside it stand icon buttons of 40 px. The main action is the one filled button; a problem is amber
+  (`.bar-fix`), and nothing to do is a text with a check mark, never a disabled button.
+- **The strip** (`.editor-strip`) over the bar holds what the person must know now, one notice per line.
 - **The preview at real widths:** desktop 1280, tablet 768, phone 390 px, scaled to fit and saying so ("1,280 px · shown
   at 68%"), never an in-between width.
 - At 820 px a list's table becomes one panel of stacked rows (each row its labelled values, apart by hairlines); at
@@ -344,8 +344,7 @@ only for what floats.
 ### Shadow Vocabulary
 - **Hairline lift** (`--shadow-sm`: `0 1px 2px rgb(27 24 36 / .06), 0 1px 1px rgb(27 24 36 / .03)`): buttons.
 - **Panel** (`--shadow`: `0 2px 6px rgb(27 24 36 / .06), 0 8px 24px rgb(27 24 36 / .06)`): panels and cards.
-- **Float** (`--shadow-lg`: `0 12px 40px rgb(27 24 36 / .18), 0 2px 8px rgb(27 24 36 / .08)`): popovers, menus, dialogs,
-  the preview sheet. Under it, `--overlay` (`rgb(23 18 31 / .45)`, dark `rgb(0 0 0 / .6)`) as the scrim.
+- **Float** (`--shadow-lg`: `0 12px 40px rgb(27 24 36 / .18), 0 2px 8px rgb(27 24 36 / .08)`): popovers, menus and dialogs. Under it, `--overlay` (`rgb(23 18 31 / .45)`, dark `rgb(0 0 0 / .6)`) as the scrim.
 
 ### Named Rules
 **The One Layer Rule.** Never a card inside a card: a section inside a panel is a hairline divider (the editor's form
@@ -440,15 +439,14 @@ by the text, `spark` among them.
   tone.
 
 ### Navigation
-- **The panel's tabs** (`.panel-tabs`): one control on `--surface-3`, the chosen tab raised on `--surface`; the inspector's `TabBar`
+- **The panel's tabs** (`.panel-tabs`): one control on `--surface-3`, the chosen tab raised on `--raised`; the drawer's `TabBar`
   with the same keys.
 - **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
   `--on-accent` and 600; smaller and in one row in the foot.
 - **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.
-- **Tabs** (the inspector's `TabBar`): 44 px, one tab stop, arrows, Home and End; the selected tab in ink 600 with a
-  2 px violet underline, a problem count as an amber token.
+- **The drawer's tabs** are the panel's control; a problem count is an amber token.
 
 ### The working-in switch (signature)
 - "Edits go to **{layer}**" in the bar, 40 px, 6 px. Shared draft: a `--bar-line` edge. A changeset: `--bar-cs-soft` with a
@@ -457,7 +455,7 @@ by the text, `spark` among them.
 
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
-  visible. Modals over `--overlay`; the preview sheet slides in 24 px over 240 ms.
+  visible. Modals over `--overlay`.
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
 - **A page is never wider than the window.** A grid that holds a person's content gives its columns `minmax(0, 1fr)`, and code in

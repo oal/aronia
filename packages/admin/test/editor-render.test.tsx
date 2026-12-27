@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { RouterProvider } from "@tanstack/react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
-import { accessOf, fakeHost, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
+import { accessOf, fakeHost, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
 import { editorRegistry } from "../src/editor/useFormValue.js";
@@ -418,7 +418,8 @@ describe("typing in the entry editor renders what it changes", () => {
   it("reveals and focuses a field inside collapsed items from the preview, and marks a row when the page edits it", async () => {
     const ORIGIN = "https://www.example.com";
     const h = host();
-    renderAt(`/admin/entries/${ID}?locale=en`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
+    keepDrawer();
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
     await screen.findByRole("textbox", { name: /^Heading/ });
     const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
     const site = { postMessage: vi.fn() };
@@ -458,7 +459,6 @@ describe("typing in the entry editor renders what it changes", () => {
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
     await within(panel).findByText("'label' is required to publish");
-    fireEvent.click(screen.getByRole("tab", { name: "Fields" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Collapse all" })[0]!);
     expect(screen.queryAllByRole("textbox", { name: "Label" })).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Problems/ }));
@@ -528,7 +528,8 @@ describe("folding keeps what is in an item", () => {
     const h = host({
       update: () => ({ status: 422, body: { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "x", errors: [{ pointer: "/set/sections[k:s0].title", code: "fieldInvalid", message: "No." }] } }),
     });
-    renderAt(`/admin/entries/${ID}?locale=en`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
+    keepDrawer();
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
     await screen.findByRole("textbox", { name: /^Heading/ });
     const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
     const site = { postMessage: vi.fn() };
@@ -673,7 +674,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     resetRenders();
     fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "Mine" } });
     expect(renders.get("heading")).toBeUndefined();
-    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Translate" }));
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").length).toBeGreaterThan(0));
     const aside = document.querySelector('[data-testid="translation-aside"][data-path="heading"]') as HTMLElement;
     expect(await within(aside).findByText("Katalog")).toBeTruthy();

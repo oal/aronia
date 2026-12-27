@@ -361,10 +361,11 @@ function useOutdated(versions: boolean, site: string, secret: string | null, pro
 /**
  * The site drawn at a device's width and scaled down to fit the stage's width, as tall as the stage (set through the
  * DOM: the page's CSP allows no style attribute). The box around the frame takes the scaled size, so the focus ring it
- * draws lines up. `width` null: the stage's own width, unscaled (the full-screen preview's Desktop). Measured again when
+ * draws lines up. `width` null: the stage's own width, unscaled (the full-screen preview's Desktop); with `fill`, the stage's own width
+ * where that is `width` or more. Measured again when
  * `layoutKey` changes (the frame's link: the stage is drawn anew).
  */
-export function useDeviceFit(width: number | null, layoutKey: string | null) {
+export function useDeviceFit(width: number | null, layoutKey: string | null, fill = false) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const sizer = useRef<HTMLDivElement>(null);
@@ -380,7 +381,7 @@ export function useDeviceFit(width: number | null, layoutKey: string | null) {
       const availHeight = outer.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
       // Hidden (a closed sheet) or not laid out yet: measured again when it shows.
       if (availWidth <= 0 || availHeight <= 0) return;
-      const drawn = width ?? Math.floor(availWidth);
+      const drawn = width === null || (fill && availWidth >= width) ? Math.floor(availWidth) : width;
       const scale = Math.min(1, availWidth / drawn);
       frameBox.style.setProperty("--preview-box-width", `${Math.floor(drawn * scale)}px`);
       frameBox.style.setProperty("--preview-box-height", `${Math.floor(availHeight)}px`);
@@ -396,7 +397,7 @@ export function useDeviceFit(width: number | null, layoutKey: string | null) {
     observer.observe(outer);
     return () => observer.disconnect();
     // `layoutKey`: what lays the stage out anew (the frame's link).
-  }, [width, layoutKey]);
+  }, [width, layoutKey, fill]);
   return { stage, box, sizer, shown };
 }
 

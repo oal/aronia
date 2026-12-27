@@ -338,13 +338,11 @@ try {
 
   // 9. The screenshot tour: every page in both languages and themes, at desktop and phone width, axe and CSP clean.
   const state = join(work, "state.json");
-  // Articles and guides open in write mode ([WriteMode]); the flows written before it drive the Canvas layout, so the
-  // session they share has chosen Canvas for both (the editor's switch, per person and type). writemodeFlow chooses
-  // Write in its own contexts.
+  // Most flows work with the page and the form side by side: the session they share has the drawer open on Fields.
   await page.evaluate(async () => {
     const res = await fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
     const { user } = await res.json();
-    for (const type of ["article", "docPage"]) localStorage.setItem(`aronia:arrangement:${user.id}:${type}`, "canvas");
+    localStorage.setItem(`aronia:drawer:${user.id}`, JSON.stringify({ open: true, tab: "fields" }));
   });
   await context.storageState({ path: state });
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open }));
@@ -367,7 +365,7 @@ try {
   if (!needsArticle && [...part].some((f) => E2E_FLOWS[f].news)) await newsroom({ host, dev: devToken });
   if (editorOwned) files.push(...editor);
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open, article: editor.article }));
-  // 9c'. M16-C: the entry editor in the m16 tour (Canvas in both languages and themes, the "…" menu, the sheet at
+  // 9c'. M16-C: the entry editor in the m16 tour (its page and drawer in both languages and themes, the "…" menu,
   // 1024 px, a phone, translation mode), axe and CSP clean.
   if (m16) files.push(...(await editorTour({ browser, host, storageState: state, out: tourOut, article: editor.article })));
   // 9c''. M16-D: the rest of the admin in the m16 tour (a changeset's dialogs, the schema plan, assets with an upload,
@@ -384,7 +382,7 @@ try {
   // rendered, translation mode beside the text; screenshots in m13-a.
   if (runs("m13a")) files.push(...(await m13aFlow({ browser, host, storageState: state, out: m13aOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about })));
   // 9g. M13-B: the preview pane on the sample front end (the article's page beside the form, a field outlined there, a
-  // region focusing its field, an edit after autosave, the device widths, an author's pages, the tablet tab); m13-b.
+  // region focusing its field, an edit after autosave, the device widths, an author's page, Browse at 1024 px, a phone's drawer); m13-b.
   if (runs("m13b")) files.push(...(await m13bFlow({ browser, host, storageState: state, out: m13bOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   // 9h. M14-A: the Content section (the tree, keyboard and drag moves, Move to…, New child page, a type's list, delete
   // and restore, changeset mode, phone width) and the preview's carry-overs (an unpublished image, a client-side
@@ -442,8 +440,8 @@ try {
   // labelled Shared, each site's preview address in the editor, the Changesets list by site, a guide published in Docs.
   if (runs("multisite")) files.push(...(await multisiteFlow({ browser, host, storageState: state, out: multisiteOut, dev: devToken, article: editor.article })));
   // 9v. Write mode: a new article written as one document (Enter between places, / in the text, /ban adding a banner
-  // to Sections and Escape back, @ linking an entry, the Author and Published on chips, the side's preview, Write and
-  // Canvas kept across a reload, publish; Norwegian and dark, phone); writemode.
+  // to Sections and Escape back, @ linking an entry, the Author and Published on chips, publish, Browse and
+  // Edit across a reload and Back; Norwegian and dark, phone); writemode.
   if (runs("writemode")) files.push(...(await writemodeFlow({ browser, host, storageState: state, out: writemodeOut, dev: devToken })));
   // Writing with real mouse, keys and touch (stageFlow): words chosen and linked in the picker, Bold, undo around a link,
   // Enter, pastes, on a desktop and a phone.
