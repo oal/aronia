@@ -202,6 +202,10 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
     /// <summary>For publishes: the new version and its routes.</summary>
     public PublishInfo? Published { get; init; }
 
+    /// <summary>For <c>entries.publish</c> with <c>with</c>: what it published of each of those entries, in the order given.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PublishedWith>? With { get; init; }
+
     /// <summary>
     /// For a move published now (entries.move in the shared draft of a published page): the canonical routes it changes,
     /// the page's and its subtree's; each old path redirects to the new one.
@@ -311,6 +315,12 @@ public sealed record PublishInfo(Guid Version, int Number, IReadOnlyList<RouteIn
 
     public IReadOnlyList<string> Locales { get; init; } = [];
 }
+
+/// <summary>
+/// What <c>entries.publish</c> did to one of the entries published <c>with</c> another: its new version and routes and what
+/// they changed; <see cref="Published"/> null and <see cref="Unchanged"/> true when it had nothing to publish.
+/// </summary>
+public sealed record PublishedWith(Guid Entry, string Type, PublishInfo? Published, IReadOnlyList<FieldChange> Changes, bool Unchanged);
 
 /// <summary>A part a publish wrote a version of; <c>Locale</c> is null for the invariant part.</summary>
 public sealed record PublishedPartInfo(string? Locale, Guid Version, int Number);

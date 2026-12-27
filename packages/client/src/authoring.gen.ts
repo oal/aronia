@@ -185,6 +185,7 @@ export interface ChangesetsAddEntryInput {
   from?: string | null;
   discardShared?: boolean | null;
   move?: boolean | null;
+  baseRevision?: number | null;
 }
 
 export interface ChangesetsAddEntryResult {
@@ -1929,6 +1930,33 @@ export interface ComponentsExtractResult {
       })[];
       locales?: string[];
     } | null;
+    with?: ({
+      entry: string;
+      type: string;
+      published: {
+        version: string;
+        number: number;
+        routes: ({
+          site: string;
+          locale: string;
+          path: string;
+        })[];
+        parts?: ({
+          locale: string | null;
+          version: string;
+          number: number;
+        })[];
+        locales?: string[];
+      } | null;
+      changes: ({
+        path: string;
+        before: JsonValue;
+        after: JsonValue;
+        component?: string | null;
+        withheld?: boolean | null;
+      })[];
+      unchanged: boolean;
+    })[] | null;
     moved?: {
       routes: ({
         entry: string;
@@ -2077,6 +2105,33 @@ export interface ComponentsInlineResult {
       })[];
       locales?: string[];
     } | null;
+    with?: ({
+      entry: string;
+      type: string;
+      published: {
+        version: string;
+        number: number;
+        routes: ({
+          site: string;
+          locale: string;
+          path: string;
+        })[];
+        parts?: ({
+          locale: string | null;
+          version: string;
+          number: number;
+        })[];
+        locales?: string[];
+      } | null;
+      changes: ({
+        path: string;
+        before: JsonValue;
+        after: JsonValue;
+        component?: string | null;
+        withheld?: boolean | null;
+      })[];
+      unchanged: boolean;
+    })[] | null;
     moved?: {
       routes: ({
         entry: string;
@@ -2452,6 +2507,33 @@ export interface DraftsResolveConflictsResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -2597,6 +2679,33 @@ export interface EntriesAddLocaleResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -2753,6 +2862,33 @@ export interface EntriesCreateResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -2895,6 +3031,33 @@ export interface EntriesDeleteResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3066,6 +3229,33 @@ export interface EntriesDuplicateResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3398,6 +3588,33 @@ export interface EntriesMoveResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3429,6 +3646,7 @@ export interface EntriesPublishInput {
   entry: string;
   locales?: string[] | null;
   invariant?: boolean | null;
+  with?: string[] | null;
 }
 
 export interface EntriesPublishResult {
@@ -3540,6 +3758,33 @@ export interface EntriesPublishResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3686,6 +3931,33 @@ export interface EntriesReplacePartResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3828,6 +4100,33 @@ export interface EntriesRestoreResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -3974,6 +4273,33 @@ export interface EntriesRestoreVersionResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -4201,6 +4527,33 @@ export interface EntriesSetVisibilityResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -4396,6 +4749,33 @@ export interface EntriesUnpublishResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -4559,6 +4939,33 @@ export interface EntriesUpdateResult {
     })[];
     locales?: string[];
   } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
   moved?: {
     routes: ({
       entry: string;
@@ -7360,7 +7767,7 @@ export interface AuthoringOperations {
   "entries.getVersion": { input: EntriesGetVersionInput; result: EntriesGetVersionResult };
   /** Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, is the page or one of its descendants, or was created in the same changeset (only pages created there can be under it: publish the parent first, or create the page under it in this changeset). A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages). */
   "entries.move": { input: EntriesMoveInput; result: EntriesMoveResult };
-  /** Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. */
+  /** Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together. */
   "entries.publish": { input: EntriesPublishInput; result: EntriesPublishResult };
   /** Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. */
   "entries.replacePart": { input: EntriesReplacePartInput; result: EntriesReplacePartResult };

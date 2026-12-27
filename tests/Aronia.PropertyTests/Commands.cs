@@ -29,6 +29,9 @@ public sealed record SectionOp(int? Slot, int Entry, string Op, string Key, stri
 /// <summary>entries.publish of an entry's shared drafts.</summary>
 public sealed record PublishEntry(int Entry) : Command;
 
+/// <summary>entries.publish of an entry <c>with</c> two others, in one transaction (any of the three may be the same).</summary>
+public sealed record PublishTogether(int Entry, int Second, int Third) : Command;
+
 /// <summary>changesets.publish; the slot then gets a fresh changeset.</summary>
 public sealed record PublishChangeset(int Slot) : Command;
 
@@ -175,6 +178,8 @@ public static class Programs
         Gen.Select(Layer, Entry, Variant, Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], Gen.Int[0, Texts.Length], (c, e, p, tagline, heading, summary) =>
             (Command)new SetMany(c, e, p, tagline < Texts.Length ? Texts[tagline] : "Welcome", heading < Texts.Length ? Texts[heading] : null, summary < Texts.Length ? Texts[summary] : null));
 
+    private static readonly Gen<Command> TogetherCommand = Gen.Select(Entry, Entry, Entry, (a, b, c) => (Command)new PublishTogether(a, b, c));
+
     private static readonly string[] SectionKeys = ["f1", "f2", "f3"];
 
     /// <summary>Mostly an insert, half of the time at the end; the others name an item by its key.</summary>
@@ -188,6 +193,7 @@ public static class Programs
         (3, SectionOps(Layer, Entry)),
         (3, SetManyCommand),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, TogetherCommand),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
         (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
@@ -255,6 +261,7 @@ public static class Programs
         (2, SetManyCommand),
         (2, SectionOps(Layer, Entry)),
         (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, TogetherCommand),
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
