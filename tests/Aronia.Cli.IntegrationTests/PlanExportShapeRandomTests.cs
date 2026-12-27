@@ -11,8 +11,9 @@ namespace Aronia.Cli.IntegrationTests;
 /// A seeded random check of the three export promises over plan shapes: two or three articles in random locale sets,
 /// some naming an image by id, an image made by a create step or only by <c>$asset</c> values, <c>set</c> steps
 /// anywhere (before their create steps too), <c>blob</c> values with a name and focal point, visibility, a plain and a
-/// localized field with an earlier key, entries and images without the default locale, random edits (including
-/// clearing or deleting an article and changing an image's blob), and exports naming all or only some entries. An
+/// localized field with an earlier key, entries and images without the default locale, the author created in en or nb,
+/// random edits (including clearing a bio, alt or caption, adding an empty locale to the author or image, clearing or
+/// deleting an article, and changing an image's blob), and exports naming all, some or one of the entries. An
 /// unchanged site leaves the plan byte for byte, the plan of the first export gives an empty host the same content or
 /// warns about exactly what it leaves out, and applying the export to the source changes nothing except where the
 /// plan's steps write one value twice with different values.
@@ -175,7 +176,7 @@ public sealed class PlanExportShapeRandomTests
         // Author: name is the plain field and bio the localized one.
         var authorCreate = new JsonObject
         {
-            ["create"] = "author", ["key"] = "author", ["locale"] = "en",
+            ["create"] = "author", ["key"] = "author", ["locale"] = Pick(random, "en", "nb"),
             ["fields"] = new JsonObject { ["name"] = "Author " + tag },
         };
         if (Chance(random, 0.8))
@@ -184,6 +185,14 @@ public sealed class PlanExportShapeRandomTests
         }
         AddVis(authorCreate, broad: true);
         movable.Add(authorCreate);
+        if ((string?)authorCreate["locale"] == "nb")
+        {
+            movable.Add(new JsonObject
+            {
+                ["set"] = new JsonObject { ["$key"] = "author" }, ["locale"] = "en",
+                ["fields"] = new JsonObject { ["bio"] = Text("Bio en") },
+            });
+        }
         for (var n = random.Next(1, 3); n > 0; n--)
         {
             var fields = new JsonObject();
@@ -569,7 +578,8 @@ public sealed class PlanExportShapeRandomTests
         var selection = Pick(random,
             Array.Empty<string>(),
             plannedArticleKeys.Count > 1 ? ids.Where(id => id != Id(ns, plannedArticleKeys[^1])).ToArray() : Array.Empty<string>(),
-            plannedArticleKeys.Select(k => Id(ns, k)).ToArray());
+            plannedArticleKeys.Select(k => Id(ns, k)).ToArray(),
+            plannedArticleKeys.Count > 0 ? [Id(ns, plannedArticleKeys[random.Next(plannedArticleKeys.Count)])] : Array.Empty<string>());
         var selected = selection.Length == 0 ? ids.ToHashSet(StringComparer.OrdinalIgnoreCase) : selection.ToHashSet(StringComparer.OrdinalIgnoreCase);
         await File.WriteAllTextAsync(planPath, YamlWriter.Write(plan), ct);
         async Task<CliRun> ExportAsync() => (await from.RunAsync(["export", .. selection, "--into", planPath])).Ok();
@@ -614,12 +624,14 @@ public sealed class PlanExportShapeRandomTests
         AssertSame(initial, await SnapshotAsync(folder, ct), $"round {seed}: an unchanged site changed the plan or its files\n{await File.ReadAllTextAsync(planPath, ct)}");
 
         // A few random edits on the site, of entries this export covers.
+        var authorCreateLocale = (string?)plan["steps"]!.AsArray().OfType<JsonObject>()
+            .FirstOrDefault(s => (string?)s["create"] == "author")?["locale"] ?? "en";
         var edits = random.Next(1, 5);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deleteChosen = selection.Length == 0 && Chance(random, 0.35);
         for (var i = 0; i < edits; i++)
         {
-            var choice = random.Next(7);
+            var choice = random.Next(9);
             if (choice == 0 && selected.Contains(Id(ns, "author")))
             {
                 await UpdateAsync(source, Id(ns, "author"), new JsonObject { ["name"] = "Author edit " + tag + " " + random.Next(100, 999) }, null, ct);
@@ -627,8 +639,20 @@ public sealed class PlanExportShapeRandomTests
             }
             else if (choice == 1 && selected.Contains(Id(ns, "author")))
             {
-                var locale = PickExisting(await LocalesAsync(source, Id(ns, "author"), ct), random);
-                await UpdateAsync(source, Id(ns, "author"), new JsonObject { ["bio"] = "Bio edit " + tag + " " + random.Next(100, 999) }, locale, ct);
+                var locales = await LocalesAsync(source, Id(ns, "author"), ct);
+                string locale;
+                string? bio;
+                if (Chance(random, 0.35))
+                {
+                    bio = null;
+                    locale = locales.Contains(authorCreateLocale, StringComparer.Ordinal) ? authorCreateLocale : PickExisting(locales, random);
+                }
+                else
+                {
+                    bio = "Bio edit " + tag + " " + random.Next(100, 999);
+                    locale = PickExisting(locales, random);
+                }
+                await UpdateAsync(source, Id(ns, "author"), new JsonObject { ["bio"] = bio }, locale, ct);
                 await PublishAsync(from, Id(ns, "author"));
             }
             else if (choice == 2)
@@ -644,7 +668,7 @@ public sealed class PlanExportShapeRandomTests
                 var set = Chance(random, 0.5)
                     ? new JsonObject { ["heading"] = "Heading edit " + tag + " " + random.Next(100, 999) }
                     : new JsonObject { ["summary"] = "Summary edit " + tag + " " + random.Next(100, 999) };
-                if (Chance(random, 0.3))
+                if (Chance(random, 0.3) && selection.Length != 1)
                 {
                     set = new JsonObject { ["hero"] = null };
                 }
@@ -665,9 +689,10 @@ public sealed class PlanExportShapeRandomTests
                 }
                 else
                 {
+                    string? value = Chance(random, 0.35) ? null : "Edit " + tag + " " + random.Next(100, 999);
                     var set = Chance(random, 0.5)
-                        ? new JsonObject { ["alt"] = "Alt edit " + tag + " " + random.Next(100, 999) }
-                        : new JsonObject { ["caption"] = "Cap edit " + tag + " " + random.Next(100, 999) };
+                        ? new JsonObject { ["alt"] = value }
+                        : new JsonObject { ["caption"] = value };
                     await UpdateAsync(source, assetId, set, locale, ct);
                 }
                 await PublishAsync(from, assetId);
@@ -705,6 +730,27 @@ public sealed class PlanExportShapeRandomTests
                 await DeleteAsync(from, victim);
                 deleted.Add(victim);
             }
+            else if (choice == 7 && selected.Contains(Id(ns, "author")))
+            {
+                var entryId = Id(ns, "author");
+                var missing = new[] { "en", "nb" }.Except(await LocalesAsync(source, entryId, ct), StringComparer.Ordinal).ToList();
+                if (missing.Count == 0)
+                {
+                    continue;
+                }
+                (await from.RunAsync("locale", "add", entryId, Pick(random, [.. missing]), "--shared")).Ok();
+                await PublishAsync(from, entryId);
+            }
+            else if (choice == 8 && selected.Contains(assetId))
+            {
+                var missing = new[] { "en", "nb" }.Except(await LocalesAsync(source, assetId, ct), StringComparer.Ordinal).ToList();
+                if (missing.Count == 0)
+                {
+                    continue;
+                }
+                (await from.RunAsync("locale", "add", assetId, Pick(random, [.. missing]), "--shared")).Ok();
+                await PublishAsync(from, assetId);
+            }
         }
         if (deleteChosen)
         {
@@ -723,7 +769,7 @@ public sealed class PlanExportShapeRandomTests
         var toApply = await ApplyAsync(to, planPath);
         Assert.True(toApply.Exit == 0, $"round {seed}: applying the first export to an empty host failed (warnings {string.Join(" | ", warnings)}):\n{toApply.Out}\n{toApply.Error}\n{await File.ReadAllTextAsync(planPath, ct)}");
         var actual = await ContentsAsync(target, ids, ct);
-        AssertContents(expected, actual, warnings, seed, await File.ReadAllTextAsync(planPath, ct));
+        AssertContents(expected, actual, warnings, seed, await File.ReadAllTextAsync(planPath, ct), ns: ns, assetId: assetId);
 
         var again = await from.RunAsync(["export", .. selection, "--into", planPath]);
         Assert.True(again.Exit == 0, $"round {seed}: second export failed:\n{again.Out}\n{again.Error}");
@@ -737,7 +783,7 @@ public sealed class PlanExportShapeRandomTests
         var reapply = await ApplyAsync(from, planPath);
         Assert.True(reapply.Exit == 0, $"round {seed}: applying the export back to the source failed:\n{reapply.Out}\n{reapply.Error}");
         AssertContents(sourceBeforeApply, await ContentsAsync(source, ids, ct), [], seed, await File.ReadAllTextAsync(planPath, ct),
-            "applying the export back to the source changed its content");
+            "applying the export back to the source changed its content", ns, assetId);
         var results = reapply.Data!["steps"]!.AsArray();
         for (var i = 0; i < results.Count; i++)
         {
@@ -761,13 +807,21 @@ public sealed class PlanExportShapeRandomTests
         }
     }
 
-    private static void AssertContents(Dictionary<string, EntryContent?> expected, Dictionary<string, EntryContent?> actual,
-        List<string> warnings, int seed, string plan, string message = "empty host differs from the source")
+    private static readonly Dictionary<string, HashSet<string>> LocalizedFields = new(StringComparer.Ordinal)
     {
+        ["author"] = ["bio"],
+        ["article"] = ["slug", "heading", "summary", "body", "hero", "sections", "seo", "social", "feature", "callToAction", "memberNote", "memberPick", "editorNote", "memberFile"],
+        ["image"] = ["alt", "caption"],
+    };
+
+    private static void AssertContents(Dictionary<string, EntryContent?> expected, Dictionary<string, EntryContent?> actual,
+        List<string> warnings, int seed, string plan, string message = "empty host differs from the source", string? ns = null, string? assetId = null)
+    {
+        var nsValue = ns ?? Namespace;
         var excused = new List<(string Id, string Locale)>();
         foreach (var warning in warnings)
         {
-            var match = Regex.Match(warning, @"^The (?:asset|entry) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) has a '([^']+)' translation with no text, which a plan only creates with a value, so the plan leaves it out\.$");
+            var match = Regex.Match(warning, @"^The (?:asset|entry) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) has a '([^']+)' translation that the plan doesn't make\.$");
             if (!match.Success)
             {
                 Assert.Fail($"round {seed}: unexpected warning: {warning}\nplan:\n{plan}");
@@ -798,7 +852,8 @@ public sealed class PlanExportShapeRandomTests
                 got.Locales.TryGetValue(locale, out var gotFields);
                 if (wantFields is null || gotFields is null)
                 {
-                    if (wantFields is not null && gotFields is null && excusedLocales.Remove(locale) && IsEmptyFields(wantFields))
+                    if (wantFields is not null && gotFields is null && excusedLocales.Remove(locale)
+                        && IsEmptyTranslation(OwnerOf(id, nsValue, assetId), wantFields))
                     {
                         continue;
                     }
@@ -821,9 +876,15 @@ public sealed class PlanExportShapeRandomTests
         }
     }
 
-    private static bool IsEmptyFields(string fieldsJson)
+    private static string OwnerOf(string id, string ns, string? assetId) =>
+        string.Equals(id, assetId, StringComparison.OrdinalIgnoreCase) ? "image"
+        : string.Equals(id, Id(ns, "author"), StringComparison.OrdinalIgnoreCase) ? "author"
+        : string.Equals(id, Id(ns, "front"), StringComparison.OrdinalIgnoreCase) ? "landingPage"
+        : "article";
+
+    private static bool IsEmptyTranslation(string owner, string fieldsJson)
     {
-        if (JsonNode.Parse(fieldsJson) is not JsonObject fields)
+        if (JsonNode.Parse(fieldsJson) is not JsonObject fields || !LocalizedFields.TryGetValue(owner, out var localized))
         {
             return false;
         }
@@ -841,7 +902,7 @@ public sealed class PlanExportShapeRandomTests
             JsonObject o => o.All(p => Empty(p.Value)),
             _ => false,
         };
-        return fields.All(p => Empty(p.Value));
+        return fields.Where(p => localized.Contains(p.Key)).All(p => Empty(p.Value));
     }
 
     private static string PickExisting(string[] locales, Random random) => locales[random.Next(locales.Length)];

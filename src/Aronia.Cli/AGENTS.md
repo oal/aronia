@@ -19,6 +19,8 @@
   each entry's and image's visibility, fields and blob once through the writer list in that order. A `set` step keeps
   its place (only a set step about an image that only `$asset` values make moves after its first maker), and
   `PlanExport` leaves blob downloads to that merge.
+- `PlanExport.CheckTranslationsAsync` is the one check that a final plan (plain or `--into`) makes every locale the
+  host has a variant in, for entries and images; don't add locale warnings in the merge or `PlanImages`.
 - `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model
   (`CliSession`: its own config folder and environment variables, none of the machine's), and `aronia mcp` as a process
   against a host started with `listen: true`. After changing commands, options or descriptions, regenerate

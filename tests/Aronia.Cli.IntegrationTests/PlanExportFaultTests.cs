@@ -36,6 +36,23 @@ public sealed class PlanExportFaultTests
         "  - create: newsPage\n    key: news\n    site: main\n    parent: { $key: front }\n    fields: { slug: news, heading: News }\n"
         + "  - create: siteSettings\n    key: settings\n    site: main\n    fields: { newsPage: { $key: news } }\n";
 
+    private static string DocsPage(string key, string rest = "", string parent = "front") =>
+        $"  - create: landingPage\n    key: {key}\n    site: docs\n{(key == parent ? "" : $"    parent: {{ $key: {parent} }}\n")}{rest}    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-01 }}\n";
+
+    private const string KariCreate = "  - create: author\n    key: kari\n    fields: { name: Kari }\n";
+
+    private static string DocsArticle(string key, string locale, string hero) =>
+        $"  - create: article\n    key: {key}\n    site: docs\n    parent: {{ $key: front }}\n    locale: {locale}\n    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-02, author: {{ $key: kari }}, hero: {hero} }}\n";
+
+    private static string TranslationWarning(string kind, string id, string locale) =>
+        $"The {kind} {id} has a '{locale}' translation that the plan doesn't make.";
+
+    private static List<string> TranslationWarnings(CliRun run) =>
+        [.. (run.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? []).Where(w => w.Contains("translation", StringComparison.Ordinal))];
+
+    private static List<string> Locales(JsonNode entry) =>
+        [.. entry["sys"]?["locales"]?.AsArray().Select(l => (string)l!) ?? []];
+
     private static string Article(string key, string hero) =>
         $"  - create: article\n    key: {key}\n    site: main\n    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-02, hero: {hero} }}\n";
 
@@ -878,7 +895,7 @@ public sealed class PlanExportFaultTests
 
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
-        Assert.Contains($"The asset {asset} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.",
+        Assert.Contains($"The asset {asset} has a 'nb' translation that the plan doesn't make.",
             export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!));
         Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
     }
@@ -1106,7 +1123,7 @@ public sealed class PlanExportFaultTests
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
         var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
-        Assert.Contains($"The asset {asset} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.", warnings);
+        Assert.Contains($"The asset {asset} has a 'nb' translation that the plan doesn't make.", warnings);
         var sourceLocales = (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString();
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
@@ -1361,7 +1378,7 @@ public sealed class PlanExportFaultTests
 
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
-        Assert.Contains($"The entry {author} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.",
+        Assert.Contains($"The entry {author} has a 'nb' translation that the plan doesn't make.",
             export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!));
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
@@ -1473,7 +1490,7 @@ public sealed class PlanExportFaultTests
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
         Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [],
-            w => w.Contains("translation with no text", StringComparison.Ordinal));
+            w => w.Contains("translation", StringComparison.Ordinal));
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
@@ -1482,5 +1499,416 @@ public sealed class PlanExportFaultTests
         Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
     }
 
+    // #858: one rule for entries and images, with and without --into. a. A locale whose set step writes only the field's default makes no variant.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_a()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - set: {asset}\n    locale: nb\n    fields: {{ alt: Prikk }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["alt"] = null }, "nb");
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, asset));
+        Assert.Contains("en", locales);
+        Assert.DoesNotContain("nb", locales);
+    }
+
+    // b. The image has a create step in en; nb's set step writes only the default.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_b()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            $"  - create: image\n    id: {asset}\n    locale: en\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot }}\n"
+            + DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png" }""")
+            + $"  - set: {asset}\n    locale: nb\n    fields: {{ alt: Prikk }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["alt"] = null }, "nb");
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, asset));
+        Assert.Contains("en", locales);
+        Assert.DoesNotContain("nb", locales);
+    }
+
+    // c. A plain $asset in nb writes no localized image field, though the article has an nb variant.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_c()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - set: { $key: one }\n    locale: nb\n    fields: { slug: one, heading: Norsk, hero: { $asset: \"@files/dot.png\" } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", asset, "nb", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, asset));
+        Assert.Contains("en", locales);
+        Assert.DoesNotContain("nb", locales);
+    }
+
+    // d. A converted image with a create step of its own is checked too.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_d()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var asset = AssetId(dot);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", asset, "nb", "--shared")).Ok();
+        await UpdateAsync(cli, asset, new JsonObject
+        {
+            ["blob"] = new JsonObject
+            {
+                ["sha256"] = Sha(dot), ["name"] = "dot.png",
+                ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 },
+            },
+        });
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, asset));
+        Assert.Contains("en", locales);
+        Assert.DoesNotContain("nb", locales);
+    }
+
+    // e. The first $asset that makes the image is in nb, so en is the missing one.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_e()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "nb", """{ $asset: "@files/dot.png", alt: Norsk }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", asset, "en", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("en", Locales(await GetAsync(cli, asset)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("asset", asset, "en")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, asset));
+        Assert.Contains("nb", locales);
+        Assert.DoesNotContain("en", locales);
+    }
+
+    // f. An entry created in nb does not make an empty en variant.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_warns_f()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: nb\n    fields: { name: Ola, bio: Hei }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", author, "en", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", author);
+        Assert.Contains("en", Locales(await GetAsync(cli, author)));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal([TranslationWarning("entry", author, "en")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, author));
+        Assert.Contains("nb", locales);
+        Assert.DoesNotContain("en", locales);
+    }
+
+    // g. A set step in en writing a localized value differs from the default, so en is made.
+    [Fact]
+    public async Task A_translation_the_plan_does_not_make_does_not_warn_g()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: nb\n    fields: { name: Ola }\n"
+            + "  - set: { $key: ola }\n    locale: en\n    fields: { bio: Hi }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var sourceLocales = Locales(await GetAsync(cli, author));
+        Assert.Contains("en", sourceLocales);
+        Assert.Contains("nb", sourceLocales);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Empty(TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(sourceLocales.Order(StringComparer.Ordinal), Locales(await GetAsync(to, author)).Order(StringComparer.Ordinal));
+    }
+
+    // h. An image created in nb with only a blob, then an en set step: made locales are not missing ones.
+    [Theory]
+    [InlineData("id", true)]
+    [InlineData("key", true)]
+    [InlineData("id", false)]
+    [InlineData("key", false)]
+    public async Task A_translation_the_plan_does_not_make_does_not_warn_h(string targetKind, bool withAlt)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var imageId = targetKind == "id" ? asset : Id("pic");
+        var create = targetKind == "id"
+            ? $"  - create: image\n    id: {asset}\n    locale: nb\n"
+            : "  - create: image\n    key: pic\n    locale: nb\n";
+        var setTarget = targetKind == "id" ? asset : "{ $key: pic }";
+        var setFields = withAlt ? "alt: Dot" : """blob: { $blob: "@files/dot.png" }""";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            create + "    fields: { blob: { $blob: \"@files/dot.png\" } }\n"
+            + $"  - set: {setTarget}\n    locale: en\n    fields: {{ {setFields} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var sourceLocales = Locales(await GetAsync(cli, imageId));
+        Assert.Contains("nb", sourceLocales);
+        Assert.Equal(withAlt, sourceLocales.Contains("en"));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Empty(TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(sourceLocales.Order(StringComparer.Ordinal), Locales(await GetAsync(to, imageId)).Order(StringComparer.Ordinal));
+    }
+
+    // #857: exporting only the entry that let go of the image still makes it for the unselected step that names it.
+    [Fact]
+    public async Task An_export_of_only_the_entry_that_let_go_of_an_image_still_makes_it()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", asset)));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain("No step of the plan makes or names", string.Join(" ", export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? []), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal((await GetAsync(cli, Id("two")))["fields"]!.ToJsonString(), (await GetAsync(to, Id("two")))["fields"]!.ToJsonString());
+    }
+
+    // The image a remaining set step names by its id also gets its create step.
+    [Fact]
+    public async Task An_export_whose_remaining_set_step_names_the_image_keeps_making_it()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - set: {asset}\n    fields: {{ alt: Renamed }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain("No step of the plan makes or names", string.Join(" ", export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? []), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+    // A nested reference in a remaining step names the image too.
+    [Fact]
+    public async Task An_export_whose_remaining_step_refers_to_the_image_nested_keeps_making_it()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var nested = $$"""{ type: hero, fields: { headline: Nested, background: "{{asset}}" } }""";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}, feature: {nested} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain("No step of the plan makes or names", string.Join(" ", export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? []), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+    // An image no remaining step names stays gone.
+    [Fact]
+    public async Task An_export_that_lets_go_of_an_image_no_remaining_step_names_keeps_it_gone()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(TranslationWarnings(export));
+        Assert.DoesNotContain((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image");
+    }
+
+    // If the image named by a remaining step can't be read, the export warns.
+    [Fact]
+    public async Task An_export_whose_remaining_step_names_an_unreadable_image_warns()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", asset)));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await UpdateAsync(cli, Id("two"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        await ConfirmedAsync(cli, "publish", Id("two"));
+        await ConfirmedAsync(cli, "delete", asset);
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Contains(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [],
+            w => w.Contains(asset, StringComparison.OrdinalIgnoreCase) && w.Contains("read", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The same check runs on a plain export, not only --into.
+    [Fact]
+    public async Task A_plain_export_warns_for_an_empty_translation_it_leaves_out()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: en\n    fields: { name: Ola, bio: One }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", author, "nb", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", author);
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+        Directory.CreateDirectory(Path.Combine(outFolder, "files"));
+
+        var export = (await cli.RunAsync("export", author, "-o", outFolder)).Ok();
+
+        Assert.Equal([TranslationWarning("entry", author, "nb")], TranslationWarnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyOutAsync(outFolder, toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var locales = Locales(await GetAsync(to, author));
+        Assert.Contains("en", locales);
+        Assert.DoesNotContain("nb", locales);
+    }
 
 }

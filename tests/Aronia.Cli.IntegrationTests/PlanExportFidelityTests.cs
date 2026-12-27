@@ -357,7 +357,7 @@ public sealed class PlanExportFidelityTests
     [InlineData("    visibility: [members]\n    fields: { alt: Other }\n")]
     [InlineData("    locale: en\n    visibility: [members]\n")]
     [InlineData("    visibility: [members]\n")]
-    public async Task A_step_about_an_asset_goes_with_a_warning_when_nothing_makes_or_names_it(string rest)
+    public async Task A_step_about_an_asset_names_it_so_it_keeps_making_it(string rest)
     {
         await using var host = await SampleHost.StartAsync();
         var (cli, folder) = await SessionAsync(host);
@@ -374,13 +374,14 @@ public sealed class PlanExportFidelityTests
 
         await File.WriteAllTextAsync(plan, About(""), Ct);
         var export = (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
-        Assert.Contains($"names the asset {asset}", export.Out, StringComparison.Ordinal);
-        Assert.DoesNotContain(asset, await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain($"names the asset {asset}", export.Out, StringComparison.Ordinal);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
 
-        // An article that isn't exported names it by its id: the step stays.
+        // An article that isn't exported names it by its id: both the step and the image stay.
         await File.WriteAllTextAsync(plan, About($", hero: {asset}"), Ct);
         (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
         Assert.Contains("visibility: [members]", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
     }
 
     /// <summary>The sample model whose image type refers to another image: its poster.</summary>

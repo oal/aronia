@@ -33,7 +33,6 @@ internal sealed class PlanImages
     private readonly Dictionary<(string Asset, string Locale), JsonObject?> _localeReads = [];
     private readonly Dictionary<JsonObject, AssetForm> _forms = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<JsonObject, string?> _valueLocales = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<(string Asset, string Locale)> _emptyWarnings = [];
 
     private Dictionary<string, List<Occurrence>>? _writers;
 
@@ -578,23 +577,6 @@ internal sealed class PlanImages
         if (state.Occurrences.Count == 0)
         {
             return;
-        }
-        if (state.HasVariants)
-        {
-            foreach (var locale in state.Read["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null) ?? [])
-            {
-                if (string.Equals(locale, state.ReadLocale, StringComparison.OrdinalIgnoreCase) || state.Stored.GetValueOrDefault(locale!) is not { } translation)
-                {
-                    continue;
-                }
-                var empty = state.Type.Fields.Where(f => !state.Computed.Contains(f.Key) && f.Localized)
-                    .All(f => !translation.ContainsKey(f.Key) || _mapper!.Same(translation[f.Key], PlanValues.Fill(f), true, f));
-                var written = state.Occurrences.Any(o => string.Equals(state.Types.LocaleOf(o.Writer.StepLocale), locale, StringComparison.OrdinalIgnoreCase));
-                if (empty && !written && _emptyWarnings.Add((asset, locale!)))
-                {
-                    _connection.Output.Warnings.Add($"The asset {asset} has a '{locale}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
-                }
-            }
         }
         var blobField = state.Type.Fields.First(f => f.Key == "blob");
         if (state.HasBlob && state.FieldsHere?["blob"] is JsonObject storedBlobObject)

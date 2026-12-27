@@ -1143,6 +1143,35 @@ internal static class PlanMerge
             images.InvalidateWriters();
         }
 
+        // An image this export leaves with no maker keeps its create step when a step that remains names it (a set step
+        // about it, a nested or plain reference by id, an unselected entry included): read it for that step.
+        var remainingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in sequence)
+        {
+            var step = item is string id ? creates.GetValueOrDefault(id) : item as JsonObject;
+            if (item is string idText)
+            {
+                remainingNames.Add(IdText(idText));
+            }
+            if (step is not null)
+            {
+                foreach (var value in Walk(step))
+                {
+                    if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                    {
+                        remainingNames.Add(IdText(scalar.GetValue<string>()));
+                    }
+                }
+            }
+        }
+        var madeBeforeReads = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
+        var namedNotRead = images.Values.Keys.Where(asset => !converted.Contains(asset) && !madeBeforeReads.Contains(asset)
+            && !originals.ContainsKey(asset) && !images.Reads.ContainsKey(asset) && remainingNames.Contains(asset)).ToList();
+        if (namedNotRead.Count > 0)
+        {
+            await images.LoadReadsAsync(namedNotRead, export).ConfigureAwait(false);
+        }
+
         HashSet<string> made;
         while (true)
         {
@@ -1286,6 +1315,20 @@ internal static class PlanMerge
             merged = planText.Write(final, out dropped);
         }
         var lost = Lost(steps, final.Select(s => s.Item1), EntryOf);
+        var translationReads = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, entry) in export.Entries)
+        {
+            if (entry.Read is not null)
+            {
+                translationReads[id] = entry.Read;
+            }
+        }
+        foreach (var (id, read) in images.Reads)
+        {
+            translationReads.TryAdd(id, read);
+        }
+        await PlanExport.CheckTranslationsAsync(connection, export.Schema, [.. final.Select(s => s.Step)], translationReads, IdOfKey,
+            node => node is JsonObject o ? images.IdsOfAsync(o) : Task.FromResult<IReadOnlyList<string>>([]), mapper).ConfigureAwait(false);
         // The caller writes the plan first and these text files after it.
         return new Result(plan, header, added, removed, mapper.Texts, mapper.TextWrites, dropped, merged, lost);
     }

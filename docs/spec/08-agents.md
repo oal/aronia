@@ -744,16 +744,20 @@ publish: true
   reference to an asset the plan makes only with `$asset`) gives the image a `create` step of its own, with its
   locale `set` steps; its `set` steps go with it. An image whose blob was cleared gets a step of its own with
   `blob: null`; one whose blob the host withholds keeps the plan's value. Its uses become `$key` references and its
-  visibility goes on its create step. An asset the plan makes with `$asset` that no step makes or names any more goes,
-  with a warning, on its `set` step; when the image still exists on the host and the export reads it, the same export
-  adds its create step instead, so the plan says what the site has. It also gets its create step when a step before
-  its first `$asset` maker names it by id, since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
+  visibility goes on its create step. An asset the plan makes with `$asset` whose last maker an export takes away but
+  that a remaining step names (a `set` step about it, or any reference by id, nested or in an unselected entry) keeps
+  making it: the export reads the image and adds its create step, or warns when it can't read it; an image no remaining
+  step names goes, with a warning, on its `set` step. An image that still exists and the export otherwise reads gets
+  its create step too, so the plan says what the site has. It also gets its create step when a step before its first
+  `$asset` maker names it by id, since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
   wrote it, with its reference form (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A
   value that moved to another field, or a new reference to the asset in an exported entry, gets the first `$asset`
   value the plan wrote for that asset, in step order, without the fields the asset localizes (also through an earlier
   key) when the step's locale differs from that value's: the new step doesn't set texts the site doesn't have in that
-  locale. A translation of any entry or asset whose localized fields are all empty can't be written by a plan, since a
-  `set` step that changes no value creates no variant, so the export says with a warning that it leaves it out.
+  locale. For each locale the host has a variant in, the plan makes it when the create step is in that locale (its
+  own, else the site's default), when the first `$asset` that makes an image is in it, or when a step or `$asset` in it
+  writes a localized field a value that differs from its default; otherwise the export warns once, naming the entry
+  and the locale, since a `set` that changes nothing creates no variant.
   References to the plan's entries are `{ $key }`, and an asset the plan names with `$asset` keeps its value. Values
   are merged by one rule at every level.
   `Same(planNode, storedNode)` says whether applying the plan's node gives the stored node: it resolves every directive

@@ -205,6 +205,50 @@ internal sealed class PlanWriters
         return changed || _renamedInPath;
     }
 
+    /// <summary>
+    /// Whether <paramref name="writer"/> writes <paramref name="field"/> to a value other than what <paramref name="isDefault"/>
+    /// says its default is, after its whole value and paths are applied in applying's order.
+    /// </summary>
+    public bool WritesNonDefault(Writer writer, ManifestField field, Func<JsonNode?, bool> isDefault)
+    {
+        var fieldLocale = Locale(field, writer.StepLocale);
+        var raw = new List<Write>();
+        var order = 0;
+        foreach (var (name, value) in writer.Target)
+        {
+            if (writer.Directives && name is "$asset" or "type")
+            {
+                order++;
+                continue;
+            }
+            if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale)
+            {
+                raw.Add(new Write(writer, key, value, Depth(key.Path), order));
+            }
+            order++;
+        }
+        if (raw.Count == 0)
+        {
+            return false;
+        }
+        var groups = raw.Select(w => w.Key.Head).Distinct(StringComparer.Ordinal)
+            .Select((head, i) => (head, i)).ToDictionary(p => p.head, p => p.i, StringComparer.Ordinal);
+        var combined = PlanValues.Fill(field)?.DeepClone();
+        foreach (var write in raw.OrderBy(w => groups[w.Key.Head]).ThenBy(w => w.Depth).ThenBy(w => w.Order))
+        {
+            if (write.Key.Whole)
+            {
+                combined = write.Value?.DeepClone();
+                continue;
+            }
+            if (!ApplyPath(combined, field, write.Key.Path!, write.Value, out combined))
+            {
+                return !PlanValues.IsEmpty(write.Value);
+            }
+        }
+        return !isDefault(combined);
+    }
+
     /// <summary>Gives nested fields and path keys their current keys, since the core takes an earlier one only as a key's first segment. A value a path writes is renamed where the path ends (<see cref="SetAt"/>), since only there its field is known.</summary>
     private bool RenameNested(IReadOnlyList<Writer> writers)
     {

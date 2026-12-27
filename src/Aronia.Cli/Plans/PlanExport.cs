@@ -20,14 +20,210 @@ internal static class PlanExport
         bool publishedAt, CancellationToken ct, FileBatch? files = null)
     {
         var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, publishedAt, ct, files).ConfigureAwait(false);
-        return new JsonObject
+        var steps = export.Order.SelectMany(id => export.Entries[id].Steps).ToList();
+        var plan = new JsonObject
         {
             ["version"] = 1,
             ["changeset"] = new JsonObject { ["title"] = $"Import from {connection.Name}" },
-            ["steps"] = new JsonArray([.. export.Order.SelectMany(id => export.Entries[id].Steps).Select(s => (JsonNode)s)]),
+            ["steps"] = new JsonArray([.. steps.Select(s => (JsonNode)s)]),
             ["publish"] = false,
         };
+        var reads = export.Entries.Where(p => p.Value.Read is not null).ToDictionary(p => p.Key, p => p.Value.Read!, StringComparer.OrdinalIgnoreCase);
+        await CheckTranslationsAsync(connection, export.Schema, steps, reads).ConfigureAwait(false);
+        return plan;
     }
+
+    /// <summary>
+    /// Warns once for each locale the host has a variant in (of an entry in <paramref name="reads"/>) that the plan's
+    /// final <paramref name="steps"/> don't make: a create step in that locale (its own, else the site's default), for an
+    /// image that <c>$asset</c> values make the first such value's locale, or a step or <c>$asset</c> in that locale
+    /// writing a localized field a value that differs from its default. One check serves entries and images, with and
+    /// without <c>--into</c>.
+    /// </summary>
+    internal static async Task CheckTranslationsAsync(Connection connection, SchemaManifest schema, IReadOnlyList<JsonObject> steps,
+        IReadOnlyDictionary<string, JsonObject> reads, Func<string, string>? idOfKey = null, Func<JsonNode, Task<IReadOnlyList<string>>>? assetIds = null,
+        PlanValueMapper? mapper = null)
+    {
+        var occurrences = new Dictionary<string, List<TranslationOccurrence>>(StringComparer.OrdinalIgnoreCase);
+        void Add(string target, TranslationOccurrence occurrence)
+        {
+            if (!occurrences.TryGetValue(target, out var list))
+            {
+                occurrences[target] = list = [];
+            }
+            list.Add(occurrence);
+        }
+        string? TargetId(JsonNode? target) => target switch
+        {
+            JsonObject o when Text(o["$key"]) is { } key => idOfKey?.Invoke(key) is { } id ? NormId(id) : null,
+            JsonObject o when Text(o["id"]) is { } id => NormId(id),
+            JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String => NormId(v.GetValue<string>()),
+            _ => null,
+        };
+        foreach (var step in steps)
+        {
+            var fields = step["fields"] as JsonObject;
+            var stepLocale = Text(step["locale"]);
+            if (step["create"] is not null)
+            {
+                var id = Text(step["id"]) is { } explicitId ? NormId(explicitId)
+                    : Text(step["key"]) is { } key && idOfKey is not null ? NormId(idOfKey(key)) : null;
+                if (id is not null)
+                {
+                    Add(id, new TranslationOccurrence(step, fields ?? new JsonObject(), stepLocale, Create: true, Asset: false));
+                }
+            }
+            if (step["set"] is not null && TargetId(step["set"]) is { } setTarget)
+            {
+                Add(setTarget, new TranslationOccurrence(step, fields ?? new JsonObject(), stepLocale, Create: false, Asset: false));
+            }
+            if (fields is null)
+            {
+                continue;
+            }
+            foreach (var node in AssetNodes(fields))
+            {
+                var ids = assetIds is null ? [] : await assetIds(node).ConfigureAwait(false);
+                foreach (var raw in ids)
+                {
+                    Add(NormId(raw), new TranslationOccurrence(step, node, stepLocale, Create: false, Asset: true));
+                }
+            }
+        }
+
+        var warned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawId, read) in reads)
+        {
+            var id = NormId(rawId);
+            if (!occurrences.TryGetValue(id, out var list) || list.Count == 0)
+            {
+                continue;
+            }
+            var type = schema.Types.FirstOrDefault(t => t.Key == Text(read["type"]));
+            if (type is null)
+            {
+                continue;
+            }
+            var computed = (type.Computed ?? []).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+            var localized = type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).ToList();
+            if (localized.Count == 0)
+            {
+                continue;
+            }
+            var hostLocales = read["sys"]?["locales"] is JsonArray locales
+                ? locales.Select(l => Text(l)).OfType<string>().ToList()
+                : Text(read["locale"]) is { } only ? [only] : [];
+            if (hostLocales.Count == 0)
+            {
+                continue;
+            }
+            var create = list.FirstOrDefault(o => o.Create);
+            var site = create is not null && Text(create.Step["site"]) is { } createSite ? createSite : Text(read["sys"]?["site"]);
+            var defaultLocale = PlanWriters.DefaultLocale(schema, site);
+            var types = new PlanWriters(schema, type, defaultLocale);
+            bool IsDefault(ManifestField field, JsonNode? value) =>
+                mapper is not null ? mapper.Same(value, PlanValues.Fill(field), true, field) : PlainIsDefault(field, value);
+            bool WritesNonDefault(TranslationOccurrence occurrence, string locale)
+            {
+                var writer = new PlanWriters.Writer(occurrence.Fields, occurrence.StepLocale,
+                    occurrence.Asset ? "asset" : occurrence.Create ? "create" : "set", Directives: occurrence.Asset);
+                foreach (var field in localized)
+                {
+                    if (!string.Equals(types.Locale(field, occurrence.StepLocale), locale, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (types.WritesNonDefault(writer, field, value => IsDefault(field, value)))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            var createLocale = create is null ? null : types.LocaleOf(create.StepLocale);
+            var firstAssetLocale = list.FirstOrDefault(o => o.Asset) is { } firstAsset ? types.LocaleOf(firstAsset.StepLocale) : null;
+            foreach (var locale in hostLocales)
+            {
+                var made = (createLocale is not null && string.Equals(createLocale, locale, StringComparison.OrdinalIgnoreCase))
+                    || (create is null && firstAssetLocale is not null && string.Equals(firstAssetLocale, locale, StringComparison.OrdinalIgnoreCase))
+                    || list.Any(o => string.Equals(types.LocaleOf(o.StepLocale), locale, StringComparison.OrdinalIgnoreCase) && WritesNonDefault(o, locale));
+                if (!made && warned.Add(id + "\0" + locale))
+                {
+                    var kind = type.Kind == "asset" ? "asset" : "entry";
+                    connection.Output.Warnings.Add($"The {kind} {id} has a '{locale}' translation that the plan doesn't make.");
+                }
+            }
+        }
+
+        static string NormId(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
+        static bool PlainIsDefault(ManifestField field, JsonNode? value) => PlainEqual(value, PlanValues.Fill(field));
+        static bool PlainEqual(JsonNode? a, JsonNode? b)
+        {
+            static bool IsNull(JsonNode? n) => n is null || n is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null;
+            if (IsNull(a) || IsNull(b))
+            {
+                return (IsNull(a) && (IsNull(b) || b is JsonArray { Count: 0 })) || (IsNull(b) && a is JsonArray { Count: 0 });
+            }
+            if (a is JsonObject ao && b is JsonObject bo)
+            {
+                foreach (var (name, value) in ao)
+                {
+                    if (!bo.TryGetPropertyValue(name, out var other) ? !IsNull(value) : !PlainEqual(value, other))
+                    {
+                        return false;
+                    }
+                }
+                foreach (var (name, value) in bo)
+                {
+                    if (!IsNull(value) && !ao.ContainsKey(name))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (a is JsonArray aa && b is JsonArray ba)
+            {
+                return aa.Count == ba.Count && Enumerable.Range(0, aa.Count).All(i => PlainEqual(aa[i], ba[i]));
+            }
+            return JsonNode.DeepEquals(a, b);
+        }
+        static IEnumerable<JsonObject> AssetNodes(JsonNode? node)
+        {
+            var pending = new Stack<JsonNode?>([node]);
+            while (pending.TryPop(out var current))
+            {
+                if (current is JsonObject o && o.ContainsKey("$asset"))
+                {
+                    yield return o;
+                    continue;
+                }
+                if (current is JsonObject obj)
+                {
+                    var children = obj.Select(p => p.Value).ToList();
+                    for (var i = children.Count - 1; i >= 0; i--)
+                    {
+                        if (children[i] is not null)
+                        {
+                            pending.Push(children[i]);
+                        }
+                    }
+                }
+                else if (current is JsonArray array)
+                {
+                    for (var i = array.Count - 1; i >= 0; i--)
+                    {
+                        if (array[i] is not null)
+                        {
+                            pending.Push(array[i]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private sealed record TranslationOccurrence(JsonObject Step, JsonObject Fields, string? StepLocale, bool Create, bool Asset);
 
     /// <summary>
     /// The entries to export, each with its steps (a <c>create</c> step by id and a <c>set</c> step per other locale),
@@ -145,12 +341,6 @@ internal static class PlanExport
                 }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
                 var localeFields = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes);
-                var translatable = type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).ToList();
-                if (translatable.Count > 0 && translatable.All(f => !localeFields.ContainsKey(f.Key) || PlanValues.IsEmpty(localeFields[f.Key])))
-                {
-                    var what = type.Kind == "asset" ? "asset" : "entry";
-                    connection.Output.Warnings.Add($"The {what} {id} has a '{other}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
-                }
                 steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = localeFields });
             }
             if (publishedAt && firstPublished.Count > 0)
