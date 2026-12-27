@@ -38,7 +38,7 @@ internal static class ModelResolver
             properties: null, owner ?? "?", package, message);
     }
 
-    public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns, ISet<string>? excludedTypes = null)
+    public static ResolvedModel Resolve(IReadOnlyList<TypeModel> declared, IReadOnlyList<TypeModel> builtIns, IReadOnlyDictionary<string, ExcludedComponent>? excludedComponents = null)
     {
         var diagnostics = new List<Diagnostic>();
         var objects = new Dictionary<string, ObjectModel>(StringComparer.Ordinal);
@@ -62,9 +62,9 @@ internal static class ModelResolver
             .ToList();
         var candidates = declared.Concat(included).ToList();
 
-        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics, t.PackageAssembly, t.Name, excludedTypes) }, candidates, diagnostics)).ToList();
+        var types = candidates.Select(t => ResolveTreeRules(t with { Fields = ResolveFields(t.Fields, candidates, diagnostics, t.PackageAssembly, t.Name, excludedComponents) }, candidates, diagnostics)).ToList();
         var resolvedObjects = objects.Values
-            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics, o.PackageAssembly, o.Name, excludedTypes) })
+            .Select(o => o with { Fields = ResolveFields(o.Fields, candidates, diagnostics, o.PackageAssembly, o.Name, excludedComponents) })
             .OrderBy(o => o.Name, StringComparer.Ordinal)
             .ToList();
 
@@ -578,19 +578,28 @@ internal static class ModelResolver
     }
 
     private static EquatableArray<FieldModel> ResolveFields(EquatableArray<FieldModel> fields, List<TypeModel> candidates, List<Diagnostic> diagnostics,
-        string? packageAssembly, string? owner, ISet<string>? excludedTypes = null) =>
-        fields.Select(f => Resolve(f, candidates, diagnostics, packageAssembly, owner, excludedTypes)).ToEquatableArray();
+        string? packageAssembly, string? owner, IReadOnlyDictionary<string, ExcludedComponent>? excludedComponents = null) =>
+        fields.Select(f => Resolve(f, candidates, diagnostics, packageAssembly, owner, excludedComponents)).ToEquatableArray();
 
     private static FieldModel Resolve(FieldModel field, List<TypeModel> candidates, List<Diagnostic> diagnostics, string? packageAssembly, string? owner,
-        ISet<string>? excludedTypes = null)
+        IReadOnlyDictionary<string, ExcludedComponent>? excludedComponents = null)
     {
         if (field.BuiltIn)
         {
             return field;
         }
-        if (excludedTypes is not null && (field.TargetSymbols.Items.Any(excludedTypes.Contains) || (field.TypeArgument is { } excludedArgument && excludedTypes.Contains(excludedArgument))))
+        if (excludedComponents is { Count: > 0 })
         {
-            return field with { TargetKeys = default, Interface = null };
+            var directly = field.TargetSymbols.Items.Concat(field.TypeArgument is null ? [] : new[] { field.TypeArgument })
+                .FirstOrDefault(excludedComponents.ContainsKey);
+            if (directly is not null)
+            {
+                var leftOut = excludedComponents[directly];
+                diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidContentPackageSetting, (field.Location ?? leftOut.Location)?.ToLocation(),
+                    $"[ContentModel(Except = [typeof({leftOut.Name})])]",
+                    $"the field '{owner}.{field.PropertyName}' names the left-out component type '{leftOut.Name}' directly; put the type in an interface or keep it included"));
+                return field with { TargetKeys = default, Interface = null };
+            }
         }
         if (field.Kind == "richText" && field.TargetSymbols.Count == 0)
         {
@@ -647,7 +656,7 @@ internal static class ModelResolver
                 }
                 if (allowed.Count == 0)
                 {
-                    if (excludedTypes is { Count: > 0 })
+                    if (excludedComponents is { Count: > 0 })
                     {
                         var wanted = field.TypeArgument is { } typeArgument ? Short(typeArgument) : string.Join(", ", field.TargetSymbols.Items.Select(Short));
                         diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidContentPackageSetting, field.Location?.ToLocation(),

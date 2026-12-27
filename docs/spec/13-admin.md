@@ -2419,11 +2419,11 @@ the editor names Publish… right for them, and Content under All sites lists th
   marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.
 - The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
   `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
-  so the admin reads one document. A content package ships its own `Labels.{language}.resx` files with a
-  `buildTransitive` targets file that adds them to the site's build; the site's own label for a key wins, key by key
-  and language by language, and two packages giving one key different text in a language is an error until the site
-  gives its own ([04](04-schema.md#content-types-from-packages), [10](10-platform.md#writing-a-content-package)). A key
-  the model doesn't have is an error; a language that lacks a key is a warning, and the default text shows instead.
+  so the admin reads one document. A content package ships its own `Labels.{language}.resx` files, which
+  `Aronia.Abstractions` packs with the package and adds to the site's build; the site's own label for a key wins, key
+  by key and language by language, and two packages giving one key different text in a language is an error until the
+  site gives its own ([04](04-schema.md#content-types-from-packages), [10](10-platform.md#writing-a-content-package)). A
+  key the model doesn't have is an error; a language that lacks a key is a warning, and the default text shows instead.
   The default texts of Aronia's own built-in types (the redirect's fields, an image's alt text) aren't required: a site
   can translate them in its file, or leave them in English. Labels change the manifest's hash and no storage (no plan
   step).

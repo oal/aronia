@@ -296,8 +296,10 @@ public sealed partial class SiteModel : IContentModel;
   it. Whatever the package's build accepts, the value the site records is the value a new C# instance has. The generator
   reads `[Default]` for a site's own types too. A site's own list field with a constant collection initializer such as
   `= ["b", "c"]` records that collection as its default, without `[Default]`. A package that declares a visibility
-  group (`[assembly: VisibilityGroup]`) is refused in its own build: groups belong to the site's model assembly
-  (`ARN0044`).
+  group (`[assembly: VisibilityGroup]`), a site (`[Site]`) or a type's `[AllowedIn<T>]` is refused in its own build:
+  groups and sites belong to the site's model assembly, and the site's model limits a package's type with
+  `[AllowedIn(typeof(T), typeof(Site)…)]` (`ARN0044`). A site that reads a package declaring one is refused the same
+  way.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
@@ -319,34 +321,41 @@ public sealed partial class SiteModel : IContentModel;
   type of an included package, and each site type is a model site declared with `[Site]`. Naming a type twice unions
   its sites; sites are deduplicated; naming none, naming a component type (leave it out with `Except`), naming a type
   that isn't a package's or isn't included, and a site type that isn't a model site are `ARN0048`. The generator records
-  them as `types[].allowedSites`, and everything else follows `[AllowedIn<T>]`: `entries.create` refuses the type in
-  another site, reads and listings leave it out there, and the admin doesn't offer it there. A package's singleton
-  type can be limited to sites the same way: a site that doesn't allow it has no singleton of it to create. A package
-  has no page types, so nothing in a page tree comes from a package. A `[ContentModel]`
+  them as `types[].allowedSites`, and everything else follows `[AllowedIn<T>]`: creating an entry of the type in
+  another site is refused (by `entries.create` as by plans, duplicates and sync), and the admin follows the same list
+  when it offers types. Existing entries in that site stay stored and are served there until someone unpublishes or
+  deletes them; a query that names the type for another site is refused as an unknown type there, while a listing that
+  doesn't name a type still includes them. `[AllowedIn<T>]` on a site's own type works the same way. A package's
+  singleton type can be limited to sites the same way: a site that doesn't allow it has no singleton of it to create. A package has no page types, so nothing in a page tree comes from a package. A `[ContentModel]`
   attribute's `Except = [typeof(C)]` leaves component types `C` out of the model. Only component types can be left out;
   naming a type twice once; a type that isn't a component, a content type, a package's type or another included
-  package's type is `ARN0048`. A field that names a left-out type directly (in `Component<T>`, `Components<T>` or
-  `[AllowComponents<T>]`) is `ARN0048` naming the field and the type, wherever the field is declared. A
+  package's type is `ARN0048`. A field that names a left-out type directly (in `Component<T>`, `Components<T>`,
+  `RichText<T>` or `[AllowComponents<T>]`) is `ARN0048` naming the field and the type, wherever the field is declared,
+  plain objects included. A
   `Components<IFormInput>` field that names an interface simply loses the left-out type from its list, also when
   another package's field accepts the interface; if no component type implements it any more the build says which
   field and interface and asks to keep one of the left-out types or add the site's own (`ARN0048`). Leaving out a type
   with stored content is what removing the site's own type is in the schema plan below.
-- **Labels.** A package ships `Labels.{language}.resx` files with a `buildTransitive/<AssemblyName>.targets` file that
-  adds them to a consuming site's build as additional files, copied to
-  `obj/aronia-package-labels/<AssemblyName>/`. The site's own label for a key wins, key by key and language by
-  language; two packages translating the same key differently in a language are `ARN0031` unless the site gives its
-  own label for it. A language the package has no file for simply gets no package translations, and labels of packages
-  the model doesn't include are ignored: installing a package changes nothing by itself. A label in a package's file
-  for a key the package doesn't have is `ARN0031` in the package's own build. A project in this repository that
-  references a package's project imports the same `buildTransitive` targets file. See
-  [10](10-platform.md#writing-a-content-package).
+- **Labels.** A package ships `Labels.{language}.resx` files and sets `AroniaContentPackage=true`; the
+  `Aronia.Abstractions` build targets pack them under `buildTransitive/labels/<AssemblyName>/` (whatever the package
+  id is) and copy the labels of a site's package and project references into `obj/aronia-package-labels/<AssemblyName>/`
+  as additional files for the generator, the folder compared case-sensitively. The site's own label for a key wins,
+  key by key and language by language; two packages translating the same key differently in a language are `ARN0031`
+  unless the site gives its own label for it. A language the package has no file for simply gets no package
+  translations, and labels of packages the model doesn't include are ignored: installing a package changes nothing by
+  itself. A package's label file is checked in the package's own build only: a key the package doesn't have is
+  `ARN0031` there, and a package's build reads only its own label files, not labels copied from a package it depends
+  on. At a site, nothing in a package's label file is an error: keys of types the site left out, and any key the
+  model doesn't have, are ignored. See [10](10-platform.md#writing-a-content-package).
 - **One model.** Package types go through the same path as types the site declares, into one manifest alongside the
   site's own. Schema plans, GraphQL, typed reads and the generated TypeScript treat them as any other type. Updating a
   package can change the model, which is an ordinary schema plan: renaming a field with `[RenamedFrom]`, retiring one
   with `[Retired]`, and removing a field or type are the same steps as for the site's own, and what removes stored
   content is refused until it is allowed. Removing a package whose content is stored is refused as removing the
-  site's own type is. At first packages declare entry and component types, no page types, and no visibility groups,
-  and a site can't change a package's type.
+  site's own type is. At first packages declare entry and component types, no page types, no sites and no visibility
+  groups, and a site can't change a package's type. Putting a type that was left out back with exactly the earlier
+  manifest is refused at startup as an older model, as for a site's own types; give the model another change so it
+  is a new manifest (or rename the type with `[RenamedFrom]`).
 
 ### Built-in content types
 
@@ -858,7 +867,7 @@ model they are from, so the plan that gives the key away rewrites them. `[Rename
 key is another field's (or was one's that is pruned) the attribute doesn't claim it.
 
 A **component type** that is removed leaves its record in the history, since components of it can still be stored (#419). They keep the key it had last, with their fields under the keys they were stored with, while the model lacks the
-type. When it comes back they are its own again, read by the keys it had when it went, except that a field it comes back without is pruned (a destructive step where a value is stored). They become another type's when that one names the last key with `[RenamedFrom]`, or is renamed to it.
+type. When it comes back they are its own again, read by the keys it had when it went, except that a field it comes back without is pruned (a destructive step where a value is stored). They become another type's when that one names the last key with `[RenamedFrom]`, or is renamed to it. A model that is exactly the manifest of an earlier revision (the same hash) is refused at startup as an older model when the changes since it aren't safe to run beside, as for a site's own types; putting a component type that was left out or removed back with the very same manifest is that case. Give the model another change so it is a new manifest, such as a new field, a `[RenamedFrom]` or a changed display label, or bring the type back under a new key with `[RenamedFrom]`.
 
 Nothing stored says which of the two types wrote a component once both are one, so that is `unsupported` while any version or draft (a deleted entry's and a changeset's too, at any depth) has a component of the removed type, if
 
@@ -1182,7 +1191,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0041` | A `[Computed]` property reads a field of its own type with `[Visibility]` or `[PersonalData]`, for more than whether it has a value, and doesn't have that attribute itself (a warning; [Computed values' rules](#computed-values-rules)) |
 | `ARN0042` | *Starting content*: the static `StartingContent` member isn't a property of type `StartingContent<T>` of the declaring type, or its chain uses something other than `.Set(field, value)` and `.Markdown(field, markdown)`, or `For<…>()` names another type; the selector isn't a member directly on the lambda's parameter; a collection has a spread element; a value doesn't convert implicitly to the field's own type; an expression isn't a constant (a method call, `DateTime.Now`, a variable); it is a reference, a `[Unique]` field, a page's `slug`, a singleton's `Key`, text over `MaxLength`/under `MinLength`, a number outside `[Range]`, an integer outside its range (int, or ±2^53 for long), a value of the wrong kind, too many items, a char, a component the field doesn't allow, Markdown over 200 000 characters, a computed or `[Retired]` field, a field the type doesn't have or is set twice, or more than 16 nesting levels; or it is on a component type that isn't standalone or on a plain object. Build time (the host's own compiled model is also checked once at startup, never a stored or applied manifest, [03](03-content-model.md#starting-content)) |
 | `ARN0043` | `[ContentModel]` has no `Include`, `Include` isn't a named type such as `typeof(T[])`, the included type or a containing type isn't public, its assembly has no `[assembly: ContentPackage]` attribute, or that package declares an invalid prefix |
-| `ARN0044` | *Content packages*: a checked package type, property, setter or constructor isn't public or is inside a non-public containing type; a package type is a page, declares starting content, has a computed value with a `[Visibility]`, is generic or nested in a generic type, or implements `IContentModel`; a package assembly declares a `[VisibilityGroup]` (#825); its key doesn't start with the package's prefix; a stored field isn't a public auto-property in the package, is inherited from another assembly, is redeclared, is abstract, or has an accessor body or is partial; a checked package type or a base from the package has a declared instance constructor or primary constructor (only the compiler-made parameterless constructor is accepted, a record's compiler-made copy constructor aside), whatever its accessibility; a record has positional parameters that aren't properties; a field's initializer isn't an accepted form (a constant of its own type, `null` or `default`, `default(X)` for the field's exact type, `RichText.Empty`, `string.Empty`, a collection expression of constants matching `[Default]`, or `new()`/`new X()` of its exact plain-object type), doesn't match what the site records or `[Default]`, or a list lacks `= []` or the values `[Default]` names; a site uses a package type outside the checked scope as a base or field's type; a site type redeclares or hides a property of a package base; a field is declared on a package type outside the scope; a struct is used as a field; an error in a package's type when the site reads it from metadata, named with the type and assembly; or a warning from a package type in the site keeps its warning severity |
+| `ARN0044` | *Content packages*: a checked package type, property, setter or constructor isn't public or is inside a non-public containing type; a package type is a page, declares starting content, has a computed value with a `[Visibility]`, is generic or nested in a generic type, or implements `IContentModel`; a package assembly declares a `[VisibilityGroup]` or a `[Site]`, or a package type declares `[AllowedIn<T>]` (#825); its key doesn't start with the package's prefix; a stored field isn't a public auto-property in the package, is inherited from another assembly, is redeclared, is abstract, or has an accessor body or is partial; a checked package type or a base from the package has a declared instance constructor or primary constructor (only the compiler-made parameterless constructor is accepted, a record's compiler-made copy constructor aside), whatever its accessibility; a record has positional parameters that aren't properties; a field's initializer isn't an accepted form (a constant of its own type, `null` or `default`, `default(X)` for the field's exact type, `RichText.Empty`, `string.Empty`, a collection expression of constants matching `[Default]`, or `new()`/`new X()` of its exact plain-object type), doesn't match what the site records or `[Default]`, or a list lacks `= []` or the values `[Default]` names; a site uses a package type outside the checked scope as a base or field's type; a site type redeclares or hides a property of a package base; a field is declared on a package type outside the scope; a struct is used as a field; an error in a package's type when the site reads it from metadata, named with the type and assembly; or a warning from a package type in the site keeps its warning severity |
 | `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, a list of plain objects, a null value or null array, or a site type's constant initializer (constant collections included) or C# default without one differs from `[Default]` |
 | `ARN0046` | `[Matched]` doesn't apply: on a field that isn't a localized `Components<T>` field, on a page, entry or asset type or standalone component whose entries have no languages, or inside a component or plain object type that is only ever embedded (a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair) |
 | `ARN0047` | `[Invariant]` on an item field does nothing (a warning): a site's own component or plain object type is not an item of any matched list anywhere in the model (a plain object reachable from a component type or in a list is an item field even if never in a matched list). A type that is used in a matched list somewhere is not warned about, even when it is also used in an ordinary list. Never reported in a package's own build, nor at a site about a type that comes from a package |

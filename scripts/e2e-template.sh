@@ -452,20 +452,20 @@ path_without_node() {
 }
 
 pass_package() {
-  step "dotnet new aronia: the packed test content package's labels in the model, one replaced by the site"
+  step "dotnet new aronia: two packed content packages' labels in the model, one replaced by the site, then only the first included"
   local project="$WORK/Acme.Package" schema
   dotnet new aronia -n Acme.Package --frontend none --storage sqlite --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-package.log" 2>&1 \
     || { cat "$WORK/new-package.log" >&2; fail "dotnet new aronia for the content package failed"; }
   cp "$WORK/nuget.config" "$project/nuget.config"
-  sed -i 's|<PackageVersion Include="Aronia.Testing" |<PackageVersion Include="Aronia.TestPackage" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.Testing" |' "$project/Directory.Packages.props"
-  sed -i 's|<PackageReference Include="Aronia.Abstractions" />|<PackageReference Include="Aronia.Abstractions" />\n    <PackageReference Include="Aronia.TestPackage" />|' "$project/Acme.Package.Model/Acme.Package.Model.csproj"
+  sed -i 's|<PackageVersion Include="Aronia.Testing" |<PackageVersion Include="Aronia.TestPackage" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.TestPackage.Dependent" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.Testing" |' "$project/Directory.Packages.props"
+  sed -i 's|<PackageReference Include="Aronia.Abstractions" />|<PackageReference Include="Aronia.Abstractions" />\n    <PackageReference Include="Aronia.TestPackage" />\n    <PackageReference Include="Aronia.TestPackage.Dependent" />|' "$project/Acme.Package.Model/Acme.Package.Model.csproj"
   python3 - "$project/Acme.Package.Model/StarterModel.cs" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
 text = path.read_text()
-text = text.replace("using Aronia;\n", "using Aronia;\nusing Aronia.TestPackage;\n", 1)
-text = text.replace("public sealed partial class StarterModel : IContentModel;", "[ContentModel(Include = typeof(SurveyForm))]\npublic sealed partial class StarterModel : IContentModel;", 1)
+text = text.replace("using Aronia;\n", "using Aronia;\nusing Aronia.TestPackage;\nusing Aronia.TestPackage.Dependent;\n", 1)
+text = text.replace("public sealed partial class StarterModel : IContentModel;", "[ContentModel(Include = typeof(SurveyForm))]\n[ContentModel(Include = typeof(ExtraNotice))]\npublic sealed partial class StarterModel : IContentModel;", 1)
 path.write_text(text)
 PY
   cat > "$project/Acme.Package.Model/Labels.en.resx" <<'XML'
@@ -483,7 +483,9 @@ XML
   grep -q '"surveyForm": "Site survey"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the site's own label didn't replace the package's in the manifest"
   grep -q '"surveyForm.name": "Name"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the package's English label isn't in the manifest"
   grep -q '"surveyForm.name": "Navn"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the package's Norwegian label isn't in the manifest"
-  ok "the packed package's buildTransitive labels reach the site's manifest, and the site replaced the survey's English name"
+  grep -q '"extraNotice": "Extra notice"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the dependent package's English label isn't in the manifest despite its assembly name differing from its package id"
+  grep -q '"extraNotice": "Ekstra varsel"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the dependent package's Norwegian label isn't in the manifest"
+  ok "both packed content packages' labels reach the site's manifest, and the site replaced the survey's English name"
 
   (cd "$project/Acme.Package.Cms" && exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://localhost:$CMS_PORT" dotnet bin/Debug/net10.0/Acme.Package.Cms.dll) >"$WORK/package-host.log" 2>&1 &
   DEV_PID=$!
@@ -499,13 +501,25 @@ XML
   [[ "$(json '$.labels.en["surveyForm.name"]' <"$schema")" == "Name" ]] || fail "the running admin's model doesn't show the package's English label"
   [[ "$(json '$.labels.nb["surveyForm.name"]' <"$schema")" == "Navn" ]] || fail "the running admin's model doesn't show the package's Norwegian label"
   [[ "$(json '$.labels.nb.surveyForm' <"$schema")" == "Skjema" ]] || fail "the running admin's model doesn't show the package's Norwegian type label"
+  [[ "$(json '$.labels.en.extraNotice' <"$schema")" == "Extra notice" ]] || fail "the running admin's model doesn't show the dependent package's label"
+  [[ "$(json '$.labels.nb.extraNotice' <"$schema")" == "Ekstra varsel" ]] || fail "the running admin's model doesn't show the dependent package's Norwegian label"
   [[ "$(json '$.types.some(t => t.key === "surveyForm")' <"$schema")" == "true" ]] || fail "the package's type isn't in the running admin's model"
+  [[ "$(json '$.types.some(t => t.key === "extraNotice")' <"$schema")" == "true" ]] || fail "the dependent package's type isn't in the running admin's model"
   curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the admin isn't served beside the content package"
-  ok "the running admin's model has the package's English and Norwegian labels, one replaced by the site"
+  ok "the running admin's model has both packages' English and Norwegian labels, one replaced by the site"
   stop_pid "the content package host" "$DEV_PID"
   DEV_PID=""
   free_after "the content package host" "$CMS_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/package-host.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/package-host.log" | head -40 >&2; fail "the content package host logged errors"; }
+
+  step "dotnet build: a site that includes only the first package ignores the dependent package's labels"
+  sed -i '/\[ContentModel(Include = typeof(ExtraNotice))\]/d; /using Aronia.TestPackage.Dependent;/d' "$project/Acme.Package.Model/StarterModel.cs"
+  build_in "$project" "$WORK/build-package-model.log" Acme.Package.Model -nologo -p:AroniaVerifyManifest=false || { tail -60 "$WORK/build-package-model.log" >&2; fail "the model including only the first package didn't build"; }
+  build_in "$project" "$WORK/build-package-only.log" Acme.Package.slnx -nologo -p:AroniaVerifyManifest=true || { tail -60 "$WORK/build-package-only.log" >&2; fail "the project including only the first package didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build-package-only.log" || { grep -i "warning" "$WORK/build-package-only.log" | sort -u >&2; fail "the project including only the first package has warnings"; }
+  grep -q '"surveyForm": "Site survey"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the first package's labels are missing when only it is included"
+  ! grep -q 'extraNotice' "$project/Acme.Package.Model/aronia.schema.json" || fail "the dependent package's type or labels leaked into a model that includes only the first package"
+  ok "the site including only the first package builds with its labels and none of the dependent package's"
 }
 
 pass_razor() {

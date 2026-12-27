@@ -272,4 +272,87 @@ public sealed class QueryFieldAnalyzerTests
             Read<Article>(site);
             """));
     }
+
+
+    [Fact]
+    public async Task A_package_type_limited_to_sites_on_the_model_class_is_left_out_of_interface_queries()
+    {
+        const string packageTemplate = """
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Sample.Forms;
+            public interface IFormListed { string Heading { get; } }
+            [Entry("formEntry")] public sealed record FormEntry : IEntry, IFormListed
+            {
+                [Title] public required string Name { get; init; }
+                public string Heading { get; init; } = "";
+            }
+            """;
+        const string modelTemplate = """
+            using Aronia;
+            using Sample.Forms;
+            namespace Sample.Model;
+            [ContentModel(Include = typeof(FormEntry))]// allowed
+            public sealed partial class ShopModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Site("docs", "en")] public sealed partial class DocsSite : ISite;
+            [Entry("here")] public sealed record Here : IEntry, IFormListed
+            {
+                [Title] public required string Name { get; init; }
+                [Filterable, Sortable] public string Heading { get; init; } = "";
+            }
+            """;
+        const string usage = """
+            using Aronia.Reading;
+            using Sample.Forms;
+            namespace Sample.Site;
+            public static class Reads
+            {
+                public static void Run(SiteReader site) => site.Query<IFormListed>().OrderBy(l => l.Heading);
+            }
+            """;
+        const string allowed = "\n[AllowedIn(typeof(FormEntry), typeof(MainSite))]";
+
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        foreach (var name in new[] { "Acme.Forms", "Aronia.Forms" })
+        {
+            var package = GeneratorHarness.CompileAssemblyImage(name, packageTemplate);
+            foreach (var (kind, reference) in package.AllReferences())
+            {
+                foreach (var modelApart in new[] { false, true })
+                {
+                    var source = modelTemplate.Replace("// allowed", allowed, StringComparison.Ordinal);
+                    if (modelApart)
+                    {
+                        var model = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], source);
+                        Assert.Empty(model.CompileErrors);
+                        Assert.DoesNotContain(model.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+                        using var dll = new MemoryStream();
+                        Assert.True(model.Output.Emit(dll, cancellationToken: TestContext.Current.CancellationToken).Success);
+                        var compilation = CSharpCompilation.Create("Shop.Site",
+                            [CSharpSyntaxTree.ParseText(usage, Options, cancellationToken: TestContext.Current.CancellationToken)],
+                            [.. GeneratorHarness.References, reference, MetadataReference.CreateFromImage(dll.ToArray())], options);
+                        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+                        var found = await compilation.WithAnalyzers([new QueryFieldAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+                        Assert.DoesNotContain(found, d => d.Id == "ARN0038");
+                    }
+                    else
+                    {
+                        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], source, usage);
+                        Assert.Empty(run.CompileErrors);
+                        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+                        var found = await run.Output.WithAnalyzers([new QueryFieldAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+                        Assert.DoesNotContain(found, d => d.Id == "ARN0038");
+                    }
+                    _ = kind;
+                }
+            }
+            if (name == "Acme.Forms")
+            {
+                var without = GeneratorHarness.RunGenerator(new ModelGenerator(), [package.Reference], modelTemplate.Replace("// allowed", "", StringComparison.Ordinal), usage);
+                var found = await without.Output.WithAnalyzers([new QueryFieldAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+                Assert.Contains(found, d => d.Id == "ARN0038" && d.GetMessage(null).Contains("isn't [Sortable] on FormEntry", StringComparison.Ordinal));
+            }
+        }
+    }
 }

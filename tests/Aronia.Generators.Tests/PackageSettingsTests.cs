@@ -551,4 +551,254 @@ public sealed class PackageSettingsTests
             Assert.Equal("Chosen", (string?)Manifest(chosen)["labels"]!["en"]!["group:Shared"]);
         }
     }
+
+
+    [Fact]
+    public void Except_refuses_direct_references_in_every_field_shape_and_in_plain_objects()
+    {
+        foreach (var name in PackageNames)
+        {
+            var packageSource = $$"""
+                using Aronia;
+                [assembly: ContentPackage("form")]
+                namespace {{NamespaceOf(name)}};
+                [Component("formEmail")] public sealed record EmailInput : IComponent
+                {
+                    public required string Address { get; init; }
+                }
+                public sealed record FormInner
+                {
+                    public Component<EmailInput>? Picked { get; init; }
+                }
+                [Entry("formEntry")] public sealed record FormEntry : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                    public Components<EmailInput> Inputs { get; init; } = [];
+                    public Component<EmailInput>? Single { get; init; }
+                    public RichText<EmailInput> Body { get; init; } = RichText<EmailInput>.Empty;
+                    public FormInner? Inner { get; init; }
+                }
+                """;
+            var built = GeneratorHarness.RunGeneratorInAssembly(name, new ModelGenerator(), packageSource);
+            AssertNoErrors(built, name + " package");
+            var compiled = GeneratorHarness.CompileAssemblyImage(name, packageSource);
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], $$"""
+                    using Aronia;
+                    using {{NamespaceOf(name)}};
+                    namespace Sample.Model;
+                    [ContentModel(Include = typeof(FormEntry), Except = [typeof(EmailInput)])]
+                    public sealed partial class PackageModel : IContentModel;
+                    [Site("main", "en")] public sealed partial class MainSite : ISite;
+                    """);
+                var errors = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0048" && d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+                Assert.Contains(errors, m => m.Contains("FormEntry.Inputs", StringComparison.Ordinal) && m.Contains("EmailInput", StringComparison.Ordinal) && m.Contains("directly", StringComparison.Ordinal));
+                Assert.Contains(errors, m => m.Contains("FormEntry.Single", StringComparison.Ordinal) && m.Contains("EmailInput", StringComparison.Ordinal) && m.Contains("directly", StringComparison.Ordinal));
+                Assert.Contains(errors, m => m.Contains("FormEntry.Body", StringComparison.Ordinal) && m.Contains("EmailInput", StringComparison.Ordinal) && m.Contains("directly", StringComparison.Ordinal));
+                Assert.Contains(errors, m => m.Contains("FormInner.Picked", StringComparison.Ordinal) && m.Contains("EmailInput", StringComparison.Ordinal) && m.Contains("directly", StringComparison.Ordinal));
+                Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0006");
+                _ = kind;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_site_ignores_package_label_keys_for_left_out_and_unknown_types()
+    {
+        foreach (var name in PackageNames)
+        {
+            var package = BuildPackage(name);
+            foreach (var (kind, reference) in package.AllReferences())
+            {
+                var files = new (string Path, string Text)[]
+                {
+                    ($"/obj/aronia-package-labels/{name}/Labels.en.resx", """
+                        <root>
+                          <data name="formEntry"><value>Form</value></data>
+                          <data name="formText"><value>Text</value></data>
+                          <data name="formEmail"><value>Left out</value></data>
+                          <data name="formEntry.nope"><value>Unknown</value></data>
+                        </root>
+                        """),
+                };
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), files, [reference],
+                    SiteSource(name, "").Replace("[ContentModel(Include = typeof(IInput))]", "[ContentModel(Include = typeof(IInput), Except = [typeof(EmailInput)])]", StringComparison.Ordinal));
+                AssertNoErrors(run, $"{name} ({kind})");
+                var en = Manifest(run)["labels"]!["en"]!;
+                Assert.Equal("Form", (string?)en["formEntry"]);
+                Assert.Equal("Text", (string?)en["formText"]);
+                Assert.Null(en["formEmail"]);
+                Assert.Null(en["formEntry.nope"]);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_site_ignores_what_is_wrong_in_a_package_label_file()
+    {
+        var name = PackageNames[0];
+        var package = BuildPackage(name);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text)[]
+        {
+            ($"/obj/aronia-package-labels/{name}/Labels.en.resx", "<root>"),
+            ($"/obj/aronia-package-labels/{name}/Labels.nope.resx", "<root/>"),
+        }, [package.Reference], SiteSource(name, ""));
+        AssertNoErrors(run, name);
+        Assert.Null(Manifest(run)["labels"]);
+    }
+
+    [Fact]
+    public void A_package_build_reads_only_its_own_label_files()
+    {
+        var files = new (string Path, string Text)[]
+        {
+            ("/package/Labels.en.resx", """
+                <root><data name="formEntry"><value>Form</value></data></root>
+                """),
+            ("/obj/aronia-package-labels/Acme.Other/Labels.en.resx", """
+                <root><data name="otherEntry"><value>Other</value></data></root>
+                """),
+        };
+        var run = GeneratorHarness.RunGeneratorInAssembly(PackageNames[0], new ModelGenerator(), files, PackageSource(PackageNames[0]));
+        AssertNoErrors(run, PackageNames[0] + " package build");
+    }
+
+    [Fact]
+    public void A_package_label_folder_is_matched_by_its_assembly_name_case_sensitively()
+    {
+        var name = PackageNames[0];
+        var package = BuildPackage(name);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text)[]
+        {
+            ($"/obj/aronia-package-labels/{name.ToLowerInvariant()}/Labels.en.resx", """
+                <root><data name="formEntry"><value>Form</value></data></root>
+                """),
+        }, [package.Reference], SiteSource(name, ""));
+        AssertNoErrors(run, name);
+        Assert.Null(Manifest(run)["labels"]);
+    }
+
+    [Fact]
+    public void A_package_build_refuses_a_site_and_generic_allowed_in()
+    {
+        var withSite = PackageSource(PackageNames[0]) +
+            "\n[Site(\"package\", \"en\")] public sealed partial class PackageSite : ISite { public static SiteDefinition Definition => throw new System.NotSupportedException(); }";
+        var siteRun = GeneratorHarness.RunGeneratorInAssembly(PackageNames[0], new ModelGenerator(), withSite);
+        var siteMessage = SingleError(siteRun, "ARN0044");
+        Assert.Contains("can't declare a site", siteMessage, StringComparison.Ordinal);
+        Assert.Contains("model assembly", siteMessage, StringComparison.Ordinal);
+
+        var withAllowed = (PackageSource(PackageNames[0])
+            .Replace("[Entry(\"formEntry\")]", "[Entry(\"formEntry\"), AllowedIn<LocalSite>]", StringComparison.Ordinal)) +
+            "\npublic sealed class LocalSite : ISite { public static SiteDefinition Definition => throw new System.NotSupportedException(); }";
+        var allowedRun = GeneratorHarness.RunGeneratorInAssembly(PackageNames[0], new ModelGenerator(), withAllowed);
+        var allowedMessage = SingleError(allowedRun, "ARN0044");
+        Assert.Contains("can't declare [AllowedIn<T>]", allowedMessage, StringComparison.Ordinal);
+        Assert.Contains("[AllowedIn(typeof", allowedMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_site_refuses_a_package_that_declares_a_site_or_a_type_allowed_in()
+    {
+        foreach (var name in PackageNames)
+        {
+            var sitePackage = $$"""
+                using Aronia;
+                [assembly: ContentPackage("form")]
+                namespace {{NamespaceOf(name)}};
+                [Entry("formEntry")] public sealed record FormEntry : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                }
+                [Site("package", "en")] public sealed class PackageSite : ISite
+                {
+                    public static SiteDefinition Definition => throw new System.NotSupportedException();
+                }
+                """;
+            var compiled = GeneratorHarness.CompileAssemblyImage(name, sitePackage);
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], $$"""
+                    using Aronia;
+                    using {{NamespaceOf(name)}};
+                    namespace Sample.Model;
+                    [ContentModel(Include = typeof(FormEntry))]
+                    public sealed partial class PackageModel : IContentModel;
+                    [Site("main", "en")] public sealed partial class MainSite : ISite;
+                    """);
+                Assert.Contains("can't declare a site", SingleError(run, "ARN0044"), StringComparison.Ordinal);
+                _ = kind;
+            }
+
+            var allowedPackage = $$"""
+                using Aronia;
+                [assembly: ContentPackage("form")]
+                namespace {{NamespaceOf(name)}};
+                public sealed class LocalSite : ISite
+                {
+                    public static SiteDefinition Definition => throw new System.NotSupportedException();
+                }
+                [Entry("formEntry"), AllowedIn<LocalSite>] public sealed record FormEntry : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                }
+                """;
+            var allowedCompiled = GeneratorHarness.CompileAssemblyImage(name, allowedPackage);
+            foreach (var (kind, reference) in allowedCompiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], $$"""
+                    using Aronia;
+                    using {{NamespaceOf(name)}};
+                    namespace Sample.Model;
+                    [ContentModel(Include = typeof(FormEntry))]
+                    public sealed partial class PackageModel : IContentModel;
+                    [Site("main", "en")] public sealed partial class MainSite : ISite;
+                    """);
+                Assert.Contains("can't declare [AllowedIn<T>]", SingleError(run, "ARN0044"), StringComparison.Ordinal);
+                _ = kind;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_site_type_cant_name_a_site_declared_in_a_package()
+    {
+        foreach (var name in PackageNames)
+        {
+            var compiled = GeneratorHarness.CompileAssemblyImage(name, $$"""
+                using Aronia;
+                [assembly: ContentPackage("form")]
+                namespace {{NamespaceOf(name)}};
+                public sealed class ForeignSite : ISite
+                {
+                    public static SiteDefinition Definition => throw new System.NotSupportedException();
+                }
+                [Entry("formEntry")] public sealed record FormEntry : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                }
+                """);
+            foreach (var (kind, reference) in compiled.AllReferences())
+            {
+                var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], $$"""
+                    using Aronia;
+                    using {{NamespaceOf(name)}};
+                    namespace Sample.Model;
+                    [ContentModel(Include = typeof(FormEntry))]
+                    public sealed partial class PackageModel : IContentModel;
+                    [Entry("ownEntry"), AllowedIn<ForeignSite>] public sealed record OwnEntry : IEntry
+                    {
+                        [Title] public required string Name { get; init; }
+                    }
+                    [Site("main", "en")] public sealed partial class MainSite : ISite;
+                    """);
+                var message = SingleError(run, "ARN0017");
+                Assert.Contains("another assembly", message, StringComparison.Ordinal);
+                Assert.Contains("declare sites in the site's model assembly", message, StringComparison.Ordinal);
+                _ = kind;
+            }
+        }
+    }
 }

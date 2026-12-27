@@ -114,7 +114,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
     {
         if (sourcePackage is not null)
         {
-            EmitPackage(context, declared, sites, labelFiles, sourcePackage, sourcePackageChecks);
+            EmitPackage(context, declared, sites, labelFiles.Where(f => f.Package is null).ToEquatableArray(), sourcePackage, sourcePackageChecks);
             return;
         }
         var declaredAll = declared;
@@ -122,35 +122,18 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             declaredAll = declared.Concat(packages.Types).ToEquatableArray();
         }
-        var excludedNames = new HashSet<string>(packages.Excluded.Items, StringComparer.Ordinal);
-        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics)).ToList();
-        if (excludedNames.Count > 0)
+        var markerExcludes = markers.SelectMany(m => m.Excludes).GroupBy(e => e.FullName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var excludedComponents = new Dictionary<string, ExcludedComponent>(StringComparer.Ordinal);
+        foreach (var fullName in packages.Excluded.Items)
         {
-            var excludeLocations = markers.SelectMany(m => m.Excludes).GroupBy(e => e.FullName).ToDictionary(g => g.Key, g => g.First().Location, StringComparer.Ordinal);
-            foreach (var type in declaredAll)
+            if (markerExcludes.TryGetValue(fullName, out var exclude))
             {
-                foreach (var field in type.Fields)
-                {
-                    var directly = field.TargetSymbols.Items.Concat(field.TypeArgument is null ? [] : new[] { field.TypeArgument })
-                        .FirstOrDefault(excludedNames.Contains);
-                    if (directly is null)
-                    {
-                        continue;
-                    }
-                    var leftOut = markers.SelectMany(m => m.Excludes).FirstOrDefault(e => e.FullName == directly);
-                    LocationInfo? directLocation = type.Location;
-                    if (directLocation is null && excludeLocations.TryGetValue(directly, out var location))
-                    {
-                        directLocation = location;
-                    }
-                    includeDiagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentPackageSetting,
-                        directLocation?.ToLocation(),
-                        $"[ContentModel(Except = [typeof({leftOut?.TypeName ?? directly})])]",
-                        $"the field '{type.Name}.{field.PropertyName}' names the left-out component type '{leftOut?.TypeName ?? directly}' directly; put the type in an interface or keep it included"));
-                }
+                excludedComponents[fullName] = new ExcludedComponent(exclude.TypeName, exclude.Location);
             }
         }
-        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items, excludedNames.Count > 0 ? excludedNames : null);
+        var includeDiagnostics = packages.Diagnostics.Concat(markers.SelectMany(m => m.Diagnostics)).ToList();
+        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items, excludedComponents.Count > 0 ? excludedComponents : null);
         var types = resolved.Types;
         var hasErrors = false;
         foreach (var diagnostic in ModelParser.CheckVisibility(declaredAll, groups))
@@ -225,9 +208,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
             return;
         }
 
-        var siteLabelFiles = labelFiles.Where(f => f.Package is null || packages.Assemblies.Items.Contains(f.Package, StringComparer.OrdinalIgnoreCase));
+        // The folder carries the package assembly's name, compared case-sensitively as assembly names are.
+        var siteLabelFiles = labelFiles.Where(f => f.Package is null || packages.Assemblies.Items.Contains(f.Package, StringComparer.Ordinal));
         var labelList = siteLabelFiles.ToList();
-        foreach (var diagnostic in labelList.SelectMany(f => f.Diagnostics))
+        // A package's own label file is checked in the package's build; nothing in it is an error at the site.
+        foreach (var diagnostic in labelList.Where(f => f.Package is null).SelectMany(f => f.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors = true;

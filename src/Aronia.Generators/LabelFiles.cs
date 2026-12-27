@@ -277,13 +277,18 @@ internal static class LabelFiles
             {
                 foreach (var entry in file.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
                 {
+                    // A package's keys are checked in its own build only; at a site, a key the model doesn't have
+                    // (a type or field the site left out, or a bad package file) is ignored.
                     if (!known.Contains(entry.Key))
                     {
-                        diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path), UnknownKeyMessage(entry.Key)));
                         continue;
                     }
                     if (packages.TryGetValue(entry.Key, out var previousPackage))
                     {
+                        if (previousPackage == file.Package)
+                        {
+                            continue;
+                        }
                         if (translations[entry.Key] != entry.Value && !ownKeys.Contains(entry.Key))
                         {
                             diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path),
@@ -295,18 +300,18 @@ internal static class LabelFiles
                     packages[entry.Key] = file.Package!;
                 }
             }
-            var fileForKeys = own.FirstOrDefault() ?? packageFiles[0];
-            foreach (var entry in fileForKeys.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
-            {
-                if (!known.Contains(entry.Key))
-                {
-                    diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(fileForKeys.Path), UnknownKeyMessage(entry.Key)));
-                    continue;
-                }
-                translations[entry.Key] = entry.Value;
-            }
             if (own.Count > 0)
             {
+                var fileForKeys = own[0];
+                foreach (var entry in fileForKeys.Entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    if (!known.Contains(entry.Key))
+                    {
+                        diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(fileForKeys.Path), UnknownKeyMessage(entry.Key)));
+                        continue;
+                    }
+                    translations[entry.Key] = entry.Value;
+                }
                 var missing = defaults.Where(d => !translations.ContainsKey(d)).ToList();
                 if (missing.Count > 0)
                 {

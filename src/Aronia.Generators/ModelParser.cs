@@ -208,6 +208,9 @@ internal sealed record ContentInclude(string TypeName, string MetadataName, stri
 /// <summary>A package component type named to <c>[ContentModel(Except = […])]</c>.</summary>
 internal sealed record ContentExclude(string TypeName, string MetadataName, string FullName, string AssemblyName, LocationInfo? Location);
 
+/// <summary>A left-out component type the model resolver can name when a field names it directly.</summary>
+internal sealed record ExcludedComponent(string Name, LocationInfo? Location);
+
 /// <summary>A package type named to <c>[AllowedIn]</c> on the model class, limited to the sites named with it.</summary>
 internal sealed record ContentAllowed(string TypeName, string MetadataName, string FullName, string AssemblyName, EquatableArray<string> Sites, LocationInfo? Location);
 
@@ -569,14 +572,23 @@ internal static class ModelParser
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LeafWithChildren, location, type.Name));
         }
         var allowedSites = new List<string>();
-        foreach (var siteType in type.GetAttributes()
-            .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal))
-            .SelectMany(a => a.AttributeClass!.TypeArguments))
+        if (package is null)
         {
-            var site = siteType.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SiteAttribute);
-            if (site?.ConstructorArguments.FirstOrDefault().Value is string siteId && !allowedSites.Contains(siteId))
+            foreach (var siteType in type.GetAttributes()
+                .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal))
+                .SelectMany(a => a.AttributeClass!.TypeArguments))
             {
-                allowedSites.Add(siteId);
+                if (!SymbolEqualityComparer.Default.Equals(siteType.ContainingAssembly, compilation.Assembly))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, siteType.Name,
+                        "a type's [AllowedIn<T>] names a site declared in another assembly; declare sites in the site's model assembly"));
+                    continue;
+                }
+                var site = siteType.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SiteAttribute);
+                if (site?.ConstructorArguments.FirstOrDefault().Value is string siteId && !allowedSites.Contains(siteId))
+                {
+                    allowedSites.Add(siteId);
+                }
             }
         }
         if (kind == "component")
@@ -1767,6 +1779,24 @@ internal static class ModelParser
             }
         }
 
+        foreach (var (_, assembly, _) in packages)
+        {
+            foreach (var type in AllTypes(assembly.GlobalNamespace))
+            {
+                var attributes = type.GetAttributes();
+                if (attributes.Any(a => a.AttributeClass?.ToDisplayString() == SiteAttribute))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, null, type.Name, assembly.Name,
+                        "a package assembly can't declare a site: declare sites in the site's model assembly"));
+                }
+                if (attributes.Any(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal)))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, null, type.Name, assembly.Name,
+                        "a package type can't declare [AllowedIn<T>]: the site's model limits a package's type with [AllowedIn(typeof(…), typeof(Site)…)] on its model class"));
+                }
+            }
+        }
+
         var applied = new HashSet<(string Assembly, string Type)>();
         foreach (var (_, assembly, package) in packages)
         {
@@ -1860,6 +1890,20 @@ internal static class ModelParser
             var groupName = group.ConstructorArguments.FirstOrDefault().Value as string ?? "";
             ReportPackage(diagnostics, group.ApplicationSyntaxReference?.GetSyntax().GetLocation(), $"[VisibilityGroup(\"{groupName}\")]", package,
                 "a content package can't declare visibility groups: declare them in the site's model assembly");
+        }
+        foreach (var declaredType in AllTypes(compilation.Assembly.GlobalNamespace).OrderBy(MetadataName, StringComparer.Ordinal))
+        {
+            var attributes = declaredType.GetAttributes();
+            if (attributes.Any(a => a.AttributeClass?.ToDisplayString() == SiteAttribute))
+            {
+                ReportPackage(diagnostics, declaredType.Locations.FirstOrDefault(), declaredType.Name, package,
+                    "a package assembly can't declare a site: declare sites in the site's model assembly");
+            }
+            if (attributes.Any(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal)))
+            {
+                ReportPackage(diagnostics, declaredType.Locations.FirstOrDefault(), declaredType.Name, package,
+                    "a package type can't declare [AllowedIn<T>]: the site's model limits a package's type with [AllowedIn(typeof(…), typeof(Site)…)] on its model class");
+            }
         }
         var contentModel = compilation.GetTypeByMetadataName("Aronia.IContentModel");
         foreach (var type in AllTypes(compilation.Assembly.GlobalNamespace).OrderBy(MetadataName, StringComparer.Ordinal))

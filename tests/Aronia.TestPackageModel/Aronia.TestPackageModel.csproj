@@ -6,6 +6,4 @@
   <ItemGroup>
     <ProjectReference Include="../Aronia.TestPackage/Aronia.TestPackage.csproj" />
   </ItemGroup>
-  <!-- A project reference does not import a package's buildTransitive targets as a NuGet reference does. -->
-  <Import Project="../Aronia.TestPackage/buildTransitive/Aronia.TestPackage.targets" />
 </Project>
