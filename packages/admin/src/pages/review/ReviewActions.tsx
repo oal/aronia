@@ -8,6 +8,7 @@ import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuTrigger, Mod
 import { describeProblem } from "../../api.js";
 import { useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
 import { Icon, type IconName } from "../../components/icons.js";
+import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField } from "../../components/ui.js";
 import { changesetPreviewPage } from "../../editor/preview/changesetPage.js";
@@ -34,10 +35,7 @@ export interface ReviewActionsProps {
   decision: Decision;
   /** Approve and Send back wait while the changes are read or a decision is on its way. */
   busy: boolean;
-  /** Whether publishing needs an approval is being asked. */
-  checking: boolean;
-  blocked: boolean;
-  /** The entries Preview looks for a first page among, or null where there is no preview of this changeset. */
+  /** The entries of the full-screen preview's first page, or null where there is no preview of this changeset. */
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
@@ -63,7 +61,7 @@ interface Item {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, checking, blocked, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -103,12 +101,15 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   });
 
   const steps: Record<ReviewStep, Item> = {
-    publish: { id: "publish", testId: "manage-publish", label: t("manage.publish"), icon: "upload", disabled: blocked || checking, act: () => onDialog("publish") },
+    publish: { id: "publish", testId: "manage-publish", label: t("manage.publish"), icon: "upload", act: () => onDialog("publish") },
     schedule: { id: "schedule", testId: "manage-schedule", label: t("manage.schedule"), icon: "clock", act: () => onDialog("schedule") },
     unschedule: { id: "unschedule", testId: "manage-unschedule", label: t("manage.unschedule"), icon: "clock", disabled: unschedule.isPending, act: () => unschedule.mutate() },
     requestReview: { id: "requestReview", testId: "manage-request-review", label: t("changeset.requestReview"), icon: "review", act: () => onDialog("requestReview") },
     approve: { id: "approve", testId: "compare-approve", label: t("compare.approveToggle"), icon: "check", disabled: busy, act: () => onDialog("approve") },
-    reject: { id: "reject", testId: "compare-reject", label: t("review.rejectToggle"), icon: "arrowLeft", disabled: busy, act: () => onDialog("reject") },
+    reject: { id: "reject", testId: "compare-reject", label: t("review.rejectToggle"), icon: "arrowLeft", disabled: busy, act: () => {
+      decision.reject.reset();
+      onDialog("reject");
+    } },
     addEntry: { id: "addEntry", testId: "add-entry", label: t("csEntries.add"), icon: "plus", act: () => onDialog("addEntry") },
     fix: { id: "fix", testId: "review-fix", label: t("review.fix"), icon: "alert", act: onFix },
   };
@@ -237,7 +238,10 @@ export function DecisionDialog({ kind, title, decision, busy, unticked, onClose 
               ? form(
                   () => decision.reject.mutate(undefined, { onSuccess: onClose }),
                   t("compare.rejectTitle", { title }),
-                  <TextAreaField label={t("review.rejectComment")} value={decision.rejectComment} onChange={decision.setRejectComment} isRequired maxLength={2000} rows={3} />,
+                  <>
+                    <TextAreaField label={t("review.rejectComment")} value={decision.rejectComment} onChange={decision.setRejectComment} isRequired maxLength={2000} rows={3} />
+                    {decision.reject.error ? <ProblemNotice error={decision.reject.error} /> : null}
+                  </>,
                   <Button type="submit" variant="danger" isDisabled={busy || decision.rejectComment.trim().length === 0} data-testid="compare-reject-submit">
                     {decision.reject.isPending ? t("review.rejecting") : t("review.reject")}
                   </Button>,

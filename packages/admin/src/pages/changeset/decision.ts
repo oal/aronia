@@ -167,9 +167,9 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
       setDone(t("review.rejectedDone"));
       await refresh();
     },
-    onError: async (error) => {
+    // Send back's dialog stays open and shows it.
+    onError: async () => {
       setDone(null);
-      setProblem(describeProblem(error, i18n));
       await refresh();
     },
   });

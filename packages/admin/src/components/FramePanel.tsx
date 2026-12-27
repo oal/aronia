@@ -129,7 +129,7 @@ export function usePanel(): PanelState {
     if (shown !== asked) setAssistant?.(shown, true);
   }, [shown, asked, setAssistant]);
 
-  return { open, beside, tab, tabs, setOpen, select, lend, restore };
+  return { open, beside, tab, tabs, setOpen, select, restore, lend };
 }
 
 const TAB_LABELS = { site: "panel.site", today: "panel.today", assistant: "assistant.open" } as const;

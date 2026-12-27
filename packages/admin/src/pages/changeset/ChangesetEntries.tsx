@@ -35,7 +35,7 @@ export function openLocale(entry: Held): string | null {
  * An entry's changes in one line: the fields it changes and the languages they are in ("Heading and Summary in
  * English"); the review shows each change in full.
  */
-export function summaryOf(entry: Held, model: FormModel, builtIn: (key: string) => string | null, i18n: I18n): string {
+export function summaryOf(entry: { type: string; parts: readonly { locale: string | null; changedFields: readonly string[] }[] }, model: FormModel, builtIn: (key: string) => string | null, i18n: I18n): string {
   const changed = entry.parts.filter((p) => p.changedFields.length > 0);
   if (changed.length === 0) return i18n.t("csEntries.noFields");
   const fields = [...new Set(changed.flatMap((p) => p.changedFields))].map((f) => labelOf(model, entry.type, f, builtIn));

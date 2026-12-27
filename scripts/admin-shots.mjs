@@ -461,13 +461,12 @@ export async function tour({ browser, host, storageState, out, review, open }) {
       const label = `${name} (${variant.lang}, ${variant.theme}, ${variant.device})`;
       if (name === "treecs") await page.evaluate((id) => sessionStorage.setItem("aronia:working-in", id), open);
       await page.goto(`${host}${paths[name]}`);
-      if (name === "review") {
-        await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
       // `/admin` goes on to the site's first page; the Today tab is chosen the first time.
-      } else if (name === "home" || name === "menu") {
+      if (name === "home" || name === "menu") {
         await page.getByTestId("entry-editor").waitFor({ timeout: 15_000 });
         if (variant.device !== "phone") await page.getByTestId("today-section-waiting").waitFor({ timeout: 15_000 });
-      } else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      } else if (name === "review") await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+      else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
