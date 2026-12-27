@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Frame } from "../src/components/Shell.js";
-import { BarSlot } from "../src/components/frame.js";
+import { BarSlot, PanelSlot } from "../src/components/frame.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { libraryHost } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
 
@@ -304,7 +305,7 @@ describe("focus", () => {
 });
 
 describe("the panel", () => {
-  const open = () => screen.queryByTestId("panel") !== null;
+  const open = () => !screen.getByTestId("panel").hidden;
 
   it("moves along its tabs with the arrow keys, and passes axe", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
@@ -399,8 +400,54 @@ describe("the panel", () => {
   });
 });
 
-describe("the bar's places for a page", () => {
-  it("draws a page's modes and main action in the bar while the page shows", async () => {
+describe("what the panel keeps", () => {
+  it("draws a tab when it is first shown and keeps it from then on, hidden, also while the panel is closed", async () => {
+    renderAt("/admin/", fakeHost(() => undefined));
+    const search = await screen.findByTestId("search-button");
+    const body = (id: string) => document.getElementById(`panel-panel-${id}`)!;
+    expect(body("today").childElementCount).toBe(1);
+    expect(within(body("today")).queryByRole("navigation", { hidden: true })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    expect(within(body("today")).getByRole("navigation", { name: "Today" })).toBeTruthy();
+    expect(body("site").hidden).toBe(true);
+    expect(body("site").contains(search)).toBe(true);
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    expect(screen.getByTestId("panel").hidden).toBe(true);
+    expect(body("site").contains(search)).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("gives each tab its scroll position back, after another tab and after the panel was closed", async () => {
+    renderAt("/admin/", fakeHost(() => undefined));
+    await screen.findByTestId("search-button");
+    const site = document.getElementById("panel-panel-site")!;
+    site.scrollTop = 120;
+    fireEvent.scroll(site);
+    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    // A browser may forget where an element that isn't drawn was scrolled to.
+    site.scrollTop = 0;
+    fireEvent.click(screen.getByRole("tab", { name: "Site" }));
+    expect(site.scrollTop).toBe(120);
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    site.scrollTop = 0;
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    expect(site.scrollTop).toBe(120);
+  });
+
+  it("gives the focus to the bar's button when a narrower window closes the panel around it", async () => {
+    renderAt("/admin/", fakeHost(() => undefined));
+    const link = await screen.findByRole("link", { name: "Content" });
+    act(() => link.focus());
+    // happy-dom tells a media query's listeners of a change only after a resize it matched at.
+    act(() => void window.dispatchEvent(new Event("resize")));
+    act(() => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1024, height: 768 }));
+    await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(true));
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("panel-toggle");
+  });
+});
+
+describe("a page's places in the frame", () => {
+  it("draws a page's modes, save state and main action in the bar, and its own content at the top of a tab, while the page shows", async () => {
     const pressed = vi.fn();
     const Page = () => (
       <>
@@ -408,11 +455,20 @@ describe("the bar's places for a page", () => {
         <BarSlot place="modes">
           <span>Modes</span>
         </BarSlot>
+        <BarSlot place="state">
+          <span>Saved</span>
+        </BarSlot>
         <BarSlot place="action">
           <button type="button" onClick={pressed}>
             Publish
           </button>
         </BarSlot>
+        <PanelSlot place="site">
+          <span>Filters</span>
+        </PanelSlot>
+        <PanelSlot place="today">
+          <span>Entries</span>
+        </PanelSlot>
       </>
     );
     function Framed() {
@@ -427,7 +483,7 @@ describe("the bar's places for a page", () => {
       );
     }
     render(
-      <FakeAdmin services={servicesFor(fakeHost(() => undefined))} queries={testQueryClient()}>
+      <FakeAdmin services={servicesFor(fakeHost(libraryHost()))} queries={testQueryClient()}>
         <StoryRouter>
           <Framed />
         </StoryRouter>
@@ -435,11 +491,20 @@ describe("the bar's places for a page", () => {
     );
     const bar = await screen.findByTestId("bar");
     expect(await within(bar).findByText("Modes")).toBeTruthy();
+    // The save state is beside the switch that says where edits go.
+    expect(within(bar).getByText("Saved").closest(".bar-layer")?.contains(await within(bar).findByTestId("working-in"))).toBe(true);
+    const tab = (id: string) => document.getElementById(`panel-panel-${id}`)!;
+    expect(tab("site").firstElementChild?.textContent).toBe("Filters");
+    // Today hasn't been opened: what the page put there waits, unseen.
+    expect(tab("today").hidden).toBe(true);
+    expect(tab("today").firstElementChild?.textContent).toBe("Entries");
     fireEvent.click(within(bar).getByRole("button", { name: "Publish" }));
     expect(pressed).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
     expect(within(bar).queryByText("Modes")).toBeNull();
     expect(within(bar).queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(within(bar).queryByText("Saved")).toBeNull();
+    expect(tab("site").firstElementChild?.childElementCount).toBe(0);
   });
 });
 

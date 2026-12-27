@@ -1,12 +1,14 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useAccess, useWorkingIn } from "../app.js";
 import { refusedProvider } from "../api.js";
+import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
+import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
 import { Bar } from "./Bar.js";
 import { CommandPalette } from "./CommandPalette.js";
-import { ShellContext, type BarPlace, type Crumb } from "./frame.js";
-import { FramePanel, usePanel } from "./FramePanel.js";
+import { NO_SLOTS, ShellContext, type BarPlace, type Crumb, type PanelPlace, type Slots } from "./frame.js";
+import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
 import { Icon } from "./icons.js";
 import { SignOutProblem, useSignOut } from "./PersonMenu.js";
 import { SECTIONS } from "./sections.js";
@@ -46,8 +48,9 @@ export function Frame({ children }: { children: ReactNode }) {
   const { writable } = useWorkingState();
   const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
-  const [modes, setModes] = useState<HTMLElement | null>(null);
-  const [action, setAction] = useState<HTMLElement | null>(null);
+  const { slots, slotRef } = useSlots();
+  const waits = useAssistantIfAny()?.waits ?? null;
+  const waitsWords = useWaitsWords(waits);
   const [searching, setSearching] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   // An entry opened at a field (`?field=`, a click in the preview) focuses that field itself.
@@ -60,8 +63,8 @@ export function Frame({ children }: { children: ReactNode }) {
   const firstPath = useRef(pathname);
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
   usePartKeys([panelRef, mainRef, barRef]);
-  const controls = useMemo(() => ({ setCrumbs, slots: { modes, action } }), [modes, action]);
-  const slotRef = useCallback((place: BarPlace) => (place === "modes" ? setModes : setAction), []);
+  useNarrowedPanel(panel, panelRef, toggleRef);
+  const controls = useMemo(() => ({ setCrumbs, slots }), [slots]);
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
@@ -80,7 +83,7 @@ export function Frame({ children }: { children: ReactNode }) {
     if (panel.open) return close();
     setOpen(true);
     // Beside the page the focus stays on the button; over it, it goes to the panel's tab (the assistant's to its box).
-    if (!panel.beside && panel.tab !== "assistant") requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus());
+    if (!panel.beside && panel.tab !== "assistant") requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(':scope:not([hidden]) [role="tab"][aria-selected="true"]')?.focus());
   };
   useClosingPanel(covers, pathname, setOpen, close);
   const picked = () => {
@@ -98,17 +101,32 @@ export function Frame({ children }: { children: ReactNode }) {
           {t("shell.skip")}
         </a>
         <div className="app-body">
-          {panel.open ? <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} /> : null}
+          <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} slotRef={slotRef} />
           {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
           <Stage mainRef={mainRef} inert={covers}>
             {children}
           </Stage>
         </div>
-        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} slotRef={slotRef} />
+        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} slotRef={slotRef} />
+        {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
+        <div className="visually-hidden" role="status" data-testid="assistant-waits">
+          {waitsWords}
+        </div>
         <CommandPalette isOpen={searching} onOpenChange={setSearching} />
       </div>
     </ShellContext.Provider>
   );
+}
+
+/** The elements a page fills (BarSlot, PanelSlot), and the ref that takes each of them. */
+function useSlots(): { slots: Slots; slotRef: (place: BarPlace | PanelPlace) => (el: HTMLElement | null) => void } {
+  const [slots, setSlots] = useState<Slots>(NO_SLOTS);
+  const refs = useMemo(() => {
+    const take = (place: BarPlace | PanelPlace) => (el: HTMLElement | null) => setSlots((now) => (now[place] === el ? now : { ...now, [place]: el }));
+    return { modes: take("modes"), state: take("state"), action: take("action"), site: take("site"), today: take("today") };
+  }, []);
+  const slotRef = useCallback((place: BarPlace | PanelPlace) => refs[place], [refs]);
+  return { slots, slotRef };
 }
 
 /** The page itself, with what the frame has to say about it: roles that don't count above it, a changeset that closed or was left below. */
@@ -219,6 +237,16 @@ function useClosingPanel(covers: boolean, pathname: string, setOpen: (open: bool
   }, [covers]);
 }
 
+/** A window made narrower (or zoomed) closes the panel that stood beside the page: focus in it goes to the button that opens it. */
+function useNarrowedPanel(panel: PanelState, panelRef: RefObject<HTMLElement | null>, toggleRef: RefObject<HTMLElement | null>) {
+  const was = useRef(panel);
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = panel;
+    if (before.open && !panel.open && before.beside && !panel.beside && panelRef.current?.contains(document.activeElement)) toggleRef.current?.focus();
+  });
+}
+
 /** Whether something floats over the frame where the key was pressed (a dialog, a menu): drawn outside `.app`. */
 function floats(target: EventTarget | null): boolean {
   return target instanceof Element && target !== document.body && target.closest(".app") === null;
@@ -243,8 +271,9 @@ function usePartKeys(parts: readonly RefObject<HTMLElement | null>[]) {
       const before = last.get(part);
       const candidates = [before && part.contains(before) ? before : null, part.querySelector<HTMLElement>("h1[tabindex]"), part.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'), part.matches("main") ? part : null, ...part.querySelectorAll<HTMLElement>(FOCUSABLE)];
       return candidates.some((el) => {
-        el?.focus();
-        return el !== null && document.activeElement === el;
+        if (el === null || el.closest("[hidden]") !== null) return false;
+        el.focus();
+        return document.activeElement === el;
       });
     };
     const onKey = (event: KeyboardEvent) => {

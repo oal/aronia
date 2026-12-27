@@ -292,8 +292,8 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **The frame** (`components/Shell.tsx`) is three parts. **The panel** (`FramePanel.tsx`, `.side-panel`) is 340 px (`--panel-width`)
   on `--surface` with a hairline: its tabs, the chosen one's content, and a foot with the other sections and the person. **The stage**
   (`Stage`, `.stage`) holds the page, whose column is at most 1160 px (`--content-width`). **The bar** (`Bar.tsx`, `.bar`) is 60 px
-  (`--bar-height`) along the foot of the window: the panel's button, the address, the page's modes, the working-in switch and
-  the page's main action. The window scrolls; the panel and the bar are fixed, because the browser scrolls the page to a sticky
+  (`--bar-row`) along the foot of the window: the panel's button, the address, the page's modes, its save state, the working-in
+  switch and its main action. `--bar-height` is the height the bar has now, which `Bar.tsx` measures, without the safe area. The window scrolls; the panel and the bar are fixed, because the browser scrolls the page to a sticky
   control that gets the focus. `.app[data-layer]` is `shared`, `changeset` (a 3 px teal edge on the bar) or `closed` (a 3 px amber edge,
   and an alert line over the bar).
 - **The panel's place:** beside the page from 1180 px (`PANEL_BESIDE`, the Canvas's width too), over it with a scrim below that,
@@ -301,14 +301,20 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   spacing. A page's own two-column layouts go by the room they have (container queries), not by the window.
 - **A page that fills the window** ends at the bar: `100vh` less `--bar-height`. What floats over a page (a menu that opens
   downwards, a popover) asks `stageBottom()` in `frame.tsx` where the page ends.
-- **What a page puts in the bar:** `<BarSlot place="modes">` and `<BarSlot place="action">`, at most one main action.
+- **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
+  `<BarSlot place="action">`, at most one main action. Up to 1023 px the modes are a row over the rest.
+- **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
+- **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
+  conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
 - **A notice about the person** (`.roles-notice`: roles that don't count now) sits above the page and scrolls
   away with it, since what stays in view takes the page's room in a small window. Where the editor fills the window (canvas,
   write), it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
   frame, and show it only where they have nothing else to show.
-- **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar. Change it with the bar's height.
+- **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar, by `--bar-height`.
 - **Phone (820 px and below):** the page first, with the panel closed. The address is a back arrow and the page's name, and
-  "Edits go to" is hidden visually. The bar and the panel's foot keep clear of the safe area.
+  "Edits go to" is hidden visually. The working-in switch is 24 px high under the name, with 34 px to press, and a save state is its icon.
+  `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the panel, the stage, the full screen and the compare page
+  keep clear of the safe areas.
 - **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
   On the site, Open by) in one hairline panel.
 - **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
@@ -434,6 +440,8 @@ by the text, `spark` among them.
 ### Navigation
 - **The panel's tabs** (`.panel-tabs`): one control on `--surface-3`, the chosen tab raised on `--surface`; the inspector's `TabBar`
   with the same keys.
+- **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
+  with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
   `--on-accent` and 600; smaller and in one row in the foot.
 - **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.

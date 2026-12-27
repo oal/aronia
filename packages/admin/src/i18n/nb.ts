@@ -1820,6 +1820,8 @@ export const nb: Catalog = {
   "assistant.cut.unsure": "Noen endringer kan ha blitt fullført før den stoppet. Sjekk punkter merket Ukjent:",
   "assistant.stoppedForgets": "Den husker ikke denne runden: spør igjen, så leser den endringssettet først.",
   "assistant.answered": "Assistenten har svart.",
+  "assistant.waits.question": "Assistenten venter på svaret ditt.",
+  "assistant.waits.unfinished": "Assistenten ble ikke ferdig.",
   "assistant.off.title": "Assistenten er slått av",
   "assistant.off.text": "Den kan ikke ta imot forespørsler på denne verten nå.",
   "assistant.budget.spentTitle": "Dagens budsjett er brukt opp",

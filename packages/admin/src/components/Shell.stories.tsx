@@ -7,7 +7,8 @@ import { ChangesetList } from "../pages/ChangesetList.js";
 import { Home } from "../pages/Home.js";
 import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin, settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { BarSlot } from "./frame.js";
+import { BarSlot, PanelSlot, useBreadcrumbs } from "./frame.js";
+import { Icon } from "./icons.js";
 import { Frame } from "./Shell.js";
 import { Button } from "./ui.js";
 
@@ -107,23 +108,56 @@ export const SiteMarksChangesets: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon } },
 };
 
-/** What a page puts in the bar: its modes after the address, its main action at the end. */
-export const ModesAndAction: Story = {
+/** A page with something in each of the frame's places: the bar's modes, save state and main action, and the top of the Site tab. */
+function FilledPage() {
+  useBreadcrumbs([{ label: "Content", to: "/content" }, { label: "Spring opening hours at the main library" }]);
+  return (
+    <>
+      <Home />
+      <BarSlot place="modes">
+        <div className="story-row" role="group" aria-label="View">
+          <Button size="sm">Browse</Button>
+          <Button size="sm">Point at things</Button>
+          <Button size="sm">All fields</Button>
+        </div>
+      </BarSlot>
+      <BarSlot place="state">
+        <span className="bar-state">
+          <Icon name="check" />
+          <span>Saved</span>
+        </span>
+      </BarSlot>
+      <BarSlot place="action">
+        <Button variant="primary">Publish this page</Button>
+      </BarSlot>
+      <PanelSlot place="site">
+        <p className="side-panel-note">4 of 12 entries match the filters.</p>
+      </PanelSlot>
+    </>
+  );
+}
+
+/** What a page puts in the frame: its modes after the address, its save state beside where edits go, its main action at the end, and its own content at the top of the Site tab. */
+export const Filled: Story = {
   render: (args) => (
     <StoryRouter path={args.path}>
       <Frame>
-        <Home />
-        <BarSlot place="modes">
-          <span>Browse</span>
-        </BarSlot>
-        <BarSlot place="action">
-          <Button variant="primary">Publish this page</Button>
-        </BarSlot>
+        <FilledPage />
       </Frame>
     </StoryRouter>
   ),
+  args: { path: "/content" },
   parameters: { workingIn: changesets.april },
 };
+
+/** The same on a tablet: the panel closed, the bar one row. */
+export const FilledTablet: Story = { ...Filled, globals: { viewport: { value: "tablet", isRotated: true } } };
+
+/** The same on a phone: the modes are a row over the bar, the page's name stands over where edits go, and the save state is its icon. */
+export const FilledPhone: Story = { ...Filled, globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** The same at 320 px, the narrowest the admin is drawn for. */
+export const FilledSmallPhone: Story = { ...Filled, globals: { viewport: { value: "mobile1", isRotated: false } } };
 
 /** At phone width: the page first, the panel closed, the bar small. */
 export const Phone: Story = {

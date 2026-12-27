@@ -409,7 +409,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
       }
       if (name === "menu") {
         // On a phone the panel is closed until its button opens it, over the page.
-        if ((await page.getByTestId("panel").count()) !== 0) fail("the panel is open at first on a phone");
+        if (await page.getByTestId("panel").isVisible()) fail("the panel is open at first on a phone");
         await page.getByTestId("panel-toggle").click();
         await page.getByTestId("panel").getByRole("link", { name: "People" }).waitFor({ timeout: 5_000 });
         const [covered, bar] = await Promise.all([page.getByTestId("panel").boundingBox(), page.getByTestId("bar").boundingBox()]);
@@ -6226,8 +6226,35 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   }
 
   // 4. A delete: the host asks first; the card shows the dry run; Apply runs it in the changeset.
+  // On the scripted model the person is elsewhere when it asks: the tab says so, then the bar's button with the panel closed.
+  let go = () => {};
+  if (!live) {
+    const held = new Promise((ok) => (go = ok));
+    await a.page.route("**/assistant/turns", async (route) => {
+      await held;
+      await route.continue();
+    });
+  }
   await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
   await box.press("Enter");
+  if (!live) {
+    const waits = "The assistant is waiting for your answer.";
+    await a.page.getByTestId("panel-tab-site").click();
+    go();
+    await a.page.getByRole("tab", { name: `Assistant ${waits}`, exact: true }).waitFor().catch(() => fail("the Assistant tab doesn't say that a question waits"));
+    if ((await a.page.getByTestId("assistant-waits").textContent()) !== waits) fail("the frame's live region doesn't say that a question waits");
+    await shoot(a.page, "waits-tab-en-light-desktop");
+    await check(a.page, a.errors, "a question waiting behind another tab (en, light)");
+    await a.page.getByTestId("panel-toggle").click();
+    await a.page.getByRole("button", { name: `Panel. ${waits}`, exact: true }).waitFor().catch(() => fail("the bar's panel button doesn't say that a question waits"));
+    await shoot(a.page, "waits-bar-en-light-desktop");
+    await a.page.getByTestId("panel-toggle").click();
+    await button.click();
+    await until("choosing the tab didn't go to the question", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="assistant-confirm"]') !== null && document.activeElement !== null), 20);
+    if ((await a.page.getByTestId("waits-mark").count()) !== 0) fail("the mark stays after the question was seen");
+    await a.page.unroute("**/assistant/turns");
+    ok("a question that comes behind another tab marks the tab, and the bar's button while the panel is closed; choosing the tab goes to it");
+  }
   const card = panel.getByTestId("assistant-confirm");
   const asked = await Promise.race([
     card.waitFor({ timeout: live ? 600_000 : 30_000 }).then(() => true),
@@ -6306,12 +6333,70 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       // Escape closes it, focus back on the bar's button.
       await p.getByTestId("assistant-box").focus().catch(() => {});
       await b.page.keyboard.press("Escape");
-      await p.waitFor({ state: "detached" });
+      await p.waitFor({ state: "hidden" });
       await until("Escape didn't give the focus back to the bar's button", () => b.page.getByTestId("panel-toggle").evaluate((el) => el === document.activeElement), 20);
     }
     await b.context.close();
   }
   ok("the conversation in Norwegian and dark, and over the page at phone width (Escape closes it): axe and CSP clean");
+
+  // A low window (zoomed, or a phone on its side): the tab scrolls as one, the conversation whole in it and the box in reach.
+  {
+    const low = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+    await low.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await low.page.goto(`${host}/admin/`);
+    await low.page.getByTestId("panel-tab-assistant").click();
+    const p = low.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    for (const [width, height] of [[640, 400], [683, 384], [844, 390], [320, 256]]) {
+      await low.page.setViewportSize({ width, height });
+      if (!(await low.page.getByTestId("panel").isVisible())) await low.page.getByTestId("panel-toggle").click();
+      await low.page.waitForTimeout(150);
+      const seen = await low.page.evaluate(() => {
+        const at = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const log = document.querySelector('[data-testid="assistant-log"]');
+        const box = document.querySelector('[data-testid="assistant-box"]');
+        box.scrollIntoView({ block: "nearest" });
+        const boxAt = box.getBoundingClientRect();
+        const top = at(".panel-tabs").bottom;
+        const bottom = at('[data-testid="bar"]').top;
+        return { room: Math.round(bottom - top), log: Math.round(log.clientHeight), cut: log.scrollHeight - log.clientHeight, box: boxAt.top >= top - 1 && boxAt.bottom <= bottom + 1 };
+      });
+      if (seen.room < 130 || seen.log < 120 || seen.cut > 1 || !seen.box) fail(`the assistant can't be used at ${width}x${height}: ${JSON.stringify(seen)}`);
+      if (height === 390 || height === 256) await shoot(low.page, `low-${width}x${height}-en-light`);
+    }
+    // The bar with a page's modes, save state and main action in it (no page of the admin fills them yet, so they are put there).
+    await low.page.setViewportSize({ width: 1440, height: 900 });
+    await low.page.evaluate(() => {
+      const put = (slot, width, label) => {
+        const el = document.createElement("button");
+        el.textContent = label;
+        el.className = "button";
+        el.style.width = `${width}px`;
+        document.querySelector(slot).append(el);
+      };
+      put(".bar-modes", 290, "Modes");
+      put(".bar-save", 20, "S");
+      put(".bar-action", 130, "Publish");
+    });
+    for (const width of [1440, 1024, 900, 390, 320]) {
+      await low.page.setViewportSize({ width, height: 844 });
+      await low.page.waitForTimeout(150);
+      const bar = await low.page.evaluate(() => {
+        const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));
+        const whole = document.querySelector(".bar").getBoundingClientRect();
+        const list = Object.entries(parts);
+        const over = list.flatMap(([a, x], i) => list.slice(i + 1).filter(([, y]) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1).map(([b]) => `${a} over ${b}`));
+        const out = list.filter(([, r]) => r.left < 0 || r.right > innerWidth || r.top < whole.top - 1 || r.bottom > whole.bottom + 1).map(([k]) => k);
+        return { over, out, name: Math.round(parts.name.width), layer: Math.round(parts.layer.width), height: Math.round(whole.height), told: getComputedStyle(document.documentElement).getPropertyValue("--bar-height"), sideways: document.documentElement.scrollWidth - innerWidth };
+      });
+      if (bar.over.length > 0 || bar.out.length > 0 || bar.name < 30 || bar.layer < 40 || bar.sideways > 0 || bar.told !== `${bar.height}px`) fail(`the bar doesn't hold a page's parts at ${width} px: ${JSON.stringify(bar)}`);
+    }
+    await low.context.close();
+    ok("in a low window (640x400, 683x384, 844x390, 320x256) the assistant's tab scrolls as one: the conversation whole, the box in reach");
+  }
 
   // 8. New conversation: the changeset has changes, so it asks; Abandon abandons it after its dry run.
   if (!live && csNow !== null) {

@@ -11,6 +11,7 @@ import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
 import {
   changesOf,
   EMPTY,
+  endWorthSaying,
   FORGOTTEN_EVENT,
   forgetWithOtherTabs,
   keepTurn,
@@ -46,6 +47,9 @@ export interface AssistantFocus {
   changeset: string | null;
 }
 
+/** What a turn that ended out of sight left for the person: an answer, a question to answer, or an end short of either. */
+export type AssistantWaits = "answered" | "question" | "unfinished";
+
 export interface AssistantApi {
   /** Whether the assistant is offered here at all: the host has it on (`aronia-config`) and the person holds `assistant.use`. */
   available: boolean;
@@ -63,6 +67,8 @@ export interface AssistantApi {
    * while it was open (the full-screen preview opened with it open), it leaves the focus where the page puts it.
    */
   opened: { current: boolean };
+  /** What the person hasn't seen of the assistant, null once they have opened it. */
+  waits: AssistantWaits | null;
   conversation: Conversation;
   live: LiveTurn | null;
   running: boolean;
@@ -314,6 +320,33 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     if (!next) requestAnimationFrame(() => opener.current?.focus());
   }, []);
 
+  // A turn that ends while the panel is out of sight leaves something to see, and so does a question or a broken-off turn
+  // the page started with. Opening the panel is seeing it.
+  const [unseen, setUnseen] = useState(false);
+  const asks = !running && (conversation.pending !== null || problem !== null || stopped !== null || unsaved);
+  const ranBefore = useRef(running);
+  useEffect(() => {
+    const ended = ranBefore.current && !running;
+    ranBefore.current = running;
+    if (open || running) setUnseen(false);
+    else if (ended) setUnseen(true);
+  }, [open, running]);
+  const openNow = useRef(open);
+  openNow.current = open;
+  useEffect(() => {
+    if (asks && !openNow.current) setUnseen(true);
+  }, [asks]);
+  const waits: AssistantWaits | null =
+    !unseen || open || running || !available
+      ? null
+      : problem !== null || stopped !== null || unsaved || endWorthSaying(conversation.end)
+        ? "unfinished"
+        : conversation.pending !== null
+          ? "question"
+          : conversation.messages.length > 0
+            ? "answered"
+            : null;
+
   const subscribeWrites = useCallback((listener: (write: AssistantWrite) => void) => {
     listeners.current.add(listener);
     return () => {
@@ -546,6 +579,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       setOpen,
       opener,
       opened,
+      waits,
       conversation,
       live,
       running,
@@ -571,7 +605,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, waits, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

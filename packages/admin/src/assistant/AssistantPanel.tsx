@@ -103,18 +103,20 @@ interface PanelPlace {
   banner?: ReactNode;
   /** New conversation left a changeset that takes no more changes (abandoned there, or finished before). */
   onFinished?: (changeset: string) => void;
+  /** Whether the frame shows its tab: the panel is kept while it doesn't, out of sight and silent. */
+  shown?: boolean;
   /** Escape in the frame's tab: the frame closes its panel (the window closes itself). */
   onClose?: () => void;
 }
 
-/** The panel, while it is open. `variant` is where it is drawn: the frame's Assistant tab, or a window over full screen (M22-C). */
-export function AssistantPanel({ variant, context, banner = null, onFinished, onClose }: PanelPlace) {
+/** The panel: the window while it is open, the tab from when it is first shown. `variant` is where it is drawn: the frame's Assistant tab, or a window over full screen (M22-C). */
+export function AssistantPanel({ variant, context, banner = null, onFinished, shown = true, onClose }: PanelPlace) {
   const assistant = useAssistantIfAny();
-  if (!assistant?.open) return null;
-  return <PanelBody assistant={assistant} variant={variant} context={context} banner={banner} onFinished={onFinished} onClose={onClose} />;
+  if (!assistant?.available || (variant === "window" && !assistant.open)) return null;
+  return <PanelBody assistant={assistant} active={shown && assistant.open} variant={variant} context={context} banner={banner} onFinished={onFinished} onClose={onClose} />;
 }
 
-function PanelBody({ assistant, variant, context, banner, onFinished, onClose }: { assistant: AssistantApi; variant: "tab" | "window"; onClose: (() => void) | undefined; context: JsonObject | undefined; banner: ReactNode; onFinished: ((changeset: string) => void) | undefined }) {
+function PanelBody({ assistant, active, variant, context, banner, onFinished, onClose }: { assistant: AssistantApi; active: boolean; variant: "tab" | "window"; onClose: (() => void) | undefined; context: JsonObject | undefined; banner: ReactNode; onFinished: ((changeset: string) => void) | undefined }) {
   const { t } = useI18n();
   const titleId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -132,6 +134,7 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
   const blocked = off || spent || waiting;
   const notice = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
+  const [said, setSaid] = useState("");
   const { pointer, pointed } = assistant;
   const pointing = pointer?.pointing === true;
   // The window over the full screen (M22-C): its side and whether it is folded, remembered per browser.
@@ -142,40 +145,52 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
     writeWindowPlace(next);
   };
 
-  // Opening moves focus to the box (to the card when a confirmation waits, which takes it itself; to the notice when the
-  // assistant is off or the budget spent). Only when the person opened it: remembered from their last visit, or drawn
-  // anew over the full-screen preview, it leaves the focus with the page.
-  const opened = assistant.opened;
-  const [takesFocus] = useState(() => opened.current);
-  useEffect(() => {
+  // Each showing moves focus to the box (to the card when a confirmation waits; to the notice when the assistant is off or
+  // the budget spent). Only when the person opened it: remembered from their last visit, passed with the arrow keys, or
+  // drawn anew over the full-screen preview, it leaves the focus where it is.
+  const { opened } = assistant;
+  const card = useRef<HTMLHeadingElement>(null);
+  // A confirmation takes the focus when it comes while the panel shows, or when the person opened the panel to it.
+  const asksAnew = useRef(false);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const takes = opened.current;
     opened.current = false;
-    if (takesFocus && !box.current?.disabled) box.current?.focus();
-    // On opening only.
-  }, []);
+    asksAnew.current = takes;
+    if (takes) (card.current ?? (box.current?.disabled ? notice.current : box.current))?.focus();
+    return () => {
+      // Out of sight: nothing here takes the focus or says anything until it shows again.
+      asksAnew.current = false;
+      returnFocus.current = false;
+      setNewOpen(false);
+      setSaid("");
+    };
+  }, [active, opened]);
   // Something pointed at on the page: the chip shows above the box, and the focus comes back to the box to ask about it.
   // Pointing ended without one (Stop pointing, Escape): back to the box too, unless the person went elsewhere.
+  const activeNow = useRef(active);
+  activeNow.current = active;
   const pointedKey = pointed ? `${pointed.entry}|${pointed.locale ?? ""}|${pointed.path}` : null;
   useEffect(() => {
-    if (pointedKey !== null && box.current && !box.current.disabled) box.current.focus();
+    if (activeNow.current && pointedKey !== null && box.current && !box.current.disabled) box.current.focus();
   }, [pointedKey]);
   const wasPointing = useRef(pointing);
   useEffect(() => {
     const ended = wasPointing.current && !pointing;
     wasPointing.current = pointing;
-    if (!ended) return;
-    const active = document.activeElement;
-    if ((active === null || active === document.body || active instanceof HTMLIFrameElement) && box.current && !box.current.disabled) box.current.focus();
+    if (!ended || !activeNow.current) return;
+    const at = document.activeElement;
+    if ((at === null || at === document.body || at instanceof HTMLIFrameElement) && box.current && !box.current.disabled) box.current.focus();
   }, [pointing]);
   // Off or spent while the box had the focus (or nothing had): the notice that says why takes it, so it isn't lost.
-  // A confirmation takes the focus when it comes, or when the person opened the panel to it.
-  const asksAnew = useRef(takesFocus);
-  if (running) asksAnew.current = true;
+  if (running && active) asksAnew.current = true;
   const stateBlocked = off || spent;
   const wasStateBlocked = useRef(false);
   useLayoutEffect(() => {
-    if (stateBlocked && !wasStateBlocked.current) {
-      const active = document.activeElement;
-      if (active === box.current || (asksAnew.current && (active === null || active === document.body))) notice.current?.focus();
+    if (activeNow.current && stateBlocked && !wasStateBlocked.current) {
+      const at = document.activeElement;
+      if (at === box.current || (asksAnew.current && (at === null || at === document.body))) notice.current?.focus();
     }
     wasStateBlocked.current = stateBlocked;
   }, [stateBlocked]);
@@ -194,11 +209,12 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
   const asksFor = !folded || running ? null : conversation.pending ? t("assistant.tool.waiting") : assistant.problem || assistant.stopped || assistant.unsaved || endWorthSaying(conversation.end) ? t("editor.save.attention") : null;
   // Said once when a turn ends, not word by word (the log itself isn't live): the answer's last text, or how the turn
   // ended instead. A refusal says itself (an alert), and so does a confirmation (its card takes the focus).
-  const [said, setSaid] = useState("");
+  // Out of sight the frame says it (Shell.tsx).
   const wasRunning = useRef(running);
   const lastText = [...items].reverse().find((item) => item.kind === "text");
   useEffect(() => {
-    if (wasRunning.current && !running) {
+    if (!active) setSaid("");
+    else if (wasRunning.current && !running) {
       // New conversation, or signing out, left nothing to say.
       if (assistant.problem || assistant.unsaved || (conversation.messages.length === 0 && !assistant.stopped && conversation.end === null) || (conversation.pending && !assistant.stopped)) setSaid("");
       else if (assistant.stopped) setSaid(stoppedWords(assistant.stopped, t));
@@ -207,21 +223,28 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
     }
     else if (running) setSaid("");
     wasRunning.current = running;
-  }, [running, lastText, assistant.problem, assistant.unsaved, assistant.stopped, conversation.pending, conversation.end, t]);
+  }, [active, running, lastText, assistant.problem, assistant.unsaved, assistant.stopped, conversation.pending, conversation.end, t]);
   // However the panel closes (its button, the bar's), pointing ends with it: the next click on the page is the page's.
   const pointerNow = useRef(pointer);
   pointerNow.current = pointer;
   useEffect(
     () => () => {
-      if (pointerNow.current?.pointing) pointerNow.current.stop();
+      if (active && pointerNow.current?.pointing) pointerNow.current.stop();
     },
-    [],
+    [active],
   );
-  // The log follows what comes in, unless the person scrolled up to read.
-  const following = useRef(true);
+  // The log follows what comes in, unless the person scrolled up to read; where they were is kept while it is hidden.
+  const readAt = useRef(0);
+  const shownBefore = useRef(false);
   useLayoutEffect(() => {
     const el = log.current;
-    if (el && following.current) el.scrollTop = el.scrollHeight;
+    if (el && active) {
+      if (following.current) el.scrollTop = el.scrollHeight;
+      else if (!shownBefore.current) el.scrollTop = readAt.current;
+    }
+    // A turn that ends out of sight is what the person comes back to.
+    if (!active && running) following.current = true;
+    shownBefore.current = active;
   });
 
   const close = onClose ?? (() => assistant.setOpen(false));
@@ -342,7 +365,9 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
         aria-busy={running}
         tabIndex={0}
         onScroll={(e) => {
+          if (!active) return;
           const el = e.currentTarget;
+          readAt.current = el.scrollTop;
           following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
         data-testid="assistant-log"
@@ -380,7 +405,8 @@ function PanelBody({ assistant, variant, context, banner, onFinished, onClose }:
             pending={conversation.pending}
             changeset={changeset?.id ?? null}
             busy={running}
-            autoFocus={asksAnew.current}
+            headingRef={card}
+            autoFocus={active && asksAnew.current}
             onAnswer={(apply) => {
               returnFocus.current = true;
               void assistant.answer(apply);

@@ -2,17 +2,20 @@
 // its sections, today, and the assistant where this host has one and the person may use it; its foot has Statistics,
 // People and System, for those who have them, and the person. From 1180 px it stands beside the page, open until the
 // person closes it, and is remembered per person (model/panel.ts). Below that it lies over the page, closed until it is
-// opened, and closes when something is picked.
+// opened, and closes when something is picked. A tab is drawn when it is first shown and kept from then on, hidden while
+// another shows or the panel is closed, with the place it was scrolled to.
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref, type UIEvent } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import { useAccess, useSessionInfo } from "../app.js";
 import { AssistantPanel } from "../assistant/AssistantPanel.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
+import { useWaitsWords, WaitsMark } from "../assistant/Waits.js";
 import { tabIds, TabBar, useMediaQuery, type TabItem } from "../editor/preview/layout.js";
 import { useI18n } from "../i18n/i18n.js";
 import { readPanel, writePanel, type PanelChoice, type PanelTab } from "../model/panel.js";
 import { SearchButton } from "./CommandPalette.js";
+import type { PanelPlace } from "./frame.js";
 import { Icon } from "./icons.js";
 import { PersonMenu } from "./PersonMenu.js";
 import { SECTIONS, type Section, type SectionPath, type SectionPlace } from "./sections.js";
@@ -116,19 +119,47 @@ export interface FramePanelProps {
   /** A link in the panel was followed. */
   onPick: () => void;
   onSearch: () => void;
+  /** Given the elements a page's own content is drawn into, at the top of a tab. */
+  slotRef: (place: PanelPlace) => Ref<HTMLDivElement>;
 }
 
-export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch }: FramePanelProps) {
+export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch, slotRef }: FramePanelProps) {
   const { t } = useI18n();
-  const { tab } = panel;
-  const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({ id, label: t(TAB_LABELS[id]) }));
+  const { open, tab } = panel;
+  const waits = useAssistantIfAny()?.waits ?? null;
+  const words = useWaitsWords(waits);
+  const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({
+    id,
+    label: t(TAB_LABELS[id]),
+    mark: id === "assistant" && waits !== null && words !== null ? { drawn: <WaitsMark waits={waits} />, words } : null,
+  }));
+  const root = useRef<HTMLElement>(null);
+  useImperativeHandle(ref, () => root.current!, []);
+  const drawn = useRef(new Set<PanelTab>());
+  if (open) drawn.current.add(tab);
+  // Where each tab was scrolled to. In a low window the panel scrolls instead of the tab (styles.css), so both are kept.
+  const scrolled = useRef(new Map<PanelTab, { panel: number; body: number }>());
+  const bodyOf = (id: PanelTab) => document.getElementById(tabIds("panel", id).panel);
+  const onScroll = (event: UIEvent<HTMLElement>) => {
+    const body = bodyOf(tab);
+    if (open && root.current && (event.target === root.current || event.target === body)) scrolled.current.set(tab, { panel: root.current.scrollTop, body: body?.scrollTop ?? 0 });
+  };
+  useLayoutEffect(() => {
+    const body = bodyOf(tab);
+    if (!open || !root.current || !body) return;
+    const at = scrolled.current.get(tab);
+    root.current.scrollTop = at?.panel ?? 0;
+    body.scrollTop = at?.body ?? 0;
+    // The assistant's tab may have taken the focus as it showed: that stays in view.
+    if (body.contains(document.activeElement)) document.activeElement?.scrollIntoView?.({ block: "nearest" });
+  }, [open, tab]);
   const picked = (event: MouseEvent) => {
     // A link opened in another tab leaves this one as it is.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if ((event.target as Element).closest("a[href]")) onPick();
   };
   return (
-    <aside ref={ref} id="panel" className="side-panel" aria-label={t("panel.label")} onClick={picked} data-testid="panel">
+    <aside ref={root} id="panel" className="side-panel" aria-label={t("panel.label")} hidden={!open} onClick={picked} onScrollCapture={onScroll} data-testid="panel">
       <TabBar
         className="panel-tabs"
         label={t("panel.tabs")}
@@ -146,7 +177,8 @@ export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch }: Fra
         const ids = tabIds("panel", id);
         return (
           <div key={id} id={ids.panel} className="side-panel-body" data-tab={id} role="tabpanel" aria-labelledby={ids.tab} hidden={id !== tab}>
-            {id !== tab ? null : id === "site" ? (
+            {id === "assistant" ? null : <div className="panel-slot" ref={slotRef(id)} />}
+            {!drawn.current.has(id) ? null : id === "site" ? (
               <>
                 <SearchButton onPress={onSearch} />
                 <SiteSwitcher />
@@ -158,7 +190,7 @@ export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch }: Fra
                 <PanelLinks place="today" label={t("panel.today")} owner={owner} />
               </>
             ) : (
-              <AssistantPanel variant="tab" onClose={onClose} />
+              <AssistantPanel variant="tab" shown={open && id === tab} onClose={onClose} />
             )}
           </div>
         );

@@ -1833,6 +1833,8 @@ export const en = {
   "assistant.cut.unsure": "Some changes may have completed before stopping. Review any items marked Unknown:",
   "assistant.stoppedForgets": "It won't remember this turn: ask again and it reads the changeset first.",
   "assistant.answered": "The assistant answered.",
+  "assistant.waits.question": "The assistant is waiting for your answer.",
+  "assistant.waits.unfinished": "The assistant didn't finish.",
   "assistant.off.title": "The assistant is off",
   "assistant.off.text": "It can't take requests on this host now.",
   "assistant.budget.spentTitle": "Today's budget is spent",

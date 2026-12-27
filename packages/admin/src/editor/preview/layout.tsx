@@ -68,6 +68,8 @@ export interface TabItem<T extends string> {
   icon?: IconName;
   /** A count beside the label (problems). */
   count?: string | null;
+  /** A mark after the label, and the sentence it adds to the tab's name (something waits there). */
+  mark?: { drawn: ReactNode; words: string } | null;
 }
 
 /** The id of a tab and of the panel it controls. */
@@ -123,6 +125,12 @@ export function TabBar<T extends string>({
               {tab.icon ? <Icon name={tab.icon} /> : null}
               <span>{tab.label}</span>
               {tab.count ? <span className="panel-count">{tab.count}</span> : null}
+              {tab.mark ? (
+                <>
+                  {tab.mark.drawn}
+                  <span className="visually-hidden"> {tab.mark.words}</span>
+                </>
+              ) : null}
             </button>
           );
         })}

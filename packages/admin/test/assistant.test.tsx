@@ -38,6 +38,8 @@ function setup(options: AssistantHostOptions = {}, path = "/", assistant: typeof
 
 async function openPanel() {
   const button = await screen.findByTestId("panel-tab-assistant");
+  // On a narrow window the panel is closed at first.
+  if (screen.getByTestId("panel").hidden) fireEvent.click(screen.getByTestId("panel-toggle"));
   fireEvent.click(button);
   return screen.findByTestId("assistant-panel");
 }
@@ -83,7 +85,7 @@ describe("whether the assistant shows", () => {
     await screen.findByText("72% of today's budget left");
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("assistant-panel")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("panel-toggle")));
   });
 
@@ -118,6 +120,85 @@ describe("whether the assistant shows", () => {
     await screen.findByRole("log", { name: "Samtale" });
     expect(screen.getByTestId("assistant-send").textContent).toBe("Send");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).placeholder).toBe("Be om en endring …");
+  });
+});
+
+describe("a turn that ends out of sight", () => {
+  const said = () => screen.getByTestId("assistant-waits").textContent;
+  const toggle = () => screen.getByTestId("panel-toggle");
+  const tab = () => screen.getByTestId("panel-tab-assistant");
+  const ends = {
+    answer: { turn: scriptTurn([], shortenTurn), says: "The assistant answered." },
+    question: { turn: scriptTurn([], deleteTurn), says: "The assistant is waiting for your answer." },
+    failure: { turn: scriptTurn([], { person: "Shorten it.", parts: [], stop: "failed", reason: "providerError" }), says: "The assistant didn't finish." },
+  } as const;
+
+  /** A press as a browser makes it: the control takes the focus. */
+  const press = (el: HTMLElement) => {
+    act(() => el.focus());
+    fireEvent.click(el);
+  };
+
+  /** Asks, leaves for `leave` while the turn runs, and lets it end there. */
+  async function endsAway(kind: keyof typeof ends, leave: () => void) {
+    const hold = gate();
+    setup({
+      turn: async () => {
+        await hold.until;
+        return turnAnswer(ends[kind].turn);
+      },
+    });
+    await openPanel();
+    fireEvent.keyDown(await type("Do it."), { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    leave();
+    expect(said()).toBe("");
+    await act(async () => hold.release());
+    await waitFor(() => expect(said()).toBe(ends[kind].says));
+  }
+
+  it.each(["answer", "question", "failure"] as const)("marks the tab and says it once from the frame: %s, with another tab shown", async (kind) => {
+    await endsAway(kind, () => press(screen.getByRole("tab", { name: "Site" })));
+    expect(screen.getByRole("tab", { name: `Assistant ${ends[kind].says}` })).toBe(tab());
+    // The panel is open: its button has nothing to say.
+    expect(toggle().getAttribute("aria-label")).toBe("Panel");
+    // What is hidden says nothing itself and takes no focus.
+    expect(screen.getByTestId("assistant-status").textContent).toBe("");
+    expect(screen.getByTestId("assistant-panel").contains(document.activeElement)).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+    // Seen: the mark and the message go, and the focus is at what waits.
+    fireEvent.click(tab());
+    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
+    expect(said()).toBe("");
+    const at = kind === "question" ? within(screen.getByTestId("assistant-confirm")).getByRole("heading") : screen.getByTestId("assistant-box");
+    await waitFor(() => expect(document.activeElement).toBe(at));
+    fireEvent.click(screen.getByRole("tab", { name: "Site" }));
+    expect(tab().textContent).toBe("Assistant");
+  });
+
+  it.each([1440, 390])("marks the panel's button while the panel is closed, at %s px", async (width) => {
+    sizeWindow(width);
+    await endsAway("question", () => fireEvent.click(toggle()));
+    expect(screen.getByRole("button", { name: "Panel. The assistant is waiting for your answer." })).toBe(toggle());
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel"));
+    await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("assistant-confirm")).getByRole("heading")));
+  });
+
+  it("takes no focus when its tab is passed with the arrow keys", async () => {
+    await endsAway("question", () => fireEvent.click(screen.getByRole("tab", { name: "Today" })));
+    const today = screen.getByRole("tab", { name: "Today" });
+    act(() => today.focus());
+    fireEvent.keyDown(today, { key: "ArrowRight" });
+    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(tab());
+  });
+
+  it("marks a question the tab still had when the page loads", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+    setup();
+    expect(await screen.findByRole("tab", { name: "Assistant The assistant is waiting for your answer." })).toBeTruthy();
   });
 });
 

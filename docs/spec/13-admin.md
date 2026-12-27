@@ -93,17 +93,25 @@ preview and the compare route.
   shows and links to it. Assistant holds [the assistant](#the-assistant-m22), and isn't there on a host without one or for someone who
   may not use it. The foot, under every tab, has Statistics, People and System, each only for those who have it, and the person's
   menu (`components/PersonMenu.tsx`: their initials; name, email, Settings and Sign out inside).
+- **A tab is kept.** It is drawn when it is first shown. After that it stays, `hidden` while another tab shows or the panel is
+  closed, and comes back scrolled to where it was. Out of sight it takes no focus and announces nothing. In a window 560 px high or
+  lower (zoomed, or a phone on its side) the tab and the panel's foot scroll as one under the tabs.
+- **A page's own content in the panel.** `<PanelSlot place="site">` and `<PanelSlot place="today">` (`components/frame.tsx`) draw a page's
+  content at the top of that tab while the page shows. No page does yet.
 - **Open or closed.** From 1180 px the panel stands beside the page. It is open the first time, and after that as the person left it,
   open or closed and on which tab, kept per person in the browser (`aronia:panel:{user id}`, `model/panel.ts`; a browser that
   refuses storage opens it each time). It names no content, so signing out leaves it. Narrower than that it lies over the
   page: closed on every load, with the page behind it `inert`. A link picked in it, another page showing, Escape or a press
-  on the page closes it. Escape and the close button give the focus back to the bar's button. At 820 px and below it covers the page down to the bar.
+  on the page closes it. Escape and the close button give the focus back to the bar's button, and so does a window made narrower
+  while the focus is in the panel. At 820 px and below it covers the page down to the bar.
 - **The bar** (`components/Bar.tsx`, 60 px and the phone's safe area) starts with the button that opens and closes the panel
   (`aria-expanded`). Then come the **address as steps** (a `nav` named "Breadcrumb", the last step `aria-current="page"`: the section by
   default; a page names its own with `useBreadcrumbs`) and, at the end, the working-in switch. A page draws its modes and its one
-  main action in the bar with `<BarSlot place="modes">` and `<BarSlot place="action">` (`components/frame.tsx`). No page
-  does yet: the entry editor keeps its own header rows.
-- **On a phone** the steps shorten to a back arrow and the page's name, and the switch to the layer's name.
+  main action in the bar with `<BarSlot place="modes">` and `<BarSlot place="action">` (`components/frame.tsx`), and its save
+  state beside the working-in switch with `<BarSlot place="state">`. No page does yet: the entry editor keeps its own header rows.
+- **On a phone** the steps shorten to a back arrow and the page's name. The switch, with the layer's name alone, stands under
+  them, after the save state's icon, and the main action is at the end. A page's modes are a row of their own over that. They are
+  so up to 1023 px, too.
 - **Keys.** F6 goes from the panel to the page to the bar and Shift+F6 the other way, past a closed panel; each part gets the
   focus where it last had it. The skip link and the focus on a new page's heading are as before.
 
@@ -1387,7 +1395,11 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, and `budge
 
 - **The panel.** It is the **Assistant** tab of [the panel](#structure) on every page (the palette's **Ask the assistant**
   opens it too, no shortcut of its own). Choosing the tab puts the focus in its box; moving along the tabs with the arrow keys, or
-  a page that loads with the tab remembered, leaves the focus where it is. In the full-screen
+  a page that loads with the tab remembered, leaves the focus where it is. When a turn ends while the tab is out of sight, the tab
+  gets a mark, and so does the bar's panel button while the panel is closed. The mark adds a sentence to the control's name: "The
+  assistant answered.", "The assistant is waiting for your answer." or "The assistant didn't finish.". A live region in the frame says
+  the same sentence once. Showing the tab removes the mark, and choosing it puts the focus on a question that waits
+  (`assistant/Waits.tsx`, `waits` in `AssistantProvider.tsx`). In the full-screen
   preview it opens from the bar as a small window over the site's corner, which can be moved to the other side and
   folded. One conversation per tab, the same in the panel and in full screen.
 - **Starting.** A new conversation asks nothing by default: the default model (the one named `default`, else the first by name) and a new changeset. **Options** offers
