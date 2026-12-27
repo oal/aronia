@@ -45,7 +45,7 @@ export interface PaneSpec {
   url: string | null;
   title: string;
   onFocus: (focus: FocusRequest) => void;
-  onFollow: (place: PreviewPlace) => void;
+  onFollow: (place: PreviewPlace, back: () => void) => void;
   /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
   fields: PageFields | null;
   onEdit: (edit: PageEdit, active: boolean) => void;

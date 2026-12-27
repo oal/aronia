@@ -62,8 +62,9 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
  * unload) and before the working-in switch moves the tab's edits elsewhere (`useWorkingIn().guard`). Returns the two
  * dialogs to render. `passed`: the address has already moved on (the form stays on screen while the next entry is
  * read), so there is nothing left to ask. `mayLeaveField`: whether the field open over the page may close (it asks itself).
+ * `onStay`: the person was asked, and stays.
  */
-export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, mayLeaveField: () => boolean = always): ReactNode {
+export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, mayLeaveField: () => boolean = always, onStay?: () => void): ReactNode {
   const { guard } = useWorkingIn();
   const leaving = useLeaveQuestion("leave");
   const switching = useLeaveQuestion("switch");
@@ -78,7 +79,11 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
   }, [guard, form, target.changeset, passed, mayLeaveField, askSwitch, cancelSwitch]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
   useBlocker({
-    shouldBlockFn: async (to) => !mayLeaveField() || (!samePart(to) && session.unsaved && !(await leaving.ask([form]))),
+    shouldBlockFn: async (to) => {
+      const stays = !mayLeaveField() || (!samePart(to) && session.unsaved && !(await leaving.ask([form])));
+      if (stays) onStay?.();
+      return stays;
+    },
     enableBeforeUnload: () => session.unsaved,
     disabled: passed,
   });

@@ -80,7 +80,7 @@ function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean })
   );
 }
 
-// Covers: ViewMenu.tsx
+// Covers: ViewMenu.tsx, NoEntryHere.tsx (Pages/Page by its address shows it in the bar)
 
 /**
  * The page on the stage: the site in a frame through a preview token for the form's layer, at the stage's own width where

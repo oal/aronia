@@ -335,23 +335,23 @@ function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; p
   return (
     <FormContext.Provider value={ctx}>
       <RowIds.Provider value="s">
-      <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
-        {why !== null ? (
-          <p className="field-surface-why" data-testid="field-surface-why">
-            <Icon name="lock" />
-            {why}
-          </p>
-        ) : null}
-        {placed.item ? (
-          // Always here for an item, so a problem that comes while the person types never makes its fields anew.
-          <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
-            <FieldProblems id="field-surface-problems" problems={problems} />
-            {rows}
-          </div>
-        ) : (
-          rows
-        )}
-      </div>
+        <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
+          {why !== null ? (
+            <p className="field-surface-why" data-testid="field-surface-why">
+              <Icon name="lock" />
+              {why}
+            </p>
+          ) : null}
+          {placed.item ? (
+            // Always here for an item, so a problem that comes while the person types never makes its fields anew.
+            <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
+              <FieldProblems id="field-surface-problems" problems={problems} />
+              {rows}
+            </div>
+          ) : (
+            rows
+          )}
+        </div>
       </RowIds.Provider>
     </FormContext.Provider>
   );

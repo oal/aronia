@@ -56,9 +56,10 @@ export interface PreviewPaneProps {
   onFocus: (focus: FocusRequest) => void;
   /**
    * The person navigated inside the frame to a page: its entry and locale in the token's stack, for the editor to follow.
-   * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal).
+   * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal). `back` takes the
+   * frame back to the entry's page, for an editor that stays.
    */
-  onFollow?: (place: PreviewPlace) => void;
+  onFollow?: (place: PreviewPlace, back: () => void) => void;
   /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
   fields?: PageFields | null;
   /**
@@ -203,7 +204,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     start,
     startPending,
     onFocus,
-    ...(onFollow ? { onFollow } : {}),
+    ...(onFollow ? { onFollow: (place) => onFollow(place, backRef.current) } : {}),
     onShowing: (path, own) => {
       setShowingNow(path);
       onNowhere?.(null);

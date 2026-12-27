@@ -68,7 +68,7 @@ export const scenes = {
   editor: { world: "journal", path: `${editorPath}&field=summary` },
   write: { world: "journal", path: `${editorPath}&mode=edit` },
   compare: { world: "journal", path: comparePath },
-  preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/&locale=en&from=/" },
+  preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/journal/spring-hours&locale=en" },
   assistant: { world: "assistant", path: "/" },
   changesets: library("/changesets"),
   review: library(`/changesets/${changesets.newsletter}`),

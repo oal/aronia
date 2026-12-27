@@ -1,8 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { problem } from "../../testing/fakeHost.js";
 import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
+import { sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
 import type { LeaseState } from "./lease.js";
-import { FormNotices, StripNotices } from "./EditorNotices.js";
+import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 
 const scratch: Scratch = { fields: [{ key: "title", kind: "text", label: "Title", required: true }], values: { title: "Garden talk in April" } };
 
@@ -11,12 +13,14 @@ const held: LeaseState = {
   holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 };
 
-function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" }) {
+function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" }) {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
         {({ session, model, type }) =>
-          which === "held" ? (
+          which === "other" ? (
+            <OtherEntryNote region={{ entry: sharedAuthorId, locale: "en", path: "name" }} changeset={null} onEdit={() => undefined} onClose={() => undefined} />
+          ) : which === "held" ? (
             <StripNotices lease={held} onTakeOver={() => undefined} session={session} model={model} type={type} />
           ) : (
             <FormNotices reads={which === "noPreview" ? null : which} noPreviewOn={which === "noPreview" ? "main" : null} />
@@ -34,6 +38,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const HeldBySomeoneElse: Story = {};
+/** A region of another entry was pressed on the page: whose it is, and the way to edit it there. */
+export const AnotherEntry: Story = { args: { which: "other" }, parameters: { fakeHost: sharedAuthorHost() } };
+/** The same for a person who may not open that entry. */
+export const AnotherEntryClosed: Story = { args: { which: "other" }, parameters: { fakeHost: formHost(scratch, () => problem(404, "not_found", "entry", "There is no such entry.", "Check the id.")) } };
 export const SharedAcrossSites: Story = { args: { which: "shared" } };
 export const OutsideLimits: Story = { args: { which: "outside" } };
 export const ReadOnly: Story = { args: { which: "none" } };

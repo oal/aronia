@@ -345,7 +345,12 @@ function Editor({
     setElsewhere(null);
   }, [overPage]);
 
-  const leaving = useLeaveCheck(session, target, model, type, frame.pending, mayLeaveField);
+  // The way back to the entry's page in the frame, once the person walked to another entry's: taken when they stay here.
+  const walkedOff = useRef<(() => void) | null>(null);
+  const leaving = useLeaveCheck(session, target, model, type, frame.pending, mayLeaveField, () => {
+    walkedOff.current?.();
+    walkedOff.current = null;
+  });
 
   const values = session.values;
   const sys = session.sys;
@@ -559,7 +564,8 @@ function Editor({
   // it again, and the draft is read again, so what is typed there is based on what the page shows.
   const onShown = useLatest((walked: boolean) => {
     if (walked) {
-      setOpenField(null);
+      // Over what isn't finished in it the open field asks and stays; following the page is refused then too.
+      if (mayLeaveField()) setOpenField(null);
       setElsewhere(null);
     }
     for (const { path } of pageFields.editable) {
@@ -581,8 +587,9 @@ function Editor({
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
   // router asks the open form first, as any navigation does; the frame stays on the page.
-  const follow = useLatest((place: PreviewPlace) => {
+  const follow = useLatest((place: PreviewPlace, back: () => void) => {
     if (place.entry === target.entry && (!type.localized || place.locale === null || place.locale === target.locale)) return;
+    walkedOff.current = back;
     void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
   });
 
@@ -768,11 +775,11 @@ function Editor({
         ) : (
           <EntryActions
             drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
-          main={main}
-          onMain={onMain}
-          menu={menu}
-          onMenu={(id) => leaveField(() => onMenu(id))}
-        />
+            main={main}
+            onMain={onMain}
+            menu={menu}
+            onMenu={(id) => leaveField(() => onMenu(id))}
+          />
         )}
       </BarSlot>
       {createPortal(
