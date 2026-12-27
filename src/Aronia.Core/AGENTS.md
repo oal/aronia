@@ -43,3 +43,7 @@
   (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
   CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with
   `host.StartReplicaAsync(...)`; the local developer signs in at `localhost` only, so tests with two host names give the CMS that one.
+- Input field names go by `FieldSchema.GoesBy`, not only the current key. Resolve them with `IFieldSet.FindInput` and
+  `FieldSchema.TryInput` in writes, plans, restores, conflict resolutions, keyed singletons and Query API filters, sorts,
+  counts and selections; `FindField` alone misses `[RenamedFrom]` and key-history names, nested object and component keys
+  included (`RenamedFieldInputTests`).
