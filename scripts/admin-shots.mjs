@@ -6945,7 +6945,6 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // 2e. A sticky element's outline follows the page when it scrolls: the article's fact box sticks beside the text, and its
   // outlined heading stays inside it after a wheel scroll.
-  await siteOf(a.page, "after").locator("html").evaluate(() => window.scrollTo(0, 0));
   const scrolledToBox = () => siteOf(a.page, "after")
     .locator("html")
     .evaluate(async () => {
@@ -6968,6 +6967,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   let resting;
   await until("the article's outlines never came to rest at the top of the page", async () => {
     const now = await siteOf(a.page, "after").locator("html").evaluate(() => {
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
       const boxes = [...document.querySelectorAll("#aronia-regions > .aronia-compare-outline")].map((o) => o.getBoundingClientRect()).map((r) => [r.top, r.left, r.width, r.height]);
       return window.scrollY === 0 && boxes.length > 0 ? JSON.stringify(boxes) : null;
     }).catch(() => null);
