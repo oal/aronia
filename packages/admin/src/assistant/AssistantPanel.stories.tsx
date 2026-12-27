@@ -5,11 +5,11 @@ import { problem } from "../../testing/fakeHost.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { ids } from "../../testing/fixtures.js";
 import { AroniaError, toProblem } from "@aronia-cms/client";
-import { AssistantButton, AssistantPanel } from "./AssistantPanel.js";
+import { AssistantPanel } from "./AssistantPanel.js";
 import { AssistantProvider, type AssistantInitial } from "./AssistantProvider.js";
 import { EMPTY, transcript, type Item } from "./conversation.js";
 
-function Panel({ initial, variant = "docked" }: { initial: AssistantInitial; variant?: "docked" | "window" }) {
+function Panel({ initial, variant = "tab" }: { initial: AssistantInitial; variant?: "tab" | "window" }) {
   return (
     <StoryRouter path={variant === "window" ? "/preview" : `/entries/${ids.springHours}`}>
       <AssistantProvider initial={{ open: true, ...initial }}>
@@ -22,10 +22,7 @@ function Panel({ initial, variant = "docked" }: { initial: AssistantInitial; var
           </div>
         ) : (
           <div className="story-assistant">
-            <div>
-              <AssistantButton />
-            </div>
-            <AssistantPanel />
+            <AssistantPanel variant="tab" />
           </div>
         )}
       </AssistantProvider>

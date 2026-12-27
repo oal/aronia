@@ -7,6 +7,7 @@
 // (`elsewhere.ts`), and "Back to where you were" (Escape) returns the caret to the exact spot it left.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
+import { stageBottom } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
@@ -456,7 +457,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     const el = box.current;
     const chip = anchorOf.current();
     if (!el || !chip) return;
-    const room = { left: 0, top: 0, right: document.documentElement.clientWidth || window.innerWidth, bottom: window.innerHeight };
+    const room = { left: 0, top: 0, right: document.documentElement.clientWidth || window.innerWidth, bottom: stageBottom() };
     const region = chip.getBoundingClientRect();
     const size = { width: el.offsetWidth, height: el.offsetHeight };
     const below = placeOn("below", region, size, room);

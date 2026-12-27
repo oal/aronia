@@ -86,7 +86,8 @@ export function TabBar<T extends string>({
   prefix: string;
   tabs: readonly TabItem<T>[];
   selected: T;
-  onSelect: (id: T) => void;
+  /** `by`: pressed (a click, Enter or Space on it), or reached with the arrow keys along the bar. */
+  onSelect: (id: T, by: "press" | "keys") => void;
   end?: ReactNode;
   className?: string;
 }) {
@@ -96,7 +97,7 @@ export function TabBar<T extends string>({
     if (to === null) return;
     event.preventDefault();
     const next = tabs[to]!;
-    onSelect(next.id);
+    onSelect(next.id, "keys");
     document.getElementById(tabIds(prefix, next.id).tab)?.focus();
   };
   return (
@@ -116,7 +117,7 @@ export function TabBar<T extends string>({
               aria-controls={ids.panel}
               tabIndex={isSelected ? 0 : -1}
               data-testid={`${prefix}-tab-${tab.id}`}
-              onClick={() => onSelect(tab.id)}
+              onClick={() => onSelect(tab.id, "press")}
               onKeyDown={(e) => move(e, index)}
             >
               {tab.icon ? <Icon name={tab.icon} /> : null}

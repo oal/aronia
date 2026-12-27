@@ -22,6 +22,15 @@ export function renderAt(path: string, host: FakeHost, options: RenderOptions = 
 }
 
 /**
+ * Sizes the window, and forgets what the panel remembers: from 1180 px wide it stands open beside the page, as it does the
+ * first time. A window is 1024 px wide without it, where the panel starts closed.
+ */
+export function sizeWindow(width = 1440, height = 900): void {
+  localStorage.clear();
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
+}
+
+/**
  * Runs axe-core on the rendered document and returns its violations, described. Colour contrast needs layout and
  * computed colours, which happy-dom doesn't do, so it is left to the browser run (scripts/admin-e2e.mjs).
  */

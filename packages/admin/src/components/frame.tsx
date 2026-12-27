@@ -1,29 +1,28 @@
-// What a page tells the frame (components/Shell.tsx): its breadcrumbs, and whether the sidebar folds to its icon rail.
-import { createContext, useContext, useEffect } from "react";
+// What a page tells the frame (components/Shell.tsx): its place, as the bar's steps, and what it puts in the bar: its
+// modes and its main action. The elements it fills are the bar's own, so a page keeps its state and its handlers.
+import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { SectionPath } from "./sections.js";
 
-/** A step of the top line's breadcrumbs: a section to go back to, or (the last) the page itself. */
+/** A step of the bar's address: a section to go back to, or (the last) the page itself. */
 export interface Crumb {
   label: string;
   to?: SectionPath | undefined;
 }
 
+/** The bar's places for a page: its modes after the address, and its main action at the end. */
+export type BarPlace = "modes" | "action";
+
 export interface ShellControls {
-  /** Folds the sidebar to its icon rail while the caller is mounted (returns what unfolds it). */
-  foldRail: () => () => void;
   /** The page's breadcrumbs (null: the section's name). */
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
+  /** The bar's elements a page fills (null until the bar is drawn, and on a page without the frame). */
+  slots: Readonly<Record<BarPlace, HTMLElement | null>>;
 }
 
-export const ShellContext = createContext<ShellControls>({ foldRail: () => () => {}, setCrumbs: () => {} });
+export const ShellContext = createContext<ShellControls>({ setCrumbs: () => {}, slots: { modes: null, action: null } });
 
-/** Folds the sidebar to its icon rail while the calling page is mounted (the entry editor's Canvas layout, M16-C). */
-export function useFoldedRail(folded = true) {
-  const { foldRail } = useContext(ShellContext);
-  useEffect(() => (folded ? foldRail() : undefined), [folded, foldRail]);
-}
-
-/** The top line's breadcrumbs for the calling page; the last is the page itself. */
+/** The bar's steps for the calling page; the last is the page itself. */
 export function useBreadcrumbs(crumbs: readonly Crumb[]) {
   const { setCrumbs } = useContext(ShellContext);
   const key = JSON.stringify(crumbs);
@@ -33,3 +32,17 @@ export function useBreadcrumbs(crumbs: readonly Crumb[]) {
   }, [key, setCrumbs]);
 }
 
+/**
+ * Draws a page's modes or its main action in the bar while the page shows: `<BarSlot place="action">…</BarSlot>`. One
+ * main action at most. Nothing is drawn where there is no bar.
+ */
+export function BarSlot({ place, children }: { place: BarPlace; children: ReactNode }) {
+  const slot = useContext(ShellContext).slots[place];
+  return slot ? createPortal(children, slot) : null;
+}
+
+/** The window's lower edge for something that floats over the page: the bar's top, or the window's own without a bar. */
+export function stageBottom(): number {
+  const bar = document.querySelector(".bar")?.getBoundingClientRect();
+  return bar && bar.height > 0 ? Math.min(bar.top, window.innerHeight) : window.innerHeight;
+}

@@ -1,5 +1,5 @@
 // The tab's assistant (docs/spec/13-admin.md#the-assistant-m22): one conversation per tab, the same wherever the panel
-// is drawn (docked in the frame, or as a window over the full-screen preview, M22-C). It holds the conversation and the
+// is drawn (in the panel's Assistant tab, or as a window over the full-screen preview, M22-C). It holds the conversation and the
 // turn on its way, runs turns through the wire module, and tells whoever listens about the assistant's writes (an open
 // form reads its draft again, the full-screen preview follows the changeset). Since M22-C it also holds the pointer a
 // page with a preview offers (pointing.ts) and what was pointed at, which goes with the next message. No rule lives
@@ -54,14 +54,15 @@ export interface AssistantApi {
   state: AssistantState | undefined;
   stateError: unknown;
   open: boolean;
-  setOpen: (open: boolean) => void;
+  /** `quietly`: without the focus going to it (its tab shown as the person left it, or passed with the arrow keys). */
+  setOpen: (open: boolean, quietly?: boolean) => void;
   /** The button that opens the panel: focus goes back to it when the panel closes. */
   opener: RefObject<HTMLButtonElement | null>;
   /**
-   * Whether the person opened the panel since this was last asked: a panel drawn anew while it was open (the full-screen
-   * preview opened with it open) leaves the focus where the page puts it.
+   * Whether the person opened it and it hasn't been drawn since: then it takes the focus, and says so here. Drawn anew
+   * while it was open (the full-screen preview opened with it open), it leaves the focus where the page puts it.
    */
-  takeOpened: () => boolean;
+  opened: { current: boolean };
   conversation: Conversation;
   live: LiveTurn | null;
   running: boolean;
@@ -307,13 +308,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   });
 
   const opened = useRef(false);
-  const takeOpened = useCallback(() => {
-    const was = opened.current;
-    opened.current = false;
-    return was;
-  }, []);
-  const setOpen = useCallback((next: boolean) => {
-    opened.current = next;
+  const setOpen = useCallback((next: boolean, quietly = false) => {
+    opened.current = next && !quietly;
     setOpenState(next);
     if (!next) requestAnimationFrame(() => opener.current?.focus());
   }, []);
@@ -549,7 +545,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       open: open && available,
       setOpen,
       opener,
-      takeOpened,
+      opened,
       conversation,
       live,
       running,
@@ -575,7 +571,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, takeOpened, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

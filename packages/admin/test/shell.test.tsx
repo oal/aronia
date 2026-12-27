@@ -1,7 +1,14 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Frame } from "../src/components/Shell.js";
+import { BarSlot } from "../src/components/frame.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
+import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -40,12 +47,18 @@ const schema: Answer = {
 };
 
 describe("the shell", () => {
-  it("lands on Home with the sections, the current one marked, and the person's menu", async () => {
+  it("lands on Home, with the site's sections in the panel, Home under Today, and the other sections and the person at its foot", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Content", "Assets", "Changesets", "People", "Settings"]);
-    expect(within(nav).getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("link", { name: "Changesets" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Content", "Assets", "Changesets"]);
+    const more = await screen.findByRole("navigation", { name: "More sections" });
+    expect(within(more).getAllByRole("link").map((a) => a.textContent)).toEqual(["People"]);
+    fireEvent.click(await screen.findByRole("button", { name: /Ola Nordmann/ }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Settings", "Sign out"]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
+    expect(screen.getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main");
     expect(screen.getByRole("main")).toBeTruthy();
     expect(await screen.findByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
@@ -67,7 +80,7 @@ describe("the shell", () => {
   it("hides the site switcher with one site, and remembers the choice per tab with two", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1 });
-    expect(screen.queryByText("Site")).toBeNull();
+    expect(screen.queryByTestId("site-switcher")).toBeNull();
     cleanup();
 
     const two = fakeHost((call) =>
@@ -91,11 +104,12 @@ describe("the shell", () => {
     expect(screen.getByRole("button", { name: /docs\.example\.org/ })).toBeTruthy();
   });
 
-  it("frames the page: the sidebar, the top line's breadcrumbs, and where edits go on the switch", async () => {
+  it("frames the page: the panel, the bar's steps, and where edits go on the switch", async () => {
     const writer = accessOf({ operations: [...(accessOf()["operations"] as string[]), "entries.update"] });
     renderAt("/admin/changesets", fakeHost((call) => (pathOf(call) === `${BASE}/access` ? { status: 200, body: writer } : undefined)));
     await screen.findByRole("heading", { level: 1, name: "Changesets" });
-    expect(screen.getByRole("complementary", { name: "Sidebar" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Panel" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Place and actions" })).getByTestId("panel-toggle")).toBeTruthy();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByText("Changesets").getAttribute("aria-current")).toBe("page");
     // The shared draft is neutral; the switch says where edits go, and its description says what that means.
@@ -256,7 +270,7 @@ describe("the changeset list", () => {
   });
 });
 
-describe("focus and the phone menu", () => {
+describe("focus", () => {
   it("moves focus to the new page's main heading after a route change, not on the first page", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
@@ -267,69 +281,165 @@ describe("focus and the phone menu", () => {
     expect(heading.getAttribute("tabindex")).toBe("-1");
   });
 
-  it("opens with focus on its first link, and closes on Escape with focus back on its button", async () => {
+  it("goes between the panel, the page and the bar with F6, and back with Shift+F6, past a closed panel", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1 });
-    // On a phone the tab bar's last tab, More, opens a sheet with what the bar leaves out (People, Settings, the person).
-    const toggle = screen.getByRole("button", { name: "More" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    const sheet = await screen.findByRole("navigation", { name: "More" });
+    const part = () => ["panel", "bar"].find((id) => screen.queryByTestId(id)?.contains(document.activeElement)) ?? (screen.getByRole("main").contains(document.activeElement) ? "page" : "none");
+    const f6 = (shiftKey = false) => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "F6", shiftKey });
+      return part();
+    };
+    expect([f6(), f6(), f6(), f6()]).toEqual(["panel", "page", "bar", "panel"]);
+    expect([f6(true), f6(true), f6(true)]).toEqual(["bar", "page", "panel"]);
+    // A part takes the focus where it last had it.
+    const people = await screen.findByRole("link", { name: "People" });
+    act(() => people.focus());
+    f6();
+    f6(true);
+    expect(document.activeElement).toBe(people);
+    fireEvent.click(screen.getByTestId("panel-close"));
+    expect(part()).toBe("bar");
+    expect([f6(), f6()]).toEqual(["page", "bar"]);
+  });
+});
+
+describe("the panel", () => {
+  const open = () => screen.queryByTestId("panel") !== null;
+
+  it("moves along its tabs with the arrow keys, and passes axe", async () => {
+    renderAt("/admin/", fakeHost(() => undefined));
+    const site = await screen.findByRole("tab", { name: "Site" });
+    // No assistant on this host: no tab for it.
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Site", "Today"]);
+    expect(await axeViolations()).toEqual([]);
+    act(() => site.focus());
+    fireEvent.keyDown(site, { key: "ArrowRight" });
+    const today = screen.getByRole("tab", { name: "Today" });
+    expect(today.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(today);
+    expect(document.getElementById(today.getAttribute("aria-controls")!)?.hidden).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("is remembered per person beside the page: closed or open, and its tab", async () => {
+    renderAt("/admin/", fakeHost(() => undefined));
+    fireEvent.click(await screen.findByRole("tab", { name: "Today" }));
+    const toggle = screen.getByTestId("panel-toggle");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.getAttribute("aria-controls")).toBe(sheet.id);
-    await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByRole("link", { name: "People" })));
-    expect(within(sheet).getByRole("button", { name: "Sign out" })).toBeTruthy();
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("navigation", { name: "More" })).toBeNull());
-    expect(document.activeElement).toBe(toggle);
-  });
-
-  it("keeps Tab between More and the sheet: past the last control back to More, and Shift+Tab from More to the last", async () => {
-    renderAt("/admin/", fakeHost(() => undefined));
-    await screen.findByRole("heading", { level: 1 });
-    const toggle = screen.getByRole("button", { name: "More" });
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("navigation", { name: "More" });
-    const controls = [...sheet.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
-    const first = controls[0]!;
-    const last = controls[controls.length - 1]!;
-    await waitFor(() => expect(document.activeElement).toBe(first));
-    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(open()).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(toggle);
-    fireEvent.keyDown(toggle, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(last);
-    fireEvent.keyDown(last, { key: "Tab" });
-    expect(document.activeElement).toBe(toggle);
-    fireEvent.keyDown(toggle, { key: "Tab" });
-    expect(document.activeElement).toBe(first);
-  });
+    cleanup();
 
-  it("marks More as the current page for the sections it holds (People, Settings)", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1 });
-    expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBeNull();
+    expect(open()).toBe(false);
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    expect(screen.getByRole("tab", { name: "Today" }).getAttribute("aria-selected")).toBe("true");
     cleanup();
-    for (const path of ["/admin/people", "/admin/settings"]) {
-      renderAt(path, fakeHost(() => undefined));
-      await screen.findByRole("heading", { level: 1 });
-      expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");
-      cleanup();
+
+    // Someone else in the same browser has their own.
+    renderAt("/admin/", fakeHost(() => undefined, { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } }));
+    expect((await screen.findByRole("tab", { name: "Site" })).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("works without storage", async () => {
+    const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => {
+      if (key.startsWith("aronia:panel")) throw new Error("denied");
+      return null;
+    });
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    try {
+      renderAt("/admin/", fakeHost(() => undefined));
+      fireEvent.click(await screen.findByRole("tab", { name: "Today" }));
+      fireEvent.click(screen.getByTestId("panel-close"));
+      expect(open()).toBe(false);
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
     }
   });
 
-  it("closes on a press outside it, with focus back on its button when it landed nowhere", async () => {
+  it.each([1024, 390])("lies over the page at %s px: closed at first, the page out of reach while it is open, and closed by Escape, the page beside it or a pick", async (width) => {
+    sizeWindow(width);
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1 });
-    const toggle = screen.getByRole("button", { name: "More" });
+    expect(open()).toBe(false);
+    const toggle = screen.getByTestId("panel-toggle");
+    const stage = document.querySelector(".stage")!;
     fireEvent.click(toggle);
-    const sheet = await screen.findByRole("navigation", { name: "More" });
-    // A press inside the sheet keeps it open.
-    fireEvent.pointerDown(within(sheet).getByRole("link", { name: "Settings" }));
-    expect(screen.getByRole("navigation", { name: "More" })).toBe(sheet);
-    (document.activeElement as HTMLElement | null)?.blur();
-    fireEvent.pointerDown(screen.getByRole("main"));
-    await waitFor(() => expect(screen.queryByRole("navigation", { name: "More" })).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(toggle));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Site" })));
+    expect(stage.hasAttribute("inert")).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(open()).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    expect(stage.hasAttribute("inert")).toBe(false);
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId("panel-scrim"));
+    expect(open()).toBe(false);
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("link", { name: "Changesets" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    expect(open()).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+
+    // The page already there: nothing to go to, so the focus goes to the page.
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("link", { name: "Changesets" }));
+    await waitFor(() => expect(open()).toBe(false));
+    expect(stage.contains(document.activeElement) || document.activeElement === toggle).toBe(true);
+    // Open over the page isn't remembered.
+    expect(localStorage.length).toBe(0);
+  });
+});
+
+describe("the bar's places for a page", () => {
+  it("draws a page's modes and main action in the bar while the page shows", async () => {
+    const pressed = vi.fn();
+    const Page = () => (
+      <>
+        <h1>Page</h1>
+        <BarSlot place="modes">
+          <span>Modes</span>
+        </BarSlot>
+        <BarSlot place="action">
+          <button type="button" onClick={pressed}>
+            Publish
+          </button>
+        </BarSlot>
+      </>
+    );
+    function Framed() {
+      const [shows, setShows] = useState(true);
+      return (
+        <Frame>
+          {shows ? <Page /> : <h1>Other</h1>}
+          <button type="button" onClick={() => setShows(false)}>
+            Leave
+          </button>
+        </Frame>
+      );
+    }
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(() => undefined))} queries={testQueryClient()}>
+        <StoryRouter>
+          <Framed />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    const bar = await screen.findByTestId("bar");
+    expect(await within(bar).findByText("Modes")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Publish" }));
+    expect(pressed).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect(within(bar).queryByText("Modes")).toBeNull();
+    expect(within(bar).queryByRole("button", { name: "Publish" })).toBeNull();
   });
 });
 

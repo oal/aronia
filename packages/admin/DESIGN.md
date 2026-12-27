@@ -19,10 +19,17 @@ colors:
   on-accent: "#ffffff"
   accent-soft: "#ebebfa"
   accent-soft-ink: "#33298b"
-  rail: "#0b0920"
-  rail-2: "#252050"
-  rail-ink: "#f1f2fb"
-  rail-dim: "#b6badc"
+  bar: "#0b0920"
+  bar-2: "#252050"
+  bar-line: "#6c66a6"
+  bar-ink: "#f1f2fb"
+  bar-dim: "#b6badc"
+  bar-changeset: "#5cc2b9"
+  bar-changeset-soft: "#0f4a48"
+  bar-changeset-ink: "#c9efeb"
+  bar-attention: "#f3cf8d"
+  bar-attention-soft: "#4a3310"
+  bar-attention-ink: "#fbe6bf"
   changeset: "#0f6b66"
   changeset-soft: "#e1efed"
   changeset-ink: "#0b4f4b"
@@ -153,18 +160,18 @@ components:
     textColor: "{colors.changeset-ink}"
     rounded: "{rounded.sm}"
   working-in-changeset:
-    backgroundColor: "{colors.changeset}"
-    textColor: "{colors.on-changeset}"
+    backgroundColor: "{colors.bar-changeset-soft}"
+    textColor: "{colors.bar-changeset-ink}"
     rounded: "{rounded.md}"
-    height: "38px"
+    height: "40px"
   panel:
     backgroundColor: "{colors.surface}"
     rounded: "{rounded.lg}"
   nav-link-current:
-    backgroundColor: "{colors.rail-2}"
-    textColor: "{colors.rail-ink}"
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
     rounded: "{rounded.md}"
-    height: "44px"
+    height: "40px"
 ---
 
 # Design System: Aronia admin
@@ -181,7 +188,7 @@ prototype it came from is `.impeccable/prototypes/warm/enamel-v3.html`.
 
 Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours
 that each have one job, all in the marketing site's midnight berry (getaronia.com, the site's `DESIGN.md`): blue-violet
-neutrals, the site's night for the frame, the berry for the mark. The frame is a midnight sidebar beside a light top line; pages are quiet lists and
+neutrals, the site's night for the frame, the berry for the mark. The frame is a light panel on the left and a midnight bar along the foot of the window; pages are quiet lists and
 forms. The entry editor is the **Canvas**: on a wide screen the site's preview is the main area and the form an
 inspector column beside it, so the person edits the page they will publish rather than a form about it.
 
@@ -203,15 +210,16 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 ### Primary
 - **Aronia Violet** (`--accent` #4a40b4, hover #3b3395; dark #aeb3f7 / #c3c9f2, the site's periwinkle, `--on-accent` #0b0920; soft `#ebebfa`, ink `#33298b`): actions, links, focus rings, selected checkboxes, the current
   tab's underline. One primary button per view.
-- **Midnight Rail** (`--rail` #0b0920, the site's night, `--rail-2` #252050 for the current section; dark #080716 / #1f1b40): the
-  sidebar only, with `--rail-ink` (#f1f2fb) and `--rail-dim` (#b6badc, the site's ink and ink-2) text and a white focus ring (`--rail-focus`).
+- **Midnight Bar** (`--bar` #0b0920, the site's night, `--bar-2` #252050 for what is hovered or open on it; dark #080716 / #1f1b40): the
+  bar, and the person's initials in the panel. `--bar-ink` (#f1f2fb) and `--bar-dim` (#b6badc, the site's ink and ink-2) are its text,
+  `--bar-line` (#6c66a6) its controls' edges and `--bar-focus` (white) its focus ring.
 - **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
-  its outline holds on the sidebar),
-  beside the name set lowercase as the site's wordmark. It is a picture, so no token colours it.
+  its outline holds on the bar): the
+  button that opens the panel. It is a picture, so no token colours it.
 
 ### Secondary
 - **Changeset Teal** (`--cs` #0f6b66, `--cs-soft` #e1efed, `--cs-ink` #0b4f4b, `--on-cs`; dark #5cc2b9): where edits go. The
-  working-in switch filled, the top line's 3 px edge and tint, changeset badges with their dot, "Changed in
+  working-in switch filled and the bar's 3 px edge (`--bar-cs`, `--bar-cs-soft`, `--bar-cs-ink`: the teal for the bar's dark ground), changeset badges with their dot, "Changed in
   {changeset}" on fields, the locale tokens in a changeset's view.
 
 ### Tertiary
@@ -220,7 +228,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 
 ### Sites
 - **Site Tints** (`--site-1-…` to `--site-8-…`: blue, green, ochre, slate, orange, purple, rose, brown; each a `-soft`
-  tile, an `-ink` for its letters at 4.5:1 or more, and a brighter `-rail` tile under `--rail` letters for the sidebar;
+  tile and an `-ink` for its letters at 4.5:1 or more;
   dark values for `-soft` and `-ink`): a site's letter tile when its favicon doesn't load (`components/SiteMark.tsx`),
   picked from the site's id. Never teal or magenta. `test/tokens.test.ts` holds each pair at AA in both themes.
 
@@ -237,7 +245,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 - **Diff** (`--added`/`--added-line`, `--removed`/`--removed-line`): before and after in diffs only.
 
 ### Neutral
-- **Mist Ground** (`--bg`, #f3f3f9; dark #0f0d1f): the page and the top line.
+- **Mist Ground** (`--bg`, #f3f3f9; dark #0f0d1f): the page.
 - **Panel White** (`--surface`, #ffffff; dark #17152b), with `--surface-2`/`--surface-3` for quiet fills and tokens and
   `--hover` for hovered rows and buttons.
 - **Hairlines** (`--border` #e1e1ee, `--border-strong` #cfcfe1): panel and row lines; **Control Edge**
@@ -281,19 +289,26 @@ closed changeset adds an alert with words.
 A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps inside a control 8 px, between fields
 16–20 px, page padding 32 px, panel padding 16 × 20 px.
 
-- **The frame** (`components/Shell.tsx`, `frame.tsx`): a 248 px midnight sidebar (`--nav-width`: the mark and "Aronia", the
-  site switcher, the sections, the person's menu at its foot) and a sticky 63 px top line on the ground
-  (`--header-height`: breadcrumbs left; the working-in switch, `WorkingIn.tsx`, and Search right). The page column is
-  at most 1160 px (`--content-width`). `.app[data-layer]` is `shared`, `changeset` (the top line tinted with a 3 px
-  teal edge) or `closed` (a 3 px amber edge and an alert line under it). A page may fold the sidebar to a 76 px icon
-  rail (`useFoldedRail`, `data-rail="folded"`); the entry editor's Canvas does.
-- **A notice about the person** (`.roles-notice`: roles that don't count now) sits between the top line and the page and scrolls
+- **The frame** (`components/Shell.tsx`) is three parts. **The panel** (`FramePanel.tsx`, `.side-panel`) is 340 px (`--panel-width`)
+  on `--surface` with a hairline: its tabs, the chosen one's content, and a foot with the other sections and the person. **The stage**
+  (`Stage`, `.stage`) holds the page, whose column is at most 1160 px (`--content-width`). **The bar** (`Bar.tsx`, `.bar`) is 60 px
+  (`--bar-height`) along the foot of the window: the panel's button, the address, the page's modes, the working-in switch and
+  the page's main action. The window scrolls; the panel and the bar are fixed, because the browser scrolls the page to a sticky
+  control that gets the focus. `.app[data-layer]` is `shared`, `changeset` (a 3 px teal edge on the bar) or `closed` (a 3 px amber edge,
+  and an alert line over the bar).
+- **The panel's place:** beside the page from 1180 px (`PANEL_BESIDE`, the Canvas's width too), over it with a scrim below that,
+  and over all of it at 820 px. From 1180 to 1339 px with the panel open, pages have 840 to 1000 px and take the smaller window's
+  spacing. A page's own two-column layouts go by the room they have (container queries), not by the window.
+- **A page that fills the window** ends at the bar: `100vh` less `--bar-height`. What floats over a page (a menu that opens
+  downwards, a popover) asks `stageBottom()` in `frame.tsx` where the page ends.
+- **What a page puts in the bar:** `<BarSlot place="modes">` and `<BarSlot place="action">`, at most one main action.
+- **A notice about the person** (`.roles-notice`: roles that don't count now) sits above the page and scrolls
   away with it, since what stays in view takes the page's room in a small window. Where the editor fills the window (canvas,
   write), it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
   frame, and show it only where they have nothing else to show.
-- **Focus stays clear of what stays:** `scroll-padding` on `html` covers the top line and a phone's tab bar. Change it with their heights.
-- **Phone (820 px and below):** the sidebar becomes a bottom tab bar (Home, Content, Assets, Changesets, More); More
-  opens a sheet with the site switcher, People, System (when held), Settings and the person. "Edits go to" is hidden visually.
+- **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar. Change it with the bar's height.
+- **Phone (820 px and below):** the page first, with the panel closed. The address is a back arrow and the page's name, and
+  "Edits go to" is hidden visually. The bar and the panel's foot keep clear of the safe area.
 - **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
   On the site, Open by) in one hairline panel.
 - **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
@@ -336,8 +351,8 @@ Gently rounded, never pill-shaped except for people.
 - **6 px** (`--radius`): buttons, inputs, selects, the working-in switch, notices, nav links.
 - **10 px** (`--radius-lg`): panels, popovers, dialogs.
 - **Round**: avatars and the mark (the berry); the changeset badge's 7 px dot.
-- Borders are 1 px hairlines; a notice has a 3 px edge in its tone on its start side; the changeset top line a 3 px
-  inset edge.
+- Borders are 1 px hairlines; a notice has a 3 px edge in its tone on its start side; the bar a 3 px
+  inset edge in a changeset.
 
 ## Components
 
@@ -369,8 +384,7 @@ by the text, `spark` among them.
 - **A site's mark** (`.site-mark`, `SiteMark.tsx`): the site's favicon on a `--surface-2` tile with a hairline, else its
   letters (one, or two for a name of two words; bold) on its tint, in the same box, so nothing moves when the favicon
   loads; decorative (the name is beside it). 44 px on a site card (`-lg`, 6 px radius), 28 px in the switcher (`-sm`,
-  4 px), 15 px in a chip (`-chip`, 19 px wide with two letters). On the sidebar the tile is the tint's `-rail` under
-  `--rail` letters; All sites has a neutral tile with the `site` icon (an outline on the sidebar).
+  4 px), 15 px in a chip (`-chip`, 19 px wide with two letters). All sites has a neutral tile with the `site` icon.
 - **A site** (multi-site, `.chip-site` in `.changeset-sites`): the plain chip with the site's mark before the site's name,
   one per site a changeset touches (4 px apart; in a row's meta line it is as quiet as the type); "Shared" for an entry
   of no site, without a mark. Only with more than one site. A changeset whose sites have no preview address says so
@@ -418,14 +432,17 @@ by the text, `spark` among them.
   tone.
 
 ### Navigation
-- **Sidebar:** 44 px links in `--rail-dim`, hover a 7 % white wash, current `--rail-2` with `--rail-ink` and 600.
-- **Top line:** breadcrumbs in `--text-2`, the current step in ink 600.
+- **The panel's tabs** (`.panel-tabs`): one control on `--surface-3`, the chosen tab raised on `--surface`; the inspector's `TabBar`
+  with the same keys.
+- **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
+  `--on-accent` and 600; smaller and in one row in the foot.
+- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.
 - **Tabs** (the inspector's `TabBar`): 44 px, one tab stop, arrows, Home and End; the selected tab in ink 600 with a
   2 px violet underline, a problem count as an amber token.
 
 ### The working-in switch (signature)
-- "Edits go to **{layer}**", 38 px, 6 px. Shared draft: white with a hairline. A changeset: filled teal with
-  `--on-cs`, an agent's changeset with the spark. Closed: amber soft fill with the alert icon. Its words are its
+- "Edits go to **{layer}**" in the bar, 40 px, 6 px. Shared draft: a `--bar-line` edge. A changeset: `--bar-cs-soft` with a
+  `--bar-cs` edge, an agent's changeset with the spark. Closed: `--bar-attn-soft` with the alert icon. Its menu opens upwards. Its words are its
   accessible description.
 
 ### Popovers, menus and dialogs
@@ -453,11 +470,8 @@ by the text, `spark` among them.
   under a field label, each with its consequence as the description.
 
 ### The assistant's panel (M22-B)
-- **The button** (`.assistant-button`): beside Search on the top line, a spark icon and "Assistant"; icon only at phone
-  width; `--accent-soft` while the panel is open (`aria-expanded`).
-- **The panel** (`.assistant`): a third column of the frame's grid, 400 px (`--assistant-width`), from 1200 px; fixed
-  over the page's right edge with `--shadow-lg` below that; a sheet over everything (inset 0) at phone width. Its head
-  holds the title, New conversation (quiet) and the close button.
+- **The tab** (`.assistant[data-variant="tab"]`): it fills the panel's Assistant tab, the conversation scrolling and the box under it.
+  Its head is New conversation (quiet) alone, since the tab names it and the panel closes it.
 - **The changeset card** (`.assistant-changeset`): a 3 px edge in the changeset's colour (`--cs`, as the working-in
   switch), its title in ink 600, the count in `--text-2`, Open and Preview as small buttons.
 - **The log** (`.assistant-log`, `role="log"`): the person's messages right-aligned on `--accent-soft`; the assistant's
@@ -469,7 +483,7 @@ by the text, `spark` among them.
   left under it in `--text-3`, Send or Stop at its end.
 
 ### The assistant in full screen (M22-C)
-- **The bar's button** (`.assistant-button.assistant-button-bar`): the top line's button at the bar's 32 px, before Exit.
+- **The bar's button** (`.assistant-button.assistant-button-bar`): a spark icon and "Assistant", 32 px, before Exit; `--accent-soft` while open.
 - **The window** (`.assistant[data-variant="window"]`): fixed over the site's top right corner (`data-side="left"` the
   top left), 380 px wide and at most 620 px tall, `--border-strong`, `--radius-lg` and `--shadow-lg`; New conversation by
   its icon, then the side (`swap`) and fold (chevron) buttons before close; folded (`data-folded`) it is its head. Under
@@ -580,7 +594,7 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
   a phone the buttons go under the words.
 
 ### The toast
-`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the content (above the phone's tab bar): what was just done, **Undo**, and a
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar: what was just done, **Undo**, and a
 close button. It never leaves by itself and there is one at a time; use it only where there is something to take back.
 
 ### Diffs (M24-C)
@@ -611,7 +625,7 @@ close button. It never leaves by itself and there is one at a time; use it only 
 - **Do** take every colour, space, radius and shadow from the tokens in `styles.css`; add a token (in both dark blocks,
   and in `pages.css` if the host's pages draw it) before using a new value.
 - **Do** add a new ink/ground pair to `test/tokens.test.ts` (text 4.5:1; control edges and focus 3:1, both themes).
-- **Do** show focus with the 2 px `--focus` outline at 2 px offset (`--rail-focus` on the sidebar); every Tab stop shows
+- **Do** show focus with the 2 px `--focus` outline at 2 px offset (`--bar-focus` on the bar); every Tab stop shows
   a ring and is on screen.
 - **Do** keep targets at least 24 px (WCAG 2.5.8); the whole label of a checkbox is its target.
 - **Do** give motion a reduced form: `prefers-reduced-motion` cuts every transition and animation to 0.01 ms and stops

@@ -36,7 +36,7 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin's home page: the sections in the sidebar, what waits for your review, your changesets and what you edited recently.",
+    alt: "The admin's home page: the sections in the panel, what waits for your review, your changesets and what you edited recently.",
     pins: { sections: 'nav[aria-label="Sections"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
   },
   tree: {
@@ -125,7 +125,7 @@ const shots = {
     scene: "assistant",
     alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the changeset created on its first write.",
     steps: [
-      { click: '[data-testid="assistant-button"]' },
+      { click: '[data-testid="panel-tab-assistant"]' },
       { fill: '[data-testid="assistant-box"]', text: "Make the intro of the spring hours story shorter" },
       { click: '[data-testid="assistant-send"]' },
       { wait: '[data-testid="assistant-changeset"]' },

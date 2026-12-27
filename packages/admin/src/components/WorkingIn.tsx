@@ -1,7 +1,7 @@
-// The working-in switch (docs/spec/13-admin.md#where-edits-go): in the top line, the person picks where this tab's edits
+// The working-in switch (docs/spec/13-admin.md#where-edits-go): in the bar, the person picks where this tab's edits
 // go: the shared draft, or an open changeset they can write to (or a new one, with a title and description). The
 // choice is kept per tab (useWorkingIn) and in the editor's address (`?changeset=`); while it is on, the frame says so
-// (the switch filled in the changeset colour, the top line's edge and tint), and an alert when it stops taking edits.
+// (the switch filled in the changeset colour, the bar's edge), and an alert when it stops taking edits.
 // A finished changeset isn't taken up again when the admin starts or follows an address: a notice says the tab left it.
 // It holds no rule: whether a changeset takes a write is the core's answer to the write.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -108,7 +108,7 @@ export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean
           </span>
           <Icon name="chevronDown" className="working-chevron" />
         </AriaButton>
-        <Popover className="popover menu-popover working-popover" placement="bottom end" offset={8}>
+        <Popover className="popover menu-popover working-popover" placement="top end" offset={8}>
           <Menu
             className="menu"
             aria-label={t("working.label")}
@@ -257,8 +257,8 @@ export function NewChangesetDialog({ isOpen, onOpenChange, onCreated }: { isOpen
 
 /**
  * When the changeset the tab works in no longer takes edits (its state says so, or a write was just refused with
- * `changesetNotOpen`), the top line says so plainly under the switch, with the way back to the shared draft as the main
- * action. While it takes edits, the frame (the switch and the top line's edge) says where edits go instead.
+ * `changesetNotOpen`), a note over the bar says so plainly, with the way back to the shared draft as the main
+ * action. While it takes edits, the frame (the switch and the bar's edge) says where edits go instead.
  */
 export function WorkingInClosed() {
   const { t } = useI18n();
@@ -286,7 +286,7 @@ export function WorkingInClosed() {
 
 /**
  * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), the tab
- * went back to the shared draft instead: the top line says so once, naming the changeset (a link) and what happened
+ * went back to the shared draft instead: a note over the bar says so once, naming the changeset (a link) and what happened
  * to it, until the person closes the notice or switches.
  */
 export function WorkingInLeft() {

@@ -220,7 +220,7 @@ describe("the assistant in full screen", () => {
     // The panel opened on Home, then the full screen opened in the same page: the window is open there too.
     const { fake } = host();
     const router = open(fake, "/admin/");
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     await screen.findByTestId("assistant-panel");
     await act(() => router.navigate({ href: at("shared") }));
     await frame();
@@ -505,7 +505,7 @@ describe("the assistant in full screen", () => {
         <RouterProvider router={memoryRouter("/admin/")} />
       </FakeAdmin>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Assistent" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Assistent" }));
     const panel = await screen.findByTestId("assistant-panel");
     await waitFor(() => expect(within(panel).getByTestId("assistant-person-pointed").textContent).toContain("Overskrift"));
     // A link in an answer opens in a new tab, away from the admin.
@@ -550,9 +550,9 @@ describe("pointing beside the editor's pane", () => {
     fromSite(iframe, { ...(ready() as { [key: string]: Json }) });
     const heading = await screen.findByRole("textbox", { name: /Heading/ });
     fireEvent.change(heading, { target: { value: "Hello there" } });
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     const panel = await screen.findByTestId("assistant-panel");
-    expect(panel.getAttribute("data-variant")).toBe("docked");
+    expect(panel.getAttribute("data-variant")).toBe("tab");
     const chip = await point(iframe);
     expect(chip.textContent).toContain("Heading on Hello there");
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
@@ -575,7 +575,7 @@ describe("pointing beside the editor's pane", () => {
     const iframe = await frame();
     fromSite(iframe, { ...(ready() as { [key: string]: Json }) });
     fireEvent.change(await screen.findByRole("textbox", { name: /Heading/ }), { target: { value: "Hello there" } });
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     const panel = await screen.findByTestId("assistant-panel");
     await point(iframe);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
@@ -597,13 +597,14 @@ describe("pointing beside the editor's pane", () => {
     fromSite(iframe, ready());
     fireEvent.click(await screen.findByTestId("preview-close"));
     await waitFor(() => expect(screen.getByTestId("preview-frame").closest("[hidden]")).not.toBeNull());
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     const panel = await screen.findByTestId("assistant-panel");
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(within(panel).queryByTestId("assistant-point")).toBeNull();
     fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
     fireEvent.click(await screen.findByTestId("editor-preview-open"));
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(screen.getByTestId("panel-toggle"));
     expect(await within(await screen.findByTestId("assistant-panel")).findByTestId("assistant-point")).toBeTruthy();
   });
 });

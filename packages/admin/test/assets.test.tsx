@@ -4,9 +4,11 @@
 // where used (entries.whereUsed in the form's layer, paged), and the asset picker's thumbnails and upload. The admin
 // holds no rules: these check what it sends and how it shows what the host answers.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();

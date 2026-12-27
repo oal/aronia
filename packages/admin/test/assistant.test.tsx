@@ -4,7 +4,7 @@
 // sign-out; the off, budget and refusal states; Stop; New conversation with Keep or Abandon; the keyboard; an open form
 // reading its draft again after the assistant's write; the wire's event parsing.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { conversations, assistantChangeset, assistantConfig, assistantHost, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
@@ -15,8 +15,10 @@ import { useAssistantLink } from "../src/assistant/AssistantProvider.js";
 import { ids } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { Frame } from "../src/components/Shell.js";
-import { axeViolations, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
+import { axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -35,7 +37,7 @@ function setup(options: AssistantHostOptions = {}, path = "/", assistant: typeof
 }
 
 async function openPanel() {
-  const button = await screen.findByTestId("assistant-button");
+  const button = await screen.findByTestId("panel-tab-assistant");
   fireEvent.click(button);
   return screen.findByTestId("assistant-panel");
 }
@@ -47,22 +49,22 @@ async function type(text: string) {
 }
 
 describe("whether the assistant shows", () => {
-  it("shows the button only when the host has it on and the person may use it", async () => {
-    // Without aronia-config's assistant: no button, even with the permission.
+  it("shows its tab only when the host has it on and the person may use it", async () => {
+    // Without aronia-config's assistant: no tab, even with the permission.
     setup({}, "/", null);
     await screen.findByTestId("search-button");
-    expect(screen.queryByTestId("assistant-button")).toBeNull();
+    expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
     // On, but without assistant.use: none either.
     const host = fakeHost(() => undefined);
     renderAt("/", host, { assistant: assistantConfig });
     await screen.findByTestId("search-button");
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(screen.queryByTestId("assistant-button")).toBeNull();
+    expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
-    // Both: the button, beside Search.
+    // Both: the tab, after Site and Today.
     setup();
-    expect(await screen.findByTestId("assistant-button")).toHaveProperty("textContent", "Assistant");
+    expect(await screen.findByTestId("panel-tab-assistant")).toHaveProperty("textContent", "Assistant");
   });
 
   it("reads aronia-config's assistant defensively", () => {
@@ -71,18 +73,18 @@ describe("whether the assistant shows", () => {
     expect(readAssistantConfig(null)).toBeNull();
   });
 
-  it("opens with focus in the box, closes on Escape with focus back on the button, and passes axe", async () => {
+  it("opens with focus in the box, closes with the panel on Escape with focus back on its button, and passes axe", async () => {
     setup();
     const panel = await openPanel();
     const box = await screen.findByTestId("assistant-box");
     await waitFor(() => expect(document.activeElement).toBe(box));
-    expect(screen.getByTestId("assistant-button").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("panel-tab-assistant").getAttribute("aria-selected")).toBe("true");
     expect(within(panel).getByRole("log", { name: "Conversation" })).toBeTruthy();
     await screen.findByText("72% of today's budget left");
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(box, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("assistant-panel")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-button")));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("panel-toggle")));
   });
 
   it("opens from the palette's Ask the assistant", async () => {
@@ -112,7 +114,7 @@ describe("whether the assistant shows", () => {
   it("is in Norwegian with a Norwegian person", async () => {
     const host = fakeHost(assistantHost());
     renderAt("/", host, { assistant: assistantConfig, browserLanguages: ["nb-NO"] });
-    fireEvent.click(await screen.findByTestId("assistant-button"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
     await screen.findByRole("log", { name: "Samtale" });
     expect(screen.getByTestId("assistant-send").textContent).toBe("Send");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).placeholder).toBe("Be om en endring …");
@@ -734,6 +736,9 @@ describe("a turn cut short", () => {
     hold.release();
     await rest();
     expect(host.navigated).toEqual(["/admin/"]);
+    // The panel is the next person's own too: on its first tab.
+    expect(screen.getByTestId("panel-tab-site").getAttribute("aria-selected")).toBe("true");
+    await openPanel();
     expect(boxText()).toBe("");
     expect(screen.queryByTestId("assistant-person")).toBeNull();
     expect(screen.queryByTestId("assistant-stop")).toBeNull();

@@ -72,8 +72,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   what the first did; every way a turn ends answers its open tool calls. What both MCP servers' host side and the assistant
   do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
   (`Aronia.Testing`), never a provider. The admin's side is `packages/admin/src/assistant`: `wire.ts` is the only module
-  that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, the panel docks in the
-  frame and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from
+  that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, it is a tab of the frame's
+  panel and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from
   the full screen and the editor's pane, and **Work in** a chosen changeset is `Conversation.chosen`. Stories and tests
   script turns with `testing/assistantScript.ts` and `assistantFixtures.ts` (`assistantHost()`; the full screen's in
   `test/assistant-full-screen.test.tsx`). In `e2e-admin.sh`, `E2E_ONLY=m22a` runs the full screen's flow, `m22b` the panel's

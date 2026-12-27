@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import type { ReactNode } from "react";
 import { useSite } from "../app.js";
 import { ContentLayout, useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { ContentTree } from "../pages/content/ContentTree.js";
@@ -8,8 +7,9 @@ import { ChangesetList } from "../pages/ChangesetList.js";
 import { Home } from "../pages/Home.js";
 import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin, settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { useFoldedRail } from "./frame.js";
+import { BarSlot } from "./frame.js";
 import { Frame } from "./Shell.js";
+import { Button } from "./ui.js";
 
 /** The page tree as the Content section shows it, Home and News open; under All sites, the sites to choose from. */
 function TreePage() {
@@ -24,12 +24,6 @@ function TreePage() {
   );
 }
 
-/** A page that folds the sidebar to its icon rail while it shows (as the entry editor does). */
-function Folded({ children }: { children: ReactNode }) {
-  useFoldedRail();
-  return <>{children}</>;
-}
-
 function ShellAt({ path, page }: { path: string; page: "home" | "tree" | "changesets" }) {
   return (
     <StoryRouter path={path}>
@@ -39,8 +33,8 @@ function ShellAt({ path, page }: { path: string; page: "home" | "tree" | "change
 }
 
 /**
- * The frame of every page: the blackberry sidebar (the mark, the site, the sections, the person at its foot) and the top line
- * (breadcrumbs, where edits go, search). Working in a changeset colours the frame.
+ * The frame of every page: the panel (the site and its sections, today, the assistant, the person at its foot), the stage
+ * with the page, and the bar (the address, where edits go). Working in a changeset colours the bar.
  */
 const meta = {
   title: "Frame/Shell",
@@ -52,10 +46,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Home in the shared draft: a neutral top line. */
+/** Home in the shared draft: a plain bar. */
 export const SharedDraft: Story = {};
 
-/** The page tree while the tab works in a changeset: the top line's edge and tint, the switch filled. */
+/** The page tree while the tab works in a changeset: the bar's edge, the switch filled. */
 export const InAChangeset: Story = {
   args: { path: "/content", page: "tree" },
   parameters: { workingIn: changesets.april },
@@ -66,7 +60,7 @@ export const AgentsChangeset: Story = {
   parameters: { workingIn: changesets.claude },
 };
 
-/** Two sites: the site switcher under the mark, on All sites (Ola reads both); Home's lists cover every site. */
+/** Two sites: the site switcher in the Site tab, on All sites (Ola reads both); Home's lists cover every site. */
 export const TwoSites: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true }) },
 };
@@ -113,21 +107,25 @@ export const SiteMarksChangesets: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon } },
 };
 
-/** Folded to the icon rail (a page asks for it: the entry editor's Canvas layout). */
-export const FoldedRail: Story = {
+/** What a page puts in the bar: its modes after the address, its main action at the end. */
+export const ModesAndAction: Story = {
   render: (args) => (
     <StoryRouter path={args.path}>
       <Frame>
-        <Folded>
-          <Home />
-        </Folded>
+        <Home />
+        <BarSlot place="modes">
+          <span>Browse</span>
+        </BarSlot>
+        <BarSlot place="action">
+          <Button variant="primary">Publish this page</Button>
+        </BarSlot>
       </Frame>
     </StoryRouter>
   ),
   parameters: { workingIn: changesets.april },
 };
 
-/** At phone width: the sections as a tab bar at the bottom, More for the rest. */
+/** At phone width: the page first, the panel closed, the bar small. */
 export const Phone: Story = {
   args: { path: "/content", page: "tree" },
   globals: { viewport: { value: "mobile2", isRotated: false } },

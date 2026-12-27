@@ -1,0 +1,194 @@
+// The panel on the left of every page (docs/spec/13-admin.md#structure): where a person picks. Its tabs are the site and
+// its sections, today, and the assistant where this host has one and the person may use it; its foot has Statistics,
+// People and System, for those who have them, and the person. From 1180 px it stands beside the page, open until the
+// person closes it, and is remembered per person (model/panel.ts). Below that it lies over the page, closed until it is
+// opened, and closes when something is picked.
+import { Link } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
+import { Button as AriaButton } from "react-aria-components";
+import { useAccess, useSessionInfo } from "../app.js";
+import { AssistantPanel } from "../assistant/AssistantPanel.js";
+import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
+import { tabIds, TabBar, useMediaQuery, type TabItem } from "../editor/preview/layout.js";
+import { useI18n } from "../i18n/i18n.js";
+import { readPanel, writePanel, type PanelChoice, type PanelTab } from "../model/panel.js";
+import { SearchButton } from "./CommandPalette.js";
+import { Icon } from "./icons.js";
+import { PersonMenu } from "./PersonMenu.js";
+import { SECTIONS, type Section, type SectionPath, type SectionPlace } from "./sections.js";
+import { SiteSwitcher } from "./SiteSwitcher.js";
+
+/** From this width the panel stands beside the page; below it, it lies over the page. */
+export const PANEL_BESIDE = "(min-width: 1180px)";
+
+export interface PanelState {
+  open: boolean;
+  /** Beside the page, rather than over it. */
+  beside: boolean;
+  /** The tab shown: Site while the remembered one isn't there (the assistant, on a host without one). */
+  tab: PanelTab;
+  tabs: readonly PanelTab[];
+  setOpen: (open: boolean) => void;
+  /** Shows a tab. `quietly`: without the focus going into what it shows (moving along the tabs with the arrow keys). */
+  select: (tab: PanelTab, quietly?: boolean) => void;
+}
+
+/** The panel's state: what the person chose, over the page or beside it, in step with the tab's assistant. */
+export function usePanel(): PanelState {
+  const user = useSessionInfo()?.user.id ?? null;
+  const assistant = useAssistantIfAny();
+  const available = assistant?.available ?? false;
+  // The full-screen preview may have left the assistant open: the frame shows it then.
+  const asked = assistant?.open ?? false;
+  const beside = useMediaQuery(PANEL_BESIDE);
+  const [choice, setChoice] = useState<PanelChoice>(() => (asked ? { open: true, tab: "assistant" } : readPanel(user)));
+  const [over, setOver] = useState(asked);
+  const change = useCallback(
+    (next: PanelChoice) => {
+      setChoice(next);
+      writePanel(user, next);
+    },
+    [user],
+  );
+  // Someone else's choice is theirs: read again when the person changes.
+  const readFor = useRef(user);
+  useEffect(() => {
+    if (readFor.current === user) return;
+    readFor.current = user;
+    setChoice(readPanel(user));
+  }, [user]);
+  const tab: PanelTab = choice.tab === "assistant" && !available ? "site" : choice.tab;
+  const open = beside ? choice.open : over;
+  const tabs = useMemo<readonly PanelTab[]>(() => (available ? ["site", "today", "assistant"] : ["site", "today"]), [available]);
+
+  // Whether the panel is open over the page isn't remembered: it starts closed there each time.
+  const show = useCallback(
+    (nextOpen: boolean, nextTab: PanelTab) => {
+      if (!beside) setOver(nextOpen);
+      const next = { open: beside ? nextOpen : choice.open, tab: nextTab };
+      if (next.open !== choice.open || next.tab !== choice.tab) change(next);
+    },
+    [beside, choice, change],
+  );
+  const setAssistant = assistant?.setOpen;
+  const select = useCallback(
+    (next: PanelTab, quietly = false) => {
+      show(true, next);
+      setAssistant?.(next === "assistant", quietly);
+    },
+    [show, setAssistant],
+  );
+  const setOpen = useCallback(
+    (next: boolean) => {
+      show(next, tab);
+      setAssistant?.(next && tab === "assistant");
+    },
+    [show, tab, setAssistant],
+  );
+
+  // The assistant is open while its tab shows. Opened from elsewhere (the palette), its tab is shown; shown without a
+  // press (remembered from the last visit, or the window made wider), it opens and leaves the focus where it is.
+  const shown = open && tab === "assistant";
+  const latest = useRef({ show, shown });
+  latest.current = { show, shown };
+  useEffect(() => {
+    if (asked && !latest.current.shown) latest.current.show(true, "assistant");
+  }, [asked]);
+  const wasShown = useRef(asked);
+  useEffect(() => {
+    if (shown === wasShown.current) return;
+    wasShown.current = shown;
+    if (shown !== asked) setAssistant?.(shown, true);
+  }, [shown, asked, setAssistant]);
+
+  return { open, beside, tab, tabs, setOpen, select };
+}
+
+const TAB_LABELS = { site: "panel.site", today: "panel.today", assistant: "assistant.open" } as const;
+
+export interface FramePanelProps {
+  ref?: Ref<HTMLElement>;
+  panel: PanelState;
+  /** The section the page belongs to when its own address isn't in one (an entry's editor). */
+  owner: SectionPath | null;
+  /** Closes the panel, with the focus back on the button that opens it. */
+  onClose: () => void;
+  /** A link in the panel was followed. */
+  onPick: () => void;
+  onSearch: () => void;
+}
+
+export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch }: FramePanelProps) {
+  const { t } = useI18n();
+  const { tab } = panel;
+  const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({ id, label: t(TAB_LABELS[id]) }));
+  const picked = (event: MouseEvent) => {
+    // A link opened in another tab leaves this one as it is.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if ((event.target as Element).closest("a[href]")) onPick();
+  };
+  return (
+    <aside ref={ref} id="panel" className="side-panel" aria-label={t("panel.label")} onClick={picked} data-testid="panel">
+      <TabBar
+        className="panel-tabs"
+        label={t("panel.tabs")}
+        prefix="panel"
+        tabs={items}
+        selected={tab}
+        onSelect={(id, by) => panel.select(id, by === "keys")}
+        end={
+          <AriaButton className="icon-button" aria-label={t("panel.close")} onPress={onClose} data-testid="panel-close">
+            <Icon name="close" />
+          </AriaButton>
+        }
+      />
+      {panel.tabs.map((id) => {
+        const ids = tabIds("panel", id);
+        return (
+          <div key={id} id={ids.panel} className="side-panel-body" data-tab={id} role="tabpanel" aria-labelledby={ids.tab} hidden={id !== tab}>
+            {id !== tab ? null : id === "site" ? (
+              <>
+                <SearchButton onPress={onSearch} />
+                <SiteSwitcher />
+                <PanelLinks place="site" label={t("shell.sections")} owner={owner} />
+              </>
+            ) : id === "today" ? (
+              <>
+                <p className="side-panel-note">{t("panel.todayText")}</p>
+                <PanelLinks place="today" label={t("panel.today")} owner={owner} />
+              </>
+            ) : (
+              <AssistantPanel variant="tab" onClose={onClose} />
+            )}
+          </div>
+        );
+      })}
+      <div className="side-panel-foot">
+        <PanelLinks place="foot" label={t("panel.more")} owner={owner} />
+        <PersonMenu />
+      </div>
+    </aside>
+  );
+}
+
+/** The sections of one place in the panel, those the person has. */
+function PanelLinks({ place, label, owner }: { place: SectionPlace; label: string; owner: SectionPath | null }) {
+  const { t } = useI18n();
+  const access = useAccess();
+  const sections: readonly Section[] = SECTIONS.filter((s) => s.place === place && (s.shows?.(access.data) ?? true));
+  if (sections.length === 0) return null;
+  return (
+    <nav className={place === "foot" ? "panel-nav panel-nav-foot" : "panel-nav"} aria-label={label}>
+      <ul className="nav-list">
+        {sections.map((s) => (
+          <li key={s.to}>
+            <Link to={s.to} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
+              <Icon name={s.icon} />
+              <span>{t(s.label)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
