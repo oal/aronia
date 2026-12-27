@@ -447,6 +447,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         Unschedule u => u.Slot,
         RequestReview r => r.Slot,
         DeleteIn d => d.Slot,
+        UnpublishIn u => u.Slot,
         RestoreIn r => r.Slot,
         Discard d => d.Slot,
         MoveIn m => m.Slot,
@@ -519,6 +520,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             PublishChangeset p => (HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null),
             AbandonChangeset a => (HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null),
             Unpublish u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null),
+            UnpublishIn u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject { ["changeset"] = changesets[u.Slot].ToString() }),
             Delete d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null),
             Restore r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", null),
             DeleteIn d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", new JsonObject { ["changeset"] = changesets[d.Slot].ToString() }),
@@ -565,6 +567,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.RequestReview(r.Slot);
             case Unpublish u:
                 return model.Unpublish(u.Entry);
+            case UnpublishIn u:
+                return model.UnpublishIn(u.Slot, u.Entry);
             case Delete d:
                 return model.Delete(d.Entry);
             case Restore r:
@@ -689,6 +693,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 break;
             case Unpublish u:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null, model.Unpublish(u.Entry));
+                break;
+            case UnpublishIn u:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject { ["changeset"] = changesets[u.Slot].ToString() },
+                    model.UnpublishIn(u.Slot, u.Entry));
                 break;
             case Delete d:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null, model.Delete(d.Entry));

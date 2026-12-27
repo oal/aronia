@@ -573,6 +573,94 @@ internal sealed class FutureState
         return result;
     }
 
+    /// <summary>
+    /// The pages mounted under a site's mount key in the state, in a language: the stored pages the state doesn't
+    /// overlay that are still live there, and the overlaid pages that will be live there after this publish.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<Guid>> MountedPagesAsync(string siteId, string locale, string settingsType, string field, CancellationToken ct)
+    {
+        var key = RouteSchema.MountKey(settingsType, field);
+        var stored = (await _ctx.Content.GetAnchoredEntriesAsync(siteId, locale, key, null, int.MaxValue, ct).ConfigureAwait(false))
+            .Where(id => !_entries.ContainsKey(id)).ToList();
+        var result = new HashSet<Guid>();
+        if (stored.Count > 0)
+        {
+            var docs = await LiveDocumentsAsync(stored, ct).ConfigureAwait(false);
+            foreach (var id in stored)
+            {
+                if (docs.TryGetValue(id, out var keys) && keys.Any(k => (k.SiteId is null || k.SiteId == siteId) && k.Locale == locale))
+                {
+                    result.Add(id);
+                }
+            }
+        }
+        foreach (var (id, after) in _entries)
+        {
+            if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null || after.Entry.SiteId != siteId
+                || after.Type.Route?.Mount is not { } mount || mount.SettingsType != settingsType || mount.Field != field)
+            {
+                continue;
+            }
+            if (LiveKeys(after).Any(k => (k.SiteId is null || k.SiteId == siteId) && k.Locale == locale))
+            {
+                result.Add(id);
+            }
+        }
+        return [.. result.Order()];
+    }
+
+    /// <summary>The page a site's settings singleton points to in a language in this state, even before routes are planned.</summary>
+    public async ValueTask<Guid?> MountTargetPageAsync(string siteId, string locale, string settingsType, string field, CancellationToken ct)
+    {
+        if (_ctx.Schema.FindSite(siteId) is not { } site
+            || await SingletonAsync(settingsType, siteId, ct).ConfigureAwait(false) is not { } settings)
+        {
+            return null;
+        }
+        return Routing.RefId(await PublishedValueAsync(settings, site, locale, field, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>An entry's tree ancestors in this state, from its parent up, by the state's own parent links.</summary>
+    public async ValueTask<IReadOnlyList<Guid>> AncestorsAsync(Guid entryId, CancellationToken ct)
+    {
+        if (_entries.TryGetValue(entryId, out var own) && !own.Moved && own.Placement is { } placement
+            && !placement.Ancestors.Any(_entries.ContainsKey))
+        {
+            return placement.Ancestors;
+        }
+        var result = new List<Guid>();
+        var seen = new HashSet<Guid> { entryId };
+        var (placed, parent) = await ParentAsync(entryId, ct).ConfigureAwait(false);
+        while (placed && parent is { } at && seen.Add(at))
+        {
+            result.Add(at);
+            (placed, parent) = await ParentAsync(at, ct).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The pages below an entry in the state's tree: stored placed descendants whose future ancestors still reach it,
+    /// and overlaid pages the publish places below it.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<Guid>> DescendantsAsync(Guid entryId, CancellationToken ct)
+    {
+        var stored = (await SubtreesAsync([entryId], ct).ConfigureAwait(false))[entryId];
+        var candidates = new HashSet<Guid>(stored) { entryId };
+        candidates.UnionWith(_entries.Keys);
+        await PrefetchPlacementsAsync(candidates.Where(id => !_entries.ContainsKey(id)), ct).ConfigureAwait(false);
+        candidates.Remove(entryId);
+        var result = new List<Guid>();
+        foreach (var id in candidates.Order())
+        {
+            if ((await AncestorsAsync(id, ct).ConfigureAwait(false)).Contains(entryId))
+            {
+                result.Add(id);
+            }
+        }
+        return result;
+    }
+
     /// <summary>The placed descendants of these entries in the state's tree, read in one statement for ids not read yet.</summary>
     public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> SubtreesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {

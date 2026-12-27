@@ -56,11 +56,22 @@ public sealed class OperationContext
     /// descriptor and input), not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's
     /// result names the entry it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
     /// </summary>
-    internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
+    internal ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
         where TInput : IOperation<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var operation = CoreByInput.Value[typeof(TInput)];
+        return StepAsync(handler, CoreByInput.Value[typeof(TInput)], input, ct);
+    }
+
+    /// <summary>
+    /// Runs a handler as a step under <paramref name="operation"/>'s descriptor: for a sync's internal carried input that no
+    /// client can call, which asks the policy what the public operation with that state asks.
+    /// </summary>
+    internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, OperationDescriptor operation, TInput input, CancellationToken ct)
+        where TInput : IOperation<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        ArgumentNullException.ThrowIfNull(operation);
         if (OperationExecutor.AgentRefusal(Actor, operation) is { } denied)
         {
             throw new Problems.ProblemException(denied);

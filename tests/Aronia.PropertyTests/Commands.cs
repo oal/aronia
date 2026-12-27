@@ -44,6 +44,9 @@ public sealed record AbandonChangeset(int Slot) : Command;
 /// <summary>entries.unpublish of the whole entry, applied now.</summary>
 public sealed record Unpublish(int Entry) : Command;
 
+/// <summary>entries.unpublish of the whole entry recorded in a changeset (a structural change, applied when it publishes).</summary>
+public sealed record UnpublishIn(int Slot, int Entry) : Command;
+
 /// <summary>entries.delete, applied now.</summary>
 public sealed record Delete(int Entry) : Command;
 
@@ -217,6 +220,7 @@ public static class Programs
         (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
         (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
+        (1, Gen.Select(Slot, Entry, (c, e) => (Command)new UnpublishIn(c, e))),
         (1, Entry.Select(e => (Command)new Delete(e))),
         (1, Entry.Select(e => (Command)new Restore(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),
@@ -298,6 +302,26 @@ public static class Programs
             new PublishEntryUntil(1, 600),
             new PublishEntryUntil(1, 3000),
             new Tick(),
+        ])),
+        // A changeset that both unpublishes an entry and sets an end time on it: at the end time the unpublish
+        // leaves it not live, whether or not something else still requires it.
+        (2, Gen.Const((Command[])
+        [
+            new UnpublishIn(0, 1),
+            new SetPublishUntil(0, 1, 0, 1800),
+            new PublishChangeset(0),
+        ])),
+        (2, Gen.Const((Command[])
+        [
+            new UnpublishIn(0, 0),
+            new SetPublishUntil(0, 0, 0, 1800),
+            new PublishChangeset(0),
+        ])),
+        (2, Gen.Const((Command[])
+        [
+            new SetPublishUntil(0, 1, 0, 1800),
+            new UnpublishIn(0, 1),
+            new PublishChangeset(0),
         ])));
 
     public static readonly Gen<Command[]> Program = Gen.Frequency(
@@ -326,6 +350,7 @@ public static class Programs
         (2, Slot.Select(c => (Command)new PublishChangeset(c))),
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
+        (1, Gen.Select(Slot, Entry, (c, e) => (Command)new UnpublishIn(c, e))),
         (1, Entry.Select(e => (Command)new Delete(e))),
         (1, Entry.Select(e => (Command)new Restore(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),

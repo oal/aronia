@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Media.NetVips;
 using Aronia.Operations;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Sync;
@@ -113,6 +114,21 @@ public sealed class SyncTests : IDisposable
         items.LastOrDefault(i => i.Entry == Guid.Parse(entry)) is { } item && (state ?? (i => i.Live))(item);
 
     private static string? Name(SyncItem item) => (string?)item.Invariant?["name"];
+
+    private static async Task<DateTimeOffset?> StoredUntilAsync(AroniaTestHost host, string entry, string locale = "")
+    {
+        var value = await Database.ScalarTextAsync(host, "SELECT publish_until::text FROM aronia.parts WHERE entry_id = $1 AND locale = $2", Guid.Parse(entry), locale);
+        return value is null ? null : DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<DateTimeOffset?> ChangeUntilAsync(AroniaTestHost host, string changeset)
+    {
+        var payload = await Database.ScalarTextAsync(host, "SELECT payload::text FROM aronia.changes WHERE changeset_id = $1 AND kind = 'publishUntil'", Guid.Parse(changeset));
+        return payload is null ? null : DateTimeOffset.Parse((string)JsonNode.Parse(payload)!["publishUntil"]!, CultureInfo.InvariantCulture);
+    }
+
+    private static Task<long> LivePartsAsync(AroniaTestHost host, string entry) =>
+        Database.ScalarAsync(host, "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(entry));
 
     /// <summary>A field of a Query API entry read (its document's fields).</summary>
     private static string? Field(JsonObject read, string key) => (string?)(read["entry"]?["fields"]?[key] ?? read["fields"]?[key]);
@@ -1280,6 +1296,96 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(0, await Database.ScalarAsync(target, publishedNb, Guid.Parse(kari)));
         Assert.Equal("Writes about bikes.", Field((await target.Query.GetJson($"entries/{kari}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+    }
+
+    [Fact]
+    public async Task A_pull_carries_a_passed_end_time_into_its_changeset_publishes_it_and_takes_the_entry_down_next()
+    {
+        await using var source = await SourceAsync();
+        var entry = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var until = source.Clock.GetUtcNow().AddHours(1);
+        // A public call refuses a time in the past; sync carries the source's time even after it has passed here.
+        (await source.Authoring.PostJson($"entries/{entry}/publish-until", new JsonObject { ["publishUntil"] = source.Clock.GetUtcNow().AddMinutes(-1).ToString("O") }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await source.Authoring.PostJson($"entries/{entry}/publish-until", new JsonObject { ["publishUntil"] = until.ToString("O") })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, entry, i => i.PublishUntil is not null));
+
+        await using var target = await TargetAsync(source);
+        target.Clock.Advance(TimeSpan.FromHours(2));
+        var first = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("pulled", (string?)first["step"]);
+        var changeset = (string)first["changeset"]!;
+        // The sync changeset step records the carried time without applying it: the entry is not live here yet.
+        Assert.Equal(until, await ChangeUntilAsync(target, changeset));
+        Assert.Equal(0, await LivePartsAsync(target, entry));
+        Assert.Null(await StoredUntilAsync(target, entry));
+
+        // Publishing the changeset carries the passed time into published state; the worker takes the entry down next.
+        var finished = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("published", (string?)finished["step"]);
+        Assert.True(await LivePartsAsync(target, entry) > 0);
+        Assert.Equal(until, await StoredUntilAsync(target, entry));
+        Assert.Equal(1, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(0, await LivePartsAsync(target, entry));
+        Assert.Null(await StoredUntilAsync(target, entry));
+
+        // The entry is already down here and the source still shows its passed time: each same sync settles as unchanged
+        // and records where it is here as the base, bringing nothing up to take it down again.
+        for (var i = 0; i < 2; i++)
+        {
+            var again = await PullAsync(target, new JsonObject { ["reset"] = true });
+            Assert.Equal("upToDate", (string?)again[^1]["step"]);
+            Assert.Null((string?)again[^1]["changeset"]);
+            Assert.Empty(again[^1]["applied"]!.AsArray());
+            Assert.Empty(again[^1]["conflicts"]!.AsArray());
+        }
+        Assert.Equal(SyncItems.Hash(new SyncItem(Guid.Parse(entry), "", null, Live: false, Deleted: false)),
+            await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(entry)));
+        Assert.Equal(0, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_push_carries_a_passed_end_time_into_its_changeset_publishes_it_and_takes_the_entry_down_next()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var entry = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        var until = local.Clock.GetUtcNow().AddHours(1);
+        (await local.Authoring.PostJson($"entries/{entry}/publish-until", new JsonObject { ["publishUntil"] = until.ToString("O") })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(local, items => Shows(items, entry, i => i.PublishUntil is not null));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+
+        await using var target = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        target.Clock.Advance(TimeSpan.FromHours(2));
+        var pushed = await target.ExecuteAsync(new SyncPush { Changes = changes });
+        Assert.Equal("pushed", pushed.Step);
+        Assert.NotNull(pushed.Changeset);
+        // The push step records the carried time without applying it, as pull does.
+        Assert.Equal(until, await ChangeUntilAsync(target, pushed.Changeset!.Value.ToString()));
+        Assert.Equal(0, await LivePartsAsync(target, entry));
+        Assert.Null(await StoredUntilAsync(target, entry));
+
+        // Finishing the push publishes the changeset in development; the worker takes the entry down next.
+        var finished = await target.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("published", finished.Step);
+        Assert.True(await LivePartsAsync(target, entry) > 0);
+        Assert.Equal(until, await StoredUntilAsync(target, entry));
+        Assert.Equal(1, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(0, await LivePartsAsync(target, entry));
+        Assert.Null(await StoredUntilAsync(target, entry));
+
+        // Pushing the same page again after the entry is down settles it as unchanged, with where it is here as the base.
+        for (var i = 0; i < 2; i++)
+        {
+            var again = await target.ExecuteAsync(new SyncPush { Changes = changes, Reset = true });
+            Assert.Equal("upToDate", again.Step);
+            Assert.Null(again.Changeset);
+            Assert.Empty(again.Applied);
+            Assert.Empty(again.Conflicts);
+        }
+        var key = SyncDirections.PushKey(changes.Environment);
+        Assert.Equal(SyncItems.Hash(new SyncItem(Guid.Parse(entry), "", null, Live: false, Deleted: false)),
+            await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = $1 AND entry_id = $2", key, Guid.Parse(entry)));
+        Assert.Equal(0, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
     }
 
     [Fact]

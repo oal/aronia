@@ -1355,10 +1355,13 @@ internal static class Publisher
                     AroniaJson.Context.EntryMovedPayload, tags);
             }
         }
-        if (plan.PublishUntilChanges.Count > 0)
+        // An unpublish clears the end time without an entry.publishUntilChanged: entry.unpublished says so, and no
+        // other event follows it (a changeset may record both an unpublish and a time change on the same part).
+        var changedUntil = plan.PublishUntilChanges.Where(c => !plan.Unpublish.Any(p => p.Locale == c.Key)).ToList();
+        if (changedUntil.Count > 0)
         {
             var changed = new List<PublishedPartUntil>();
-            foreach (var locale in plan.PublishUntilChanges.Keys)
+            foreach (var (locale, _) in changedUntil)
             {
                 var part = after.AllParts.First(p => p.Locale == locale);
                 changed.Add(new PublishedPartUntil(part.IsInvariant ? null : part.Locale, part.Part.PublishUntil));

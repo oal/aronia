@@ -70,6 +70,15 @@ public sealed class PublishUntilTests
 
     private static DateTimeOffset Parse(string value) => DateTimeOffset.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
 
+    private static void AssertProblem(Reply reply, string detailPart, params string[] reasons)
+    {
+        reply.Expect(HttpStatusCode.UnprocessableEntity);
+        var json = reply.Json;
+        Assert.Equal("validation", (string?)json["code"]);
+        Assert.Contains((string?)json["reason"], reasons);
+        Assert.True(json.ToJsonString().Contains(detailPart, StringComparison.Ordinal), $"Expected '{detailPart}' in {json.ToJsonString()}");
+    }
+
     private static Task<T> AsSystem<T>(AroniaTestHost host, IOperation<T> operation) =>
         host.Services.GetRequiredService<OperationExecutor>().ExecuteAsync(operation, new ExecutionOptions(Actor.System), Ct);
 
@@ -123,6 +132,33 @@ public sealed class PublishUntilTests
         Assert.False(await LiveAsync(host, article, "docs", "en"));
         Assert.Null(await StoredUntilAsync(host, article, ""));
         Assert.Null(await StoredUntilAsync(host, article, "nb"));
+    }
+
+    [Fact]
+    public async Task An_unpublish_clears_the_end_time_without_an_entry_publishUntilChanged_event()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ending"));
+
+        // Setting a time emits entry.publishUntilChanged; taking the entry down later emits only entry.unpublished.
+        (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.publishUntilChanged"));
+        (await host.Authoring.PostJson($"entries/{author}/unpublish")).Expect(HttpStatusCode.OK);
+        Assert.Null(await StoredUntilAsync(host, author));
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.publishUntilChanged"));
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.unpublished"));
+
+        // A changeset that both unpublishes the entry and records an end time on it publishes it down with no time:
+        // only entry.unpublished says so, and no entry.publishUntilChanged follows it.
+        var other = await Entries.CreateAndPublishAsync(host, Entries.Author("Both"));
+        var changeset = await Cs.CreateAsync(host, "Unpublish and time");
+        (await host.Authoring.PostJson($"entries/{other}/unpublish", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, other, At(host, TimeSpan.FromHours(1)), changeset: changeset)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Null(await StoredUntilAsync(host, other));
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.publishUntilChanged"));
+        Assert.Equal(2, await Database.CountEventsAsync(host, "entry.unpublished"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.parts WHERE entry_id = $1::uuid AND published_version_id IS NOT NULL", Guid.Parse(other)));
     }
 
     // Rule 2.
@@ -400,16 +436,6 @@ public sealed class PublishUntilTests
         (await SetUntilAsync(host, pages[0], At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
         (await SetUntilAsync(host, pageRoot, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
 
-        // Something mounted on it blocks its end: the mount page, or the settings singleton that makes the mount.
-        var news = await Routes.PageAsync(host, "news", parent: pageRoot);
-        var settings = await Routes.SettingsAsync(host, news);
-        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("s"));
-        var mounted = (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "mountInUse");
-        Assert.Contains(story, (string?)mounted["detail"], StringComparison.Ordinal);
-        var settingsRefused = (await SetUntilAsync(host, settings, At(host, TimeSpan.FromMinutes(15)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "mountInUse");
-        Assert.Contains(story, (string?)settingsRefused["detail"], StringComparison.Ordinal);
-        (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
-        (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -445,6 +471,116 @@ public sealed class PublishUntilTests
         Assert.NotNull(product);
     }
 
+    [Fact]
+    public async Task Rule7_mounts_in_a_changeset_see_pages_unpublished_and_newly_published_under_them()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", parent: root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAsync(host, Routes.Story("s"));
+        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+
+        // Something mounted on it blocks its end: the mount page, or the settings singleton that makes the mount.
+        var mounted = (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "mountInUse");
+        Assert.Contains(story, (string?)mounted["detail"], StringComparison.Ordinal);
+        var settingsRefused = (await SetUntilAsync(host, settings, At(host, TimeSpan.FromMinutes(15)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "mountInUse");
+        Assert.Contains(story, (string?)settingsRefused["detail"], StringComparison.Ordinal);
+        (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
+
+        // A new mount page and a newly published page under it are in the changeset's state: the mount page can't end
+        // while the new page is live then. Neither the mount target nor its mounted page is stored yet.
+        var newMount = await Cs.CreateAsync(host, "New mount");
+        var news2 = await Entries.CreateAsync(host, Entries.LandingPage("news-2", "News 2", site: "main", parent: root).With("changeset", newMount));
+        (await Cs.PatchAsync(host, settings, newMount, new JsonObject { ["newsPage"] = news2 })).Expect(HttpStatusCode.OK);
+        var newStory = await Entries.CreateAsync(host, Routes.Story("new-story").With("changeset", newMount));
+        (await SetUntilAsync(host, news2, At(host, TimeSpan.FromHours(1)), changeset: newMount)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{newMount}/publish"), newStory, "mountInUse", "publishUntilConflict");
+
+        // Unpublishing the only page mounted under a mount lets the mount page and its settings end sooner in the same
+        // changeset: the page isn't live at either end time.
+        var remove = await Cs.CreateAsync(host, "Remove story");
+        (await host.Authoring.PostJson($"entries/{story}/unpublish", new JsonObject { ["changeset"] = remove })).Expect(HttpStatusCode.OK);
+        var newsEnd = At(host, TimeSpan.FromHours(1));
+        var settingsEnd = At(host, TimeSpan.FromMinutes(30));
+        (await SetUntilAsync(host, news, newsEnd, changeset: remove)).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, settings, settingsEnd, changeset: remove)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{remove}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(newsEnd), await StoredUntilAsync(host, news));
+        Assert.Equal(Parse(settingsEnd), await StoredUntilAsync(host, settings));
+        Assert.False(await LiveAsync(host, story));
+    }
+
+    [Fact]
+    public async Task Rule7_a_mount_target_changed_in_a_changeset_is_what_counts_for_its_end()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var oldNews = await Routes.PageAsync(host, "old-news", parent: root);
+        var newNews = await Routes.PageAsync(host, "new-news", parent: root);
+        var settings = await Routes.SettingsAsync(host, oldNews);
+        var story = await Entries.CreateAsync(host, Routes.Story("s"));
+        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, story, At(host, TimeSpan.FromHours(2)))).Expect(HttpStatusCode.OK);
+
+        // Pointing the settings at the new page in the changeset makes the new page the mount target there: it can't end
+        // while the story is live at its end time, though nothing is stored under it yet.
+        var toEnding = await Cs.CreateAsync(host, "Point at ending page");
+        (await Cs.PatchAsync(host, settings, toEnding, new JsonObject { ["newsPage"] = newNews })).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, newNews, At(host, TimeSpan.FromHours(1)), changeset: toEnding)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{toEnding}/publish"), story, "mountInUse", "publishUntilConflict");
+
+        // And the old mount page can end: the mount has left it in the changeset's state.
+        var toOther = await Cs.CreateAsync(host, "Point elsewhere");
+        (await Cs.PatchAsync(host, settings, toOther, new JsonObject { ["newsPage"] = newNews })).Expect(HttpStatusCode.OK);
+        var oldEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, oldNews, oldEnd, changeset: toOther)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{toOther}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(oldEnd), await StoredUntilAsync(host, oldNews));
+        Assert.True(await LiveAsync(host, story));
+    }
+
+    [Fact]
+    public async Task Rule7_references_and_children_in_a_changeset_are_judged_by_its_state()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, docsRoot) = await DocsAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ending"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("a", "A", author, parent: docsRoot));
+
+        // A reference unpublished in the changeset doesn't count at the end time.
+        var unpublishArticle = await Cs.CreateAsync(host, "Unpublish article");
+        (await host.Authoring.PostJson($"entries/{article}/unpublish", new JsonObject { ["changeset"] = unpublishArticle })).Expect(HttpStatusCode.OK);
+        var authorEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, author, authorEnd, changeset: unpublishArticle)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{unpublishArticle}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(authorEnd), await StoredUntilAsync(host, author));
+
+        // A reference newly published in the changeset counts.
+        var freshAuthor = await Entries.CreateAndPublishAsync(host, Entries.Author("Fresh"));
+        var newArticleChangeset = await Cs.CreateAsync(host, "New reference");
+        var newArticle = await Entries.CreateAsync(host, Entries.Article("new", "New", freshAuthor, parent: docsRoot).With("changeset", newArticleChangeset));
+        (await SetUntilAsync(host, freshAuthor, At(host, TimeSpan.FromHours(1)), changeset: newArticleChangeset)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{newArticleChangeset}/publish"), newArticle, "referenced", "publishUntilConflict");
+
+        // A child unpublished in the changeset doesn't count; one created and published there does.
+        var mainRoot = await Routes.PageAsync(host, "home");
+        var parent = await Routes.PageAsync(host, "parent", parent: mainRoot);
+        var child = await Routes.PageAsync(host, "child", parent: parent);
+        var unpublishChild = await Cs.CreateAsync(host, "Unpublish child");
+        (await host.Authoring.PostJson($"entries/{child}/unpublish", new JsonObject { ["changeset"] = unpublishChild })).Expect(HttpStatusCode.OK);
+        var parentEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, parent, parentEnd, changeset: unpublishChild)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{unpublishChild}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(parentEnd), await StoredUntilAsync(host, parent));
+
+        var newParent = await Routes.PageAsync(host, "new-parent", parent: mainRoot);
+        var addChild = await Cs.CreateAsync(host, "Add child");
+        var newChild = await Entries.CreateAsync(host, Entries.LandingPage("new-child", "New child", site: "main", parent: newParent).With("changeset", addChild));
+        (await SetUntilAsync(host, newParent, At(host, TimeSpan.FromHours(1)), changeset: addChild)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{addChild}/publish"), newChild, "liveChildren", "publishUntilConflict");
+    }
+
     // Rule 8.
     [Fact]
     public async Task Rule8_a_later_publish_is_refused_when_it_would_make_an_end_time_impossible()
@@ -469,13 +605,6 @@ public sealed class PublishUntilTests
         (await SetUntilAsync(host, parent, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
         (await SetUntilAsync(host, child, At(host, TimeSpan.FromHours(2)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
 
-        // A mounted page can't outlive the mount page either.
-        var news = await Routes.PageAsync(host, "news", parent: parent);
-        await Routes.SettingsAsync(host, news);
-        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("s"));
-        (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
-        (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
-        (await SetUntilAsync(host, story, At(host, TimeSpan.FromHours(2)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
     }
 
     [Fact]
@@ -493,6 +622,98 @@ public sealed class PublishUntilTests
         // An end no later than the settings' publishes.
         (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Rule8_ancestors_and_descendants_in_a_changeset_are_judged_by_its_state()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var first = await Routes.PageAsync(host, "first", parent: root);
+        var second = await Routes.PageAsync(host, "second", parent: root);
+        var child = await Routes.PageAsync(host, "child", parent: second);
+        (await SetUntilAsync(host, child, At(host, TimeSpan.FromHours(2)))).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, first, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
+
+        // A page moved under a parent that ends sooner doesn't publish: the move's future parent is what counts.
+        var underEnding = await Cs.CreateAsync(host, "Under ending parent");
+        (await Routes.MoveAsync(host, child, new JsonObject { ["parent"] = first, ["changeset"] = underEnding })).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{underEnding}/publish"), first, "publishUntilConflict");
+
+        // A page created under an ending parent doesn't publish either, and the parent that ends sees the new child in the
+        // changeset when the parent itself is published there.
+        var createUnderEnding = await Cs.CreateAsync(host, "Create under ending");
+        var kid = await Entries.CreateAsync(host, Entries.LandingPage("kid", "Kid", site: "main", parent: first).With("changeset", createUnderEnding));
+        AssertProblem(await host.Authoring.PostJson($"changesets/{createUnderEnding}/publish"), kid, "publishUntilConflict");
+
+        var endingParent = await Routes.PageAsync(host, "ending", parent: root);
+        (await SetUntilAsync(host, endingParent, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
+        var withNewChild = await Cs.CreateAsync(host, "Parent and new child");
+        (await Cs.PatchAsync(host, endingParent, withNewChild, new JsonObject { ["heading"] = "Changed" })).Expect(HttpStatusCode.OK);
+        var kid2 = await Entries.CreateAsync(host, Entries.LandingPage("kid-2", "Kid 2", site: "main", parent: endingParent).With("changeset", withNewChild));
+        AssertProblem(await host.Authoring.PostJson($"changesets/{withNewChild}/publish"), kid2, "publishUntilConflict");
+
+        // A child moved away in the same changeset is no longer a descendant: the parent can take an end time then.
+        var left = await Routes.PageAsync(host, "left", parent: root);
+        var right = await Routes.PageAsync(host, "right", parent: root);
+        var moving = await Routes.PageAsync(host, "moving", parent: left);
+        (await SetUntilAsync(host, moving, At(host, TimeSpan.FromHours(2)))).Expect(HttpStatusCode.OK);
+        var moveAway = await Cs.CreateAsync(host, "Move away and end");
+        (await Routes.MoveAsync(host, moving, new JsonObject { ["parent"] = right, ["changeset"] = moveAway })).Expect(HttpStatusCode.OK);
+        var leftEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, left, leftEnd, changeset: moveAway)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{moveAway}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(leftEnd), await StoredUntilAsync(host, left));
+        Assert.True(await LiveAsync(host, moving));
+    }
+
+    [Fact]
+    public async Task Rule8_mounts_and_references_in_a_changeset_are_judged_by_its_state()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", parent: root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAsync(host, Routes.Story("s"));
+        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+
+        // A mounted page can't outlive the mount page either.
+        (await SetUntilAsync(host, story, At(host, TimeSpan.FromMinutes(30)))).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, news, At(host, TimeSpan.FromHours(1)))).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, story, At(host, TimeSpan.FromHours(2)))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
+
+        // Unpublishing the mounted page and ending the settings in one changeset is fine: at the settings' end time
+        // nothing mounted is live there any more.
+        var unpublishStory = await Cs.CreateAsync(host, "Unpublish mounted");
+        (await host.Authoring.PostJson($"entries/{story}/unpublish", new JsonObject { ["changeset"] = unpublishStory })).Expect(HttpStatusCode.OK);
+        var settingsEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, settings, settingsEnd, changeset: unpublishStory)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{unpublishStory}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(settingsEnd), await StoredUntilAsync(host, settings));
+        Assert.False(await LiveAsync(host, story));
+
+        // A page newly published under a settings singleton that has an end time can't outlive it.
+        var newStoryChangeset = await Cs.CreateAsync(host, "New mounted after end");
+        var newStory = await Entries.CreateAsync(host, Routes.Story("after-end").With("changeset", newStoryChangeset));
+        AssertProblem(await host.Authoring.PostJson($"changesets/{newStoryChangeset}/publish"), news, "publishUntilConflict");
+        Assert.NotNull(newStory);
+
+        // References in a changeset's state: a page unpublished there doesn't keep the author ending, a new one does.
+        var (_, docsRoot) = await DocsAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ending"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("a", "A", author, parent: docsRoot));
+        var unpublishArticle = await Cs.CreateAsync(host, "Unpublish referencing");
+        (await host.Authoring.PostJson($"entries/{article}/unpublish", new JsonObject { ["changeset"] = unpublishArticle })).Expect(HttpStatusCode.OK);
+        var authorEnd = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, author, authorEnd, changeset: unpublishArticle)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{unpublishArticle}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(authorEnd), await StoredUntilAsync(host, author));
+
+        var freshAuthor = await Entries.CreateAndPublishAsync(host, Entries.Author("Fresh"));
+        var newArticleChangeset = await Cs.CreateAsync(host, "New referencing");
+        var newArticle = await Entries.CreateAsync(host, Entries.Article("new", "New", freshAuthor, parent: docsRoot).With("changeset", newArticleChangeset));
+        (await SetUntilAsync(host, freshAuthor, At(host, TimeSpan.FromHours(1)), changeset: newArticleChangeset)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{newArticleChangeset}/publish"), newArticle, "referenced", "publishUntilConflict");
     }
 
     [Fact]

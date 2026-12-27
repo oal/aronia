@@ -114,11 +114,15 @@ public sealed class NoteModel
         /// <summary>The changesets that record the entry's delete: they can't draft it, and publishing one deletes it.</summary>
         public HashSet<int> DeletedIn { get; } = [];
 
+        /// <summary>The changesets that record the entry's unpublish: they can't draft it, and publishing one takes it down.</summary>
+        public HashSet<int> UnpublishedIn { get; } = [];
+
         public Entry Clone()
         {
             var copy = new Entry { Parts = [.. Parts.Select(p => p.Clone())], Deleted = Deleted };
             copy.RestoredIn.UnionWith(RestoredIn);
             copy.DeletedIn.UnionWith(DeletedIn);
+            copy.UnpublishedIn.UnionWith(UnpublishedIn);
             return copy;
         }
     }
@@ -204,7 +208,8 @@ public sealed class NoteModel
 
     /// <summary>Whether a changeset holds a foreign entry: a draft of one of its parts, or a recorded delete or restore.</summary>
     private bool HoldsForeign(int slot) =>
-        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot));
+        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot)
+            || Entries[e].UnpublishedIn.Contains(slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
     // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer; actor 2
@@ -560,7 +565,7 @@ public sealed class NoteModel
         {
             return "entry";
         }
-        if (slot is { } deleting && e.DeletedIn.Contains(deleting))
+        if (slot is { } deleting && (e.DeletedIn.Contains(deleting) || e.UnpublishedIn.Contains(deleting)))
         {
             // A changeset can't both draft a part and take it down.
             return "badInput";
@@ -777,7 +782,7 @@ public sealed class NoteModel
         }
         var e = Entries[entry];
         var parts = Enumerable.Range(0, 3).Where(i => e.Parts[i].Published is not null || e.Parts[i].Shared is not null || e.Parts[i].Changesets.ContainsKey(slot)).ToList();
-        if (parts.Count > 0 && e.DeletedIn.Contains(slot))
+        if (parts.Count > 0 && (e.DeletedIn.Contains(slot) || e.UnpublishedIn.Contains(slot)))
         {
             return "badInput";
         }
@@ -889,7 +894,7 @@ public sealed class NoteModel
             .Select(x => (x.i, x.Item2.Changesets[slot]))];
 
     private bool ChangesetTouches(int entry, int slot) =>
-        Entries[entry].DeletedIn.Contains(slot) || Entries[entry].RestoredIn.Contains(slot)
+        Entries[entry].DeletedIn.Contains(slot) || Entries[entry].RestoredIn.Contains(slot) || Entries[entry].UnpublishedIn.Contains(slot)
         || Entries[entry].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot));
 
     /// <summary>Validates publishing a changeset now, over this model: the first problem in entry id order, or null.</summary>
@@ -897,6 +902,10 @@ public sealed class NoteModel
     {
         var trial = Clone();
         trial.ApplyChangeset(slot);
+        if (Enumerable.Range(0, Entries.Length).Any(e => Entries[e].UnpublishedIn.Contains(slot) && Entries[e].Parts.Any(p => p.PublishUntilIn.ContainsKey(slot))))
+        {
+            Counts["changesetUnpublishAndUntil"] = Counts.GetValueOrDefault("changesetUnpublishAndUntil") + 1;
+        }
         foreach (var entry in IdOrder)
         {
             if (!ChangesetTouches(entry, slot))
@@ -964,9 +973,32 @@ public sealed class NoteModel
                 Apply(entry, ChangesetPending(entry, slot), slot);
             }
             var deletedHere = e.DeletedIn.Contains(slot);
-            foreach (var part in e.Parts)
+            var takenDown = new HashSet<int>();
+            if (!deletedHere && e.UnpublishedIn.Contains(slot))
             {
-                if (!deletedHere)
+                // An unpublish takes every published part down (its drafts are forbidden in the changeset). A part
+                // already unpublished wasn't taken down, and a time on it still applies as for any other change.
+                for (var i = 0; i < 3; i++)
+                {
+                    var part = e.Parts[i];
+                    if (part.Published is null)
+                    {
+                        continue;
+                    }
+                    takenDown.Add(i);
+                    part.LastPublished = part.Published;
+                    part.Published = null;
+                    part.PublishUntil = null;
+                    part.PublishUntilFailure = null;
+                    part.PublishUntilAttempts = 0;
+                    part.PublishUntilRetryAt = null;
+                    part.Shared ??= new Draft();
+                }
+            }
+            for (var i = 0; i < 3; i++)
+            {
+                var part = e.Parts[i];
+                if (!deletedHere && !takenDown.Contains(i))
                 {
                     if (part.PublishUntilIn.TryGetValue(slot, out var until))
                     {
@@ -981,6 +1013,7 @@ public sealed class NoteModel
             }
             e.RestoredIn.Remove(slot);
             e.DeletedIn.Remove(slot);
+            e.UnpublishedIn.Remove(slot);
         }
         DropLeases(slot);
         Slots[slot].State = SlotState.Open;
@@ -1444,6 +1477,34 @@ public sealed class NoteModel
             return "badInput";
         }
         e.DeletedIn.Add(slot);
+        e.UnpublishedIn.Remove(slot);
+        return null;
+    }
+
+    /// <summary>
+    /// entries.unpublish of a whole entry recorded in a changeset: refused (<c>badInput</c>) while the changeset drafts
+    /// the entry; applied when the changeset publishes (a delete replaces an unpublish of the same entry).
+    /// </summary>
+    public string? UnpublishIn(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        if (e.Parts.Any(p => p.Changesets.ContainsKey(slot)))
+        {
+            return "badInput";
+        }
+        e.UnpublishedIn.Add(slot);
         return null;
     }
 
@@ -1489,6 +1550,7 @@ public sealed class NoteModel
         {
             entry.RestoredIn.Remove(slot);
             entry.DeletedIn.Remove(slot);
+            entry.UnpublishedIn.Remove(slot);
         }
         DropLeases(slot);
         Slots[slot].State = SlotState.Open;
@@ -1637,7 +1699,8 @@ public sealed class NoteModel
         static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.Conflicts.Order(StringComparer.Ordinal));
         foreach (var entry in Entries)
         {
-            sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()));
+            sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()))
+                .Append('n').Append(string.Join(",", entry.UnpublishedIn.Order()));
             foreach (var part in entry.Parts)
             {
                 sb.Append('|').Append(part.Exists).Append(';').Append(string.Join("/", part.History.Select(Values))).Append(';').Append(Values(part.Published)).Append(';').Append(Values(part.LastPublished))

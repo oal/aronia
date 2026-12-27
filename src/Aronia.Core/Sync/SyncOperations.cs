@@ -125,7 +125,7 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
 [OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, ConflictReason.SyncChangesetWaiting,
-    UnavailableReason.SyncSourceUnavailable, UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, RefusedReason.MissingPermission)]
+    UnavailableReason.SyncSourceUnavailable, UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {
@@ -147,7 +147,7 @@ public sealed record SyncPull : IOperation<SyncResult>
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]
 [OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ConflictReason.SyncChangesetWaiting,
-    ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
+    ValidationReason.FieldInvalid, ValidationReason.PublishUntilConflict, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
@@ -946,6 +946,14 @@ internal static class SyncApplier
                     unchanged.Add((item.Entry, hereHash));
                     continue;
                 }
+                // The source still has it live, with an end time that has passed here, and it is already down here: the
+                // source's worker will take it down next too. Leaving it as it is (and recording where it is here as the
+                // base) settles repeated syncs instead of bringing it up only to take it down again.
+                if (!here.Live && !here.Deleted && item.Live && item.PublishUntil is { } ended && ended <= ctx.Now)
+                {
+                    unchanged.Add((item.Entry, hereHash));
+                    continue;
+                }
                 // The three-way check: against the base the last sync left, else (never synced) whether this environment wrote it.
                 // An entry deleted here since the last sync is changed here too: it comes back only with theirs.
                 var changedHere = draftedHere || (bases.TryGetValue(item.Entry, out var last) ? last != hereHash : publishedHere);
@@ -1097,7 +1105,7 @@ internal static class SyncApplier
             {
                 foreach (var change in timeChanges)
                 {
-                    await ctx.StepAsync(new SetPublishUntilHandler(), new SetPublishUntil
+                    await ctx.StepAsync(new CarriedPublishUntilHandler(), OperationContext.DescriptorOf(typeof(SetPublishUntil)), new CarriedPublishUntil
                     {
                         Entry = new EntryRef(change.Entry),
                         PublishUntil = change.Time,

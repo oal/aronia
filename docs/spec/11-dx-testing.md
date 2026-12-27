@@ -891,7 +891,12 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     deleted here that is live there is restored in the changeset (a changeset that records an entry's restore may draft
     it; publishing restores it and publishes those drafts in one step), and parts published there but unpublished here
     are forked into the changeset, so they publish even where their values here are already the same. The cursor moves
-    in the same transaction, so a page is applied once or not at all, and a failed step is simply repeated. Once read to
+    in the same transaction, so a page is applied once or not at all, and a failed step is simply repeated. An item's
+   end time is carried as the source has it, through an internal path only sync can reach (not an operation input): a
+   time that has already passed at the target is recorded in the sync changeset as the source's time, the changeset
+   publishes the entry with it, and the worker takes it down on its next run. If the entry is already down here and
+   the source carries a time that has passed here, the item settles as unchanged and records where the entry is here as
+   its base, so repeating the sync neither brings it up nor takes it down again. Once read to
     its end, the next step publishes the changeset through the publishing pipeline, or, where the target's approval
     policy needs an approval, asks for its review (`awaitingApproval`, with the approval link) and waits; a sync
     changeset abandoned meanwhile is dropped (its changes come again when they change again, or with `--reset`). Each
