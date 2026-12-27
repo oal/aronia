@@ -234,7 +234,7 @@ A site with no CDN can keep finished pages in the host's memory (`Aronia:PageCac
 - It keeps only pages of entries, on the site's configured origin. It leaves out search results, because the index follows a publish later than the purge.
 - **One render at a time per page.** Requests that arrive meanwhile wait, for at most two renders and two seconds. They are given only what the cache kept, never the other request's answer, which may be one visitor's own.
 - **A publish drops the pages that read what changed**, on every host, by the event log. A host that can't read the log stops answering from its cache after a minute.
-- It is bounded by size and by eight variants a path, of which the address without a query always stays. Campaign parameters are ignored.
+- It is bounded by size and by eight variants a path, of which the one without a query is never dropped for another. Campaign parameters are ignored.
 
 ### Where it runs
 
