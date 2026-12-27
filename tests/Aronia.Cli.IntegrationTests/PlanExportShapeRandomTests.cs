@@ -1,18 +1,22 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Aronia.Cli.Plans;
 using Aronia.Testing;
 
 namespace Aronia.Cli.IntegrationTests;
 
 /// <summary>
-/// A seeded random check of the three export promises over the plan shapes this change touches: create and set steps for
-/// an author, an article and an image in random order, with visibility, a plain and a localized field, a localized field
-/// under its earlier key, <c>$asset</c> values with and without texts, and one or two locales; then a few random edits.
-/// An unchanged site leaves the plan byte for byte, an empty host gets the same content or a warning, and applying the
-/// plan to the source reports nothing changed unless the plan's author wrote one value twice.
-/// <c>ARONIA_PROPERTY_SEED</c> sets the seed (default 860) and <c>ARONIA_PROPERTY_ITERATIONS</c> the rounds (default 6).
+/// A seeded random check of the three export promises over plan shapes: two or three articles in random locale sets,
+/// some naming an image by id, an image made by a create step or only by <c>$asset</c> values, <c>set</c> steps
+/// anywhere (before their create steps too), <c>blob</c> values with a name and focal point, visibility, a plain and a
+/// localized field with an earlier key, entries and images without the default locale, random edits (including
+/// clearing or deleting an article and changing an image's blob), and exports naming all or only some entries. An
+/// unchanged site leaves the plan byte for byte, the plan of the first export gives an empty host the same content or
+/// warns about exactly what it leaves out, and applying the export to the source changes nothing except where the
+/// plan's steps write one value twice with different values.
+/// <c>ARONIA_PROPERTY_SEED</c> sets the seed (default 860) and <c>ARONIA_PROPERTY_ITERATIONS</c> the rounds (default 4).
 /// </summary>
 public sealed class PlanExportShapeRandomTests
 {
@@ -25,7 +29,9 @@ public sealed class PlanExportShapeRandomTests
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"), out var seed) ? seed : 860;
 
-    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 6;
+    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 4;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private sealed class ShapeModel : IContentModel
     {
@@ -51,17 +57,22 @@ public sealed class PlanExportShapeRandomTests
     {
         var seed = Seed;
         var count = Iterations;
+        await using var source = await StartHostAsync();
+        await using var target = await StartHostAsync();
+        using var from = new CliSession(source);
+        using var to = new CliSession(target);
+        await from.LoginAsync();
+        await to.LoginAsync();
         for (var round = 0; round < count; round++)
         {
             var roundSeed = unchecked(seed + round);
             try
             {
-                await using var source = await StartHostAsync();
-                await using var target = await StartHostAsync();
-                using var from = new CliSession(source);
-                using var to = new CliSession(target);
-                await from.LoginAsync();
-                await to.LoginAsync();
+                if (round > 0)
+                {
+                    await ResetAsync(from);
+                    await ResetAsync(to);
+                }
                 await RoundAsync(roundSeed, source, target, from, to);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
@@ -70,6 +81,17 @@ public sealed class PlanExportShapeRandomTests
                     $"PlanExportShapeRandomTests failed (ARONIA_PROPERTY_SEED={seed} ARONIA_PROPERTY_ITERATIONS={round + 1} replays this round)\n{e.Message}", e);
             }
         }
+    }
+
+    private static async Task ResetAsync(CliSession cli)
+    {
+        var first = await cli.RunAsync("reset", "--no-seed");
+        if (first.Exit == 0)
+        {
+            return;
+        }
+        Assert.True(first.Problem["details"]?["confirmToken"] is JsonValue token && token.TryGetValue<string>(out _), $"reset failed:\n{first.Out}\n{first.Error}");
+        (await cli.RunAsync("reset", "--no-seed", "--confirm", (string)first.Problem["details"]!["confirmToken"]!)).Ok();
     }
 
     private static T Pick<T>(Random random, params T[] options) => options[random.Next(options.Length)];
@@ -82,17 +104,17 @@ public sealed class PlanExportShapeRandomTests
         return string.Concat(raw.Select(c => (char)('a' + Convert.ToInt32(c.ToString(), 16))));
     }
 
-    private static JsonObject Plan(int seed, string ns, string tag, string assetId)
+    private static JsonObject Plan(int seed, string ns, string tag, string assetId, string dotSha)
     {
         var random = new Random(seed);
-        var twoLocales = Chance(random, 0.6);
+        var twoLocales = Chance(random, 0.5);
         var only = Pick(random, "en", "nb");
         string[] locales = twoLocales ? ["en", "nb"] : [only];
         string Locale() => locales[random.Next(locales.Length)];
         string Text(string what) => what + " " + tag + " " + random.Next(100, 999);
         JsonArray? Vis(bool broad = false)
         {
-            if (!Chance(random, 0.45))
+            if (!Chance(random, 0.4))
             {
                 return null;
             }
@@ -109,19 +131,23 @@ public sealed class PlanExportShapeRandomTests
         JsonObject AssetValue()
         {
             var value = new JsonObject { ["$asset"] = "@files/dot.png" };
-            if (Chance(random, 0.5))
+            if (Chance(random, 0.6))
             {
                 value["alt"] = Text("Alt");
             }
-            if (Chance(random, 0.4))
+            if (Chance(random, 0.45))
             {
                 value[Pick(random, "caption", "oldCaption")] = Text("Cap");
             }
             return value;
         }
-        JsonObject ImageFields()
+        JsonObject ImageFields(bool allowBlob)
         {
             var fields = new JsonObject();
+            if (allowBlob && Chance(random, 0.45))
+            {
+                fields["blob"] = BlobValue(dotSha, random, Tag(seed));
+            }
             if (Chance(random, 0.8))
             {
                 fields["alt"] = Text("Alt");
@@ -129,6 +155,10 @@ public sealed class PlanExportShapeRandomTests
             if (Chance(random, 0.7))
             {
                 fields[Pick(random, "caption", "oldCaption")] = Text("Cap");
+            }
+            if (fields.Count == 0)
+            {
+                fields["alt"] = Text("Alt set");
             }
             return fields;
         }
@@ -145,7 +175,7 @@ public sealed class PlanExportShapeRandomTests
         // Author: name is the plain field and bio the localized one.
         var authorCreate = new JsonObject
         {
-            ["create"] = "author", ["key"] = "author", ["locale"] = locales.Contains("en") ? "en" : "nb",
+            ["create"] = "author", ["key"] = "author", ["locale"] = "en",
             ["fields"] = new JsonObject { ["name"] = "Author " + tag },
         };
         if (Chance(random, 0.8))
@@ -161,109 +191,146 @@ public sealed class PlanExportShapeRandomTests
             {
                 fields["bio"] = Text("Bio set");
             }
-            if (Chance(random, 0.35))
+            if (Chance(random, 0.45))
             {
-                fields["name"] = "Author set " + tag + " " + random.Next(100, 999);
+                fields["name"] = Text("Author set");
             }
             if (fields.Count == 0)
             {
-                fields["bio"] = Text("Bio set");
+                fields["name"] = Text("Author set");
             }
             var step = new JsonObject { ["set"] = new JsonObject { ["$key"] = "author" }, ["locale"] = Locale(), ["fields"] = fields };
             AddVis(step, broad: true);
             movable.Add(step);
         }
-        // Article: localized slug, heading, summary and hero; invariant publishedOn and author.
-        var articleCreate = new JsonObject
+        // Two or three articles; some name the image by id, at least one names it with $asset.
+        var articles = random.Next(2, 4);
+        var articleKeys = new List<string>();
+        var articleCreates = new List<JsonObject>();
+        for (var i = 0; i < articles; i++)
         {
-            ["create"] = "article", ["key"] = "article", ["site"] = "docs",
-            ["parent"] = new JsonObject { ["$key"] = "front" }, ["locale"] = Locale(),
-            ["fields"] = new JsonObject
+            var key = "article" + (i + 1);
+            articleKeys.Add(key);
+            JsonNode Hero(bool mayId)
             {
-                ["slug"] = "article-" + tag, ["heading"] = Text("Heading"), ["publishedOn"] = "2026-01-02",
-                ["author"] = new JsonObject { ["$key"] = "author" }, ["hero"] = AssetValue(),
-            },
-        };
-        if (Chance(random, 0.7))
-        {
-            articleCreate["fields"]!["summary"] = Text("Summary");
-        }
-        AddVis(articleCreate);
-        movable.Add(articleCreate);
-        for (var n = random.Next(1, 3); n > 0; n--)
-        {
-            var fields = new JsonObject { ["slug"] = "article-" + tag + "-" + random.Next(100, 999), ["heading"] = Text("Heading set") };
-            if (Chance(random, 0.6))
-            {
-                fields["summary"] = Text("Summary set");
+                if (mayId && Chance(random, 0.5))
+                {
+                    return JsonValue.Create(assetId)!;
+                }
+                return AssetValue();
             }
+            var create = new JsonObject
+            {
+                ["create"] = "article", ["key"] = key, ["site"] = "docs",
+                ["parent"] = new JsonObject { ["$key"] = "front" }, ["locale"] = Locale(),
+                ["fields"] = new JsonObject
+                {
+                    ["slug"] = key + "-" + tag, ["heading"] = Text("Heading"), ["publishedOn"] = "2026-01-0" + (i + 2),
+                    ["author"] = new JsonObject { ["$key"] = "author" }, ["hero"] = Hero(i > 0 || Chance(random, 0.5)),
+                },
+            };
             if (Chance(random, 0.7))
             {
-                fields["hero"] = AssetValue();
+                create["fields"]!["summary"] = Text("Summary");
             }
-            var step = new JsonObject
+            AddVis(create);
+            articleCreates.Add(create);
+            movable.Add(create);
+            for (var n = random.Next(1, 3); n > 0; n--)
             {
-                ["set"] = new JsonObject { ["$key"] = "article" }, ["locale"] = Locale(), ["fields"] = fields,
+                var fields = new JsonObject { ["slug"] = key + "-" + tag + "-" + random.Next(100, 999), ["heading"] = Text("Heading set") };
+                if (Chance(random, 0.6))
+                {
+                    fields["summary"] = Text("Summary set");
+                }
+                if (Chance(random, 0.75))
+                {
+                    fields["hero"] = Hero(true);
+                }
+                var step = new JsonObject
+                {
+                    ["set"] = new JsonObject { ["$key"] = key }, ["locale"] = Locale(), ["fields"] = fields,
+                };
+                AddVis(step);
+                movable.Add(step);
+            }
+        }
+        // The image: a create step of its own half the time, otherwise only the articles' $asset values make it.
+        var hasImageCreate = Chance(random, 0.5);
+        if (!hasImageCreate)
+        {
+            // Make sure at least one movable article create names the image with $asset, so the initial plan has a maker.
+            if (!movable.Any(step => step["create"] is JsonValue create && create.TryGetValue<string>(out var typeName)
+                    && typeName == "article" && step["fields"] is JsonObject fields && fields["hero"] is JsonObject hero && hero.ContainsKey("$asset")))
+            {
+                var create = articleCreates[0];
+                create["fields"]!["hero"] = AssetValue();
+            }
+        }
+        if (hasImageCreate)
+        {
+            var imageCreate = new JsonObject
+            {
+                ["create"] = "image", ["id"] = assetId, ["locale"] = twoLocales ? "en" : only,
+                ["fields"] = ImageFields(true),
             };
+            if (!imageCreate["fields"]!.AsObject().ContainsKey("blob"))
+            {
+                imageCreate["fields"]!["blob"] = BlobValue(dotSha, random, Tag(seed));
+            }
+            AddVis(imageCreate);
+            movable.Add(imageCreate);
+        }
+        var imageTarget = assetId;
+        for (var n = random.Next(1, 4); n > 0; n--)
+        {
+            var fields = ImageFields(Chance(random, 0.4));
+            var step = new JsonObject { ["set"] = imageTarget, ["locale"] = Locale(), ["fields"] = fields };
             AddVis(step);
             movable.Add(step);
         }
-        // Image: explicit id so the article's $asset value names the same entry; caption is written under its earlier key.
-        var imageCreate = new JsonObject
-        {
-            ["create"] = "image", ["id"] = assetId, ["locale"] = Locale(),
-            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["$blob"] = "@files/dot.png" } },
-        };
-        foreach (var (name, value) in ImageFields())
-        {
-            imageCreate["fields"]![name] = value?.DeepClone();
-        }
-        AddVis(imageCreate);
-        movable.Add(imageCreate);
-        for (var n = random.Next(1, 3); n > 0; n--)
-        {
-            var fields = ImageFields();
-            if (fields.Count == 0)
-            {
-                fields["alt"] = Text("Alt set");
-            }
-            var step = new JsonObject { ["set"] = assetId, ["locale"] = Locale(), ["fields"] = fields };
-            AddVis(step);
-            movable.Add(step);
-        }
-        string Owner(JsonObject step)
-        {
-            if (step["create"] is not null)
-            {
-                return (string?)step["key"] ?? (string?)step["id"] ?? "";
-            }
-            return step["set"] switch
-            {
-                JsonObject o => (string?)o["$key"] ?? "",
-                JsonValue v => (string?)v ?? "",
-                _ => "",
-            };
-        }
-        // Random order, but a create step stands before its entry's set steps, so an unchanged export has no step to move.
+        // Fully random order: set steps anywhere, before their entry's create step too.
         var remaining = new List<JsonObject>(movable);
-        var placedOwners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<JsonObject>();
         while (remaining.Count > 0)
         {
-            var creates = remaining.Where(s => s["create"] is not null).ToList();
-            var readySets = remaining.Where(s => s["set"] is not null && placedOwners.Contains(Owner(s))).ToList();
-            JsonObject next;
-            if (readySets.Count == 0 || (creates.Count > 0 && Chance(random, 0.5)))
-            {
-                next = creates[random.Next(creates.Count)];
-                placedOwners.Add(Owner(next));
-            }
-            else
-            {
-                next = readySets[random.Next(readySets.Count)];
-            }
-            remaining.Remove(next);
-            steps.Add(next);
+            var index = random.Next(remaining.Count);
+            ordered.Add(remaining[index]);
+            remaining.RemoveAt(index);
         }
+        if (!hasImageCreate)
+        {
+            // The initial plan must apply to an empty host: a step that uses the image as an id or set target cannot
+            // stand before the first maker until export --into moves the set steps there. Keep the initial plan
+            // applicable by putting such steps right after the first maker, in their order.
+            var imageId = assetId;
+            bool IsImageSet(JsonObject step) => step["set"] is JsonValue value && value.TryGetValue<string>(out var id)
+                && id.Equals(imageId, StringComparison.OrdinalIgnoreCase);
+            bool MakesImage(JsonObject step) => step["fields"] is JsonObject fields && HasAssetNode(fields);
+            bool UsesImage(JsonObject step) => IsImageSet(step) || (step["fields"] is { } fields && UsesAssetId(fields, imageId));
+            var firstMaker = ordered.FindIndex(MakesImage);
+            if (firstMaker >= 0)
+            {
+                var early = new List<JsonObject>();
+                for (var i = 0; i < firstMaker; i++)
+                {
+                    if (!MakesImage(ordered[i]) && UsesImage(ordered[i]))
+                    {
+                        early.Add(ordered[i]);
+                    }
+                }
+                foreach (var step in early)
+                {
+                    ordered.Remove(step);
+                }
+                if (early.Count > 0)
+                {
+                    var at = ordered.FindIndex(MakesImage);
+                    ordered.InsertRange(at + 1, early);
+                }
+            }
+        }
+        steps.AddRange(ordered);
         return new JsonObject
         {
             ["version"] = 1,
@@ -274,30 +341,93 @@ public sealed class PlanExportShapeRandomTests
         };
     }
 
-    /// <summary>Whether the plan's author wrote one entry's field, visibility or an image's field more than once.</summary>
-    private static bool AuthorWroteOneValueTwice(JsonObject plan, string ns, string assetId)
+    private static bool HasAssetNode(JsonNode? node)
     {
-        var counts = new Dictionary<(string Target, string Value, string? Locale), int>();
-        void Count(string target, string value, string? locale)
+        var pending = new Stack<JsonNode?>([node]);
+        while (pending.TryPop(out var current))
         {
-            var key = (target.ToLowerInvariant(), value, locale);
-            counts.TryGetValue(key, out var n);
-            counts[key] = n + 1;
-        }
-        string Target(string owner)
-        {
-            if (owner == "image")
+            if (current is JsonObject obj)
             {
-                return assetId;
+                if (obj.ContainsKey("$asset"))
+                {
+                    return true;
+                }
+                foreach (var (_, child) in obj)
+                {
+                    pending.Push(child);
+                }
             }
-            return Id(ns, owner);
+            else if (current is JsonArray array)
+            {
+                foreach (var child in array)
+                {
+                    pending.Push(child);
+                }
+            }
         }
-        string? TargetOf(JsonNode? target) => target switch
+        return false;
+    }
+
+    private static bool UsesAssetId(JsonNode? node, string assetId)
+    {
+        var pending = new Stack<JsonNode?>([node]);
+        while (pending.TryPop(out var current))
         {
-            JsonObject o when (string?)o["$key"] is { } key => Target(key),
-            JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String && v.GetValue<string>() == assetId => assetId,
-            _ => null,
-        };
+            if (current is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String
+                && string.Equals(value.GetValue<string>(), assetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (current is JsonObject obj)
+            {
+                foreach (var (_, child) in obj)
+                {
+                    pending.Push(child);
+                }
+            }
+            else if (current is JsonArray array)
+            {
+                foreach (var child in array)
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+        return false;
+    }
+
+    private static JsonObject BlobValue(string dotSha, Random random, string tag)
+    {
+        var blob = new JsonObject();
+        if (Chance(random, 0.5))
+        {
+            blob["$blob"] = "@files/dot.png";
+        }
+        else
+        {
+            blob["sha256"] = dotSha;
+        }
+        if (Chance(random, 0.6))
+        {
+            blob["name"] = Pick(random, "dot.png", "hero-" + tag + ".png");
+        }
+        if (Chance(random, 0.5))
+        {
+            blob["focalPoint"] = new JsonObject { ["x"] = Pick(random, 0.2, 0.5, 0.75), ["y"] = Pick(random, 0.3, 0.25, 0.8) };
+        }
+        return blob;
+    }
+
+    private sealed record Identity(string Target, string Field, string? Locale);
+
+    private sealed record EntryContent(string Visibility, Dictionary<string, string> Locales);
+
+    /// <summary>
+    /// The identities each step of an exported plan writes, and those written twice with different values. A value is an
+    /// entry's visibility or one of its fields in a locale, or an image's blob, also written by $asset values.
+    /// </summary>
+    private static (HashSet<Identity> Duplicates, List<HashSet<Identity>> StepWrites) WrittenValues(JsonObject plan, string ns, string assetId)
+    {
         const string en = "en";
         var localized = new Dictionary<string, HashSet<string>>
         {
@@ -311,14 +441,46 @@ public sealed class PlanExportShapeRandomTests
             ["article"] = new() { ["slug"] = "slug", ["heading"] = "heading", ["summary"] = "summary", ["publishedOn"] = "publishedOn", ["author"] = "author", ["hero"] = "hero" },
             ["image"] = new() { ["blob"] = "blob", ["alt"] = "alt", ["caption"] = "caption", ["oldCaption"] = "caption" },
         };
-        foreach (var step in plan["steps"]!.AsArray().OfType<JsonObject>())
+        string Target(string owner) => owner == "image" ? assetId : Id(ns, owner);
+        string? TargetOf(JsonNode? target) => target switch
         {
+            JsonObject o when (string?)o["$key"] is { } key => Target(key),
+            JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String && v.GetValue<string>() == assetId => assetId,
+            _ => null,
+        };
+        var writes = new Dictionary<Identity, List<(int Step, string Value)>>();
+        var stepWrites = new List<HashSet<Identity>>();
+        void Write(int index, Identity identity, JsonNode? value)
+        {
+            if (!writes.TryGetValue(identity, out var list))
+            {
+                writes[identity] = list = [];
+            }
+            list.Add((index, value?.ToJsonString() ?? "null"));
+            stepWrites[index].Add(identity);
+        }
+        var steps = plan["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        for (var i = 0; i < steps.Count; i++)
+        {
+            stepWrites.Add([]);
+        }
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
             string owner;
             string target;
             if (step["create"] is JsonValue create && create.TryGetValue<string>(out var typeName))
             {
-                owner = typeName == "image" ? "image" : (string?)step["key"] is { } createKey ? createKey : typeName;
-                target = typeName == "image" && (string?)step["id"] is { } explicitId ? explicitId : Target(owner);
+                if (typeName == "image")
+                {
+                    owner = "image";
+                    target = (string?)step["id"] is { } explicitId ? explicitId : assetId;
+                }
+                else
+                {
+                    owner = typeName;
+                    target = Target((string?)step["key"] is { } createKey ? createKey : typeName);
+                }
             }
             else if (step["set"] is not null)
             {
@@ -327,7 +489,11 @@ public sealed class PlanExportShapeRandomTests
                     continue;
                 }
                 target = setTarget;
-                owner = target == assetId ? "image" : target == Target("author") ? "author" : target == Target("article") ? "article" : "image";
+                owner = target == assetId ? "image"
+                    : target == Target("author") ? "author"
+                    : target == Target("front") ? "landingPage"
+                    : target == Target("article1") || target == Target("article2") || target == Target("article3") ? "article"
+                    : "image";
             }
             else
             {
@@ -336,32 +502,48 @@ public sealed class PlanExportShapeRandomTests
             var locale = (string?)step["locale"] ?? en;
             if (step["visibility"] is not null)
             {
-                Count(target, "visibility", null);
+                Write(i, new Identity(target, "visibility", null), step["visibility"]);
             }
-            if (step["fields"] is not JsonObject fields || !localized.TryGetValue(owner, out var localizedFields) || !canonical.TryGetValue(owner, out var keys))
+            if (step["fields"] is not JsonObject fields || !canonical.TryGetValue(owner, out var keys))
             {
                 continue;
             }
+            var localizedFields = localized.GetValueOrDefault(owner) ?? [];
             foreach (var (name, value) in fields)
             {
                 var field = keys.GetValueOrDefault(name, name);
                 var fieldLocale = localizedFields.Contains(field) ? locale : null;
-                Count(target, field, fieldLocale);
-                if (owner == "article" && name == "hero" && value is JsonObject asset && asset.ContainsKey("$asset"))
+                Write(i, new Identity(target, field, fieldLocale), value);
+                if (owner.StartsWith("article", StringComparison.Ordinal) && name == "hero" && value is JsonObject asset && asset.ContainsKey("$asset"))
                 {
-                    foreach (var (extra, _) in asset)
+                    var blob = new JsonObject { ["sha256"] = "dot" };
+                    if (asset["$asset"] is JsonValue directive && directive.GetValueKind() == System.Text.Json.JsonValueKind.String
+                        && directive.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
+                    {
+                        blob["name"] = Path.GetFileName(reference[1..]);
+                    }
+                    Write(i, new Identity(assetId, "blob", null), blob);
+                    foreach (var (extra, extraValue) in asset)
                     {
                         if (extra is "$asset" or "type")
                         {
                             continue;
                         }
                         var imageField = extra == "oldCaption" ? "caption" : extra;
-                        Count(assetId, imageField, imageField is "alt" or "caption" ? locale : null);
+                        Write(i, new Identity(assetId, imageField, imageField is "alt" or "caption" ? locale : null), extraValue);
                     }
                 }
             }
         }
-        return counts.Values.Any(n => n > 1);
+        var duplicates = new HashSet<Identity>();
+        foreach (var (identity, list) in writes)
+        {
+            if (list.Select(p => p.Value).Distinct(StringComparer.Ordinal).Count() > 1)
+            {
+                duplicates.Add(identity);
+            }
+        }
+        return (duplicates, stepWrites);
     }
 
     private static async Task RoundAsync(int seed, AroniaTestHost source, AroniaTestHost target, CliSession from, CliSession to)
@@ -373,110 +555,293 @@ public sealed class PlanExportShapeRandomTests
         var dot = Convert.FromBase64String(Png);
         var dotSha = Sha(dot);
         var assetId = Id(ns, "asset:" + dotSha);
-        var ids = new[] { Id(ns, "front"), Id(ns, "author"), Id(ns, "article"), assetId };
         var folder = Directory.CreateDirectory(Path.Combine(from.Home, "rounds", seed.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
         Directory.CreateDirectory(Path.Combine(folder, "files"));
         await File.WriteAllBytesAsync(Path.Combine(folder, "files", "dot.png"), dot, ct);
         var planPath = Path.Combine(folder, "plan.yaml");
-        var plan = Plan(seed, ns, tag, assetId);
+        var plan = Plan(seed, ns, tag, assetId, dotSha);
+        var plannedArticleKeys = plan["steps"]!.AsArray().OfType<JsonObject>()
+            .Where(s => s["create"] is not null && (string?)s["key"] is string key && key.StartsWith("article", StringComparison.Ordinal))
+            .Select(s => (string)s["key"]!).ToList();
+        var ids = new List<string> { Id(ns, "front"), Id(ns, "author") };
+        ids.AddRange(plannedArticleKeys.Select(k => Id(ns, k)));
+        ids.Add(assetId);
+        var selection = Pick(random,
+            Array.Empty<string>(),
+            plannedArticleKeys.Count > 1 ? ids.Where(id => id != Id(ns, plannedArticleKeys[^1])).ToArray() : Array.Empty<string>(),
+            plannedArticleKeys.Select(k => Id(ns, k)).ToArray());
+        var selected = selection.Length == 0 ? ids.ToHashSet(StringComparer.OrdinalIgnoreCase) : selection.ToHashSet(StringComparer.OrdinalIgnoreCase);
         await File.WriteAllTextAsync(planPath, YamlWriter.Write(plan), ct);
-        async Task<CliRun> ExportAsync() => (await from.RunAsync(["export", .. ids, "--into", planPath])).Ok();
-        async Task<CliRun> ApplyAsync(CliSession cli)
+        async Task<CliRun> ExportAsync() => (await from.RunAsync(["export", .. selection, "--into", planPath])).Ok();
+        async Task<CliRun> ApplyAsync(CliSession cli, string path)
         {
-            var first = await cli.RunAsync("apply", planPath);
+            var first = await cli.RunAsync("apply", path);
             if (first.Exit != 0 && first.Problem["details"]?["confirmToken"] is JsonValue token
                 && token.TryGetValue<string>(out var confirm))
             {
-                return await cli.RunAsync("apply", planPath, "--confirm", confirm);
+                return await cli.RunAsync("apply", path, "--confirm", confirm);
             }
             return first;
         }
+        async Task DeleteAsync(CliSession cli, string id)
+        {
+            var first = await cli.RunAsync("delete", id);
+            if (first.Exit != 0 && first.Problem["details"]?["confirmToken"] is JsonValue token
+                && token.TryGetValue<string>(out var confirm))
+            {
+                (await cli.RunAsync("delete", id, "--confirm", confirm)).Ok();
+                return;
+            }
+            first.Ok();
+        }
+        async Task PublishAsync(CliSession cli, string id)
+        {
+            var first = await cli.RunAsync("publish", id);
+            if (first.Exit != 0 && first.Problem["details"]?["confirmToken"] is JsonValue token
+                && token.TryGetValue<string>(out var confirm))
+            {
+                (await cli.RunAsync("publish", id, "--confirm", confirm)).Ok();
+                return;
+            }
+            first.Ok();
+        }
 
-        var applied = await ApplyAsync(from);
+        var applied = await ApplyAsync(from, planPath);
         Assert.True(applied.Exit == 0, $"round {seed}: applying the plan failed:\n{applied.Out}\n{applied.Error}\n{await File.ReadAllTextAsync(planPath, ct)}");
         var initial = await SnapshotAsync(folder, ct);
-        var unchanged = await from.RunAsync(["export", .. ids, "--into", planPath]);
+        var unchanged = await from.RunAsync(["export", .. selection, "--into", planPath]);
         Assert.True(unchanged.Exit == 0, $"round {seed}: unchanged export failed:\n{unchanged.Out}\n{unchanged.Error}");
         AssertSame(initial, await SnapshotAsync(folder, ct), $"round {seed}: an unchanged site changed the plan or its files\n{await File.ReadAllTextAsync(planPath, ct)}");
 
-        // A few random edits on the site.
-        var edits = random.Next(1, 4);
+        // A few random edits on the site, of entries this export covers.
+        var edits = random.Next(1, 5);
+        var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var deleteChosen = selection.Length == 0 && Chance(random, 0.35);
         for (var i = 0; i < edits; i++)
         {
-            var choice = random.Next(5);
-            if (choice == 0)
+            var choice = random.Next(7);
+            if (choice == 0 && selected.Contains(Id(ns, "author")))
             {
                 await UpdateAsync(source, Id(ns, "author"), new JsonObject { ["name"] = "Author edit " + tag + " " + random.Next(100, 999) }, null, ct);
+                await PublishAsync(from, Id(ns, "author"));
             }
-            else if (choice == 1)
+            else if (choice == 1 && selected.Contains(Id(ns, "author")))
             {
                 var locale = PickExisting(await LocalesAsync(source, Id(ns, "author"), ct), random);
                 await UpdateAsync(source, Id(ns, "author"), new JsonObject { ["bio"] = "Bio edit " + tag + " " + random.Next(100, 999) }, locale, ct);
+                await PublishAsync(from, Id(ns, "author"));
             }
             else if (choice == 2)
             {
-                var locale = PickExisting(await LocalesAsync(source, Id(ns, "article"), ct), random);
+                var key = Pick(random, [.. selected.Where(id => id != Id(ns, "author") && id != assetId && id != Id(ns, "front")).Select(id => id == Id(ns, "article1") ? "article1" : id == Id(ns, "article2") ? "article2" : "article3")]);
+                var id = Id(ns, key);
+                if (deleted.Contains(id))
+                {
+                    continue;
+                }
+                var locales = await LocalesAsync(source, id, ct);
+                var locale = PickExisting(locales, random);
                 var set = Chance(random, 0.5)
                     ? new JsonObject { ["heading"] = "Heading edit " + tag + " " + random.Next(100, 999) }
                     : new JsonObject { ["summary"] = "Summary edit " + tag + " " + random.Next(100, 999) };
-                if (Chance(random, 0.25))
+                if (Chance(random, 0.3))
                 {
                     set = new JsonObject { ["hero"] = null };
                 }
-                await UpdateAsync(source, Id(ns, "article"), set, locale, ct);
+                await UpdateAsync(source, id, set, locale, ct);
+                await PublishAsync(from, id);
             }
-            else if (choice == 3)
+            else if (choice == 3 && selected.Contains(assetId))
             {
                 var locale = PickExisting(await LocalesAsync(source, assetId, ct), random);
-                var set = Chance(random, 0.5)
-                    ? new JsonObject { ["alt"] = "Alt edit " + tag + " " + random.Next(100, 999) }
-                    : new JsonObject { ["caption"] = "Cap edit " + tag + " " + random.Next(100, 999) };
-                await UpdateAsync(source, assetId, set, locale, ct);
+                if (Chance(random, 0.35))
+                {
+                    var blob = new JsonObject { ["sha256"] = dotSha, ["name"] = Pick(random, "dot.png", "changed-" + tag + ".png") };
+                    if (Chance(random, 0.6))
+                    {
+                        blob["focalPoint"] = new JsonObject { ["x"] = Pick(random, 0.1, 0.4, 0.9), ["y"] = Pick(random, 0.2, 0.7, 0.8) };
+                    }
+                    await UpdateAsync(source, assetId, new JsonObject { ["blob"] = blob }, null, ct);
+                }
+                else
+                {
+                    var set = Chance(random, 0.5)
+                        ? new JsonObject { ["alt"] = "Alt edit " + tag + " " + random.Next(100, 999) }
+                        : new JsonObject { ["caption"] = "Cap edit " + tag + " " + random.Next(100, 999) };
+                    await UpdateAsync(source, assetId, set, locale, ct);
+                }
+                await PublishAsync(from, assetId);
             }
-            else
+            else if (choice == 4)
             {
-                var visibilityTarget = Pick(random, Id(ns, "author"), Id(ns, "article"), assetId);
+                var visibilityChoices = selected.Where(id => id != Id(ns, "front") && !deleted.Contains(id)).ToList();
+                if (visibilityChoices.Count == 0)
+                {
+                    continue;
+                }
+                var visibilityTarget = Pick(random, [.. visibilityChoices]);
                 var visibilityValue = visibilityTarget == Id(ns, "author")
                     ? "public"
                     : Pick(random, "public", "members", "staff", "signedIn");
                 await PostAsync(source, $"entries/{visibilityTarget}/visibility",
                     new JsonObject { ["visibility"] = new JsonArray(visibilityValue) }, ct);
+                await PublishAsync(from, visibilityTarget);
             }
+            else if (choice == 5 && selected.Contains(assetId))
+            {
+                // Replace the file in the shared draft: the export must read it from the Authoring API.
+                var two = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
+                var twoPath = Path.Combine(folder, "files", "two.png");
+                await File.WriteAllBytesAsync(twoPath, two, ct);
+                (await from.RunAsync("upload", twoPath)).Ok();
+                await UpdateAsync(source, assetId, new JsonObject { ["blob"] = new JsonObject { ["sha256"] = Sha(two), ["name"] = "two.png" } }, null, ct);
+                await PublishAsync(from, assetId);
+            }
+            else if (choice == 6 && deleteChosen)
+            {
+                deleteChosen = false;
+                var candidates = plannedArticleKeys.Select(k => Id(ns, k)).ToList();
+                var victim = candidates[random.Next(candidates.Count)];
+                await DeleteAsync(from, victim);
+                deleted.Add(victim);
+            }
+        }
+        if (deleteChosen)
+        {
+            var candidates = plannedArticleKeys.Select(k => Id(ns, k)).ToList();
+            var victim = candidates[random.Next(candidates.Count)];
+            await DeleteAsync(from, victim);
+            deleted.Add(victim);
         }
 
         var expected = await ContentsAsync(source, ids, ct);
-        var edited = await ExportAsync();
-        var warnings = edited.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        var first = await ExportAsync();
+        var warnings = first.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
         var afterEdit = await SnapshotAsync(folder, ct);
-        var again = await from.RunAsync(["export", .. ids, "--into", planPath]);
+
+        // The plan of the first export is what an empty host gets.
+        var toApply = await ApplyAsync(to, planPath);
+        Assert.True(toApply.Exit == 0, $"round {seed}: applying the first export to an empty host failed (warnings {string.Join(" | ", warnings)}):\n{toApply.Out}\n{toApply.Error}\n{await File.ReadAllTextAsync(planPath, ct)}");
+        var actual = await ContentsAsync(target, ids, ct);
+        AssertContents(expected, actual, warnings, seed, await File.ReadAllTextAsync(planPath, ct));
+
+        var again = await from.RunAsync(["export", .. selection, "--into", planPath]);
         Assert.True(again.Exit == 0, $"round {seed}: second export failed:\n{again.Out}\n{again.Error}");
         AssertSame(afterEdit, await SnapshotAsync(folder, ct), $"round {seed}: exporting an unchanged plan changed it\n{await File.ReadAllTextAsync(planPath, ct)}");
 
-        var toApply = await ApplyAsync(to);
-        Assert.True(toApply.Exit == 0, $"round {seed}: applying the export to an empty host failed:\n{toApply.Out}\n{toApply.Error}\n{await File.ReadAllTextAsync(planPath, ct)}");
-        var actual = await ContentsAsync(target, ids, ct);
-        if (!SameContents(expected, actual))
-        {
-            var withWarning = warnings.Count > 0;
-            Assert.True(withWarning,
-                $"round {seed}: empty host differs with no warning\nplan:\n{await File.ReadAllTextAsync(planPath, ct)}\nsource:\n{Show(expected)}\ntarget:\n{Show(actual)}");
-        }
-
-        var duplicate = AuthorWroteOneValueTwice(plan, ns, assetId);
+        // Applying it back to where it came from changes nothing, except where the plan's own steps write one value
+        // twice with different values: only the steps that write such a value may report a change, and the content stays.
+        var exportedPlan = Yaml.Parse(await File.ReadAllTextAsync(planPath, ct), planPath)!.AsObject();
+        var (duplicates, stepWrites) = WrittenValues(exportedPlan, ns, assetId);
         var sourceBeforeApply = await ContentsAsync(source, ids, ct);
-        var reapply = await ApplyAsync(from);
+        var reapply = await ApplyAsync(from, planPath);
         Assert.True(reapply.Exit == 0, $"round {seed}: applying the export back to the source failed:\n{reapply.Out}\n{reapply.Error}");
-        Assert.True(SameContents(sourceBeforeApply, await ContentsAsync(source, ids, ct)),
-            $"round {seed}: applying the export back to the source changed its content\n{await File.ReadAllTextAsync(planPath, ct)}");
-        if (!duplicate)
+        AssertContents(sourceBeforeApply, await ContentsAsync(source, ids, ct), [], seed, await File.ReadAllTextAsync(planPath, ct),
+            "applying the export back to the source changed its content");
+        var results = reapply.Data!["steps"]!.AsArray();
+        for (var i = 0; i < results.Count; i++)
+        {
+            var outcome = (string?)results[i]!["outcome"];
+            var touchesDuplicate = i < stepWrites.Count && stepWrites[i].Overlaps(duplicates);
+            if (outcome != "unchanged" && !touchesDuplicate)
+            {
+                Assert.Fail($"round {seed}: applying the export to the source updated step {i} ({results[i]!.ToJsonString()}), which writes no value twice with different values\nplan:\n{await File.ReadAllTextAsync(planPath, ct)}\n{reapply.Out}");
+            }
+        }
+        if (duplicates.Count == 0 && (string?)reapply.Data?["changeset"] is not null)
+        {
+            Assert.Fail($"round {seed}: applying the export to the source made a changeset although no value is written twice with different values\n{await File.ReadAllTextAsync(planPath, ct)}\n{reapply.Out}");
+        }
+        if (duplicates.Count == 0)
         {
             var text = await File.ReadAllTextAsync(planPath, ct);
-            Assert.True((string?)reapply.Data?["changeset"] is null,
-                $"round {seed}: applying the export to the source made a changeset\n{text}\n{reapply.Out}");
-            Assert.All(reapply.Data!["steps"]!.AsArray(),
+            Assert.All(results,
                 step => Assert.True((string?)step!["outcome"] == "unchanged",
                     $"round {seed}: applying the export to the source updated a step: {step!.ToJsonString()}\nplan:\n{text}\n{reapply.Out}"));
         }
+    }
+
+    private static void AssertContents(Dictionary<string, EntryContent?> expected, Dictionary<string, EntryContent?> actual,
+        List<string> warnings, int seed, string plan, string message = "empty host differs from the source")
+    {
+        var excused = new List<(string Id, string Locale)>();
+        foreach (var warning in warnings)
+        {
+            var match = Regex.Match(warning, @"^The (?:asset|entry) ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) has a '([^']+)' translation with no text, which a plan only creates with a value, so the plan leaves it out\.$");
+            if (!match.Success)
+            {
+                Assert.Fail($"round {seed}: unexpected warning: {warning}\nplan:\n{plan}");
+            }
+            excused.Add((match.Groups[1].Value, match.Groups[2].Value));
+        }
+        var problems = new List<string>();
+        foreach (var id in expected.Keys.Union(actual.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+        {
+            expected.TryGetValue(id, out var want);
+            actual.TryGetValue(id, out var got);
+            if (want is null || got is null)
+            {
+                if (want is null != got is null)
+                {
+                    problems.Add($"{id}: {(want is null ? "source has no entry" : "target has no entry")}");
+                }
+                continue;
+            }
+            if (want.Visibility != got.Visibility)
+            {
+                problems.Add($"{id}: visibility {want.Visibility} != {got.Visibility}");
+            }
+            var excusedLocales = excused.Where(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase)).Select(e => e.Locale).ToHashSet(StringComparer.Ordinal);
+            foreach (var locale in want.Locales.Keys.Union(got.Locales.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                want.Locales.TryGetValue(locale, out var wantFields);
+                got.Locales.TryGetValue(locale, out var gotFields);
+                if (wantFields is null || gotFields is null)
+                {
+                    if (wantFields is not null && gotFields is null && excusedLocales.Remove(locale) && IsEmptyFields(wantFields))
+                    {
+                        continue;
+                    }
+                    problems.Add($"{id} [{locale}]: source {(wantFields is null ? "lacks" : wantFields)} target {(gotFields is null ? "lacks" : gotFields)}");
+                    continue;
+                }
+                if (wantFields != gotFields)
+                {
+                    problems.Add($"{id} [{locale}]: source {wantFields} target {gotFields}");
+                }
+            }
+            if (excusedLocales.Count > 0)
+            {
+                problems.Add($"{id}: warning names locale(s) {string.Join(", ", excusedLocales)} that are not missing on the target");
+            }
+        }
+        if (problems.Count > 0)
+        {
+            Assert.Fail($"round {seed}: {message} with warning(s) [{string.Join(" | ", warnings)}]:\n{string.Join("\n", problems)}\nplan:\n{plan}");
+        }
+    }
+
+    private static bool IsEmptyFields(string fieldsJson)
+    {
+        if (JsonNode.Parse(fieldsJson) is not JsonObject fields)
+        {
+            return false;
+        }
+        static bool Empty(JsonNode? node) => node switch
+        {
+            null => true,
+            JsonValue v => v.GetValueKind() switch
+            {
+                System.Text.Json.JsonValueKind.Null => true,
+                System.Text.Json.JsonValueKind.String => v.GetValue<string>().Length == 0,
+                System.Text.Json.JsonValueKind.False => true,
+                _ => false,
+            },
+            JsonArray a => a.All(Empty),
+            JsonObject o => o.All(p => Empty(p.Value)),
+            _ => false,
+        };
+        return fields.All(p => Empty(p.Value));
     }
 
     private static string PickExisting(string[] locales, Random random) => locales[random.Next(locales.Length)];
@@ -484,24 +849,31 @@ public sealed class PlanExportShapeRandomTests
     private static async Task<string[]> LocalesAsync(AroniaTestHost host, string id, CancellationToken ct)
     {
         var full = await GetAsync(host, id, null, ct);
+        Assert.NotNull(full);
         var locales = full["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null).Select(l => l!).ToList() ?? [];
         return locales.Count > 0 ? [.. locales] : [(string?)full["locale"] ?? "en"];
     }
 
-    private static async Task<Dictionary<string, string>> ContentsAsync(AroniaTestHost host, string[] ids, CancellationToken ct)
+    private static async Task<Dictionary<string, EntryContent?>> ContentsAsync(AroniaTestHost host, IEnumerable<string> ids, CancellationToken ct)
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, EntryContent?>(StringComparer.OrdinalIgnoreCase);
         foreach (var id in ids)
         {
             var full = await GetAsync(host, id, null, ct);
+            if (full is null)
+            {
+                result[id] = null;
+                continue;
+            }
             var locales = full["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null).Select(l => l!).Order(StringComparer.Ordinal).ToList() ?? [];
-            var parts = new List<string> { "visibility=" + full["sys"]?["visibility"]?.ToJsonString() };
+            var parts = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var locale in locales.Count > 0 ? locales : [(string?)full["locale"] ?? "en"])
             {
                 var read = await GetAsync(host, id, locale, ct);
-                parts.Add(locale + "=" + (Normalize(read["fields"])?.ToJsonString() ?? "null"));
+                Assert.NotNull(read);
+                parts[locale] = Normalize(read["fields"])?.ToJsonString() ?? "null";
             }
-            result[id] = string.Join('\n', parts);
+            result[id] = new EntryContent(full["sys"]?["visibility"]?.ToJsonString() ?? "null", parts);
         }
         return result;
     }
@@ -516,16 +888,16 @@ public sealed class PlanExportShapeRandomTests
         _ => node?.DeepClone(),
     };
 
-    private static bool SameContents(Dictionary<string, string> expected, Dictionary<string, string> actual) =>
-        expected.Count == actual.Count && expected.All(p => actual.TryGetValue(p.Key, out var value) && value == p.Value);
-
-    private static string Show(Dictionary<string, string> contents) =>
-        string.Join("\n---\n", contents.Select(p => p.Key + "\n" + p.Value));
-
-    private static async Task<JsonObject> GetAsync(AroniaTestHost host, string id, string? locale, CancellationToken ct)
+    private static async Task<JsonObject?> GetAsync(AroniaTestHost host, string id, string? locale, CancellationToken ct)
     {
         var path = $"entries/{Uri.EscapeDataString(id)}" + (locale is null ? "" : $"?locale={Uri.EscapeDataString(locale)}");
-        return JsonNode.Parse(await host.Authoring.GetStringAsync(path, ct))!.AsObject();
+        using var response = await host.Authoring.GetAsync(path, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!.AsObject();
     }
 
     private static async Task UpdateAsync(AroniaTestHost host, string entry, JsonObject set, string? locale, CancellationToken ct)

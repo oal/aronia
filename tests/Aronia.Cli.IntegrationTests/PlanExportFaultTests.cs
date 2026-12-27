@@ -427,10 +427,10 @@ public sealed class PlanExportFaultTests
     }
 
     [Fact]
-    public async Task Moved_set_steps_take_the_visibility_of_a_later_create_step()
+    public async Task Visibility_steps_before_a_create_step_stay_before_it_and_the_create_gets_the_site_value()
     {
-        await using var source = await SampleHost.StartAsync();
-        await using var target = await SampleHost.StartAsync();
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
         var (cli, folder) = await SessionAsync(source);
         using var session = cli;
         var plan = await WriteAsync(folder, "plan.yaml", Plan(
@@ -440,12 +440,19 @@ public sealed class PlanExportFaultTests
             "  - set: { $key: kari }\n    visibility: [staff]\n"
             + "  - set: { $key: kari }\n    visibility: [signedIn]\n"
             + "  - create: author\n    key: kari\n    visibility: [members]\n    fields: { name: Kari }\n"), Ct);
+        var before = await File.ReadAllTextAsync(plan, Ct);
 
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
-        Assert.All(steps, s => Assert.Equal("[\"members\"]", s["visibility"]!.ToJsonString()));
-        await NothingChangesAsync(cli, plan);
+        Assert.Equal("[\"staff\"]", steps[0]["visibility"]!.ToJsonString());
+        Assert.Equal("[\"signedIn\"]", steps[1]["visibility"]!.ToJsonString());
+        Assert.Equal("[\"members\"]", steps[2]["visibility"]!.ToJsonString());
+        Assert.Equal("author", (string?)steps[2]["create"]);
+        var visibility = (await GetAsync(cli, Id("kari")))["sys"]!["visibility"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(visibility, (await GetAsync(cli, Id("kari")))["sys"]!["visibility"]!.ToJsonString());
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
@@ -454,7 +461,7 @@ public sealed class PlanExportFaultTests
     }
 
     [Fact]
-    public async Task Moved_set_steps_take_the_field_of_a_later_create_step()
+    public async Task Set_steps_before_a_create_step_stay_before_it_and_the_create_gets_the_site_value()
     {
         await using var source = await SampleHost.StartAsync();
         await using var target = await SampleHost.StartAsync();
@@ -467,12 +474,19 @@ public sealed class PlanExportFaultTests
             "  - set: { $key: kari }\n    fields: { bio: One }\n"
             + "  - set: { $key: kari }\n    fields: { bio: Two }\n"
             + "  - create: author\n    key: kari\n    fields: { name: Kari, bio: Site }\n"), Ct);
+        var before = await File.ReadAllTextAsync(plan, Ct);
 
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
-        Assert.All(steps.Where(s => s["fields"] is not null), s => Assert.Equal("Site", (string?)s["fields"]!["bio"]));
-        await NothingChangesAsync(cli, plan);
+        Assert.Equal("One", (string?)steps[0]["fields"]!["bio"]);
+        Assert.Equal("Two", (string?)steps[1]["fields"]!["bio"]);
+        Assert.Equal("Site", (string?)steps[2]["fields"]!["bio"]);
+        Assert.Equal("author", (string?)steps[2]["create"]);
+        var site = (await GetAsync(cli, Id("kari")))["fields"]!["bio"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(site, (await GetAsync(cli, Id("kari")))["fields"]!["bio"]!.ToJsonString());
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
@@ -481,7 +495,7 @@ public sealed class PlanExportFaultTests
     }
 
     [Fact]
-    public async Task Moved_set_steps_take_the_visibility_of_a_later_image_create_step()
+    public async Task Visibility_steps_before_an_images_create_step_stay_before_it_and_the_create_gets_the_site_value()
     {
         await using var source = await SampleHost.StartAsync();
         await using var target = await SampleHost.StartAsync();
@@ -495,16 +509,21 @@ public sealed class PlanExportFaultTests
             + Article("art", """{ $asset: "@files/dot.png" }""")));
         await ApplyAndPublishAsync(cli, plan);
         await File.WriteAllTextAsync(plan, Plan(
-            $"  - set: {asset}\n    visibility: [staff]\n"
-            + $"  - set: {asset}\n    visibility: [signedIn]\n"
+            $"  - set: {asset}\n    visibility: [public]\n"
+            + $"  - set: {asset}\n    visibility: [members]\n"
             + string.Format(System.Globalization.CultureInfo.InvariantCulture, Image, asset)
             + Article("art", """{ $asset: "@files/dot.png" }""")), Ct);
-
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
-        Assert.All(steps.Where(s => s["visibility"] is not null), s => Assert.Equal("[\"members\"]", s["visibility"]!.ToJsonString()));
-        await NothingChangesAsync(cli, plan);
+        var sets = steps.Where(s => s["set"] is JsonValue value && value.TryGetValue<string>(out var id) && id == asset).ToList();
+        Assert.Equal(2, sets.Count);
+        Assert.Equal("[\"public\"]", sets[0]["visibility"]!.ToJsonString());
+        Assert.Equal("[\"members\"]", sets[1]["visibility"]!.ToJsonString());
+        Assert.Equal("[\"members\"]", steps.Single(s => (string?)s["create"] == "image")["visibility"]!.ToJsonString());
+        var visibility = (await GetAsync(cli, asset))["sys"]!["visibility"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(visibility, (await GetAsync(cli, asset))["sys"]!["visibility"]!.ToJsonString());
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
@@ -513,7 +532,7 @@ public sealed class PlanExportFaultTests
     }
 
     [Fact]
-    public async Task Moved_set_steps_take_the_field_of_a_later_image_maker()
+    public async Task Set_steps_about_an_image_only_asset_values_make_move_after_its_maker_and_keep_their_order()
     {
         await using var source = await SampleHost.StartAsync();
         await using var target = await SampleHost.StartAsync();
@@ -532,11 +551,16 @@ public sealed class PlanExportFaultTests
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var article = steps.FindIndex(s => (string?)s["create"] == "article");
         var sets = steps.Where(s => s["set"] is not null).ToList();
         Assert.Equal(2, sets.Count);
-        Assert.All(sets, s => Assert.Equal("Site", (string?)s["fields"]!["alt"]));
+        Assert.True(article < steps.IndexOf(sets[0]) && steps.IndexOf(sets[0]) < steps.IndexOf(sets[1]));
+        Assert.Equal("One", (string?)sets[0]["fields"]!["alt"]);
+        Assert.Equal("Site", (string?)sets[1]["fields"]!["alt"]);
         Assert.Equal("Site", (string?)steps.Single(s => (string?)s["create"] == "article")["fields"]!["hero"]!["alt"]);
-        await NothingChangesAsync(cli, plan);
+        var site = (await GetAsync(cli, asset))["fields"]!["alt"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(site, (await GetAsync(cli, asset))["fields"]!["alt"]!.ToJsonString());
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
@@ -1090,4 +1114,307 @@ public sealed class PlanExportFaultTests
         await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
         Assert.NotEqual(sourceLocales, (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
     }
+    // 1. A set step before its entry's create step stays before it; the create step, which writes last, gets the edit.
+    [Fact]
+    public async Task A_set_step_before_a_create_step_keeps_an_edit_to_its_bio()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - set: { $key: kari }\n    fields: { bio: One }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari, bio: Two }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await EditAsync(cli, Id("kari"), "bio=Edited");
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("One", (string?)steps[0]["fields"]!["bio"]);
+        Assert.Equal("Edited", (string?)steps[1]["fields"]!["bio"]);
+        var beforeApply = (await GetAsync(cli, Id("kari")))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(beforeApply, (await GetAsync(cli, Id("kari")))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Edited", (string?)(await GetAsync(to, Id("kari")))["fields"]!["bio"]);
+    }
+
+    [Fact]
+    public async Task A_set_step_before_an_images_create_step_keeps_an_edit_to_its_caption()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            $"  - set: {asset}\n    fields: {{ caption: One }}\n"
+            + $"  - create: image\n    id: {asset}\n    locale: en\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot, caption: Two }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["caption"] = "Edited" });
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("One", (string?)steps[0]["fields"]!["caption"]);
+        Assert.Equal("Edited", (string?)steps[1]["fields"]!["caption"]);
+        var beforeApply = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(beforeApply, (await GetAsync(cli, asset))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Edited", (string?)(await GetAsync(to, asset))["fields"]!["caption"]);
+    }
+
+    [Fact]
+    public async Task A_set_step_in_another_locale_before_a_create_step_keeps_an_edit_to_an_invariant_field()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - set: { $key: kari }\n    locale: nb\n    fields: { name: One }\n"
+            + "  - create: author\n    key: kari\n    locale: en\n    fields: { name: Kari, bio: Two }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("kari"), new JsonObject { ["name"] = "Edited" });
+        await ConfirmedAsync(cli, "publish", Id("kari"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("One", (string?)steps[0]["fields"]!["name"]);
+        Assert.Equal("Edited", (string?)steps[1]["fields"]!["name"]);
+        var beforeApply = (await GetAsync(cli, Id("kari")))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(beforeApply, (await GetAsync(cli, Id("kari")))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Edited", (string?)(await GetAsync(to, Id("kari")))["fields"]!["name"]);
+    }
+
+    // 2. The set step moved after its maker gets the blob the site has, whether it names a focal point or a file name.
+    [Theory]
+    [InlineData("clear", "focalPoint")]
+    [InlineData("delete", "focalPoint")]
+    [InlineData("clear", "name")]
+    [InlineData("delete", "name")]
+    public async Task A_set_step_about_an_image_that_moves_after_its_maker_takes_the_sites_blob(string action, string changed)
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var setBlob = changed == "focalPoint"
+            ? """{ $blob: "@files/dot.png", focalPoint: { x: 0.2, y: 0.3 } }"""
+            : """{ $blob: "@files/dot.png", name: set.png }""";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png" }""")
+            + $"  - set: {asset}\n    fields: {{ blob: {setBlob} }}\n"
+            + Article("two", """{ $asset: "@files/dot.png" }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        if (action == "clear")
+        {
+            await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+            await ConfirmedAsync(cli, "publish", Id("one"));
+        }
+        else
+        {
+            await ConfirmedAsync(cli, "delete", Id("one"));
+        }
+        var sourceFields = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var article = steps.FindIndex(s => (string?)s["key"] == "two");
+        var set = steps.FindIndex(s => s["set"] is JsonValue value && value.TryGetValue<string>(out var id) && id == asset);
+        Assert.True(article >= 0 && set > article, $"order: {article}, {set}");
+        var writtenBlob = steps[set]["fields"]!["blob"]!.AsObject();
+        Assert.False(writtenBlob.ContainsKey("focalPoint") && writtenBlob["focalPoint"] is not null, writtenBlob.ToJsonString());
+        Assert.NotEqual("set.png", (string?)writtenBlob["name"]);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(sourceFields, (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+    // 3. A set step about an image with its own create step does not move, and an unchanged export keeps the plan.
+    [Fact]
+    public async Task A_set_step_before_an_images_create_step_leaves_an_unchanged_plan_byte_for_byte()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + $"  - set: {asset}\n    fields: {{ alt: First }}\n"
+            + $"  - create: image\n    id: {asset}\n    locale: en\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Second }}\n"
+            + Article("art", """{ $asset: "@files/dot.png" }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var files = await SnapshotAsync(folder);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        AssertSameFiles(files, await SnapshotAsync(folder), "unchanged export");
+        var beforeApply = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(beforeApply, (await GetAsync(cli, asset))["fields"]!.ToJsonString());
+    }
+
+    // 5. An image only in nb is read in nb: its own step gets nb and the file replaced in its draft is downloaded.
+    [Fact]
+    public async Task An_image_only_in_nb_is_read_in_nb_and_its_draft_file_is_downloaded()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    locale: en\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: nb\n    fields: { slug: one, heading: En, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Norsk } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal("[\"nb\"]", (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString());
+        var two = Convert.FromBase64String(Png2);
+        (await cli.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();
+        await UpdateAsync(cli, asset, new JsonObject { ["blob"] = new JsonObject { ["sha256"] = Sha(two), ["name"] = "two.png" } });
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var image = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("nb", (string?)image["locale"]);
+        var reference = (string?)image["fields"]!["blob"]!["$blob"];
+        Assert.NotNull(reference);
+        Assert.Equal(Sha(two), Sha(await File.ReadAllBytesAsync(Path.Combine(folder, reference![1..]), Ct)));
+        var sourceFields = (await GetAsync(cli, asset))["fields"]!["blob"]!.ToJsonString();
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(sourceFields, (await GetAsync(to, asset))["fields"]!["blob"]!.ToJsonString());
+        Assert.Equal("[\"nb\"]", (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
+    }
+
+    // 6a. Naming only the two articles still makes the image another entry refers to.
+    [Fact]
+    public async Task An_export_naming_only_some_entries_still_makes_the_image_they_refer_to()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", asset)));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", Id("one"), Id("two"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [],
+            w => w.Contains("No step of the plan makes or names", StringComparison.OrdinalIgnoreCase));
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Contains(steps, s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal((await GetAsync(cli, Id("two")))["fields"]!.ToJsonString(), (await GetAsync(to, Id("two")))["fields"]!.ToJsonString());
+    }
+
+    // 6b. A translation of any entry whose texts are all empty is warned about, not silently lost.
+    [Fact]
+    public async Task An_entry_translation_whose_texts_are_all_empty_exports_a_warning()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: kari\n    locale: en\n    fields: { name: Kari, bio: One }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var author = Id("kari");
+        (await cli.RunAsync("locale", "add", author, "nb", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", author);
+        Assert.Equal("[\"en\",\"nb\"]", (await GetAsync(cli, author))["sys"]!["locales"]!.ToJsonString());
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Contains($"The entry {author} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.",
+            export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("[\"en\"]", (await GetAsync(to, author))["sys"]!["locales"]!.ToJsonString());
+    }
+
+    // 7a. An unchanged export with an explicit { sha256, name } create blob downloads nothing and leaves the plan.
+    [Fact]
+    public async Task An_unchanged_export_into_with_an_explicit_create_blob_downloads_nothing()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("upload", Path.Combine(folder, "files", "dot.png"))).Ok();
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: pic\n    locale: en\n    fields: { blob: { sha256: \"" + sha + "\", name: dot.png }, alt: Dot }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var files = await SnapshotAsync(folder);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        AssertSameFiles(files, await SnapshotAsync(folder), "unchanged export");
+        var expected = (await GetAsync(cli, Id("pic")))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(expected, (await GetAsync(cli, Id("pic")))["fields"]!.ToJsonString());
+    }
+
+    // 7b. An unchanged export where a later set step replaces the blob downloads nothing and leaves the plan.
+    [Fact]
+    public async Task An_unchanged_export_into_with_a_later_set_step_replacing_the_blob_downloads_nothing()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: pic\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Dot }\n"
+            + "  - set: { $key: pic }\n    fields: { blob: { $blob: \"@files/dot.png\", name: set.png, focalPoint: { x: 0.5, y: 0.5 } } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var files = await SnapshotAsync(folder);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        AssertSameFiles(files, await SnapshotAsync(folder), "unchanged export");
+        var expected = (await GetAsync(cli, Id("pic")))["fields"]!.ToJsonString();
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Equal(expected, (await GetAsync(cli, Id("pic")))["fields"]!.ToJsonString());
+    }
+
 }
