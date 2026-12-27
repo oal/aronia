@@ -112,7 +112,10 @@ internal static class DoctorCommand
         }
         catch (CliProblemException e)
         {
-            add("manifest", "error", e.Problem.Message, $"dotnet build {context.Display(config.ModelDirectory!)}", null);
+            // A manifest this CLI is too old to read needs a newer CLI: building the model again changes nothing.
+            var fix = e.Problem.Reason is "unsupportedManifest" or "unsupportedFieldKind"
+                ? Invocation.UpdateCommand() : $"dotnet build {context.Display(config.ModelDirectory!)}";
+            add("manifest", "error", e.Problem.Message, fix, null);
         }
     }
 

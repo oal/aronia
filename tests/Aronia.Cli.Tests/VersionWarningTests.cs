@@ -141,7 +141,7 @@ public sealed class VersionWarningTests : IDisposable
     {
         var problem = await CodegenProblemAsync("""{ "formatVersion": 2, "hash": "sha256:0" }""", processPath, command);
         Assert.Equal("unsupportedManifest", (string?)problem["reason"]);
-        Assert.Equal(expected, (string?)problem["fix"]!["command"]);
+        Assert.Equal(expected + (expected.StartsWith("dotnet tool", StringComparison.Ordinal) ? Prerelease : ""), (string?)problem["fix"]!["command"]);
     }
 
     [Theory]
@@ -155,7 +155,34 @@ public sealed class VersionWarningTests : IDisposable
             """{ "formatVersion": 1, "hash": "sha256:0", "types": [ { "key": "page", "name": "Page", "kind": "page", "fields": [ { "key": "where", "kind": "vector" } ] } ] }""",
             processPath, command);
         Assert.Equal("unsupportedFieldKind", (string?)problem["reason"]);
-        Assert.Equal(expected, (string?)problem["fix"]!["command"]);
+        Assert.Equal(expected + (expected.StartsWith("dotnet tool", StringComparison.Ordinal) ? Prerelease : ""), (string?)problem["fix"]!["command"]);
+    }
+
+    // The CLI under test may be a release or a preview.
+    private static string Prerelease => CliOutput.Version.Split('+')[0].Contains('-', StringComparison.Ordinal) ? " --prerelease" : "";
+
+    [Theory]
+    [InlineData("0.1.0-preview.24", " --prerelease")]
+    [InlineData("0.1.0-preview.24+abc", " --prerelease")]
+    [InlineData("1.0.0", "")]
+    [InlineData("1.0.0+build-5", "")]
+    public void A_preview_of_the_cli_is_updated_to_a_newer_preview(string current, string option)
+    {
+        Assert.Equal("dotnet tool update -g Aronia.Cli" + option, Invocation.UpdateCommand(current: current));
+        Assert.Equal("dotnet tool update -g Aronia.Cli --version 1.2.3", Invocation.UpdateCommand("1.2.3", current));
+    }
+
+    [Theory]
+    [InlineData("""{ "formatVersion": 2, "hash": "sha256:0" }""", true)]
+    [InlineData("not json", false)]
+    public async Task Doctor_says_to_update_the_cli_for_a_manifest_it_is_too_old_to_read(string manifest, bool update)
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "Model"));
+        File.WriteAllText(Path.Combine(_dir, "aronia.json"), """{ "model": "Model" }""");
+        File.WriteAllText(Path.Combine(_dir, "Model", "aronia.schema.json"), manifest);
+        var finding = await DoctorFindingAsync("manifest");
+        Assert.Equal("error", (string?)finding["severity"]);
+        Assert.Equal(update ? "dotnet tool update -g Aronia.Cli" + Prerelease : "dotnet build Model", (string?)finding["fix"]!["command"]);
     }
 
     private async Task<JsonObject> CodegenProblemAsync(string manifest, string processPath, string? command)
@@ -189,7 +216,9 @@ public sealed class VersionWarningTests : IDisposable
         Assert.Null(finding["fix"]);
     }
 
-    private async Task<JsonNode> DoctorVersionFindingAsync()
+    private Task<JsonNode> DoctorVersionFindingAsync() => DoctorFindingAsync("version");
+
+    private async Task<JsonNode> DoctorFindingAsync(string check)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -197,7 +226,7 @@ public sealed class VersionWarningTests : IDisposable
         // The fake host has no operations, so doctor's schema check is an error and its exit code is 5; the version finding is already there.
         Assert.True(exit is 0 or 5, $"exit {exit}\nstdout: {output}\nerror: {error}");
         var json = (JsonObject)JsonNode.Parse(output.ToString())!;
-        return json["data"]!["findings"]!.AsArray().Single(f => (string?)f!["check"] == "version")!;
+        return json["data"]!["findings"]!.AsArray().Single(f => (string?)f!["check"] == check)!;
     }
 
     private CliContext Context(TextWriter output, TextWriter error) => new()

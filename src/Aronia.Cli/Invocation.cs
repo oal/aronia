@@ -32,15 +32,20 @@ internal static class Invocation
     /// <summary>
     /// The command that updates this CLI, fitting how it was started: the project's local tool
     /// (<c>dotnet aronia</c>), a global tool (<c>aronia</c>) or the npm package (<c>npx aronia-cms</c>), with a version
-    /// to install when given. A custom <c>ARONIA_COMMAND</c> gets prose to update the CLI, whose install is unknown.
+    /// to install when given. Without one, a prerelease of the CLI (<paramref name="current"/>, else this one) asks for
+    /// prereleases too, which <c>dotnet tool</c> otherwise doesn't find. A custom <c>ARONIA_COMMAND</c> gets prose to
+    /// update the CLI, whose install is unknown.
     /// </summary>
-    public static string UpdateCommand(string? version = null) => Prefix switch
+    public static string UpdateCommand(string? version = null, string? current = null) => Prefix switch
     {
-        "dotnet aronia" => version is null ? "dotnet tool update --local aronia.cli" : $"dotnet tool update --local aronia.cli --version {version}",
-        Plain => version is null ? "dotnet tool update -g Aronia.Cli" : $"dotnet tool update -g Aronia.Cli --version {version}",
+        "dotnet aronia" => version is null ? "dotnet tool update --local aronia.cli" + Prerelease(current) : $"dotnet tool update --local aronia.cli --version {version}",
+        Plain => version is null ? "dotnet tool update -g Aronia.Cli" + Prerelease(current) : $"dotnet tool update -g Aronia.Cli --version {version}",
         "npx aronia-cms" => version is null ? "npm install --save-exact aronia-cms" : $"npm install --save-exact aronia-cms@{version}",
         _ => version is null ? "update the CLI" : $"update the CLI to Aronia {version}",
     };
+
+    private static string Prerelease(string? current) =>
+        (current ?? Output.CliOutput.Version).Split('+')[0].Contains('-', StringComparison.Ordinal) ? " --prerelease" : "";
 
     /// <summary>Makes <see cref="Prefix"/> the given run's, for the rest of the run.</summary>
     internal static void Use(CliContext context) => Current.Value = Detect(context.GetEnvironmentVariable, context.ProcessPath);
