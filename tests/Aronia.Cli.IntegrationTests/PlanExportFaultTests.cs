@@ -1945,7 +1945,7 @@ public sealed class PlanExportFaultTests
         Assert.Equal([TranslationWarning("asset", asset, "nb")], TranslationWarnings(export));
     }
 
-    private sealed class RichTextAuthorModel : IContentModel
+    private sealed class DefaultsModel : IContentModel
     {
         private const string Hash = "sha256:richtextauthor00000000000000000";
 
@@ -1958,6 +1958,22 @@ public sealed class PlanExportFaultTests
             var body = Fields("article").OfType<JsonObject>().Single(f => (string?)f["key"] == "body").DeepClone();
             body["key"] = "abody";
             Fields("author").Add(body);
+            var imageBody = body.DeepClone();
+            imageBody["key"] = "ibody";
+            Fields("image").Add(imageBody);
+            JsonNode Field(string key, string kind, bool nullable, JsonNode value)
+            {
+                var field = Fields("author").OfType<JsonObject>().Single(f => (string?)f["key"] == "bio").DeepClone();
+                field["key"] = key;
+                field["kind"] = kind;
+                field["nullable"] = nullable;
+                field["default"] = value;
+                return field;
+            }
+            var mood = Field("mood", "text", true, "Glad");
+            var active = Field("active", "boolean", false, true);
+            Fields("author").Add(mood);
+            Fields("author").Add(active);
             manifest["hash"] = Hash;
             return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
         }
@@ -1968,15 +1984,19 @@ public sealed class PlanExportFaultTests
     [InlineData("""{ $markdown: "Hei" }""", true)]
     [InlineData("""{ $html: "<p>Hei</p>" }""", true)]
     [InlineData("""{ type: doc, attrs: { schemaVersion: 1 }, content: [{ type: paragraph, content: [{ type: text, text: Hei }] }] }""", true)]
+    [InlineData("""{ $markdown: "@texts/hei.md" }""", true)]
     [InlineData("""{ $markdown: "Hei" }""", false)]
+    [InlineData("""{ $markdown: "@texts/hei.md" }""", false)]
     [InlineData("""{ $html: "<p>Hei</p>" }""", false)]
     public async Task A_translation_with_only_rich_text_warns_when_that_is_empty(string body, bool cleared)
     {
-        await using var source = await SampleHost.StartAsync<RichTextAuthorModel>();
-        await using var target = await SampleHost.StartAsync<RichTextAuthorModel>();
+        await using var source = await SampleHost.StartAsync<DefaultsModel>();
+        await using var target = await SampleHost.StartAsync<DefaultsModel>();
         var (cli, folder) = await SessionAsync(source);
         using var session = cli;
         var author = Id("ola");
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await WriteAsync(folder, "texts/hei.md", "Hei\n");
         var plan = await WriteAsync(folder, "plan.yaml", Plan(
             "  - create: author\n    key: ola\n    locale: en\n    fields: { name: Ola, bio: Hi }\n"
             + $"  - set: {{ $key: ola }}\n    locale: nb\n    fields: {{ abody: {body} }}\n"));
@@ -2041,5 +2061,91 @@ public sealed class PlanExportFaultTests
         {
             Assert.Equal((await GetAsync(cli, id))["fields"]!.ToJsonString(), (await GetAsync(to, id))["fields"]!.ToJsonString());
         }
+    }
+
+    // The check counts the text this export writes to a file, not the one the file held before.
+    [Fact]
+    public async Task A_translation_whose_text_file_gets_its_first_text_does_not_warn()
+    {
+        await using var source = await SampleHost.StartAsync<DefaultsModel>();
+        await using var target = await SampleHost.StartAsync<DefaultsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await WriteAsync(folder, "texts/hei.md", "");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: en\n    fields: { name: Ola, bio: Hi }\n"
+            + "  - set: { $key: ola }\n    locale: nb\n    fields: { active: false, abody: { $markdown: \"@texts/hei.md\" } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, author, JsonNode.Parse("""
+            { "active": true, "abody": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Ny" }] }] } }
+            """)!.AsObject(), "nb");
+        await ConfirmedAsync(cli, "publish", author);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal("Ny\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "hei.md"), Ct));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Contains("nb", Locales(await GetAsync(to, author)));
+        Assert.Empty(TranslationWarnings(export));
+    }
+
+    // Null is a value of its own for a field whose default is something else.
+    [Theory]
+    [InlineData("null", false)]
+    [InlineData("Sur", true)]
+    public async Task A_translation_with_only_a_null_where_the_default_is_a_value_does_not_warn(string mood, bool cleared)
+    {
+        await using var source = await SampleHost.StartAsync<DefaultsModel>();
+        await using var target = await SampleHost.StartAsync<DefaultsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var author = Id("ola");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: ola\n    locale: en\n    fields: { name: Ola, bio: Hi }\n"
+            + $"  - set: {{ $key: ola }}\n    locale: nb\n    fields: {{ mood: {mood} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        if (cleared)
+        {
+            await UpdateAsync(cli, author, new JsonObject { ["mood"] = null }, "nb");
+            await ConfirmedAsync(cli, "publish", author);
+        }
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var nb = await GetAsync(to, author, "nb");
+        Assert.Contains("nb", Locales(nb));
+        Assert.Null(nb["fields"]!["mood"]);
+        Assert.Empty(TranslationWarnings(export));
+    }
+
+    // An image's rich text the plan never mentions is its default, so nothing is written for it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unchanged_plan_stays_as_written_when_images_have_rich_text(bool createStep)
+    {
+        await using var source = await SampleHost.StartAsync<DefaultsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            (createStep ? $"  - create: image\n    id: {asset}\n    locale: en\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot }}\n" : "")
+            + DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png" }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var written = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(written, await File.ReadAllTextAsync(plan, Ct));
     }
 }

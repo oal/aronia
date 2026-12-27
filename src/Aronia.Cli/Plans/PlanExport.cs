@@ -168,7 +168,7 @@ internal static class PlanExport
         }
 
         static string NormId(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
-        static bool PlainIsDefault(ManifestField field, JsonNode? value) => value is null || PlainEqual(value, PlanValues.Fill(field));
+        static bool PlainIsDefault(ManifestField field, JsonNode? value) => (value is null && field.Kind == "richText") || PlainEqual(value, PlanValues.Fill(field));
         static bool PlainEqual(JsonNode? a, JsonNode? b)
         {
             static bool IsNull(JsonNode? n) => n is null || n is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null;

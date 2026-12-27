@@ -534,7 +534,7 @@ internal sealed class PlanImages
             {
                 continue;
             }
-            if (_mapper!.Same(host.Value, PlanValues.Fill(host.Field), true, host.Field))
+            if (_mapper!.IsDefault(host.Value, host.Field, fromPlan: false))
             {
                 continue;
             }
@@ -609,7 +609,7 @@ internal sealed class PlanImages
         }
         PlanWriters.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
         {
-            if (_mapper!.Same(hostValue, PlanValues.Fill(field), true, field))
+            if (_mapper!.IsDefault(hostValue, field, fromPlan: false))
             {
                 return null;
             }

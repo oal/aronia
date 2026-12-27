@@ -41,6 +41,9 @@ internal sealed class PlanValueMapper
     private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
+
+    // Merging compares with the files as they are; the check after it needs them as they will be.
+    private bool _readPendingWrites;
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
     private string? _locale;
 
@@ -95,12 +98,28 @@ internal sealed class PlanValueMapper
         return beforePresent && !richText && Equal(normalizedStored, expanded);
     }
 
-    /// <summary>Whether applying the plan's node stores what the field has when nothing is written: null or its default. Rich text counts by its document.</summary>
-    public bool IsDefault(JsonNode? planValue, ManifestField field)
+    /// <summary>
+    /// Whether a value, the plan's or with <paramref name="fromPlan"/> false the host's, is what the field has when nothing
+    /// is written. Rich text counts by its document, a text file by what this run writes to it.
+    /// </summary>
+    public bool IsDefault(JsonNode? node, ManifestField field, bool fromPlan = true)
     {
         _json.Clear();
-        return Expand(planValue, field, fromPlan: true, record: false) is not { } value
-            || Equal(Expand(PlanValues.Fill(field), field, fromPlan: false, record: false), value);
+        _readPendingWrites = true;
+        try
+        {
+            var value = Expand(node, field, fromPlan, record: false);
+            if (value is null && field.Kind == "richText")
+            {
+                return true;
+            }
+            var fill = Expand(PlanValues.Fill(field), field, !fromPlan, record: false);
+            return fromPlan ? Equal(fill, value) : Equal(value, fill);
+        }
+        finally
+        {
+            _readPendingWrites = false;
+        }
     }
 
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
@@ -1271,6 +1290,14 @@ internal sealed class PlanValueMapper
 
     private string? ReadReference(string reference)
     {
+        if (_readPendingWrites && _pendingWrites.Count > 0)
+        {
+            var target = Path.GetFullPath(PathOf(reference));
+            if (_pendingWrites.FirstOrDefault(w => Path.GetFullPath(w.Path) == target).Text is { } pending)
+            {
+                return pending;
+            }
+        }
         try
         {
             var path = PlanFile.ResolveReference(reference, _folder, _display);
