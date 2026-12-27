@@ -1,4 +1,4 @@
-// The compare route's Reviewed ticks (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): a reviewer's own notes on
+// A review's Reviewed ticks (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): a reviewer's own notes on
 // where they are, kept in this browser per person and changeset (`aronia:reviewed:{user}:{changeset}`), never sent to the
 // host (an approval stays the only decision it stores). Each tick is bound to the entry's fingerprint (its parts'
 // revisions in an open changeset), so an edit clears that entry's tick and no other. Signing out forgets them all, as it

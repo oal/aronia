@@ -10,8 +10,8 @@ type AdminRouter = ReturnType<typeof createAdminRouter>;
 /** The entry editor on the article, in Spring issue (the demonstration's first step). */
 export const editorPath = `/entries/${ids.article}?locale=en&changeset=${ids.springIssue}`;
 
-/** The compare route on the changeset the editor works in (M24): its article's changed text beside its page. */
-export const comparePath = `/changesets/${ids.springIssue}/compare`;
+/** The review of the changeset the editor works in (M24): its article's changed text beside its page. */
+export const comparePath = `/changesets/${ids.springIssue}`;
 const reviewPath = `/changesets/${ids.claude}`;
 
 export function DemoSwitch({ router }: { router: AdminRouter }) {

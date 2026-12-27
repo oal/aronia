@@ -1,4 +1,4 @@
-// A changeset's decision, shared by its page and the compare route (M24): its diff read page after page as one, and
+// A changeset's decision, as its review takes it (M24): its diff read page after page as one, and
 // Approve and Reject with what a person reviewed (the content hash they opened, sent with Approve, never a newer one),
 // a comment, and the step-up round trip (what to approve kept in this tab, only a nonce in the return URL). The core
 // decides every call; this holds no rule.

@@ -1,9 +1,8 @@
 // Comparing a published changeset on its pages (M24-B2, docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host:
-// each side on a version-overlay token (before, after), the sides named for a published changeset, when and by whom in the bar
+// each side on a version-overlay token (before, after), the sides named for a published changeset, when and by whom in the panel
 // instead of a decision, its entries from changesets.compare with their notes (changed again since, before missing, moved) and
-// placeholders (created, unpublished), the drawer's field changes from entries.diff between the versions, Checked ticks bound
-// to the versions it published, a token the Query API calls outdated made again unasked (and said only if that fails too), and
-// the changeset's page listing its entries with Compare.
+// placeholders (created, unpublished), the panel's field changes from entries.diff between the versions, Checked ticks bound
+// to the versions it published, and a token the Query API calls outdated made again unasked (and said only if that fails too).
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,18 +113,18 @@ describe("comparing a published changeset", () => {
       </FakeAdmin>,
     );
     // Contact changed text only: it opens on Text and page.
-    await waitFor(() => expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("both"));
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".review-workspace")?.dataset["view"]).toBe("both"));
     const rail = screen.getByTestId("compare-rail");
     fireEvent.click(within(rail).getByText("Board members"));
     await waitFor(() => expect((router.state.location.search as { entry?: string }).entry).toBe(ids.board));
     await waitFor(() => expect(waited).toBe(true));
     // Pending isn't a diff without parts (which would open Pages): the previous view stays Both until the diff arrives.
-    expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("both");
+    expect(document.querySelector<HTMLElement>(".review-workspace")?.dataset["view"]).toBe("both");
     expect(screen.getByTestId("compare-diff")).toBeTruthy();
     release();
     // Board members moved, so once its diff is known it opens on Pages.
-    await waitFor(() => expect(document.querySelector<HTMLElement>(".compare-workspace")?.dataset["view"]).toBe("pages"));
-    expect(screen.getByTestId("compare-drawer")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".review-workspace")?.dataset["view"]).toBe("pages"));
+    expect(screen.queryByTestId("compare-diff")).toBeNull();
   });
 
   it("labels each side's outline with the title the entry had there: Before with the version it replaced (id@version)", async () => {
@@ -164,7 +163,7 @@ describe("comparing a published changeset", () => {
 
   it("shows the field changes between the versions it replaced and published, from nothing for a part it created", async () => {
     const { fake } = open(at());
-    const drawer = await screen.findByTestId("compare-drawer");
+    const drawer = await screen.findByTestId("compare-rail");
     await waitFor(() => expect(within(drawer).getAllByText(/with coffee/).length).toBeGreaterThan(0));
     const garden = entryOf(ids.gardenTalk).parts[0]!;
     const diffs = () => fake.calls.filter((c) => pathOf(c).endsWith("/diff")).map((c) => new URL(c.path, "https://cms.example.com"));
@@ -173,8 +172,8 @@ describe("comparing a published changeset", () => {
     const rail = screen.getByTestId("compare-rail");
     fireEvent.click(within(rail).getByText("Spring opening hours"));
     await waitFor(() => expect(diffs().some((u) => u.pathname.includes(ids.springHours) && u.searchParams.get("from") === "none")).toBe(true));
-    // An open changeset's diff (changesets.diff) says nothing of a published one: it isn't what the drawer shows.
-    expect(within(screen.getByTestId("compare-drawer")).queryByText("No field changes")).toBeNull();
+    // An open changeset's diff (changesets.diff) says nothing of a published one: it isn't what the panel shows.
+    expect(within(rail).queryByText("No field changes")).toBeNull();
   });
 
   it("ticks Checked, bound to the versions it published", async () => {
@@ -184,7 +183,6 @@ describe("comparing a published changeset", () => {
     expect(screen.getByTestId("compare-progress").textContent).toBe("Checked 0 of 5");
     fireEvent.click(within(rail).getAllByRole("checkbox")[0]!);
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Checked 1 of 5"));
-    expect(within(screen.getByTestId("compare-drawer")).getByText("Checked")).toBeTruthy();
     const kept = JSON.parse(localStorage.getItem(`aronia:reviewed:ola@example.com:${CS}`) ?? "{}") as Record<string, string>;
     expect(kept[ids.gardenTalk]).toBe(publishedFingerprint(entryOf(ids.gardenTalk)));
     expect(publishedFingerprint(entryOf(ids.gardenTalk))).toContain(entryOf(ids.gardenTalk).parts[0]!.after!);
@@ -213,26 +211,16 @@ describe("comparing a published changeset", () => {
   });
 });
 
-describe("a published changeset's page", () => {
-  it("lists what it published from changesets.compare, with Compare on pages and Compare per entry", async () => {
-    const fake = fakeHost(publishedCompareHost());
-    render(
-      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
-        <RouterProvider router={memoryRouter(`/admin/changesets/${CS}`)} />
-      </FakeAdmin>,
-    );
-    const list = await screen.findByTestId("published-entries");
-    expect(within(list).getAllByTestId("published-entry")).toHaveLength(5);
-    expect(within(list).getByText("Changed again since")).toBeTruthy();
-    expect(within(list).getByText("Unpublished")).toBeTruthy();
-    expect(screen.queryByText("It changes nothing.")).toBeNull();
-    expect((await screen.findByTestId("changeset-compare")).getAttribute("href")).toBe(`/admin/changesets/${CS}/compare`);
-    expect(within(list).getAllByTestId("entry-compare")[0]!.getAttribute("href")).toBe(`/admin/changesets/${CS}/compare?entry=${ids.gardenTalk}`);
-    expect(screen.queryByTestId("changeset-preview")).toBeNull();
-    // Its own list, under its own heading; not the open changeset's entries (its drafts are gone) or "what publishing it changes".
-    expect(screen.getByRole("list", { name: "Entries it published" })).toBe(list);
-    expect(screen.queryByText("What publishing it changes")).toBeNull();
-    expect(screen.queryByTestId("add-entry")).toBeNull();
+describe("a published changeset's panel", () => {
+  it("lists what it published from changesets.compare, with nothing to do to it", async () => {
+    open(at());
+    const rail = await screen.findByTestId("compare-rail");
+    expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(5);
+    expect(within(rail).getByText("Changed again since")).toBeTruthy();
+    expect(within(rail).getByText("Taken down")).toBeTruthy();
+    for (const id of ["changeset-preview", "add-entry", "review-remove", "review-more", "validation-problems"]) expect(screen.queryByTestId(id), id).toBeNull();
+    // It leads to the entry as it is now, outside the changeset.
+    expect(within(rail).getByTestId("review-edit").getAttribute("href")).toBe(`/admin/entries/${ids.gardenTalk}`);
   });
 });
 

@@ -85,22 +85,23 @@ describe("the changeset review page's diff pages", () => {
     renderAt(`/admin/changesets/${ID}`, fake);
 
     // The first page is shown while the rest loads; Approve waits.
-    expect(await screen.findByText("Article 1")).toBeTruthy();
+    expect((await screen.findAllByText("Article 1")).length).toBeGreaterThan(0);
     expect((await screen.findByTestId("diff-progress")).textContent).toContain("2 of 3 entries");
-    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("compare-approve").disabled).toBe(true);
 
     release();
     expect(await screen.findByText("Article 3")).toBeTruthy();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("compare-approve").disabled).toBe(false));
     expect(screen.queryByTestId("diff-progress")).toBeNull();
-    expect(screen.getByTestId("diff-count").textContent).toBe("3 entries.");
+    expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 0 of 3");
 
     const reads = fake.calls.filter((c) => c.path.startsWith(`${BASE}/changesets/${ID}/diff`)).map((c) => new URL(c.path, "https://cms.example.com").searchParams);
     expect(reads.map((q) => [q.get("limit"), q.get("cursor")])).toEqual([
       [String(DIFF_PAGE_SIZE), null],
       [String(DIFF_PAGE_SIZE), "c2"],
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByTestId("compare-approve"));
+    fireEvent.click(await screen.findByTestId("compare-approve-submit"));
     await waitFor(() => expect(fake.calls.find((c) => c.path.endsWith("/approve"))?.body).toEqual({ contentHash: "sha256:one" }));
   });
 
@@ -114,11 +115,12 @@ describe("the changeset review page's diff pages", () => {
     });
     renderAt(`/admin/changesets/${ID}`, fake);
     expect(await screen.findByText("Article 2")).toBeTruthy();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("compare-approve").disabled).toBe(false));
     // The fingerprint is behind a disclosure, shortened, with the whole one in its title.
     expect(screen.getByTestId("content-hash").querySelector("code")?.getAttribute("title")).toBe("sha256:two");
     expect(fake.calls.filter((c) => c.path.startsWith(`${BASE}/changesets/${ID}/diff`)).length).toBeGreaterThanOrEqual(3);
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByTestId("compare-approve"));
+    fireEvent.click(await screen.findByTestId("compare-approve-submit"));
     await waitFor(() => expect(fake.calls.find((c) => c.path.endsWith("/approve"))?.body).toEqual({ contentHash: "sha256:two" }));
   });
 

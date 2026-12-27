@@ -176,6 +176,7 @@ describe("preview per site", () => {
     expect(screen.queryByTestId("changeset-preview")).toBeNull();
     cleanup();
     renderAt(`/admin/changesets/${changesets.april}`, fakeHost(changesetHost(changesets.april, { twoSites: true })), { previewUrl: PREVIEW });
+    fireEvent.click(await screen.findByTestId("review-more"));
     expect(await screen.findByTestId("changeset-preview")).toBeTruthy();
     expect((screen.getAllByTestId("changeset-sites")[0])?.textContent).toContain("Touches Events and Library");
   });

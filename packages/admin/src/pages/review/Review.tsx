@@ -321,7 +321,9 @@ export function Review({ view, published, loaded, complete, fetching, error, val
       </p>
     ) : view.state === "abandoned" ? null : (
       <p className="review-no-page" data-testid="changeset-no-preview">
-        {t(!anyPreview ? "review.noPage.host" : !mayPreview ? "compare.noPreview.text" : "compare.noPage.text")}
+        {anyPreview && mayPreview && touched.length > 0 && !touched.some(hasPreview)
+          ? t("review.preview.unavailable", { sites: i18n.list(touched.map((site) => siteLabelOf(sites, site, i18n.lang))) })
+          : t(!anyPreview ? "review.noPage.host" : !mayPreview ? "compare.noPreview.text" : "compare.noPage.text")}
       </p>
     );
   const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
