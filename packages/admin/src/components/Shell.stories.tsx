@@ -4,7 +4,7 @@ import { ContentLayout, useContentModel, useSiteLocale } from "../pages/content/
 import { ContentTree } from "../pages/content/ContentTree.js";
 import { SitesOverview } from "../pages/content/SitesOverview.js";
 import { ChangesetList } from "../pages/ChangesetList.js";
-import { Home } from "../pages/Home.js";
+import { Welcome } from "../pages/Start.js";
 import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin, settingsHost } from "../../testing/fixtures.js";
 import { bigSite, bigSiteHost } from "../../testing/bigSite.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
@@ -26,10 +26,17 @@ function TreePage() {
   );
 }
 
+/** What `/admin` shows without a page to open. */
+function WelcomePage() {
+  const { model } = useContentModel();
+  const { site } = useSite();
+  return <Welcome model={model} site={site} problem={null} empty />;
+}
+
 function ShellAt({ path, page }: { path: string; page: "home" | "tree" | "changesets" }) {
   return (
     <StoryRouter path={path}>
-      <Frame>{page === "home" ? <Home /> : page === "changesets" ? <ChangesetList filters={{}} /> : <TreePage />}</Frame>
+      <Frame>{page === "home" ? <WelcomePage /> : page === "changesets" ? <ChangesetList filters={{}} /> : <TreePage />}</Frame>
     </StoryRouter>
   );
 }
@@ -48,7 +55,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Home in the shared draft: a plain bar. */
+/** The welcome in the shared draft: a plain bar. */
 export const SharedDraft: Story = {};
 
 /** The page tree while the tab works in a changeset: the bar's edge, the switch filled. */
@@ -62,12 +69,12 @@ export const AgentsChangeset: Story = {
   parameters: { workingIn: changesets.claude },
 };
 
-/** Two sites: the site switcher in the Site tab, on All sites (Ola reads both); Home's lists cover every site. */
+/** Two sites: the site switcher in the Site tab, on All sites (Ola reads both). */
 export const TwoSites: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true }) },
 };
 
-/** Two sites, the library's chosen: Home follows it. */
+/** Two sites, the library's chosen: the tree follows it. */
 export const TwoSitesOneChosen: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true }), site: "main" },
 };
@@ -114,7 +121,7 @@ function FilledPage() {
   useBreadcrumbs([{ label: "Content", to: "/content" }, { label: "Spring opening hours at the main library" }]);
   return (
     <>
-      <Home />
+      <WelcomePage />
       <BarSlot place="modes">
         <div className="story-row" role="group" aria-label="View">
           <Button size="sm">Browse</Button>

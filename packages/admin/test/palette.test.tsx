@@ -1,11 +1,12 @@
-// M14-B, global search against the fake host: Ctrl/Cmd-K opens the palette from anywhere; typing searches the tab's
+// M14-B, global search against the fake host: Ctrl/Cmd-K goes to the box in the panel from anywhere; typing searches the tab's
 // layer (entries.search) and lists each entry with its type, status and address; a pasted path or URL opens the page the
 // core resolves (entries.get takes it where it takes an entry); quick actions (new entry, go to a section) and recent
 // entries; combobox and listbox semantics with the keyboard; English and Norwegian.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isPaletteKey } from "../src/components/CommandPalette.js";
 import { readRecent, rememberRecent } from "../src/model/recent.js";
+import { libraryHost } from "../testing/fixtures.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
 
 // The panel stands open beside the page.
@@ -94,19 +95,25 @@ function host(extra: Handler = () => undefined) {
   });
 }
 
-async function openPalette(keys: { metaKey?: boolean } = {}) {
-  fireEvent.keyDown(document.body, { key: "k", ...(keys.metaKey ? { metaKey: true } : { ctrlKey: true }) });
+/** The frame, with what the person may do and the site known. */
+async function frame(site = "Site") {
+  await screen.findByRole("tab", { name: site });
+  await screen.findByTestId("welcome");
+}
+
+async function openPalette() {
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   const palette = await screen.findByTestId("palette");
-  return { palette, input: within(palette).getByRole("combobox") };
+  return { palette, input: screen.getByTestId("palette-input") };
 }
 
 const options = (palette: HTMLElement) => within(palette).queryAllByRole("option");
 
 describe("global search", () => {
-  it("opens with Ctrl-K (off a Mac) and the panel's button, focused on the combobox, and closes with its button", async () => {
+  it("opens with Ctrl-K (off a Mac) and with a press in the box, focused on the combobox, and closes with its button", async () => {
     renderAt("/admin/", host());
-    await screen.findByRole("navigation", { name: "Sections" });
-    let { input, palette } = await openPalette();
+    await frame();
+    const { input } = await openPalette();
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(input.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(input, { key: "Escape" });
@@ -115,10 +122,11 @@ describe("global search", () => {
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByTestId("palette")).toBeNull();
-    fireEvent.click(screen.getByTestId("search-button"));
-    ({ palette } = await openPalette());
+    fireEvent.click(screen.getByRole("tab", { name: "Site" }));
+    fireEvent.click(screen.getByTestId("palette-input"));
+    await screen.findByTestId("palette");
     // A visible close control (a phone has no Escape key).
-    fireEvent.click(within(palette).getByRole("button", { name: "Close search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
   });
 
@@ -136,7 +144,7 @@ describe("global search", () => {
 
   it("leaves Ctrl-K to a shortcut handled below it (the rich-text editor's link picker)", async () => {
     renderAt("/admin/", host());
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const taken = (event: KeyboardEvent) => event.preventDefault();
     document.body.addEventListener("keydown", taken);
     try {
@@ -151,10 +159,10 @@ describe("global search", () => {
   it("searches the tab's layer and lists each entry with its type, status and address, then opens one with the keyboard", async () => {
     const h = host();
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "about" } });
-    const results = await within(palette).findByRole("group", { name: "Entries" });
+    const results = await within(palette).findByRole("group", { name: "Pages" });
     const found = within(results).getAllByRole("option");
     expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About the team"]);
     expect(within(found[0]!).getByText("Page")).toBeTruthy();
@@ -185,10 +193,10 @@ describe("global search", () => {
     sessionStorage.setItem("aronia:working-in", CS);
     const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "team" } });
-    await within(palette).findByRole("group", { name: "Entries" });
+    await within(palette).findByRole("group", { name: "Pages" });
     expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/search`)!).searchParams.get("changeset")).toBe(CS);
   });
 
@@ -199,7 +207,7 @@ describe("global search", () => {
       return undefined;
     });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     let { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "/about" } });
     const address = await within(palette).findByRole("group", { name: "Address" });
@@ -248,7 +256,7 @@ describe("global search", () => {
       return undefined;
     });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette } = await openPalette();
     const recent = await within(palette).findByRole("group", { name: "Recent" });
     const shown = within(recent).getAllByRole("option");
@@ -264,14 +272,14 @@ describe("global search", () => {
     localStorage.setItem("aronia:recent:ola@example.com", JSON.stringify([{ id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null }]));
     const h = host();
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     await waitFor(() => expect(within(palette).getByRole("group", { name: "Create" })).toBeTruthy());
     expect(within(within(palette).getByRole("group", { name: "Recent" })).getByRole("option").textContent).toContain("About us");
     // Singletons are opened, not made (a page type without parent types may go at the root).
     expect(within(within(palette).getByRole("group", { name: "Create" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["New page", "New author"]);
     expect(within(within(palette).getByRole("group", { name: "Go to" })).getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Go to Home",
+      "Go to Today",
       "Go to Content",
       "Go to Assets",
       "Go to Changesets",
@@ -290,12 +298,10 @@ describe("global search", () => {
 
   it("starts a new entry from its quick action", async () => {
     renderAt("/admin/", host());
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new auth" } });
-    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New author"));
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    fireEvent.click(await within(palette).findByRole("option", { name: "New author" }));
     expect(await screen.findByRole("heading", { name: "New author" })).toBeTruthy();
   });
 
@@ -350,16 +356,14 @@ describe("global search", () => {
   const createFromPalette = async (query: string) => {
     const input = await screen.findByTestId("palette-input");
     fireEvent.change(input, { target: { value: query } });
-    await waitFor(() => expect(options(screen.getByTestId("palette")).map((o) => o.textContent)).toContain("New " + query.replace(/^new /, "")));
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    fireEvent.click(await within(screen.getByTestId("palette")).findByRole("option", { name: "New " + query.replace(/^new /, "") }));
     return screen.findByTestId("new-entry-dialog");
   };
 
   it("creates a type allowed in one site under All sites, using that site", async () => {
     const h = siteHost();
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new guide");
     expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
@@ -378,7 +382,7 @@ describe("global search", () => {
   it("uses the chosen site's default locale for a page from the palette under All sites", async () => {
     const h = siteHost({ served: localizedSites });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new page");
     fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
@@ -410,7 +414,7 @@ describe("global search", () => {
     };
     const h = siteHost({ served: localizedSites, extraTypes: [localizedGuide] });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new local guide");
     expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
@@ -430,7 +434,7 @@ describe("global search", () => {
   it("asks for the site under All sites when the type is allowed in several", async () => {
     const h = siteHost();
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new quote");
     fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
@@ -446,15 +450,13 @@ describe("global search", () => {
     sessionStorage.setItem("aronia:site", "main");
     const h = siteHost();
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new " } });
     await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author"])));
     expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
     fireEvent.change(input, { target: { value: "new quote" } });
-    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New quote"));
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    fireEvent.click(await within(palette).findByRole("option", { name: "New quote" }));
     const dialog = await screen.findByTestId("new-entry-dialog");
     expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "In main" } });
@@ -467,7 +469,7 @@ describe("global search", () => {
   it("uses the one visible site when another allowed site is not served", async () => {
     const h = siteHost({ served: [siteItems[0]!] });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new quote");
     expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
@@ -481,7 +483,7 @@ describe("global search", () => {
   it("doesn't offer a type with no visible allowed site", async () => {
     const h = siteHost({ served: [siteItems[0]!] });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new guide" } });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -492,7 +494,7 @@ describe("global search", () => {
     const third: Json = { key: "third", kind: "entry", name: "Third", label: "Third", titleField: "text", allowedSites: ["third"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] };
     const h = siteHost({ served: siteItems, extraTypes: [third] });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new third" } });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -502,7 +504,7 @@ describe("global search", () => {
   it("clears a refusal when another site is chosen in the create dialog", async () => {
     const h = siteHost({ refuseFirst: true });
     renderAt("/admin/", h);
-    await screen.findByRole("navigation", { name: "Sections" });
+    await frame();
     await openPalette();
     const dialog = await createFromPalette("new quote");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "Try again" } });
@@ -520,11 +522,251 @@ describe("global search", () => {
     });
   });
 
+  const panel = () => screen.getByTestId("panel");
+  const chosen = () => screen.getAllByRole("tab", { hidden: true }).find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
+
+  it("opens a closed panel and another tab, clears with Escape, then puts the panel, the tab and the focus back", async () => {
+    renderAt("/admin/changesets", host());
+    fireEvent.click(await screen.findByRole("tab", { name: "Today" }));
+    fireEvent.click(screen.getByTestId("panel-close"));
+    expect(panel().hidden).toBe(true);
+    const main = screen.getByRole("main");
+    main.focus();
+    const { input } = await openPalette();
+    expect(panel().hidden).toBe(false);
+    expect(chosen()).toBe("Site");
+    expect(document.activeElement).toBe(input);
+    // The site's tree gives its place to the results.
+    expect(document.querySelector<HTMLElement>(".site-tab")!.hidden).toBe(true);
+    fireEvent.change(input, { target: { value: "about" } });
+    // Pressed again: where the person came from is still the page.
+    await openPalette();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(screen.getByTestId("palette")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("palette")).toBeNull();
+    expect(panel().hidden).toBe(true);
+    expect(chosen()).toBe("Today");
+    expect(document.activeElement).toBe(main);
+  });
+
+  it("over the page: opens the panel, and closes it again with Escape and with a pick", async () => {
+    sizeWindow(390);
+    renderAt("/admin/changesets", host());
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { input } = await openPalette();
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(panel().hidden).toBe(true);
+    const again = await openPalette();
+    fireEvent.change(again.input, { target: { value: "people" } });
+    fireEvent.click(await within(again.palette).findByRole("option", { name: "Go to People" }));
+    await screen.findByRole("heading", { level: 1, name: "People" });
+    expect(panel().hidden).toBe(true);
+  });
+
+  it("isn't opened by moving through the panel with Tab, opens with ArrowDown, and closes when an empty box is left", async () => {
+    renderAt("/admin/changesets", host());
+    const input = await screen.findByTestId("palette-input");
+    act(() => input.focus());
+    expect(screen.queryByTestId("palette")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await screen.findByTestId("palette");
+    act(() => screen.getByRole("main").focus());
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    // With words in it the results stay.
+    fireEvent.change(input, { target: { value: "about" } });
+    act(() => input.focus());
+    act(() => screen.getByRole("main").focus());
+    expect(screen.getByTestId("palette")).toBeTruthy();
+  });
+
+  it("leaves a dialog its focus", async () => {
+    renderAt("/admin/", host());
+    await frame();
+    const { input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new author" } });
+    fireEvent.click(await screen.findByRole("option", { name: "New author" }));
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "k", ctrlKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("finds changesets by name and, for those who manage them, people", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "changesets.list", "users.list"] }) };
+      if (pathOf(call) === `${BASE}/changesets`) return { status: 200, body: { items: [{ id: CS, title: "About spring", kind: "named", state: "open", owner: { kind: "user", id: "ola@example.com", client: null }, version: 1, publishAt: null, createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null }], next: null } };
+      if (pathOf(call) === `${BASE}/users`) return { status: 200, body: { items: [{ id: "u1", name: "Nora Berg", email: "about@example.com", state: "active", roles: [], signIn: { passkeys: 0, password: false, providers: [] }, createdAt: "2026-11-29T09:00:00Z", lastSignInAt: null }], next: null } };
+      return undefined;
+    });
+    renderAt("/admin/", h);
+    await frame();
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "about" } });
+    expect(within(await within(palette).findByRole("group", { name: "Changesets" })).getByRole("option").textContent).toContain("About spring");
+    expect(within(await within(palette).findByRole("group", { name: "People" })).getByRole("option").textContent).toContain("Nora Berg");
+    fireEvent.change(input, { target: { value: "nothing like it" } });
+    await waitFor(() => expect(within(palette).queryByRole("group", { name: "Changesets" })).toBeNull());
+  });
+
+  it("says when nothing is found, and offers a new page with those words as its title", async () => {
+    const h = host((call) => (pathOf(call) === `${BASE}/entries/search` ? { status: 200, body: { items: [], next: null } } : undefined));
+    renderAt("/admin/", h);
+    await frame();
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "Poetry evening" } });
+    const option = await within(palette).findByRole("option", { name: "New page “Poetry evening”" });
+    expect(screen.getByTestId("palette-status").textContent).toBe("No page or entry matches “Poetry evening”.");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(option);
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Poetry evening");
+    // Given up: the words are still there.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cancel|Back/ }));
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+    expect((input as HTMLInputElement).value).toBe("Poetry evening");
+  });
+
+  const hold = () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    return { held, release: () => act(async () => (release(), await new Promise((r) => setTimeout(r, 30)))) };
+  };
+
+  it("forgets an address's answer once other words are typed", async () => {
+    const slow = hold();
+    const h = host(async (call) => {
+      if (decodeURIComponent(pathOf(call)) !== `${BASE}/entries/main:/slow`) return undefined;
+      await slow.held;
+      return { status: 200, body: entry(ABOUT, "About us") };
+    });
+    const { router } = renderAt("/admin/changesets", h);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "/slow" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(h.calls.some((c) => decodeURIComponent(pathOf(c)).endsWith("/slow"))).toBe(true));
+    fireEvent.change(input, { target: { value: "garden" } });
+    await slow.release();
+    expect((input as HTMLInputElement).value).toBe("garden");
+    expect(palette.isConnected).toBe(true);
+    expect(router.state.location.pathname).toContain("/changesets");
+  });
+
+  it("goes back only to where the person was before this visit to the box", async () => {
+    renderAt("/admin/changesets", host());
+    fireEvent.click(await screen.findByRole("tab", { name: "Today" }));
+    const { input } = await openPalette();
+    expect(chosen()).toBe("Site");
+    act(() => screen.getByRole("tab", { name: "Site" }).focus());
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    act(() => input.focus());
+    fireEvent.click(input);
+    await screen.findByTestId("palette");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("palette")).toBeNull();
+    expect(chosen()).toBe("Site");
+  });
+
+  it("offers New page itself on a host with one site, with every page type", async () => {
+    const fake = fakeHost(libraryHost());
+    renderAt("/admin/changesets", fake);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "Zebra" } });
+    const found = await within(palette).findAllByRole("option", { name: /Zebra/ });
+    expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["New page “Zebra”"]);
+    fireEvent.click(found[0]!);
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(4);
+  });
+
+  it("lets a press in the New page dialog reach its fields", async () => {
+    renderAt("/admin/changesets", fakeHost(libraryHost()));
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "Zebra" } });
+    fireEvent.click(await within(palette).findByRole("option", { name: "New page “Zebra”" }));
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    // A cancelled press doesn't move the focus.
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^Event/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const fields = await within(dialog).findAllByRole("textbox");
+    expect(fields.length).toBeGreaterThan(1);
+    for (const field of fields) expect(fireEvent.mouseDown(field)).toBe(true);
+    expect(fireEvent.mouseDown(within(palette).getAllByRole("option", { hidden: true })[0]!)).toBe(false);
+  });
+
+  it("keeps the active option when a slower answer puts others above it", async () => {
+    const slow = hold();
+    const base = libraryHost();
+    const fake = fakeHost(async (call) => {
+      if (pathOf(call) !== `${BASE}/changesets` || url(call).searchParams.get("limit") !== "200") return base(call);
+      await slow.held;
+      return { status: 200, body: { items: [{ id: CS, title: "Zebra week", kind: "named", state: "open", owner: { kind: "user", id: "ola@example.com", client: null }, version: 1, publishAt: null, createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, sites: ["main"] }], next: null } };
+    });
+    renderAt("/admin/changesets", fake);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "Zebra" } });
+    const option = await within(palette).findByRole("option", { name: "New page “Zebra”" });
+    await waitFor(() => expect(option.getAttribute("aria-selected")).toBe("true"));
+    await slow.release();
+    expect(options(palette)[0]!.textContent).toContain("Zebra week");
+    const active = document.getElementById(input.getAttribute("aria-activedescendant")!);
+    expect(active?.textContent).toBe("New page “Zebra”");
+    expect(active?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByTestId("new-entry-dialog")).toBeTruthy();
+  });
+
+  it("opens the first hit of the words typed, never of the older ones, however soon Enter comes", async () => {
+    const hit = (id: string, title: string) => ({ status: 200, body: { items: [{ entry: summary(id, title, "page", "published", null), matchedLocale: "en", score: 1 }], next: null } });
+    const h = host((call) => {
+      if (pathOf(call) !== `${BASE}/entries/search`) return undefined;
+      return url(call).searchParams.get("q") === "about" ? hit(ABOUT, "About us") : url(call).searchParams.get("q") === "about team" ? hit(STORY, "The team") : { status: 200, body: { items: [], next: null } };
+    });
+    const { router } = renderAt("/admin/changesets", h);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "about" } });
+    await within(palette).findByRole("option", { name: /About us/ });
+    fireEvent.change(input, { target: { value: "about zebra" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    // Nothing has these words: the Enter that came before it was known does nothing.
+    await within(palette).findByRole("option", { name: "New page “about zebra”" });
+    expect(screen.queryByTestId("new-entry-dialog")).toBeNull();
+    expect(router.state.location.pathname).toContain("/changesets");
+    fireEvent.change(input, { target: { value: "about team" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(router.state.location.pathname).toContain(STORY));
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(false);
+  });
+
+  it("opens a recent entry of the shared draft there, from a changeset", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    localStorage.setItem("aronia:recent:ola@example.com", JSON.stringify([{ id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null }]));
+    const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
+    const { router } = renderAt("/admin/changesets", h);
+    await screen.findByRole("heading", { level: 1, name: "Changesets" });
+    const { palette } = await openPalette();
+    const recent = await within(palette).findByRole("option", { name: /About us/ });
+    expect(recent.textContent).toContain("in the shared draft");
+    fireEvent.click(recent);
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}` && url(c).searchParams.has("changeset"))).toBe(false);
+    expect(router.state.location.search).not.toHaveProperty("changeset");
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+  });
+
   it("speaks Norwegian", async () => {
     renderAt("/admin/", host(), { browserLanguages: ["nb-NO"] });
-    await screen.findByRole("navigation", { name: "Seksjoner" });
+    await frame("Nettsted");
     const { palette, input } = await openPalette();
-    expect(input.getAttribute("aria-label")).toBe("Søk i oppføringer, lim inn en adresse eller velg en handling");
+    expect(input.getAttribute("aria-label")).toBe("Finn hva som helst: søk, lim inn en adresse eller velg en handling");
     await waitFor(() => expect(within(palette).getByRole("group", { name: "Gå til" })).toBeTruthy());
     expect(await axeViolations()).toEqual([]);
   });

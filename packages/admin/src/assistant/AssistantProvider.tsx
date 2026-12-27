@@ -69,6 +69,8 @@ export interface AssistantApi {
   opened: { current: boolean };
   /** What the person hasn't seen of the assistant, null once they have opened it. */
   waits: AssistantWaits | null;
+  /** Whether it came while the assistant was out of sight and hasn't been seen since: the frame says it aloud then. */
+  waitsUnseen: boolean;
   conversation: Conversation;
   live: LiveTurn | null;
   running: boolean;
@@ -336,14 +338,16 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   useEffect(() => {
     if (asks && !openNow.current) setUnseen(true);
   }, [asks]);
+  const waitsUnseen = unseen && !open && !running && available;
+  // A question waits until it is answered, looked at or not. The rest is only worth a mark until it is seen.
   const waits: AssistantWaits | null =
-    !unseen || open || running || !available
+    running || !available
       ? null
-      : problem !== null || stopped !== null || unsaved || endWorthSaying(conversation.end)
+      : waitsUnseen && (problem !== null || stopped !== null || unsaved || endWorthSaying(conversation.end))
         ? "unfinished"
         : conversation.pending !== null
           ? "question"
-          : conversation.messages.length > 0
+          : waitsUnseen && conversation.messages.length > 0
             ? "answered"
             : null;
 
@@ -580,6 +584,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       opener,
       opened,
       waits,
+      waitsUnseen,
       conversation,
       live,
       running,
@@ -605,7 +610,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, waits, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, waits, waitsUnseen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
