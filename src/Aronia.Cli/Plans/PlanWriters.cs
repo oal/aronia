@@ -153,7 +153,7 @@ internal sealed class PlanWriters
             {
                 if (fallback(field, fieldLocale, hostValue) is { } target)
                 {
-                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}");
+                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}", LocaleOf(target.StepLocale));
                     changed = true;
                 }
                 continue;
@@ -180,7 +180,7 @@ internal sealed class PlanWriters
             var last = writes[^1];
             if (last.Key.Whole)
             {
-                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}");
+                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}", LocaleOf(last.Writer.StepLocale));
                 // A path that can't be followed may be one the core refuses; the whole value after it says everything.
                 foreach (var writer in valid ? [last.Writer] : writers)
                 {
@@ -192,7 +192,7 @@ internal sealed class PlanWriters
             else
             {
                 var lastWhole = writes.LastOrDefault(w => w.Key.Whole);
-                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{last.Key.Head}");
+                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{last.Key.Head}", LocaleOf(last.Writer.StepLocale));
                 foreach (var writer in writers)
                 {
                     RemovePaths(writer, field, fieldLocale);
@@ -411,6 +411,10 @@ internal sealed class PlanWriters
             _renamedInPath |= RenameIn(field, value);
             updated = value?.DeepClone();
             return true;
+        }
+        if (node is null && field.Kind == "object" && PlanValues.Fill(field) is { } filled)
+        {
+            node = filled.DeepClone();
         }
         var segment = segments[index];
         if (segment.Key is { } itemKey)

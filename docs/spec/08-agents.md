@@ -675,7 +675,7 @@ publish: true
   (or `.htm`) is read relative to the plan's folder under those rules; links in it stay external links (no key links,
   no entry resolution) and `target="_blank"` never sets `newTab`. `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (the entry's own
-  `visibility` where it isn't public, its default locale's fields, reference
+  `visibility` where it isn't public, its default locale's fields, or the first locale it has a variant in, in its site's order, when it has none in the default locale, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
   earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). A reference is an id, a path or a URL (`aronia get`), and the same page named in several ways or twice is exported once. Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
@@ -697,7 +697,8 @@ publish: true
   its `after` and `before` while the page is still right after or before that one; a parent named by its `path` while
   the path still leads to the page's parent, resolved as applying resolves it, in the step's site and locale; a path
   that leads nowhere or to an unpublished page isn't the same place, and the parent is written by its key or id),
-  and gets the entry's own `visibility` (`[public]` where the plan gave one and the entry has none). A `move` step of
+  and gives the entry's own `visibility` on the last step that gave one (`[public]` where the plan gave one and the
+  entry has none), or on its create step when no step gave one and the entry's visibility isn't public. A `move` step of
   an exported entry stays while its `parent` (by `$key`, id or path) and its `after` and `before` (by `$key` or id only)
   all hold; otherwise it goes with a warning naming its step (`/steps/3`), since the create step says where the page is. A move step of an entry
   the export doesn't cover stays. A field a step writes is named by its key's first segment, through an earlier key the
@@ -714,10 +715,12 @@ publish: true
   writer of that locale, or a new `set` step after the create step for a locale the plan had none in; for an image it
   goes into the last `$asset` value of the file (in that locale for a localized field), or a new `create` step when no
   such value exists. Two sites, duplicate `set` steps and a `set` step in another locale than the create step follow
-  the same rule. A field the host didn't give is left as the plan wrote it, and goes into an image's own step with a
+  the same rule. A path into an object that a whole value left out starts from the field's default, as applying does.
+  A field the host didn't give is left as the plan wrote it, and goes into an image's own step with a
   warning naming the field. A `set` step with only `visibility` stays without `fields`.
 
-  An asset the plan makes with `$asset` has no create step, so its visibility goes on a `set` step of its own (when an
+  An image's own `create` step writes its fields as a `set` step about it does. An asset the plan makes with `$asset`
+  has no create step, so its visibility goes on a `set` step of its own (when an
   exported entry refers to the asset, or the selection names or finds it; one the host can't read keeps what the plan
   says, with a warning). An image's `blob` is written by a `set` step carrying `blob` or implicitly by a `$asset`
   value, the bytes, name and focal point compared as applying gives them; an explicit `{ sha256 }` without a name is
@@ -730,13 +733,18 @@ publish: true
   it, and its `$blob` file is reused only when its SHA is the stored blob's, decided before any download, published or
   unpublished alike. An image whose blob was cleared gets a step of its own with `blob: null`; one whose blob the host
   withholds keeps the plan's value. Its uses become `$key` references and its visibility goes on its create step. An
-  asset the plan makes with `$asset` that no step makes or uses any more goes, with a warning, on its `set` step; when
+  asset the plan makes with `$asset` that no step makes or names any more goes, with a warning, on its `set` step; a
+  `set` step about an image stands after the first step that makes it, and one that only says its visibility after
+  every step that does (moved past a later writer, it takes the value that writer gave the field); when
   the image still exists on the host and the selection covers it, the same export adds its create step instead, so the
   plan says what the site has. Each `$asset` value stays as its own step and field wrote it, with its reference form
   (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field,
   or a new reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in
-  step order. References to the plan's entries are `{ $key }`, and an asset the plan names with `$asset` keeps its
-  value. Values are merged by one rule at every level.
+  step order, without the fields the asset localizes when the step's locale differs from that value's: the new step
+  doesn't set texts the site doesn't have in that locale. A translation of an asset whose localized fields are all
+  empty can't be written by a plan, since a `set` step that changes no value creates no variant, so the export says
+  with a warning that it leaves it out. References to the plan's entries are `{ $key }`, and an asset the plan names
+  with `$asset` keeps its value. Values are merged by one rule at every level.
   `Same(planNode, storedNode)` says whether applying the plan's node gives the stored node: it resolves every directive
   (`$asset`, `$key`, `$markdown`, `$html`, `$blob`, `@files` and text files), treats a missing value and `null` alike,
   and compares values in the form a write stores: numbers by value, a link's `anchor` and `query` without a leading `#`
@@ -775,8 +783,9 @@ publish: true
   item is used twice; an item matched only by its place lends its `$asset` values only to references to that same asset
   and lends no text file. Other directives compare as written, and `$localFile` is refused as `badPlan`.
   `@files`, `$blob` and text files are resolved once per value (a parsed text, a file's hash),
-  so large lists stay fast. Text files to write are collected after everything that could fail has been read and written
-  after the plan file, so a plan write that fails leaves every text file as it was. When two values the export maps name
+  so large lists stay fast. Downloaded files, the plan and its text files are written beside their final paths and
+  moved into place only after the whole export has succeeded: a failure while a file, the plan or a text file is
+  written leaves the folder as it was, with no new file and no file that was there changed. When two values the export maps name
   the same file, the first keeps it and one that says something different is written inline with a warning, across
   top-level fields and locales too. A file named by a nested
   `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
@@ -851,7 +860,9 @@ publish: true
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
   warning that the target needs the blob; a file the token can't read or the host no longer has says why it wasn't
-  exported). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  exported). A file replaced in the shared draft of a published asset is read from the Authoring API (`uploads.file`),
+  as a restricted asset's file is, so the plan is complete for an empty host; the exporter names no signed URL in its
+  output. A file that stops coming (nothing for a minute, or a connection that ends) fails the
   export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#

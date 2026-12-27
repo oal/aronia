@@ -1,0 +1,595 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Plans;
+using Aronia.Testing;
+using Example.Model;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>
+/// Faults of <c>aronia export</c> and <c>aronia export --into</c> (issues 849 to 858): an export leaves the folder as it was
+/// when it fails, exports every file and translation the host has, and writes a plan an empty host takes and the host it
+/// came from changes nothing under.
+/// </summary>
+public sealed class PlanExportFaultTests
+{
+    private const string Namespace = "7a1f4c2d-9b3e-4f8a-b6d5-0c1e2f3a4b5c";
+    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    private const string Png2 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string Id(string key) => Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), key).ToString();
+
+    private static string Sha(byte[] file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(file));
+
+    private static string AssetId(byte[] file) => Id("asset:" + Sha(file));
+
+    private static string Plan(string steps, bool publish = true) =>
+        $"version: 1\nnamespace: {Namespace}\nchangeset: {{ title: Faults }}\nsteps:\n{steps}publish: {(publish ? "true" : "false")}\n";
+
+    private static string Page(string key, string rest = "", string parent = "front") =>
+        $"  - create: landingPage\n    key: {key}\n    site: main\n{(key == parent ? "" : $"    parent: {{ $key: {parent} }}\n")}{rest}    fields: {{ slug: {key}, heading: {key} }}\n";
+
+    private static readonly string Journal =
+        "  - create: newsPage\n    key: news\n    site: main\n    parent: { $key: front }\n    fields: { slug: news, heading: News }\n"
+        + "  - create: siteSettings\n    key: settings\n    site: main\n    fields: { newsPage: { $key: news } }\n";
+
+    private static string Article(string key, string hero) =>
+        $"  - create: article\n    key: {key}\n    site: main\n    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-02, hero: {hero} }}\n";
+
+    private static async Task ConfirmedAsync(CliSession cli, params string[] args)
+    {
+        var first = await cli.RunAsync(args);
+        if (first.Exit != 0)
+        {
+            (await cli.RunAsync([.. args, "--confirm", (string)first.Problem["details"]!["confirmToken"]!])).Ok();
+        }
+    }
+
+    private static async Task EditAsync(CliSession cli, string id, string field)
+    {
+        (await cli.RunAsync("set", id, field, "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", id);
+    }
+
+    private static async Task<(CliSession Cli, string Folder)> SessionAsync(AroniaTestHost host)
+    {
+        var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "plan")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "files"));
+        await File.WriteAllBytesAsync(Path.Combine(folder, "files", "dot.png"), Convert.FromBase64String(Png), Ct);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "files", "two.png"), Convert.FromBase64String(Png2), Ct);
+        return (cli, folder);
+    }
+
+    private static async Task<string> WriteAsync(string folder, string name, string text)
+    {
+        var path = Path.Combine(folder, name);
+        await File.WriteAllTextAsync(path, text, Ct);
+        return path;
+    }
+
+    private static async Task ApplyAndPublishAsync(CliSession cli, string plan)
+    {
+        var applied = (await cli.RunAsync("apply", plan)).Ok();
+        if ((bool?)applied.Data!["published"] == true || (string?)applied.Data["changeset"] is not { } changeset)
+        {
+            return;
+        }
+        var unconfirmed = await cli.RunAsync("cs", "publish", changeset);
+        if (unconfirmed.Exit != 0)
+        {
+            (await cli.RunAsync("cs", "publish", changeset, "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        }
+    }
+
+    private static async Task NothingChangesAsync(CliSession cli, string plan)
+    {
+        var applied = (await cli.RunAsync("apply", plan)).Ok();
+        Assert.All(applied.Data!["steps"]!.AsArray(), s => Assert.True((string?)s!["outcome"] == "unchanged", applied.Out));
+        Assert.Null((string?)applied.Data["changeset"]);
+    }
+
+    private static async Task<JsonNode> GetAsync(CliSession cli, string id, string? locale = null)
+    {
+        var args = locale is null ? new[] { "get", id, "--full" } : ["get", id, "--locale", locale, "--full"];
+        return (await cli.RunAsync(args)).Ok().Data!;
+    }
+
+    private static async Task<JsonObject> ReadPlanAsync(string path) =>
+        Yaml.Parse(await File.ReadAllTextAsync(path, Ct), path)!.AsObject();
+
+    private static async Task UpdateAsync(CliSession cli, string id, JsonObject set, string? locale = null)
+    {
+        var input = new JsonObject { ["entry"] = id, ["set"] = set.DeepClone() };
+        if (locale is not null)
+        {
+            input["locale"] = locale;
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", input.ToJsonString())).Ok();
+    }
+
+    private static async Task<Dictionary<string, byte[]>> SnapshotAsync(string folder)
+    {
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            result[Path.GetRelativePath(folder, file).Replace('\\', '/')] = await File.ReadAllBytesAsync(file, Ct);
+        }
+        return result;
+    }
+
+    private static void AssertSameFiles(Dictionary<string, byte[]> before, Dictionary<string, byte[]> after, string message)
+    {
+        Assert.True(before.Keys.Order(StringComparer.Ordinal).SequenceEqual(after.Keys.Order(StringComparer.Ordinal)),
+            $"{message}: files changed: before [{string.Join(", ", before.Keys)}], after [{string.Join(", ", after.Keys)}]");
+        foreach (var (name, bytes) in before)
+        {
+            Assert.True(bytes.AsSpan().SequenceEqual(after[name]), $"{message}: {name} changed");
+        }
+    }
+
+    private static void SetMode(string path, UnixFileMode mode)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+    }
+
+    // #849: a failed export leaves the folder as it was.
+    [Fact]
+    public async Task A_failed_export_removes_the_file_it_downloaded_and_keeps_the_files_that_were_there()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+        Directory.CreateDirectory(Path.Combine(outFolder, "files"));
+        var oldFile = Path.Combine(outFolder, "files", $"{Sha(Convert.FromBase64String(Png))[..8]}-dot.png");
+        await File.WriteAllTextAsync(oldFile, "old", Ct);
+        await File.WriteAllTextAsync(Path.Combine(outFolder, "keep.txt"), "keep", Ct);
+        var before = await SnapshotAsync(outFolder);
+
+        var export = await cli.RunAsync("export", asset, "no-such-entry", "-o", outFolder);
+
+        Assert.NotEqual(0, export.Exit);
+        AssertSameFiles(before, await SnapshotAsync(outFolder), "failed export --out");
+        Assert.False(File.Exists(Path.Combine(outFolder, "plan.yaml")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failed_export_into_leaves_the_plan_the_texts_and_the_files_as_they_were(bool textWriteFails)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Original line.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - set: { $key: art }\n    fields: { body: { $markdown: \"@texts/body.md\" } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await EditAsync(cli, AssetId(Convert.FromBase64String(Png)), "alt=Edited");
+        // Change the blob in the shared draft so the export downloads a new file, and change the text so it writes the file.
+        (await cli.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();
+        await UpdateAsync(cli, AssetId(Convert.FromBase64String(Png)), new JsonObject
+        {
+            ["blob"] = new JsonObject { ["sha256"] = Sha(Convert.FromBase64String(Png2)), ["name"] = "two.png" },
+        });
+        await ConfirmedAsync(cli, "publish", AssetId(Convert.FromBase64String(Png)));
+        (await cli.RunAsync("set", Id("art"), "body=New text", "--shared")).Ok();
+        await File.WriteAllTextAsync(Path.Combine(folder, "files", $"{Sha(Convert.FromBase64String(Png2))[..8]}-two.png"), "old", Ct);
+        var before = await SnapshotAsync(folder);
+        if (textWriteFails)
+        {
+            var texts = Path.Combine(folder, "texts");
+            SetMode(Path.Combine(texts, "body.md"), UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            SetMode(texts, UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        else
+        {
+            var readOnly = Path.Combine(folder, "files");
+            // The plan folder can't take the new plan, while the files folder can still take a download.
+            SetMode(plan, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            SetMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        try
+        {
+            var export = await cli.RunAsync("export", "--into", plan);
+            Assert.NotEqual(0, export.Exit);
+            AssertSameFiles(before, await SnapshotAsync(folder), textWriteFails ? "text write failed" : "plan write failed");
+        }
+        finally
+        {
+            SetMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            SetMode(Path.Combine(folder, "texts"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            SetMode(Path.Combine(folder, "texts", "body.md"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            SetMode(plan, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    private static async Task CopyPlanAsync(string sourceFolder, string planName, string targetFolder)
+    {
+        foreach (var directory in Directory.GetDirectories(sourceFolder, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(sourceFolder, directory);
+            if (relative == "out" || relative.StartsWith("out" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            Directory.CreateDirectory(Path.Combine(targetFolder, relative));
+        }
+        foreach (var file in Directory.GetFiles(sourceFolder, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(sourceFolder, file);
+            if (relative == "out" || relative.StartsWith("out" + Path.DirectorySeparatorChar, StringComparison.Ordinal) || relative == planName)
+            {
+                continue;
+            }
+            File.Copy(file, Path.Combine(targetFolder, relative), overwrite: true);
+        }
+        File.Copy(Path.Combine(sourceFolder, planName), Path.Combine(targetFolder, "plan.yaml"), overwrite: true);
+    }
+
+    private static async Task CopyOutAsync(string outFolder, string targetFolder)
+    {
+        foreach (var directory in Directory.GetDirectories(outFolder, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(targetFolder, Path.GetRelativePath(outFolder, directory)));
+        }
+        foreach (var file in Directory.GetFiles(outFolder, "*", SearchOption.AllDirectories))
+        {
+            File.Copy(file, Path.Combine(targetFolder, Path.GetRelativePath(outFolder, file)), overwrite: true);
+        }
+        await Task.CompletedTask;
+    }
+
+    // #850: an image file replaced in a draft is downloaded too, published or restricted, and no signed URL shows.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_image_file_replaced_in_a_draft_is_exported_as_complete_as_a_published_one(bool restricted)
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + (restricted ? $"  - set: {asset}\n    visibility: [members]\n" : "")));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();
+        await UpdateAsync(cli, asset, new JsonObject
+        {
+            ["blob"] = new JsonObject { ["sha256"] = Sha(Convert.FromBase64String(Png2)), ["name"] = "two.png" },
+        });
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+
+        var export = await cli.RunAsync("export", "-o", outFolder);
+        export.Ok();
+        Assert.DoesNotContain("access=", export.Out + export.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("sig=", export.Out + export.Error, StringComparison.Ordinal);
+        var written = await ReadPlanAsync(Path.Combine(outFolder, "plan.yaml"));
+        var image = written["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var reference = (string?)image["fields"]!["blob"]!["$blob"];
+        Assert.NotNull(reference);
+        Assert.Equal(Sha(Convert.FromBase64String(Png2)), Sha(await File.ReadAllBytesAsync(Path.Combine(outFolder, reference![1..]), Ct)));
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyOutAsync(outFolder, toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var copied = (await GetAsync(to, asset))["fields"]!;
+        Assert.Equal(Sha(Convert.FromBase64String(Png2)), (string?)copied["blob"]!["sha256"]);
+        Assert.Equal(
+            (await GetAsync(cli, asset))["sys"]!["visibility"]!.ToJsonString(),
+            (await GetAsync(to, asset))["sys"]!["visibility"]!.ToJsonString());
+        Assert.Equal(restricted, (await GetAsync(to, asset))["sys"]!["visibility"]!.AsArray().Any(v => (string?)v == "members"));
+    }
+
+    // #851: a create step and an $asset value both write the image; the last one gets the edit.
+    [Fact]
+    public async Task An_edit_to_an_image_with_a_create_step_and_an_asset_value_goes_into_the_last_writer()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + $"  - create: image\n    key: pic\n    id: {asset}\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }}, alt: Dot }}\n"
+            + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        await EditAsync(cli, asset, "alt=Edited");
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var article = steps.Single(s => (string?)s["key"] == "art");
+        Assert.Equal("Edited", (string?)article["fields"]!["hero"]!["alt"]);
+        var before = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(cli, asset))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Edited", (string?)(await GetAsync(to, asset))["fields"]!["alt"]);
+    }
+
+    // #853: a set step about an image comes after the step that makes it, even when the plan moved the maker.
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("delete")]
+    public async Task A_set_step_about_an_image_stays_after_the_step_that_makes_it(string action)
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - set: {asset}\n    fields: {{ alt: Set }}\n"
+            + Article("two", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        if (action == "clear")
+        {
+            await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        }
+        else
+        {
+            await ConfirmedAsync(cli, "delete", Id("one"));
+        }
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(
+            (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
+            (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal(
+            (await GetAsync(cli, Id("two")))["fields"]!.ToJsonString(),
+            (await GetAsync(to, Id("two")))["fields"]!.ToJsonString());
+    }
+
+    // #854: a new translation does not give an image texts it doesn't have.
+    [Fact]
+    public async Task A_new_translation_using_an_image_does_not_copy_texts_the_site_doesnt_have()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var asset = AssetId(Convert.FromBase64String(Png));
+        (await cli.RunAsync("locale", "add", Id("one"), "nb", "--from", "en", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(
+            (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
+            (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal(
+            (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString(),
+            (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
+    }
+
+    // #855: an entry that exists only outside the default locale exports as a plan an empty host takes.
+    [Fact]
+    public async Task An_article_only_in_other_locales_exports_as_a_plan_an_empty_host_takes()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: nb\n    fields: { slug: one, heading: En, publishedOn: 2026-01-02, author: { $key: kari } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+
+        (await cli.RunAsync("export", "-o", outFolder)).Ok();
+
+        var exported = await ReadPlanAsync(Path.Combine(outFolder, "plan.yaml"));
+        var create = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "article");
+        Assert.Equal("nb", (string?)create["locale"]);
+        Assert.NotEqual("null", create["fields"]!["slug"]?.ToJsonString());
+        Assert.NotEqual("null", create["fields"]!["heading"]?.ToJsonString());
+        Assert.DoesNotContain(exported["steps"]!.AsArray().OfType<JsonObject>(), s => string.Equals((string?)s["set"], (string?)create["id"], StringComparison.OrdinalIgnoreCase) && (string?)s["locale"] == "en");
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyOutAsync(outFolder, toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var found = (await to.RunAsync("find", "article", "--site", "docs", "--locale", "nb")).Ok();
+        Assert.Single(found.Data!["items"]!.AsArray());
+        Assert.Equal(
+            (await GetAsync(cli, Id("one"), "nb"))["fields"]!.ToJsonString(),
+            (await GetAsync(to, Id("one"), "nb"))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_page_only_in_another_locale_exports_as_a_plan_an_empty_host_takes()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: one\n    site: main\n    locale: nb\n    fields: { slug: one, heading: En }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+
+        (await cli.RunAsync("export", "-o", outFolder)).Ok();
+
+        var exported = await ReadPlanAsync(Path.Combine(outFolder, "plan.yaml"));
+        var create = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "landingPage");
+        Assert.Equal("nb", (string?)create["locale"]);
+        Assert.NotEqual("null", create["fields"]!["slug"]?.ToJsonString());
+        Assert.NotEqual("null", create["fields"]!["heading"]?.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyOutAsync(outFolder, toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(
+            (await GetAsync(cli, Id("one"), "nb"))["fields"]!.ToJsonString(),
+            (await GetAsync(to, Id("one"), "nb"))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_image_created_by_its_own_step_with_an_empty_translation_exports_a_warning()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: pic\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Dot }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var asset = Id("pic");
+        (await cli.RunAsync("locale", "add", asset, "nb", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Contains(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!),
+            w => w.Contains(asset, StringComparison.Ordinal) && w.Contains("nb", StringComparison.Ordinal));
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    // #856: an unchanged export leaves the plan byte for byte.
+    [Fact]
+    public async Task Visibility_on_a_set_step_stays_on_that_step()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - set: { $key: kari }\n    visibility: [members]\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_path_into_an_object_the_plan_leaves_out_stays_as_written()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: one\n    site: main\n    fields:\n      slug: one\n      heading: One\n      publishedOn: 2026-01-02\n      factBox: { type: factBox, fields: { title: Facts } }\n"
+            + "  - set: { $key: one }\n    fields: { factBox.source.name: Source }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        var fieldsBefore = (await GetAsync(cli, Id("one")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(fieldsBefore, (await GetAsync(cli, Id("one")))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("Source", (string?)(await GetAsync(to, Id("one")))["fields"]!["factBox"]!["fields"]!["source"]!["name"]);
+        Assert.Equal("Facts", (string?)(await GetAsync(to, Id("one")))["fields"]!["factBox"]!["fields"]!["title"]);
+    }
+
+    // #857: an image another entry still refers to keeps a step that makes it.
+    [Fact]
+    public async Task An_image_another_entry_refers_to_keeps_a_step_that_makes_it()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", asset)));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = await ReadPlanAsync(plan);
+        Assert.Contains(exported["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(
+            (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
+            (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal(
+            (await GetAsync(cli, Id("two")))["fields"]!.ToJsonString(),
+            (await GetAsync(to, Id("two")))["fields"]!.ToJsonString());
+    }
+
+    // #858: an image translation whose texts are all empty is in the plan or warned about.
+    [Fact]
+    public async Task An_image_translation_whose_texts_are_all_empty_exports()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var asset = AssetId(Convert.FromBase64String(Png));
+        (await cli.RunAsync("locale", "add", asset, "nb", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        Assert.Contains("nb", (await GetAsync(cli, asset))["sys"]!["locales"]!.AsArray().Select(l => (string?)l)!);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        var sourceLocales = (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString();
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var targetLocales = (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString();
+        Assert.True(
+            sourceLocales == targetLocales || warnings.Any(w => w.Contains("nb", StringComparison.Ordinal) || w.Contains("imag", StringComparison.OrdinalIgnoreCase)),
+            $"source locales {sourceLocales}, target locales {targetLocales}; warnings: {string.Join(" | ", warnings)}\nplan:\n{await File.ReadAllTextAsync(plan, Ct)}");
+    }
+}

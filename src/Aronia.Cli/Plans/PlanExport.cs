@@ -17,9 +17,9 @@ namespace Aronia.Cli.Plans;
 internal static class PlanExport
 {
     public static async Task<JsonObject> BuildAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
-        bool publishedAt, CancellationToken ct)
+        bool publishedAt, CancellationToken ct, FileBatch? files = null)
     {
-        var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, publishedAt, ct).ConfigureAwait(false);
+        var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, publishedAt, ct, files).ConfigureAwait(false);
         return new JsonObject
         {
             ["version"] = 1,
@@ -37,7 +37,7 @@ internal static class PlanExport
     /// (<c>publishedAt</c>), which applying it elsewhere keeps (it needs <c>content.backdate</c> there).
     /// </summary>
     public static async Task<Export> CollectAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
-        IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct)
+        IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct, FileBatch? files = null)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         var queue = new Queue<string>();
@@ -89,6 +89,7 @@ internal static class PlanExport
                 continue;
             }
             var type = FieldValues.Type(schema, (string)first["type"]!);
+            first = await ReadExistingLocaleAsync(connection, id, first, type, schema, ct).ConfigureAwait(false);
             var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var create = new JsonObject { ["create"] = type.Key, ["id"] = (string?)first["id"] };
@@ -130,7 +131,7 @@ internal static class PlanExport
             create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
             if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
             {
-                create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct).ConfigureAwait(false);
+                create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct, files).ConfigureAwait(false);
             }
             var steps = new List<JsonObject> { create };
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
@@ -141,7 +142,12 @@ internal static class PlanExport
                     FirstPublished(read);
                 }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes) });
+                var localeFields = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes);
+                if (type.Kind == "asset" && type.Fields.Where(f => f.Localized && !computed.Contains(f.Key)).All(f => !localeFields.ContainsKey(f.Key) || PlanValues.IsEmpty(localeFields[f.Key])))
+                {
+                    connection.Output.Warnings.Add($"The asset {id} has a '{other}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
+                }
+                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = localeFields });
             }
             if (publishedAt && firstPublished.Count > 0)
             {
@@ -207,6 +213,26 @@ internal static class PlanExport
             }
         }
         return new Export(sorted, exported, skipped, referenceNodes, schema);
+    }
+
+    /// <summary>
+    /// The entry read in the locale its create step is written in: the locale read, or, for a localized entry that has no
+    /// variant in the default locale there, the first of its locales that it does have (in its site's order).
+    /// </summary>
+    internal static async Task<JsonNode> ReadExistingLocaleAsync(Connection connection, string id, JsonNode read, ManifestType type, SchemaManifest schema, CancellationToken ct)
+    {
+        if (!type.Fields.Any(f => f.Localized) || read["sys"]?["locales"] is not JsonArray listed || listed.Count == 0)
+        {
+            return read;
+        }
+        var locales = listed.Select(l => (string?)l).Where(l => l is not null).Select(l => l!).ToList();
+        if ((string?)read["locale"] is { } current && locales.Contains(current, StringComparer.Ordinal))
+        {
+            return read;
+        }
+        var site = (string?)read["sys"]?["site"] is { } siteId ? schema.Sites.FirstOrDefault(s => s.Id == siteId) : null;
+        var chosen = site?.Locales.FirstOrDefault(locales.Contains) ?? locales[0];
+        return (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = chosen }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
     }
 
     /// <summary>The entry's own visibility as <c>entries.get</c> gives it (<c>sys.visibility</c>), or null, with a warning, when it gives none.</summary>
@@ -280,18 +306,25 @@ internal static class PlanExport
     /// The exported blob value of an asset's entry: the file beside the plan when the host serves it, else the blob's
     /// sha256 and a warning saying why the file wasn't exported.
     /// </summary>
-    internal static async Task<JsonObject> ExportBlobAsync(Connection connection, JsonObject first, string folder, CancellationToken ct)
+    internal static async Task<JsonObject> ExportBlobAsync(Connection connection, JsonObject first, string folder, CancellationToken ct, FileBatch? files = null)
     {
         var blob = (JsonObject)first["fields"]!["blob"]!;
         var sha = (string)blob["sha256"]!;
         var name = (string?)blob["name"] ?? "file";
         var file = $"files/{sha[..8]}-{LocalName(name)}";
-        var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false);
+        var restricted = IsRestricted(first);
+        var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: restricted, files).ConfigureAwait(false);
+        var status = (string?)first["sys"]?["status"];
+        if (!download.Saved && !restricted && status != "unpublished")
+        {
+            // The Query API serves the file as published; a file changed in the shared draft (or not published yet, though
+            // the entry is) comes from the Authoring API, which serves an uploaded blob by its SHA-256.
+            download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: true, files).ConfigureAwait(false);
+        }
         if (download.Saved)
         {
             return new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
         }
-        var status = (string?)first["sys"]?["status"];
         var problem = download.Problem;
         var why = status == "unpublished"
             ? $"The asset {first["id"]} isn't published, so its file wasn't exported"
@@ -324,7 +357,7 @@ internal static class PlanExport
         (await DownloadFileAsync(connection, asset, name, sha, path, ct, signedIn).ConfigureAwait(false)).Saved;
 
     /// <summary>As <see cref="DownloadAsync"/>, saying why a file wasn't served.</summary>
-    internal static async Task<FileDownload> DownloadFileAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
+    internal static async Task<FileDownload> DownloadFileAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false, FileBatch? files = null)
     {
         Uri? url = null;
         try
@@ -345,15 +378,19 @@ internal static class PlanExport
                 var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 return new FileDownload(false, (int)response.StatusCode, HostClient.FromServerProblem((int)response.StatusCode, body, HttpMethod.Get, url));
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var partial = $"{path}.{Guid.NewGuid():N}.part";
+            var destination = files is null ? path : files.StagePath(path);
+            if (files is null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            }
+            var partial = $"{destination}.{Guid.NewGuid():N}.part";
             try
             {
                 await using (var file = File.Create(partial))
                 {
                     await CopyAsync(connection, asset, response, file, ct).ConfigureAwait(false);
                 }
-                File.Move(partial, path, overwrite: true);
+                File.Move(partial, destination, overwrite: true);
             }
             finally
             {

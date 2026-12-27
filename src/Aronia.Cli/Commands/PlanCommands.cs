@@ -387,17 +387,19 @@ internal static class PlanCommands
         });
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
+            using var files = new FileBatch();
             if (parse.GetValue(into) is { } target)
             {
                 var merged = await PlanMerge.MergeAsync(connection, context, target, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs),
-                    parse.GetValue(publishedAt), ct).ConfigureAwait(false);
+                    parse.GetValue(publishedAt), ct, files).ConfigureAwait(false);
                 var path = context.ResolvePath(target);
                 var body = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                     ? merged.Plan.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = CliJsonContext.Default }) + "\n"
                     : merged.Text ?? merged.Header + YamlWriter.Write(merged.Plan);
-                await File.WriteAllTextAsync(path, body, new System.Text.UTF8Encoding(false), ct).ConfigureAwait(false);
+                await files.WriteTextAsync(path, body, ct).ConfigureAwait(false);
                 // Text files come after the plan: if writing the plan fails, none has changed.
-                merged.WriteTextFiles();
+                await merged.WriteTextFilesAsync(files, ct).ConfigureAwait(false);
+                files.Commit();
                 if (merged.DroppedComments)
                 {
                     connection.Output.Warnings.Add(merged.Text is null
@@ -421,11 +423,11 @@ internal static class PlanCommands
                 }, text: $"Wrote {context.Display(path)} ({count} steps; {merged.Added.Count} added, {merged.Removed.Count} removed, {merged.Texts.Count} text files).");
             }
             var folder = context.ResolvePath(parse.GetValue(outDir)!);
-            Directory.CreateDirectory(folder);
             var plan = await PlanExport.BuildAsync(connection, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), folder,
-                parse.GetValue(publishedAt), ct).ConfigureAwait(false);
+                parse.GetValue(publishedAt), ct, files).ConfigureAwait(false);
             var file = Path.Combine(folder, "plan.yaml");
-            await File.WriteAllTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
+            await files.WriteTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
+            files.Commit();
             var steps = plan["steps"]!.AsArray().Count;
             return Exec.Print(output(), new JsonObject { ["plan"] = context.Display(file), ["steps"] = steps }, text: $"Wrote {context.Display(file)} ({steps} steps).");
         });

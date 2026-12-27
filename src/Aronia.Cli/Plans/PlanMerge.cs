@@ -45,18 +45,18 @@ internal static class PlanMerge
     internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts,
         List<(string Path, string Text)> TextWrites, bool DroppedComments, string? Text, List<string> Lost)
     {
-        /// <summary>Writes the collected text files. Call it after the plan file was written.</summary>
-        public void WriteTextFiles()
+        /// <summary>Stages the collected text files in <paramref name="files"/>, to be written after the plan file.</summary>
+        public async Task WriteTextFilesAsync(FileBatch files, CancellationToken ct)
         {
             foreach (var (path, text) in TextWrites)
             {
-                File.WriteAllText(path, text, new UTF8Encoding(false));
+                await files.WriteTextAsync(path, text, ct).ConfigureAwait(false);
             }
         }
     }
 
     public static async Task<Result> MergeAsync(Connection connection, CliContext context, string planPath, IReadOnlyList<string> refs, IReadOnlyList<string> types,
-        string? site, bool withRefs, bool publishedAt, CancellationToken ct)
+        string? site, bool withRefs, bool publishedAt, CancellationToken ct, FileBatch? files = null)
     {
         var (original, full, text) = PlanFile.ReadRaw(context, planPath);
         var folder = Path.GetDirectoryName(full)!;
@@ -118,7 +118,7 @@ internal static class PlanMerge
         // The entries the plan's steps give a visibility: they are given one, public included.
         var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var images = new PlanImages(connection, folder, display, ns, originals, Target, ct);
+        var images = new PlanImages(connection, folder, display, ns, originals, Target, EntryOf, ct, files);
         // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, and the entry it
         // belongs to. A file named by a nested value, or by a step this export doesn't map, is never written.
         var textReferences = new List<(string? Entry, bool Mapped, string Reference)>();
@@ -160,7 +160,7 @@ internal static class PlanMerge
         }
         await images.ScanAsync(steps).ConfigureAwait(false);
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files)
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -262,7 +262,7 @@ internal static class PlanMerge
         var setOwners = new Dictionary<JsonObject, string>(ReferenceEqualityComparer.Instance);
         var originalOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var mapper = new PlanValueMapper(
-            export.Schema, folder, display, links, images.Values, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles);
+            export.Schema, folder, display, links, images.Values, images.ValueLocales, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles, files);
         images.Attach(export, mapper);
 
         async Task<(JsonObject Create, List<JsonObject> Sets)> BuildUnitAsync(string id, PlanExport.Exported entry)
@@ -339,9 +339,36 @@ internal static class PlanMerge
             {
                 step["mode"] = mode.DeepClone();
             }
-            if (Visibility(create["visibility"], entry.KnowsVisibility, before, planned.Contains(id)) is { } visibility)
+            var originalWrites = originals.ContainsKey(id) && originalSetsByEntry.TryGetValue(id, out var originalForEntry) ? originalForEntry : [];
+            var visibilitySteps = new List<(JsonObject Step, int Position)>();
+            if (before?["visibility"] is not null)
             {
-                step["visibility"] = visibility;
+                visibilitySteps.Add((before, steps.IndexOf(before)));
+            }
+            foreach (var originalSet in originalWrites)
+            {
+                if (originalSet["visibility"] is not null)
+                {
+                    visibilitySteps.Add((originalSet, steps.IndexOf(originalSet)));
+                }
+            }
+            var lastVisibility = visibilitySteps.Count == 0 ? null : visibilitySteps.OrderBy(s => s.Position).Last().Step;
+            JsonNode? createVisibility = before?["visibility"]?.DeepClone();
+            if (before is not null && ReferenceEquals(before, lastVisibility))
+            {
+                createVisibility = Visibility(create["visibility"], entry.KnowsVisibility, before, true);
+            }
+            else if (before is not null && before["visibility"] is not null)
+            {
+                createVisibility = before["visibility"]?.DeepClone();
+            }
+            else if (visibilitySteps.Count == 0)
+            {
+                createVisibility = Visibility(create["visibility"], entry.KnowsVisibility, before, planned.Contains(id));
+            }
+            if (createVisibility is not null)
+            {
+                step["visibility"] = createVisibility;
             }
             // The time it was first published: as exported (--published-at), else as the plan gave it.
             if ((create["publishedAt"] ?? before?["publishedAt"]) is { } firstPublished)
@@ -351,7 +378,6 @@ internal static class PlanMerge
             var createFields = before?["fields"] is JsonObject oldCreate ? (JsonObject)oldCreate.DeepClone() : new JsonObject();
             var createHadFields = before is null || before.ContainsKey("fields");
             var createWriter = new PlanWriters.Writer(createFields, PlanWriters.Text(step["locale"]), "create");
-            var originalWrites = originals.ContainsKey(id) && originalSetsByEntry.TryGetValue(id, out var originalForEntry) ? originalForEntry : [];
             var sets = new List<JsonObject>();
             var syntheticSteps = new List<JsonObject>();
 
@@ -376,6 +402,12 @@ internal static class PlanMerge
                 if (originalSet.TryGetPropertyValue("locale", out var setLocaleNode))
                 {
                     setStep["locale"] = setLocaleNode?.DeepClone();
+                }
+                if (originalSet.TryGetPropertyValue("visibility", out var setVisibility))
+                {
+                    setStep["visibility"] = ReferenceEquals(originalSet, lastVisibility)
+                        ? Visibility(create["visibility"], entry.KnowsVisibility, originalSet, true)
+                        : setVisibility?.DeepClone();
                 }
                 var hadFields = originalSet.ContainsKey("fields");
                 var setFields = originalSet["fields"] is JsonObject oldSet ? (JsonObject)oldSet.DeepClone() : new JsonObject();
@@ -858,7 +890,8 @@ internal static class PlanMerge
             }
             for (var i = sequence.Count - 1; i >= 0; i--)
             {
-                if (sequence[i] is JsonObject old && old["set"] is not null && string.Equals(EntryOf(old), asset, StringComparison.OrdinalIgnoreCase))
+                if (sequence[i] is JsonObject old && (old["set"] is not null || old["create"] is not null)
+                    && string.Equals(EntryOf(old), asset, StringComparison.OrdinalIgnoreCase))
                 {
                     sequence.RemoveAt(i);
                 }
@@ -885,42 +918,101 @@ internal static class PlanMerge
             }
         }
 
-        // Which of those assets a step of the plan makes, or names as it names any other entry. A step about one counts for what
-        // its fields hold once something makes the asset it is about.
+        // Which of those assets a step of the plan makes: a create step of the asset, or an $asset value naming it. A
+        // reference to the asset by its id or key names it without making it.
         bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && images.Values.ContainsKey(target);
-        var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Count(JsonObject step)
+        var makerCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
+        async Task<HashSet<string>> MakersOfAsync(JsonObject step)
         {
+            if (makerCache.TryGetValue(step, out var known))
+            {
+                return known;
+            }
+            var madeBy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (step["create"] is not null && EntryOf(step) is { } entry)
             {
-                made.Add(entry);
+                madeBy.Add(entry);
             }
-            // A step that takes an entry away names it, but not for a use of it.
-            foreach (var value in step.Where(p => p.Key is not ("set" or "delete" or "unpublish")).SelectMany(p => Walk(p.Value)))
+            foreach (var asset in await images.AssetIdsInFieldsAsync(step["fields"]).ConfigureAwait(false))
             {
-                if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                madeBy.Add(asset);
+            }
+            return makerCache[step] = madeBy;
+        }
+        async Task<HashSet<string>> MadeAsync(IEnumerable<object> sequenceItems, IEnumerable<string> orderIds)
+        {
+            var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in sequenceItems)
+            {
+                if (item is string id)
                 {
-                    made.Add(IdText(scalar.GetValue<string>()));
+                    made.Add(id);
                 }
-                else if (value is JsonObject o && (o["$asset"] is JsonObject fileBlob ? fileBlob["sha256"] : o["$asset"]) is JsonValue file && file.GetValueKind() == JsonValueKind.String)
+                else if (item is JsonObject step)
                 {
-                    // A file of the plan's, or the hash of one the host has, in either case.
-                    var from = file.GetValue<string>();
-                    made.UnionWith(images.MadeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
+                    made.UnionWith(await MakersOfAsync(step).ConfigureAwait(false));
                 }
             }
+            foreach (var id in orderIds)
+            {
+                if (creates.TryGetValue(id, out var create))
+                {
+                    made.UnionWith(await MakersOfAsync(create).ConfigureAwait(false));
+                }
+            }
+            return made;
         }
+        async Task<bool> MakesAsync(object item, string asset)
+        {
+            if (item is string id)
+            {
+                return string.Equals(id, asset, StringComparison.OrdinalIgnoreCase)
+                    || (creates.TryGetValue(id, out var create) && (await MakersOfAsync(create).ConfigureAwait(false)).Contains(asset));
+            }
+            return item is JsonObject step && (await MakersOfAsync(step).ConfigureAwait(false)).Contains(asset);
+        }
+        async Task<HashSet<string>> NamedAsync(IEnumerable<object> sequenceItems)
+        {
+            var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in sequenceItems)
+            {
+                if (item is string id)
+                {
+                    named.Add(id);
+                    if (creates.TryGetValue(id, out var create) && await MakersOfAsync(create).ConfigureAwait(false) is { Count: > 0 } madeBy)
+                    {
+                        named.UnionWith(madeBy);
+                    }
+                    continue;
+                }
+                if (item is not JsonObject step)
+                {
+                    continue;
+                }
+                if (step["create"] is not null && EntryOf(step) is { } entry)
+                {
+                    named.Add(entry);
+                }
+                // A step that takes an entry away names it, but not for a use of it.
+                foreach (var value in step.Where(p => p.Key is not ("set" or "delete" or "unpublish")).SelectMany(p => Walk(p.Value)))
+                {
+                    if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                    {
+                        named.Add(IdText(scalar.GetValue<string>()));
+                    }
+                    else if (value is JsonObject o && (o["$asset"] is JsonObject fileBlob ? fileBlob["sha256"] : o["$asset"]) is JsonValue file && file.GetValueKind() == JsonValueKind.String)
+                    {
+                        var from = file.GetValue<string>();
+                        named.UnionWith(images.MadeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
+                    }
+                }
+            }
+            return named;
+        }
+        HashSet<string> made;
         while (true)
         {
-            made.Clear();
-            var merging = Projected();
-            merging.Where(s => !About(s)).ToList().ForEach(Count);
-            var waiting = merging.Where(About).ToList();
-            while (waiting.Where(s => made.Contains(Target(s["set"])!)).ToList() is { Count: > 0 } ready)
-            {
-                ready.ForEach(Count);
-                waiting = [.. waiting.Except(ready)];
-            }
+            made = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
             // An image the plan makes only with $asset that nothing uses or names any more is exported as its own entry, so
             // the first export adds its step.
             var freed = images.Values.Keys.Where(asset => !converted.Contains(asset) && !made.Contains(asset) && !originals.ContainsKey(asset)
@@ -934,11 +1026,18 @@ internal static class PlanMerge
                 await ConvertAssetAsync(asset, rewriteReferences: false).ConfigureAwait(false);
             }
         }
-        // A step about such an asset goes when nothing makes it, and one that only says its visibility comes after every step that does.
-        foreach (var step in sequence.OfType<JsonObject>().Where(About).ToList())
+        made = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
+        var named = await NamedAsync(sequence).ConfigureAwait(false);
+        // A step about such an asset goes when nothing makes or names it, and a set step about it stands after the first
+        // step that makes it (a step that only says its visibility after every step that does). A set step that came
+        // earlier in the plan never stood before the entry it names.
+        var movedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var aboutSteps = sequence.OfType<JsonObject>().Where(About).ToList();
+        for (var aboutIndex = aboutSteps.Count - 1; aboutIndex >= 0; aboutIndex--)
         {
+            var step = aboutSteps[aboutIndex];
             var asset = Target(step["set"])!;
-            if (!made.Contains(asset))
+            if (!named.Contains(asset))
             {
                 sequence.Remove(step);
                 connection.Output.Warnings.Add($"No step of the plan makes or names the asset {asset} any more, so its set step is gone.");
@@ -947,6 +1046,38 @@ internal static class PlanMerge
             {
                 sequence.Remove(step);
                 sequence.Add(step);
+            }
+            else
+            {
+                var at = sequence.IndexOf(step);
+                var firstMaker = -1;
+                for (var i = 0; i < sequence.Count; i++)
+                {
+                    if (await MakesAsync(sequence[i], asset).ConfigureAwait(false))
+                    {
+                        firstMaker = i;
+                        break;
+                    }
+                }
+                if (firstMaker > at)
+                {
+                    sequence.RemoveAt(at);
+                    sequence.Insert(firstMaker, step);
+                    movedAssets.Add(asset);
+                }
+            }
+        }
+        if (movedAssets.Count > 0)
+        {
+            // A set step that moved past a writer of the same field takes what the later writer gave the image, as the
+            // plan applied before the move did.
+            images.InvalidateWriters();
+            foreach (var asset in movedAssets.Where(images.Values.ContainsKey).ToList())
+            {
+                if (images.Reads.ContainsKey(asset) && await images.SyncFieldsAsync(asset, Projected()).ConfigureAwait(false))
+                {
+                    await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
+                }
             }
         }
         sequence.AddRange(assetSteps.Where(s => !converted.Contains((string)s["set"]!) && made.Contains((string)s["set"]!)));

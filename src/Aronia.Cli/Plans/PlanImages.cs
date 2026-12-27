@@ -15,7 +15,9 @@ internal sealed class PlanImages
     private readonly Guid _ns;
     private readonly IReadOnlyDictionary<string, JsonObject> _originals;
     private readonly Func<JsonNode?, string?> _target;
+    private readonly Func<JsonObject, string?> _entryOf;
     private readonly CancellationToken _ct;
+    private readonly FileBatch? _files;
 
     private PlanExport.Export? _export;
     private PlanValueMapper? _mapper;
@@ -30,11 +32,13 @@ internal sealed class PlanImages
     private readonly Dictionary<(string Asset, string Locale), JsonObject?> _fields = [];
     private readonly Dictionary<(string Asset, string Locale), JsonObject?> _localeReads = [];
     private readonly Dictionary<JsonObject, AssetForm> _forms = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<JsonObject, string?> _valueLocales = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<(string Asset, string Locale)> _emptyWarnings = [];
 
     private Dictionary<string, List<Occurrence>>? _writers;
 
     public PlanImages(Connection connection, string folder, string display, Guid ns, IReadOnlyDictionary<string, JsonObject> originals,
-        Func<JsonNode?, string?> target, CancellationToken ct)
+        Func<JsonNode?, string?> target, Func<JsonObject, string?> entryOf, CancellationToken ct, FileBatch? files = null)
     {
         _connection = connection;
         _folder = folder;
@@ -42,7 +46,9 @@ internal sealed class PlanImages
         _ns = ns;
         _originals = originals;
         _target = target;
+        _entryOf = entryOf;
         _ct = ct;
+        _files = files;
     }
 
     public Dictionary<string, List<JsonObject>> Values => _values;
@@ -52,6 +58,8 @@ internal sealed class PlanImages
     public Dictionary<string, List<string>> MadeBy => _madeBy;
 
     public Dictionary<string, List<string>> FileShas => _fileShas;
+
+    public IReadOnlyDictionary<JsonObject, string?> ValueLocales => _valueLocales;
 
     public IReadOnlyDictionary<string, JsonObject> Reads => _reads;
 
@@ -150,9 +158,11 @@ internal sealed class PlanImages
             {
                 continue;
             }
+            var stepLocale = PlanWriters.Text(step["locale"]);
             foreach (var value in AssetNodesInOrder(fields))
             {
                 var form = await ReadAsync(value).ConfigureAwait(false);
+                _valueLocales.TryAdd(value, stepLocale);
                 foreach (var id in form.Ids)
                 {
                     AddUse(id, value);
@@ -269,6 +279,11 @@ internal sealed class PlanImages
                 continue;
             }
             var locale = PlanWriters.Text(step["locale"]);
+            if (step["create"] is not null && _entryOf(step) is { } created)
+            {
+                var createWriter = new PlanWriters.Writer(fields, locale, "create:" + (locale ?? ""));
+                AddWriter(writers, created, new Occurrence(createWriter, null));
+            }
             foreach (var node in AssetNodesInOrder(fields))
             {
                 var form = await ReadAsync(node).ConfigureAwait(false);
@@ -305,9 +320,30 @@ internal sealed class PlanImages
         return [.. OccurrencesOf(asset)];
     }
 
+    /// <summary>The image ids an <c>$asset</c> value in a step's fields names.</summary>
+    public async Task<IReadOnlyList<string>> AssetIdsInFieldsAsync(JsonNode? fields)
+    {
+        var ids = new List<string>();
+        if (fields is not JsonObject objectFields)
+        {
+            return ids;
+        }
+        foreach (var node in AssetNodesInOrder(objectFields))
+        {
+            foreach (var id in (await ReadAsync(node).ConfigureAwait(false)).Ids)
+            {
+                if (!ids.Contains(id, StringComparer.OrdinalIgnoreCase))
+                {
+                    ids.Add(id);
+                }
+            }
+        }
+        return ids;
+    }
+
     public async Task<bool> SyncFieldsAsync(string asset, IReadOnlyList<JsonObject> steps)
     {
-        if (_originals.ContainsKey(asset) || !_reads.TryGetValue(asset, out var read) || _export is null || _mapper is null)
+        if (!_reads.TryGetValue(asset, out var read) || _export is null || _mapper is null)
         {
             return false;
         }
@@ -402,6 +438,22 @@ internal sealed class PlanImages
         foreach (var locale in locales)
         {
             stored[locale] = locale == readLocale ? fieldsHere : await FieldsAtAsync(asset, read, type, computed, readLocale, locale).ConfigureAwait(false);
+        }
+        if (hasVariants)
+        {
+            foreach (var locale in read["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null) ?? [])
+            {
+                if (string.Equals(locale, readLocale, StringComparison.OrdinalIgnoreCase) || stored.GetValueOrDefault(locale!) is not { } translation)
+                {
+                    continue;
+                }
+                var empty = type.Fields.Where(f => !computed.Contains(f.Key) && f.Localized)
+                    .All(f => !translation.ContainsKey(f.Key) || _mapper!.Same(translation[f.Key], PlanValues.Fill(f), true, f));
+                if (empty && _emptyWarnings.Add((asset, locale!)))
+                {
+                    _connection.Output.Warnings.Add($"The asset {asset} has a '{locale}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
+                }
+            }
         }
         var hostValues = new List<PlanWriters.FieldValue>();
         foreach (var field in type.Fields.Where(f => !computed.Contains(f.Key) && f.Key != "blob"))
@@ -506,13 +558,13 @@ internal sealed class PlanImages
                 }
                 return true;
             }
-            target[rawKey] = await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct).ConfigureAwait(false);
+            target[rawKey] = await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct, _files).ConfigureAwait(false);
             return true;
         }
         if (planBlob is JsonObject explicitBlob && Text(explicitBlob["sha256"]) is { Length: > 0 } planSha
             && !string.Equals((string?)blob["sha256"], planSha, StringComparison.OrdinalIgnoreCase))
         {
-            target[rawKey] = await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct).ConfigureAwait(false);
+            target[rawKey] = await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct, _files).ConfigureAwait(false);
             return true;
         }
         target[rawKey] = _mapper!.MapField(blob, planBlob, true, blobField, $"{asset}.blob");
@@ -563,7 +615,7 @@ internal sealed class PlanImages
         {
             fields["blob"] = planFile is not null
                 ? new JsonObject { ["$blob"] = planFile, ["name"] = Text(rawBlob["name"]), ["focalPoint"] = rawBlob["focalPoint"]?.DeepClone() }
-                : await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct).ConfigureAwait(false);
+                : await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct, _files).ConfigureAwait(false);
         }
         var visibility = PlanExport.OwnVisibility(_connection, read);
         var create = new JsonObject { ["create"] = type.Key, ["id"] = asset };
