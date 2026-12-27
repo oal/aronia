@@ -383,6 +383,10 @@ export interface AuthoringSys {
   effectiveVisibility?: string[][];
   /** When the entry, as read in its locale, stops being published (issue 828): the earlier of its own time and the locale's. */
   publishUntil?: IsoInstant | null;
+  /** The entry's own end time (its invariant part's), as the layer has it. */
+  publishUntilEntry?: IsoInstant | null;
+  /** The locale's own end time (its variant part's), as the layer has it; null for an entry without variants or a locale without one. */
+  publishUntilLocale?: IsoInstant | null;
   /** The problem that stopped the worker taking the entry down at its end time, while the time stands. */
   publishUntilFailed?: { [key: string]: JsonValue } | null;
   /** True when the read's changeset records an end-time change for the part read. */

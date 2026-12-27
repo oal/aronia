@@ -112,7 +112,7 @@ public static class StoredPublishUntil
                 result.Add((l, at.ToUniversalTime()));
             }
         }
-        return result;
+        return result.Count == 0 ? Array.Empty<(string, DateTimeOffset)>() : result;
     }
 }
 
