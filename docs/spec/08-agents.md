@@ -746,7 +746,8 @@ publish: true
   `blob: null`; one whose blob the host withholds keeps the plan's value. Its uses become `$key` references and its
   visibility goes on its create step. An asset the plan makes with `$asset` that no step makes or names any more goes,
   with a warning, on its `set` step; when the image still exists on the host and the export reads it, the same export
-  adds its create step instead, so the plan says what the site has. Each `$asset` value stays as its own step and field
+  adds its create step instead, so the plan says what the site has. It also gets its create step when a step before
+  its first `$asset` maker names it by id, since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
   wrote it, with its reference form (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A
   value that moved to another field, or a new reference to the asset in an exported entry, gets the first `$asset`
   value the plan wrote for that asset, in step order, without the fields the asset localizes (also through an earlier

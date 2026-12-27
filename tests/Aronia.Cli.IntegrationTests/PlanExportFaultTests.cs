@@ -1417,4 +1417,70 @@ public sealed class PlanExportFaultTests
         Assert.Equal(expected, (await GetAsync(cli, Id("pic")))["fields"]!.ToJsonString());
     }
 
+
+    // An image only $asset values make has no create step, so the host does not make it before the first step: a step
+    // naming it by id before its first maker needs its own create step in the export.
+    [Theory]
+    [InlineData("after-create")]
+    [InlineData("before-create")]
+    public async Task An_image_named_by_id_before_its_asset_maker_gets_its_own_create_step(string shape)
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + (shape == "after-create"
+                ? Article("two", asset) + "  - set: { $key: two }\n    fields: { hero: { $asset: \"@files/dot.png\", caption: Cap } }\n"
+                : "  - set: { $key: two }\n    fields: { hero: " + asset + " }\n" + Article("two", """{ $asset: "@files/dot.png", caption: Cap }"""))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Contains(steps, s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal((await GetAsync(cli, Id("two")))["fields"]!.ToJsonString(), (await GetAsync(to, Id("two")))["fields"]!.ToJsonString());
+    }
+
+
+
+    // An empty translation that an $asset value in its locale creates is in the exported plan; it gets no warning.
+    [Fact]
+    public async Task An_image_with_an_empty_translation_created_by_its_asset_value_exports_without_a_warning()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    locale: en\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    locale: nb\n    fields: { slug: one, heading: En, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\" } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        Assert.Contains("nb", (await GetAsync(cli, asset))["sys"]!["locales"]!.AsArray().Select(l => (string?)l)!);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [],
+            w => w.Contains("translation with no text", StringComparison.Ordinal));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal((await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString(), (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
+        Assert.Equal((await GetAsync(cli, asset))["fields"]!.ToJsonString(), (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+
 }

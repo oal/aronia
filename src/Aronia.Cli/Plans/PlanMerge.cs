@@ -1050,12 +1050,45 @@ internal static class PlanMerge
         }
         await MoveEarlyImageSetsAsync().ConfigureAwait(false);
 
-        // Images the host has and the export covers whose fields or blob the plan's writers cannot say need a step of
-        // their own. The decision is made before any image value is merged, on the order the steps will have.
+        // An image that only $asset values make has no create step, so the host doesn't make it before the first step;
+        // if an earlier step names it by id, it needs a create step of its own so the plan applies to an empty host.
         var converted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static bool NamesAsset(JsonObject step, string asset)
+        {
+            if (step["fields"] is not { } fields)
+            {
+                return false;
+            }
+            return Walk(fields).OfType<JsonValue>().Any(v =>
+                v.GetValueKind() == JsonValueKind.String && string.Equals(v.GetValue<string>(), asset, StringComparison.OrdinalIgnoreCase));
+        }
+        var earlyOrder = Projected();
         foreach (var asset in images.Values.Keys.ToList())
         {
-            if (images.Reads.ContainsKey(asset) && await images.NeedsOwnStepAsync(asset, Projected()).ConfigureAwait(false))
+            if (originals.ContainsKey(asset) || !images.Reads.ContainsKey(asset))
+            {
+                continue;
+            }
+            var firstMaker = -1;
+            for (var i = 0; i < earlyOrder.Count; i++)
+            {
+                if ((await MakersOfAsync(earlyOrder[i]).ConfigureAwait(false)).Contains(asset))
+                {
+                    firstMaker = i;
+                    break;
+                }
+            }
+            if (firstMaker > 0 && earlyOrder.Take(firstMaker).Any(step => NamesAsset(step, asset)))
+            {
+                await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
+            }
+        }
+
+        // Images the host has and the export covers whose fields or blob the plan's writers cannot say need a step of
+        // their own. The decision is made before any image value is merged, on the order the steps will have.
+        foreach (var asset in images.Values.Keys.ToList())
+        {
+            if (!converted.Contains(asset) && images.Reads.ContainsKey(asset) && await images.NeedsOwnStepAsync(asset, Projected()).ConfigureAwait(false))
             {
                 await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
             }

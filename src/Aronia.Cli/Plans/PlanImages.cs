@@ -589,7 +589,8 @@ internal sealed class PlanImages
                 }
                 var empty = state.Type.Fields.Where(f => !state.Computed.Contains(f.Key) && f.Localized)
                     .All(f => !translation.ContainsKey(f.Key) || _mapper!.Same(translation[f.Key], PlanValues.Fill(f), true, f));
-                if (empty && _emptyWarnings.Add((asset, locale!)))
+                var written = state.Occurrences.Any(o => string.Equals(state.Types.LocaleOf(o.Writer.StepLocale), locale, StringComparison.OrdinalIgnoreCase));
+                if (empty && !written && _emptyWarnings.Add((asset, locale!)))
                 {
                     _connection.Output.Warnings.Add($"The asset {asset} has a '{locale}' translation with no text, which a plan only creates with a value, so the plan leaves it out.");
                 }
