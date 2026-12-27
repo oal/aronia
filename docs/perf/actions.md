@@ -2,7 +2,7 @@
 
 How long common actions take on a small machine, and what they use: the host's CPU, what it allocates, its SQL and its memory. The harness is
 `scripts/perf/perf.sh`; its header lists the options. The runs kept over time are in [trend.md](trend.md). Load, crashes and very large
-content are other harnesses' work ([sqlite.md](sqlite.md), [v1-readiness.md](v1-readiness.md)).
+content are other harnesses' work (`scripts/stress`, [sqlite.md](sqlite.md)).
 
 ## How to run it
 

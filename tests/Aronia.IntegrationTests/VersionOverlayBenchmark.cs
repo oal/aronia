@@ -8,7 +8,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// What a version overlay (M24-B, ADR 0037, docs/perf/m24-overlay.md) costs: a changeset that edited N pages (ARONIA_PERF_OVERLAID,
+/// What a version overlay (M24-B, ADR 0037) costs: a changeset that edited N pages (ARONIA_PERF_OVERLAID,
 /// default 1,50,500), published over a site of ARONIA_PERF_OVERLAY_SITE seeded pages (default 20000; none on SQLite, which the seed
 /// doesn't write), then the time to make a preview token for each side (which builds and stores the overlay) and the median of
 /// reads published, through an ordinary stack (the shared drafts, for reference), before and after. Runs only with ARONIA_PERF=1.
@@ -18,7 +18,7 @@ public sealed class VersionOverlayBenchmark(ITestOutputHelper output)
     [Fact]
     public async Task Version_overlay_cost_by_size()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the version overlay benchmark (docs/perf/m24-overlay.md).");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the version overlay benchmark.");
         var ct = TestContext.Current.CancellationToken;
         var sizes = (Environment.GetEnvironmentVariable("ARONIA_PERF_OVERLAID") ?? "1,50,500").Split(',').Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToList();
         var site = SqliteTestStorage.Selected ? 0 : int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_OVERLAY_SITE"), out var s) ? s : 20_000;

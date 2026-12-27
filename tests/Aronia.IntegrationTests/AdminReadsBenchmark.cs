@@ -11,7 +11,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// entries.search and sites.tree at a realistic size (docs/perf/v2.md): <c>ARONIA_PERF_SECTIONS</c> sections (default
+/// entries.search and sites.tree at a realistic size: <c>ARONIA_PERF_SECTIONS</c> sections (default
 /// 100) of <c>ARONIA_PERF_CHILDREN</c> published pages each (default 1 000), straight into the tables as
 /// <see cref="TreeBenchmark"/> seeds them, a tenth of the children with a shared draft that changes the heading, and
 /// 1 000 pages made through the Authoring API that exist only as shared drafts (no placement) under one section; then a

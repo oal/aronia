@@ -209,7 +209,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
 export const isEverythingPath = (p) => /^(Directory\.[^/]+|global\.json|nuget\.config|[^/]+\.slnx|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|src\/EmbeddedUi\.targets|scripts\/build-embedded-ui\.mjs|scripts\/gate.*)$/i.test(p);
-const DOCS_PROSE = /^(README|CONTRIBUTING|AGENTS|GLOSSARY)\.md$|^docs\/.+\.md$/;
+const DOCS_PROSE = /^(README|CONTRIBUTING|GLOSSARY)\.md$|(^|\/)AGENTS\.md$|^docs\/.+\.md$/;
 const NOT_PROSE = /^docs\/(reference|openapi)\//;
 const DOC_STEPS = new Set(["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
   "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]);

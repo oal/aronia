@@ -674,6 +674,7 @@ test("quick is the default, runs by what changed, and never picks a timing test,
   assert.deepEqual(quick("scripts/gate.mjs"), ["gate-tests"]);
   const docs = ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"];
   has(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests", ...docs], [sqlite]);
+  has(quick("src/Aronia.Core/AGENTS.md", "packages/admin/AGENTS.md"), docs, [sqlite, "pnpm-test", "gate-tests"]);
   has(quick("packages/client/src/x.ts", "docs/spec/07-frontend.md"), ["pnpm-test", ...docs], [sqlite]);
   has(quick("scripts/e2e-new.sh"), ["gate-tests"], ["build"]);
   has(quick("scripts/build-embedded-ui.mjs"), ["build"], [sqlite]);
