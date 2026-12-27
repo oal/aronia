@@ -72,7 +72,11 @@ internal sealed record FieldModel(
     bool NoStega = false,
     EquatableArray<string> Visibility = default,
     // A partial computed property's type as C# writes it: the generator makes its getter.
-    string? GuardedType = null);
+    string? GuardedType = null,
+    bool Matched = false,
+    bool MatchedInvariant = false,
+    // [Invariant] on a standalone component type's field: its item meaning is recorded only where the type is an item of a matched list.
+    bool InvariantDeclared = false);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -1830,6 +1834,49 @@ internal static class ModelParser
         string? DeclaringTypeName = null,
         Dictionary<string, PackageScope>? PackageScopes = null);
 
+    /// <summary>
+    /// The localization of a field: whether it is in the variant, whether [Invariant] makes it an item field that is the
+    /// same in every language of a matched list, and whether [Invariant] is on a standalone component type's field (whose
+    /// own invariant part already means something else, so ModelResolver records the item meaning only where needed).
+    /// </summary>
+    private static (bool Localized, bool MatchedInvariant, bool InvariantDeclared) ReadLocalization(
+        IPropertySymbol property, FieldContext context, Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var isLocalized = HasAttribute(property, "Aronia.LocalizedAttribute");
+        var isInvariant = HasAttribute(property, "Aronia.InvariantAttribute");
+        bool localized, matchedInvariant = false, invariantDeclared = false;
+        if (context.TypeLocalized is not { } typeLocalized)
+        {
+            if (isLocalized && isInvariant)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name, "a field can't be both [Localized] and [Invariant]"));
+            }
+            else if (isLocalized)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name,
+                    "fields of embedded component types and plain objects belong to the part of the field that holds them; localize that field instead"));
+            }
+            if (isInvariant && !isLocalized)
+            {
+                matchedInvariant = true;
+            }
+            localized = false;
+        }
+        else
+        {
+            if (isLocalized && isInvariant)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name, "a field can't be both [Localized] and [Invariant]"));
+            }
+            localized = isLocalized || (typeLocalized && !isInvariant);
+            if (isInvariant && context.InComponent)
+            {
+                invariantDeclared = true;
+            }
+        }
+        return (localized, matchedInvariant, invariantDeclared);
+    }
+
     private static FieldModel? ParseField(IPropertySymbol property, FieldContext context)
     {
         var diagnostics = context.Diagnostics;
@@ -1903,7 +1950,7 @@ internal static class ModelParser
                     return null;
                 }
                 var listKey = CamelCase(property.Name);
-                var listLocalized = context.TypeLocalized is { } typeLoc && (HasAttribute(property, "Aronia.LocalizedAttribute") || (typeLoc && !HasAttribute(property, "Aronia.InvariantAttribute")));
+                var (listLocalized, listMatchedInvariant, listInvariantDeclared) = ReadLocalization(property, context, location, diagnostics);
                 int? listMax = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.MaxItemsAttribute")?.ConstructorArguments[0].Value as int?;
                 if (property.IsRequired || type.NullableAnnotation == NullableAnnotation.Annotated)
                 {
@@ -1933,6 +1980,9 @@ internal static class ModelParser
                     listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
                     FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
                     Localized: listLocalized,
+                    Matched: HasAttribute(property, "Aronia.MatchedAttribute"),
+                    MatchedInvariant: listMatchedInvariant,
+                    InvariantDeclared: listInvariantDeclared,
                     ObjectName: itemObject.FullName,
                     MaxItems: listMax,
                     RenamedFrom: listRenamedFrom,
@@ -2046,7 +2096,8 @@ internal static class ModelParser
                         $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
                 }
                 else if (attributeName is "Aronia.MaxLengthAttribute" or "Aronia.MinLengthAttribute" or "Aronia.PatternAttribute"
-                    or "Aronia.UniqueAttribute" or "Aronia.MaxItemsAttribute" or "Aronia.RangeAttribute" or "Aronia.LocalizedAttribute" or "Aronia.InvariantAttribute")
+                    or "Aronia.UniqueAttribute" or "Aronia.MaxItemsAttribute" or "Aronia.RangeAttribute" or "Aronia.LocalizedAttribute" or "Aronia.InvariantAttribute"
+                    or "Aronia.MatchedAttribute")
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
                         $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never validated as input or given a locale; put the rule on the fields it is computed from"));
@@ -2134,27 +2185,9 @@ internal static class ModelParser
         }
 
         // Localization: the type's default, overridden per field. Inside component and object types the attributes
-        // don't apply, because those fields belong to the part of the field that holds them.
-        var isLocalized = HasAttribute(property, "Aronia.LocalizedAttribute");
-        var isInvariant = HasAttribute(property, "Aronia.InvariantAttribute");
-        bool localized;
-        if (context.TypeLocalized is not { } typeLocalized)
-        {
-            if (isLocalized || isInvariant)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name,
-                    "fields of embedded component types and plain objects belong to the part of the field that holds them; localize that field instead"));
-            }
-            localized = false;
-        }
-        else
-        {
-            if (isLocalized && isInvariant)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name, "a field can't be both [Localized] and [Invariant]"));
-            }
-            localized = isLocalized || (typeLocalized && !isInvariant);
-        }
+        // don't apply, because those fields belong to the part of the field that holds them; [Invariant] there is an
+        // item field of a matched list (ModelResolver checks where that works).
+        var (localized, matchedInvariant, invariantDeclared) = ReadLocalization(property, context, location, diagnostics);
 
         var targetSymbols = ImmutableArray<string>.Empty;
         if (kind is "ref" or "refs" or "asset" && argumentName is not null)
@@ -2338,6 +2371,9 @@ internal static class ModelParser
             key, property.Name, kind, kind == "text" ? textFormat : format, accessor, required, nullable, clrNullable, fieldDefault,
             maxLength, minLength, minimum, maximum, BuiltIn: false,
             Localized: localized,
+            Matched: HasAttribute(property, "Aronia.MatchedAttribute"),
+            MatchedInvariant: matchedInvariant,
+            InvariantDeclared: invariantDeclared,
             TypeArgument: argumentName,
             TargetSymbols: targetSymbols.ToEquatableArray(),
             ObjectName: objectModel?.FullName,

@@ -101,8 +101,267 @@ internal static class ModelResolver
         {
             StartingContentValidator.Validate(type, types, resolvedObjects, enums, diagnostics);
         }
+        var matched = CheckMatched(types, resolvedObjects, diagnostics);
+        types = [.. matched.Types];
+        resolvedObjects = [.. matched.Objects];
 
         return new ResolvedModel(types, resolvedObjects, enums, diagnostics) { Interfaces = Interfaces(types, resolvedObjects, diagnostics) };
+    }
+
+    /// <summary>
+    /// The matched-list rules that need the whole model: where [Matched] may stand, whether [Invariant] on an item field
+    /// is meaningful, and which site's own types are never in a matched item. A component or plain object type is used
+    /// "correctly somewhere" when it is reachable inside a matched item anywhere in the model (not through rich text,
+    /// where components are not matched), so a type used in both a matched and an ordinary list gets no outside-list
+    /// warning. That warning depends on the whole model, so a package build never reports it and a site never reports it
+    /// about a package type. Returns the types with the item meaning of [Invariant] recorded only on standalone component
+    /// fields (whose own invariant part already uses <c>localized: false</c>) where the type is an item of a matched list.
+    /// </summary>
+    internal static (IReadOnlyList<TypeModel> Types, IReadOnlyList<ObjectModel> Objects) CheckMatched(
+        IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, List<Diagnostic> diagnostics, string? packageAssembly = null, bool packageBuild = false)
+    {
+        var typeByKey = types.GroupBy(t => t.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var objectByFullName = objects.GroupBy(o => o.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var owners = new Dictionary<string, IReadOnlyList<FieldModel>>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            owners["t:" + type.Key] = [.. type.Fields];
+        }
+        foreach (var obj in objectByFullName.Values)
+        {
+            owners["o:" + obj.FullName] = [.. obj.Fields];
+        }
+
+        List<string> ComponentsOf(FieldModel field)
+        {
+            IReadOnlyList<string> keys = field.TargetKeys.Count > 0 ? [.. field.TargetKeys] : ResolveComponentKeys(field, types);
+            return [.. keys.Where(typeByKey.ContainsKey).Select(k => "t:" + k)];
+        }
+
+        List<string> ObjectsOf(FieldModel field) =>
+            field.ObjectName is { } name && objectByFullName.ContainsKey(name) ? ["o:" + name] : [];
+
+        List<string> ItemsOf(FieldModel field) => field.Kind switch
+        {
+            "component" or "components" => ComponentsOf(field),
+            "object" or "objects" => ObjectsOf(field),
+            _ => [],
+        };
+        List<string> ItemsIncludingRichText(FieldModel field) =>
+            field.Kind == "richText" ? ComponentsOf(field) : ItemsOf(field);
+
+        // Types and plain objects that are part of a matched item (components inside rich text are not matched).
+        var matchedUsed = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>();
+        void Enqueue(string id, HashSet<string> mark)
+        {
+            if (mark.Add(id))
+            {
+                queue.Enqueue(id);
+            }
+        }
+        foreach (var fields in owners.Values)
+        {
+            foreach (var field in fields.Where(f => f.Matched))
+            {
+                foreach (var id in ItemsOf(field))
+                {
+                    Enqueue(id, matchedUsed);
+                }
+            }
+        }
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            if (!owners.TryGetValue(id, out var fields))
+            {
+                continue;
+            }
+            foreach (var field in fields)
+            {
+                if (field.Kind == "richText")
+                {
+                    continue;
+                }
+                foreach (var inner in ItemsOf(field))
+                {
+                    Enqueue(inner, matchedUsed);
+                }
+            }
+        }
+
+        // Plain object types used as items of any list (so [Invariant] on their fields may be an item field at all).
+        var inList = new HashSet<string>(StringComparer.Ordinal);
+        var listQueue = new Queue<string>();
+        foreach (var fields in owners.Values)
+        {
+            foreach (var field in fields.Where(f => f.Kind == "objects"))
+            {
+                foreach (var id in ObjectsOf(field))
+                {
+                    if (inList.Add(id))
+                    {
+                        listQueue.Enqueue(id);
+                    }
+                }
+            }
+        }
+        while (listQueue.Count > 0)
+        {
+            var id = listQueue.Dequeue();
+            if (!owners.TryGetValue(id, out var fields))
+            {
+                continue;
+            }
+            foreach (var field in fields.Where(f => f.Kind is not "richText"))
+            {
+                foreach (var inner in ItemsOf(field))
+                {
+                    if (inList.Add(inner))
+                    {
+                        listQueue.Enqueue(inner);
+                    }
+                }
+            }
+        }
+
+        // Plain object types reachable from any component type may be inside an item, even when held by a single component.
+        var fromComponent = new HashSet<string>(StringComparer.Ordinal);
+        var componentQueue = new Queue<string>();
+        var seenOwners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in types.Where(t => t.Kind == "component"))
+        {
+            if (seenOwners.Add("t:" + type.Key))
+            {
+                componentQueue.Enqueue("t:" + type.Key);
+            }
+        }
+        while (componentQueue.Count > 0)
+        {
+            var id = componentQueue.Dequeue();
+            if (!owners.TryGetValue(id, out var fields))
+            {
+                continue;
+            }
+            foreach (var field in fields)
+            {
+                foreach (var inner in ItemsIncludingRichText(field))
+                {
+                    if (inner.StartsWith("o:", StringComparison.Ordinal))
+                    {
+                        fromComponent.Add(inner);
+                    }
+                    if (seenOwners.Add(inner))
+                    {
+                        componentQueue.Enqueue(inner);
+                    }
+                }
+            }
+        }
+
+        string? PackageOf(string? own) => own ?? packageAssembly;
+        void Report(string? package, string owner, Location? location, DiagnosticDescriptor descriptor, params string[] args) =>
+            diagnostics.Add(Error(package, owner, location, descriptor, args));
+        // ARN0047 depends on the whole model, which a package alone and a site reading a package's types cannot know.
+        bool ReportsOutsideList(string? ownerPackage) => !packageBuild && ownerPackage is null;
+        const string OnlyEmbedded = "which is only ever embedded: a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair";
+        static string WithArticle(string kind) => kind.Length > 0 && "aeiou".Contains(char.ToLowerInvariant(kind[0])) ? $"an {kind}" : $"a {kind}";
+
+        foreach (var type in types)
+        {
+            var package = PackageOf(type.PackageAssembly);
+            var owner = type.Name;
+            var isEntryLike = type.Kind is "page" or "entry" or "asset" || (type.Kind == "component" && type.Standalone);
+            var hasLanguages = type.Fields.Any(f => f.Localized);
+            foreach (var field in type.Fields)
+            {
+                var path = $"{type.Name}.{field.PropertyName}";
+                if (field.Matched)
+                {
+                    if (field.Kind != "components")
+                    {
+                        Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                            $"it is {WithArticle(field.Kind)} field; [Matched] is for a localized Components<T> field");
+                    }
+                    else if (isEntryLike)
+                    {
+                        if (!hasLanguages)
+                        {
+                            Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                                $"'{type.Name}' has no languages (no field is localized), so a matched list has none to keep alike");
+                        }
+                        else if (!field.Localized)
+                        {
+                            Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                                $"the field isn't localized; mark it [Localized] or make '{type.Name}' localized");
+                        }
+                    }
+                    else
+                    {
+                        Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                            $"it is inside the component type '{type.Name}', {OnlyEmbedded}");
+                    }
+                }
+                if (field.MatchedInvariant && type.Kind == "component" && !type.Standalone && !matchedUsed.Contains("t:" + type.Key) && ReportsOutsideList(type.PackageAssembly))
+                {
+                    Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedInvariantOutsideList, path,
+                        $"the component type '{type.Name}' is not an item of any matched list in the model");
+                }
+            }
+        }
+        foreach (var obj in objectByFullName.Values)
+        {
+            var package = PackageOf(obj.PackageAssembly);
+            foreach (var field in obj.Fields)
+            {
+                var path = $"{obj.Name}.{field.PropertyName}";
+                if (field.Matched)
+                {
+                    if (field.Kind != "components")
+                    {
+                        Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                            $"it is {WithArticle(field.Kind)} field; [Matched] is for a localized Components<T> field");
+                    }
+                    else
+                    {
+                        Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
+                            $"it is inside the plain object type '{obj.Name}', {OnlyEmbedded}");
+                    }
+                }
+                if (field.MatchedInvariant)
+                {
+                    if (!inList.Contains("o:" + obj.FullName) && !fromComponent.Contains("o:" + obj.FullName))
+                    {
+                        Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.LocalizationMisuse, path,
+                            $"fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list or a component, and '{obj.Name}' is held only directly by an entry, page or asset");
+                    }
+                    else if (!matchedUsed.Contains("o:" + obj.FullName) && ReportsOutsideList(obj.PackageAssembly))
+                    {
+                        Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedInvariantOutsideList, path,
+                            $"the plain object type '{obj.Name}' is not an item of any matched list in the model");
+                    }
+                }
+            }
+        }
+
+        var adjustedTypes = types.Select(t =>
+        {
+            if (t.Kind != "component" || !t.Standalone)
+            {
+                return t;
+            }
+            var matchedItem = matchedUsed.Contains("t:" + t.Key);
+            return matchedItem
+                ? t with { Fields = t.Fields.Select(f => f.InvariantDeclared ? f with { MatchedInvariant = true } : f).ToEquatableArray() }
+                : t;
+        }).ToList();
+        return (adjustedTypes, objects);
+    }
+
+    private static List<string> ResolveComponentKeys(FieldModel field, IReadOnlyList<TypeModel> types)
+    {
+        IReadOnlyList<string> symbols = field.TargetSymbols.Count > 0 ? [.. field.TargetSymbols] : field.TypeArgument is null ? [] : [field.TypeArgument];
+        return [.. types.Where(c => c.Kind == "component" && symbols.Any(s => c.FullName == s || c.Implements.Contains(s))).Select(c => c.Key).Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>

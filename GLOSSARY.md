@@ -156,9 +156,12 @@ The time at which something published is taken down by itself. It is kept with w
 _Avoid_: Expiry date, end date, unpublish schedule
 
 **Matched list**:
-A localized component list whose items are kept the same in every language an entry has, while each language has its own texts. A change of its items in one language is
-**carried** to the others.
-_Avoid_: Shared list, synced list
+A localized component list marked `[Matched]` whose items are kept the same in every language an entry has, while each language has its own texts. Component lists and lists of plain objects inside a matched item are matched too; components inside rich text are not. A change of its items in one language is **carried** to the others. Manifest member: `matched`.
+_Avoid_: Shared list, synced list, invariant list
+
+**Invariant item field**:
+A field of a component or of a plain object in a list, marked `[Invariant]`, whose value is the same in every language of the matched list that holds it and is carried like a move. Each language still keeps its own copy; it is not the invariant part. Manifest member: `matchedInvariant`.
+_Avoid_: Shared field, invariant part (for an item field)
 
 ## Changes
 

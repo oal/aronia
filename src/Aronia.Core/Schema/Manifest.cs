@@ -271,6 +271,20 @@ public sealed record ManifestField
     public bool Required { get; init; }
     public bool Nullable { get; init; }
     public bool Localized { get; init; }
+
+    /// <summary>
+    /// The components field is a matched list (<c>[Matched]</c>): its items have the same keys and order in every language,
+    /// each with its own texts (docs/spec/03-content-model.md#components). Absent when false.
+    /// </summary>
+    public bool Matched { get; init; }
+
+    /// <summary>
+    /// An item field is the same in every language of its matched list (<c>[Invariant]</c> on a field of an embedded
+    /// component or a plain object in a list). It is its own member because <see cref="Localized"/> being false means
+    /// something else on a standalone component's field. Absent when false.
+    /// </summary>
+    public bool MatchedInvariant { get; init; }
+
     public JsonNode? Default { get; init; }
     public ManifestConstraints? Constraints { get; init; }
     public bool BuiltIn { get; init; }
