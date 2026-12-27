@@ -57,6 +57,7 @@ export const E2E_FLOWS = {
   m24: { fns: ["m24Flow"], news: true },
   multisite: { fns: ["multisiteFlow"], article: true },
   writemode: { fns: ["writemodeFlow"], news: true },
+  stage: { fns: ["stageFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
@@ -79,7 +80,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode"],
+  changesets: ["m15a", "m24", "writemode", "stage"],
   fields: ["m18c", "m23", "statistics"],
 };
 
@@ -320,7 +321,7 @@ async function backToShared(page) {
 export async function tour({ browser, host, storageState, out, review, open }) {
   mkdirSync(out, { recursive: true });
   const written = [];
-  // Since M16-B the frame (sidebar, top line, the working-in switch as the changeset frame) and the Content section's
+  // The frame (panel, bar, the working-in switch in the changeset's colour) and the Content section's
   // tree and type list: `treecs` is the tree framed in Ola's open changeset (never a variant's first page: it sets the
   // tab's working-in on the page before).
   const variants = [
@@ -386,7 +387,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         await page.locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
       }
       if (name === "treecs") {
-        // The frame: the switch filled in the changeset colour, naming where edits go; the top line tinted.
+        // The frame: the switch filled in the changeset colour, naming where edits go; the bar edged.
         const frame = await page.evaluate(() => ({ layer: document.querySelector(".app")?.getAttribute("data-layer"), switch: document.querySelector('[data-testid="working-in"]')?.getAttribute("data-changeset") }));
         if (frame.layer !== "changeset" || frame.switch !== open) fail(`the tree isn't framed in Ola's changeset: ${JSON.stringify(frame)}`);
       }
@@ -408,9 +409,12 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         ok("at phone width the changeset filters fold behind a Filters button with the active count, and open from it");
       }
       if (name === "menu") {
-        // The phone's tab bar: More opens the sheet with what the bar leaves out (Settings, the person, Sign out).
-        await page.getByRole("button", { name: "More" }).click();
-        await page.getByRole("navigation", { name: "More" }).getByRole("link", { name: "Settings" }).waitFor({ timeout: 5_000 });
+        // On a phone the panel is closed until its button opens it, over the page.
+        if (await page.getByTestId("panel").isVisible()) fail("the panel is open at first on a phone");
+        await page.getByTestId("panel-toggle").click();
+        await page.getByTestId("panel").getByRole("link", { name: "People" }).waitFor({ timeout: 5_000 });
+        const [covered, bar] = await Promise.all([page.getByTestId("panel").boundingBox(), page.getByTestId("bar").boundingBox()]);
+        if (Math.abs(covered.width - VIEWPORTS.phone.viewport.width) > 1 || Math.abs(covered.y + covered.height - bar.y) > 1) fail(`the panel doesn't cover the page down to the bar: ${JSON.stringify({ covered, bar })}`);
       }
       // Let fonts, queries and transitions settle before checking and shooting.
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -430,8 +434,8 @@ export async function tour({ browser, host, storageState, out, review, open }) {
 }
 
 /**
- * The entry editor in the m16 tour (M16-C): the Canvas layout at desktop width in both languages and themes (the rail
- * folded, the preview at 1280 px scaled to fit, the inspector's tabs, the "…" menu), the narrow arrangement at 1024 px
+ * The entry editor in the m16 tour (M16-C): the Canvas layout at desktop width in both languages and themes (the panel
+ * open, the preview at 1280 px scaled to fit, the inspector's tabs, the "…" menu), the narrow arrangement at 1024 px
  * with the preview sheet open, a phone, and translation mode; axe and CSP clean. Returns the paths written.
  */
 export async function editorTour({ browser, host, storageState, out, article }) {
@@ -462,8 +466,10 @@ export async function editorTour({ browser, host, storageState, out, article }) 
     const expected = v.view === "canvas" || v.view === "menu" ? "canvas" : "narrow";
     if (layout !== expected) fail(`${label}: the editor's layout is ${layout}, not ${expected}`);
     if (expected === "canvas") {
-      if ((await page.locator(".app").getAttribute("data-rail")) !== "folded") fail(`${label}: the rail isn't folded to icons`);
-      if ((await page.getByRole("tab", { selected: true }).first().getAttribute("data-testid")) !== "editor-inspector-tab-fields") fail(`${label}: the inspector doesn't open on Fields`);
+      // The page and the panel fill the window down to the bar, and nothing scrolls behind it.
+      const fills = await page.evaluate(() => ({ editor: document.querySelector('[data-testid="entry-editor"]').getBoundingClientRect().bottom, panel: document.querySelector('[data-testid="panel"]')?.getBoundingClientRect().bottom ?? null, bar: document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
+      if (Math.abs(fills.editor - fills.bar) > 1 || fills.panel === null || Math.abs(fills.panel - fills.bar) > 1 || fills.scrolls > 0) fail(`${label}: the editor and the panel don't end at the bar: ${JSON.stringify(fills)}`);
+      if ((await page.locator(".editor-inspector").getByRole("tab", { selected: true }).first().getAttribute("data-testid")) !== "editor-inspector-tab-fields") fail(`${label}: the inspector doesn't open on Fields`);
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
       const said = (await page.getByTestId("preview-scale").textContent()) ?? "";
       if (!/^1[,\s\u00a0]280 px · (shown at|vist i) \d+[\s\u00a0]?%$/.test(said)) fail(`${label}: the scale reads "${said}"`);
@@ -476,16 +482,16 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.getByTestId("editor-preview-open").click();
       await page.getByRole("dialog", { name: "Preview" }).waitFor({ timeout: 5_000 });
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load in the sheet`));
-      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too. Measured once the sheet's
+      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the bar too. Measured once the sheet's
       // slide in (editor-sheet-in, 0.24 s from translateX(24px)) has ended: the frame can say it is ready before that.
       const covered = await page.evaluate(async () => {
         await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
         const moving = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect().left ?? null;
-        const at = document.elementFromPoint(24, 300);
+        const at = document.elementFromPoint(24, window.innerHeight - 24);
         const box = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect();
-        return { left: box?.left ?? null, settled: moving, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
+        return { left: box?.left ?? null, settled: moving, bar: (at?.closest(".bar") ?? null) !== null };
       });
-      if (covered.left === null || covered.left > 1 || covered.nav) fail(`${label}: the sheet leaves the sidebar showing: ${JSON.stringify(covered)}`);
+      if (covered.left === null || covered.left > 1 || covered.bar) fail(`${label}: the sheet leaves the bar showing: ${JSON.stringify(covered)}`);
     }
     if (v.view === "translation") await page.getByTestId("translation-bar").waitFor({ timeout: 10_000 }).catch(() => fail(`${label}: translation mode isn't on`));
     await page.waitForLoadState("networkidle").catch(() => {});
@@ -1437,7 +1443,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
 
 /**
  * M12-B in the entry editor: Add locale from the locale switcher, translation mode and Copy, the history with a diff
- * between two versions and Restore, Discard, a conflict marker resolved, working in a changeset from the header, and the
+ * between two versions and Restore, Discard, a conflict marker resolved, working in a changeset from the bar, and the
  * picker's Create new while working there. Each step checks the stored result over the API, axe and CSP; screenshots in
  * `out` (artifacts/admin-shots/m12-b). Returns the paths written.
  */
@@ -1631,7 +1637,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await asOla("POST", `changesets/${markerSet}/abandon`, {});
   ok("a conflict marker showed base, published and this draft on its field, and Take the published resolved it");
 
-  // 7. Working in a changeset from the header: the switch open, a new changeset, the frame; the editor follows it.
+  // 7. Working in a changeset from the bar: the switch open, a new changeset, the frame; the editor follows it.
   const w = await open();
   await w.page.goto(`${host}/admin/`);
   await w.page.waitForLoadState("networkidle").catch(() => {});
@@ -1658,7 +1664,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await w.page.evaluate(() => window.scrollTo(0, 0));
   await check(w.page, w.errors, "working in a changeset (en, light, desktop)");
   await shoot(w.page, "working-in-frame-en-light-desktop");
-  ok("the header's switch created a changeset and worked in it: the frame named it, the editor followed (?changeset=)");
+  ok("the bar's switch created a changeset and worked in it: the frame named it, the editor followed (?changeset=)");
 
   // 8. Create new from the author field's picker while working in the changeset: made there, filled in, picked.
   await w.page.locator('[data-path="author"]').getByRole("button", { name: /^(Change|Choose)…/ }).click();
@@ -1975,25 +1981,23 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await a.page.keyboard.press("Control+b");
   await a.page.keyboard.type(" secateurs, and read about us first.");
   if ((await toolbar.getByRole("button", { name: "Bold" }).getAttribute("aria-pressed")) !== "false") fail("Bold says it is on after it was turned off");
-  // An internal link on "about us": Ctrl+K, the entry picker, Apply.
+  // An internal link on "about us": Ctrl+K, its options, the page found by its title.
   // Back over " first." (7 characters), then select "about us" (8).
   for (let i = 0; i < 7; i++) await a.page.keyboard.press("ArrowLeft");
   for (let i = 0; i < 8; i++) await a.page.keyboard.press("Shift+ArrowLeft");
   await a.page.keyboard.press("Control+k");
-  const dialog = a.page.getByTestId("link-dialog");
-  await dialog.waitFor({ timeout: 10_000 }).catch(() => fail("Ctrl+K didn't open the link dialog"));
-  await dialog.getByRole("button", { name: "Choose…" }).click();
-  const picker = a.page.getByTestId("entry-picker");
-  await picker.getByLabel("Search").fill("About");
-  await picker.getByRole("button", { name: /About us/ }).first().click({ timeout: 15_000 });
-  await dialog.getByText("About us").first().waitFor({ timeout: 10_000 });
-  await dialog.getByLabel("Title (optional)").fill("Who we are");
-  await dialog.getByRole("checkbox", { name: "Open in a new tab" }).check();
-  await check(a.page, a.errors, "link dialog (en, light, desktop)");
-  await shoot(a.page, "link-dialog-en-light-desktop");
-  await dialog.getByRole("button", { name: "Apply" }).click();
-  await dialog.waitFor({ state: "detached", timeout: 10_000 });
-  await a.page.getByTestId("rt-linkbar").getByText("Links to About us").waitFor({ timeout: 10_000 }).catch(() => fail("the link bar doesn't name the linked entry"));
+  const picker = a.page.getByTestId("link-picker");
+  await picker.waitFor({ timeout: 10_000 }).catch(() => fail("Ctrl+K didn't open the link picker"));
+  await picker.locator("summary").click();
+  await picker.getByLabel("Title (optional)").fill("Who we are");
+  await picker.getByRole("checkbox", { name: "Open in a new tab" }).check();
+  await picker.getByRole("combobox").fill("About");
+  await picker.getByRole("option", { name: /About us/ }).first().waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "link picker (en, light, desktop)");
+  await shoot(a.page, "link-picker-en-light-desktop");
+  await picker.getByRole("option", { name: /About us/ }).first().click();
+  await picker.waitFor({ state: "detached", timeout: 10_000 });
+  await until("the text didn't get the focus back from the link picker", () => body.evaluate((el) => el === document.activeElement));
   // A quote from the Insert menu, after the paragraph, filled with its form.
   await a.page.keyboard.press("End");
   await toolbar.getByRole("button", { name: /^Insert/ }).click();
@@ -3188,9 +3192,9 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // 1. The tree in English, light: types, each locale's status, Kari's lease.
   const a = await open();
   await openTree(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
-  const sections = await nav.getByRole("link").allTextContents();
-  if (sections.join("|") !== "Home|Content|Assets|Changesets|Statistics|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, Statistics, People, System, Settings: ${sections.join(", ")}`);
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
+  const sections = [...(await nav.getByRole("link").allTextContents()), ...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
+  if (sections.join("|") !== "Content|Assets|Changesets|Statistics|People|System") fail(`the panel's sections aren't Content, Assets, Changesets, Statistics, People, System: ${sections.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
@@ -3591,7 +3595,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
   if ((await nav.getByRole("link", { name: "Assets" }).getAttribute("aria-current")) !== "page") fail("Assets isn't the current section in the library");
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
@@ -3765,7 +3769,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const aboutUrl = (await asDev("GET", `entries/${about.id}?locale=en`)).sys.url ?? fail("About us has no address");
   const s = await open();
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.page.keyboard.press("Control+k");
   const palette = s.page.getByTestId("palette");
   const field = palette.getByRole("combobox");
@@ -3791,7 +3795,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await s.page.keyboard.press("Escape");
   // Leaving the page releases its edit lease (closing the context doesn't), so it doesn't stand in a later flow's way.
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.context.close();
   ok(`Ctrl-K searched the shared draft (${word}), and the pasted ${aboutUrl} opened About us`);
 
@@ -3830,7 +3834,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await d.context.close();
   ok("deleting a section with two unpublished pages under it warned with the count, and the deleted list says 2 pages under it");
 
-  // 8. Phone width: the library (two columns, filters folded) and the palette from the header's search button.
+  // 8. Phone width: the library (two columns, filters folded) and the palette from the panel's search button.
   const ph = await open({ device: "phone" });
   await library(ph.page);
   const wide = await ph.page.evaluate(() => {
@@ -3847,6 +3851,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   }
   await check(ph.page, ph.errors, "media library (en, light, phone)");
   await shoot(ph.page, "library-en-light-phone", { fullPage: true });
+  await ph.page.getByTestId("panel-toggle").click();
   await ph.page.getByTestId("search-button").click();
   await ph.page.getByTestId("palette").getByRole("combobox").fill(word);
   await ph.page.getByTestId("palette").getByRole("group", { name: "Entries" }).getByRole("option").first().waitFor({ timeout: 15_000 });
@@ -4900,7 +4905,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   // The sections the person's access adds come once it is read: tabbing before that would pass them by.
   await k.page.getByRole("link", { name: "People", exact: true }).waitFor({ timeout: 15_000 });
   const homeStops = await tabStops(k.page, 14, "Home");
-  if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People in the sections: ${homeStops.join(" → ")}`);
+  if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People at the panel's foot: ${homeStops.join(" → ")}`);
   for (let i = 0; i < 20 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
   await k.page.keyboard.press("Enter");
   await k.page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
@@ -5106,7 +5111,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
   await new Promise((r) => receiver.listen(0, "127.0.0.1", r));
   const hookUrl = `http://127.0.0.1:${receiver.address().port}/hooks/aronia`;
   try {
-    // 1. System from the sidebar: the first tab is Webhooks.
+    // 1. System from the panel's foot: the first tab is Webhooks.
     const a = await open({ storageState, passkeys });
     await a.page.goto(`${host}/admin/`);
     await a.page.getByRole("link", { name: "System" }).first().click();
@@ -5114,7 +5119,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await a.page.getByRole("heading", { level: 1, name: "System" }).waitFor({ timeout: 15_000 });
     const tabs = a.page.getByRole("navigation", { name: "System sections" });
     if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers") fail(`the System tabs: ${await tabs.innerText()}`);
-    ok("System opens from the sidebar on its first tab, with a tab for each permission");
+    ok("System opens from the panel on its first tab, with a tab for each permission");
 
     // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
     await a.page.getByTestId("webhook-new").click();
@@ -5641,7 +5646,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview's page didn't load"));
   const bar = a.page.getByRole("toolbar", { name: "Preview" });
   await bar.waitFor({ timeout: 10_000 });
-  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the full-screen preview draws the admin's frame");
+  if ((await a.page.locator(".side-panel, .bar").count()) !== 0) fail("the full-screen preview draws the admin's frame");
   await until("the bar doesn't name the changeset", async () => (await bar.getByText("Full-screen walk").count()) === 1, 40);
   await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent().catch(() => null))}`, async () => clean(await a.page.getByTestId("fs-title").textContent().catch(() => "")) === title, 40);
   if (!(await bar.evaluate((el) => el.contains(document.activeElement)))) fail("focus didn't start on the bar");
@@ -5820,6 +5825,50 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   return written;
 }
 
+/** Run in a page before it loads: `__keyboard(px)` is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
+function onScreenKeyboard() {
+  const real = window.visualViewport;
+  let under = 0;
+  const fake = new EventTarget();
+  for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
+  Object.defineProperty(fake, "height", { get: () => real.height - under });
+  real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
+  Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
+  window.__keyboard = (px) => {
+    under = px;
+    fake.dispatchEvent(new Event("resize"));
+  };
+}
+
+/** What is wrong with the link picker's sheet, or null: the words stand over it and clear of what sticks above them, and the box and two results are in view above the keyboard. */
+const sheetHides = (page) =>
+  page.evaluate(() => {
+    const box = (el) => el?.getBoundingClientRect();
+    const mark = document.querySelector(".rt-chosen");
+    const words = box(mark);
+    const place = document.querySelector(".link-picker-place");
+    if (!words || !place) return "no words are marked, or there is no picker";
+    const sheet = box(place);
+    const floor = visualViewport.offsetTop + visualViewport.height;
+    // What is drawn over the words at their middle, but for the picker's own cover.
+    const over = document.elementsFromPoint((words.left + words.right) / 2, (words.top + words.bottom) / 2).filter((el) => !el.closest(".link-picker-overlay"))[0];
+    const rest = box(place.querySelector(".link-picker-rest"));
+    const results = [...place.querySelectorAll(".link-picker-choice")].map(box);
+    const input = box(place.querySelector(".link-picker-find input"));
+    const list = place.querySelector(".link-picker-list");
+    // The list scrolls by itself where there is room for it.
+    const end = Math.min(rest.bottom, floor, getComputedStyle(list).overflowY === "visible" ? Infinity : box(list).bottom);
+    const seen = results.filter((r) => r.top >= rest.top - 1 && r.bottom <= end + 1).length;
+    const wrong =
+      words.bottom > sheet.top ? "the words are behind the sheet"
+      : !over || !(mark.contains(over) || over.contains(mark)) ? `the words are behind ${over?.className}`
+      : sheet.bottom > floor + 1 ? "the sheet is behind the keyboard"
+      : input.top < sheet.top || input.bottom > rest.top + 1 ? "the box isn't in view"
+      : seen < Math.min(2, results.length) || results.length === 0 ? `${seen} of ${results.length} results are in view`
+      : null;
+    return wrong && `${wrong} (${JSON.stringify({ words, sheet, rest, floor, results: results.slice(0, 2) })})`;
+  });
+
 /**
  * M23: the page's fields opened over the full-screen preview. On a desktop: the lead image double-clicked opens its field
  * beside it, its region outlined (the outline measured), following it as the page scrolls; another region on one click;
@@ -5875,21 +5924,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
         if (e.data?.type === "aronia:fields" && e.data.entry !== "-") setTimeout(() => document.documentElement.setAttribute("data-e2e-fields", ""), 0);
       }),
     );
-    // The on-screen keyboard as iOS gives it: only the visual viewport gets smaller.
     if (keyboard)
-      await a.context.addInitScript(() => {
-        const real = window.visualViewport;
-        let under = 0;
-        const fake = new EventTarget();
-        for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
-        Object.defineProperty(fake, "height", { get: () => real.height - under });
-        real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
-        Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
-        window.__keyboard = (px) => {
-          under = px;
-          fake.dispatchEvent(new Event("resize"));
-        };
-      });
+      await a.context.addInitScript(onScreenKeyboard);
     await a.page.goto(`${host}/admin/preview?site=main&layer=shared&path=${encodeURIComponent(at)}&locale=en`);
     await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load"));
     const site = a.page.frameLocator('[data-testid="preview-frame"]');
@@ -6221,7 +6257,25 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   );
   await shoot(p.page, "drawer-keyboard-en-light-phone");
   await check(p.page, p.errors, "formatted text over the keyboard on a phone (en, light)", { strict: true });
-  await p.page.evaluate(() => window.__keyboard(0));
+
+  // The link picker's sheet over the drawer, with the keyboard and without: the words it links stand over it.
+  await text.evaluate((root) => {
+    const at = document.createTreeWalker(root.querySelector("p"), NodeFilter.SHOW_TEXT).nextNode();
+    getSelection().setBaseAndExtent(at, 0, at, 6);
+  });
+  await p.page.waitForTimeout(80);
+  await p.surface.getByRole("toolbar").getByRole("button", { name: "Link", exact: true }).tap();
+  await p.page.getByTestId("link-picker").getByRole("option").first().waitFor({ timeout: 10_000 });
+  for (const [keys, name] of [[320, "drawer-link-picker-keyboard-en-light-phone"], [0, "drawer-link-picker-en-light-phone"]]) {
+    await p.page.evaluate((px) => window.__keyboard(px), keys);
+    let hides;
+    await until(() => `the link picker over a field's drawer, with ${keys} px of keyboard: ${hides}`, async () => (hides = await sheetHides(p.page)) === null, 20);
+    await p.page.waitForTimeout(400);
+    await shoot(p.page, name);
+  }
+  await p.page.getByTestId("link-picker").getByRole("button", { name: "Close" }).tap();
+  await p.page.getByTestId("link-picker").waitFor({ state: "detached", timeout: 5_000 });
+  await until("the drawer didn't come back down after the link picker", async () => { const d = await drawer(); return Math.abs(d.y + d.height - height) <= 2; }, 20);
 
   // The handle: tapped taller and smaller, dragged up, dragged down twice (smaller, closed).
   const handle = p.page.getByTestId("field-drawer-handle");
@@ -6305,7 +6359,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
 
 /**
  * M22-B: the admin assistant. On the scripted model (scripts/assistant-model.mjs, an OpenAI-compatible endpoint on
- * loopback): the panel opened from the top line beside the editor, a request streamed with its tool rows, the changeset
+ * loopback): the panel's Assistant tab opened beside the editor, a request streamed with its tool rows, the changeset
  * its first write made (its card, the offer to work in it, the form following), a delete confirmed with Apply, the
  * conversation kept across a reload, the changeset's page from the card, Norwegian and dark, phone width, and New
  * conversation abandoning the changeset. With `live` (a real model, E2E_ASSISTANT_LIVE=1) the requests are a person's
@@ -6347,12 +6401,12 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
   const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
 
-  // 1. The editor on the article; the assistant from the top line: docked beside the page, focus in the box.
+  // 1. The editor on the article; the assistant's tab in the panel, focus in its box.
   const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
   a.page.setDefaultTimeout(live ? 300_000 : 30_000);
   await a.page.goto(live ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
-  const button = a.page.getByTestId("assistant-button");
-  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the top line has no Assistant button (is the assistant on, and does Ola hold assistant.use?)"));
+  const button = a.page.getByTestId("panel-tab-assistant");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the panel has no Assistant tab (is the assistant on, and does Ola hold assistant.use?)"));
   await button.click();
   const panel = a.page.getByTestId("assistant-panel");
   await panel.waitFor();
@@ -6360,7 +6414,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   await until("opening the panel didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
   await check(a.page, a.errors, "the assistant's panel (en, light)");
   await shoot(a.page, "empty-en-light-desktop");
-  ok("the Assistant button opens the panel docked beside the page, focus in its box; axe and CSP clean");
+  ok("the Assistant tab opens in the panel beside the page, focus in its box; axe and CSP clean");
 
   // 2. A request: streamed, its tool rows, then the answer; the first write made the conversation's changeset.
   await box.fill(live ? "Make the intro of the newest article shorter." : "Make the summary of this article shorter");
@@ -6399,8 +6453,35 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   }
 
   // 4. A delete: the host asks first; the card shows the dry run; Apply runs it in the changeset.
+  // On the scripted model the person is elsewhere when it asks: the tab says so, then the bar's button with the panel closed.
+  let go = () => {};
+  if (!live) {
+    const held = new Promise((ok) => (go = ok));
+    await a.page.route("**/assistant/turns", async (route) => {
+      await held;
+      await route.continue();
+    });
+  }
   await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
   await box.press("Enter");
+  if (!live) {
+    const waits = "The assistant is waiting for your answer.";
+    await a.page.getByTestId("panel-tab-site").click();
+    go();
+    await a.page.getByRole("tab", { name: `Assistant ${waits}`, exact: true }).waitFor().catch(() => fail("the Assistant tab doesn't say that a question waits"));
+    if ((await a.page.getByTestId("assistant-waits").textContent()) !== waits) fail("the frame's live region doesn't say that a question waits");
+    await shoot(a.page, "waits-tab-en-light-desktop");
+    await check(a.page, a.errors, "a question waiting behind another tab (en, light)");
+    await a.page.getByTestId("panel-toggle").click();
+    await a.page.getByRole("button", { name: `Panel. ${waits}`, exact: true }).waitFor().catch(() => fail("the bar's panel button doesn't say that a question waits"));
+    await shoot(a.page, "waits-bar-en-light-desktop");
+    await a.page.getByTestId("panel-toggle").click();
+    await button.click();
+    await until("choosing the tab didn't go to the question", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="assistant-confirm"]') !== null && document.activeElement !== null), 20);
+    if ((await a.page.getByTestId("waits-mark").count()) !== 0) fail("the mark stays after the question was seen");
+    await a.page.unroute("**/assistant/turns");
+    ok("a question that comes behind another tab marks the tab, and the bar's button while the panel is closed; choosing the tab goes to it");
+  }
   const card = panel.getByTestId("assistant-confirm");
   const asked = await Promise.race([
     card.waitFor({ timeout: live ? 600_000 : 30_000 }).then(() => true),
@@ -6433,8 +6514,8 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
 
   // 5. Kept in the tab: a reload shows the same conversation.
   const before = await panel.getByTestId("assistant-person").count();
+  // The panel remembers its tab too.
   await a.page.reload();
-  await button.click();
   await panel.waitFor();
   await until("the conversation wasn't kept across a reload", async () => (await panel.getByTestId("assistant-person").count()) === before, 40);
   ok(`a reload keeps the conversation (${before} messages from the person)`);
@@ -6465,7 +6546,8 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       for (const [key, value] of entries) sessionStorage.setItem(key, value);
     }, state);
     await b.page.goto(live || csNow === null ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
-    await b.page.getByTestId("assistant-button").click();
+    if (device === "phone") await b.page.getByTestId("panel-toggle").click();
+    await b.page.getByTestId("panel-tab-assistant").click();
     const p = b.page.getByTestId("assistant-panel");
     await p.waitFor();
     if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
@@ -6473,16 +6555,75 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
     await check(b.page, b.errors, `the assistant (${lang}, ${theme}, ${device})`);
     if (device === "phone") {
-      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
-      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
-      // Escape closes it, focus back on the button.
+      const width = await b.page.getByTestId("panel").evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone`);
+      // Escape closes it, focus back on the bar's button.
       await p.getByTestId("assistant-box").focus().catch(() => {});
       await b.page.keyboard.press("Escape");
-      await p.waitFor({ state: "detached" });
+      await p.waitFor({ state: "hidden" });
+      await until("Escape didn't give the focus back to the bar's button", () => b.page.getByTestId("panel-toggle").evaluate((el) => el === document.activeElement), 20);
     }
     await b.context.close();
   }
-  ok("the conversation in Norwegian and dark, and as a sheet at phone width (Escape closes it): axe and CSP clean");
+  ok("the conversation in Norwegian and dark, and over the page at phone width (Escape closes it): axe and CSP clean");
+
+  // A low window (zoomed, or a phone on its side): the tab scrolls as one, the conversation whole in it and the box in reach.
+  {
+    const low = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+    await low.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await low.page.goto(`${host}/admin/`);
+    await low.page.getByTestId("panel-tab-assistant").click();
+    const p = low.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    for (const [width, height] of [[640, 400], [683, 384], [844, 390], [320, 256]]) {
+      await low.page.setViewportSize({ width, height });
+      if (!(await low.page.getByTestId("panel").isVisible())) await low.page.getByTestId("panel-toggle").click();
+      await low.page.waitForTimeout(150);
+      const seen = await low.page.evaluate(() => {
+        const at = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const log = document.querySelector('[data-testid="assistant-log"]');
+        const box = document.querySelector('[data-testid="assistant-box"]');
+        box.scrollIntoView({ block: "nearest" });
+        const boxAt = box.getBoundingClientRect();
+        const top = at(".panel-tabs").bottom;
+        const bottom = at('[data-testid="bar"]').top;
+        return { room: Math.round(bottom - top), log: Math.round(log.clientHeight), cut: log.scrollHeight - log.clientHeight, box: boxAt.top >= top - 1 && boxAt.bottom <= bottom + 1 };
+      });
+      if (seen.room < 130 || seen.log < 120 || seen.cut > 1 || !seen.box) fail(`the assistant can't be used at ${width}x${height}: ${JSON.stringify(seen)}`);
+      if (height === 390 || height === 256) await shoot(low.page, `low-${width}x${height}-en-light`);
+    }
+    // The bar with a page's modes, save state and main action in it (no page of the admin fills them yet, so they are put there).
+    await low.page.setViewportSize({ width: 1440, height: 900 });
+    await low.page.evaluate(() => {
+      const put = (slot, width, label) => {
+        const el = document.createElement("button");
+        el.textContent = label;
+        el.className = "button";
+        el.style.width = `${width}px`;
+        document.querySelector(slot).append(el);
+      };
+      put(".bar-modes", 290, "Modes");
+      put(".bar-save", 20, "S");
+      put(".bar-action", 130, "Publish");
+    });
+    for (const width of [1440, 1024, 900, 390, 320]) {
+      await low.page.setViewportSize({ width, height: 844 });
+      await low.page.waitForTimeout(150);
+      const bar = await low.page.evaluate(() => {
+        const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));
+        const whole = document.querySelector(".bar").getBoundingClientRect();
+        const list = Object.entries(parts);
+        const over = list.flatMap(([a, x], i) => list.slice(i + 1).filter(([, y]) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1).map(([b]) => `${a} over ${b}`));
+        const out = list.filter(([, r]) => r.left < 0 || r.right > innerWidth || r.top < whole.top - 1 || r.bottom > whole.bottom + 1).map(([k]) => k);
+        return { over, out, name: Math.round(parts.name.width), layer: Math.round(parts.layer.width), height: Math.round(whole.height), told: getComputedStyle(document.documentElement).getPropertyValue("--bar-height"), sideways: document.documentElement.scrollWidth - innerWidth };
+      });
+      if (bar.over.length > 0 || bar.out.length > 0 || bar.name < 30 || bar.layer < (width > 820 ? 120 : 40) || bar.sideways > 0 || bar.told !== `${bar.height}px`) fail(`the bar doesn't hold a page's parts at ${width} px: ${JSON.stringify(bar)}`);
+    }
+    await low.context.close();
+    ok("in a low window (640x400, 683x384, 844x390, 320x256) the assistant's tab scrolls as one: the conversation whole, the box in reach");
+  }
 
   // 8. New conversation: the changeset has changes, so it asks; Abandon abandons it after its dry run.
   if (!live && csNow !== null) {
@@ -6491,7 +6632,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       for (const [key, value] of entries) sessionStorage.setItem(key, value);
     }, state);
     await c.page.goto(`${host}/admin/`);
-    await c.page.getByTestId("assistant-button").click();
+    await c.page.getByTestId("panel-tab-assistant").click();
     const p = c.page.getByTestId("assistant-panel");
     await p.getByTestId("assistant-new").click();
     const dialog = c.page.getByTestId("assistant-new-dialog");
@@ -6849,7 +6990,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "The compare walk" }).click();
   await until("the article didn't open on Pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(a.page, side).and(a.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the ${side} frame didn't load`));
-  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the compare route draws the admin's frame");
+  if ((await a.page.locator(".side-panel, .bar").count()) !== 0) fail("the compare route draws the admin's frame");
   const src = async (side) => new URL(await frameOf(a.page, side).getAttribute("src"));
   const [before, after] = [await src("before"), await src("after")];
   if (before.searchParams.get("path") !== after.searchParams.get("path")) fail(`the frames show different pages: ${before} and ${after}`);
@@ -7605,7 +7746,6 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ok(`the editor previews the article at ${mainSrc.origin} and the guide at ${docsSrc.origin}, each site's own preview address`);
 
   // 5. The Changesets list follows the chosen site, and names each changeset's sites.
-  // (The editor has no sidebar: the switcher is chosen on the list's page.)
   await a.page.goto(`${host}/admin/changesets`);
   const listed = async (site) => {
     await choose(a.page, site);
@@ -8310,5 +8450,325 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 5 and 9):
+ * words chosen with the mouse are what the link picker links, and what is typed in the picker stays out of the text;
+ * Bold on chosen words and with nothing chosen; a link that stays on its words through edits and undo; a paragraph split
+ * in a draft and undone; four paragraphs pasted as plain text and as HTML; where a link leads, changed and removed, and
+ * the caret back after every way of closing the picker. On a desktop with a mouse and at 390 × 844 with touch, then the
+ * picker in Norwegian and dark on both. Axe and the CSP on each. Screenshots in artifacts/admin-shots/stage/.
+ */
+export async function stageFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open: openWith, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const want = (holds, what) => {
+    if (!holds) fail(what);
+  };
+  const link = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((e) => e.title === "Opening hours") ?? fail("no page Opening hours");
+  const SERVE = "Serve it with good bread and butter.";
+  const article = async (body) =>
+    (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `stage-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", body: md(body) } })).entry.id;
+  const stored = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields.body?.content ?? [];
+  /** A block's runs as the editor shows them: each text with whether it is bold and where it links to. */
+  const runs = (page, block) =>
+    page.locator('.rt[data-path="body"] .ProseMirror').evaluate((root, n) => {
+      const el = root.children[n];
+      const list = [];
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const node = walk.currentNode;
+        const a = node.parentElement.closest("a");
+        const run = { text: node.data, bold: node.parentElement.closest("strong") !== null, link: a === null ? null : (a.getAttribute("data-aronia-ref") ?? a.getAttribute("href")) };
+        const last = list.at(-1);
+        if (last && last.bold === run.bold && last.link === run.link) last.text += run.text;
+        else list.push(run);
+      }
+      return list;
+    }, block);
+  const linked = async (page, block) => (await runs(page, block)).filter((r) => r.link !== null);
+  const blocks = (page) => page.locator('.rt[data-path="body"] .ProseMirror').evaluate((root) => [...root.children].map((el) => el.textContent));
+  const chosen = (page) => page.evaluate(() => getSelection()?.toString() ?? "");
+  const inText = (page) => page.evaluate(() => document.activeElement?.matches('.rt[data-path="body"] .ProseMirror') ?? false);
+  /** Where some words are drawn: the first and the last character's middle, scrolled to when they are near an edge or out of sight. */
+  const at = (page, words) =>
+    page.locator('.rt[data-path="body"] .ProseMirror').evaluate((root, text) => {
+      const chars = [];
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) for (let i = 0; i < walk.currentNode.data.length; i++) chars.push([walk.currentNode, i]);
+      const from = chars.map(([n, i]) => n.data[i]).join("").indexOf(text);
+      if (from < 0) return null;
+      const box = ([node, i]) => {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        return range.getBoundingClientRect();
+      };
+      const y = box(chars[from]).top;
+      if (y < 200 || y > innerHeight - 60) chars[from][0].parentElement.scrollIntoView({ block: "center" });
+      const first = box(chars[from]);
+      const last = box(chars[from + text.length - 1]);
+      return { x1: first.left + 0.5, y1: first.top + first.height / 2, x2: last.right - 0.5, y2: last.top + last.height / 2 };
+    }, words);
+  /** Chooses words by dragging the mouse over them. */
+  const drag = async (page, words) => {
+    const p = (await at(page, words)) ?? fail(`"${words}" isn't in the text`);
+    await page.mouse.move(p.x1, p.y1);
+    await page.mouse.down();
+    await page.mouse.move((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2, { steps: 4 });
+    await page.mouse.move(p.x2, p.y2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(80);
+    want((await chosen(page)) === words, `dragging over "${words}" chose "${await chosen(page)}"`);
+  };
+  /**
+   * Chooses words with a finger: a long press takes a word, as on a phone. More than one word is what the handles are for,
+   * which a browser without a screen doesn't draw: the selection is then made as they make it.
+   */
+  const press = async (page, words) => {
+    const p = (await at(page, words)) ?? fail(`"${words}" isn't in the text`);
+    await page.touchscreen.tap(p.x1 + 6, p.y1);
+    await page.locator('.rt[data-path="body"] .ProseMirror').evaluate((root, text) => {
+      const chars = [];
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) for (let i = 0; i < walk.currentNode.data.length; i++) chars.push([walk.currentNode, i]);
+      const from = chars.map(([n, i]) => n.data[i]).join("").indexOf(text);
+      const [a, ai] = chars[from];
+      const [b, bi] = chars[from + text.length - 1];
+      getSelection().setBaseAndExtent(a, ai, b, bi + 1);
+    }, words);
+    await page.waitForTimeout(80);
+    want((await chosen(page)) === words, `choosing "${words}" by touch chose "${await chosen(page)}"`);
+  };
+  const open = async (id, options = {}) => {
+    const opened = await openWith({ storageState, ...options });
+    await opened.context.addInitScript(onScreenKeyboard);
+    await opened.context.addInitScript(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("aronia:arrangement:")) localStorage.removeItem(key);
+    });
+    await opened.page.goto(`${host}/admin/entries/${id}?locale=en`);
+    await opened.page.locator('.rt[data-path="body"] .ProseMirror').waitFor({ timeout: 20_000 });
+    await opened.page.waitForTimeout(400);
+    return opened;
+  };
+  const picker = (page) => page.getByTestId("link-picker");
+  const tool = (page, name) => page.locator('.rt[data-path="body"]').getByRole("toolbar").getByRole("button", { name, exact: true });
+
+  for (const touch of [false, true]) {
+    const where = touch ? "phone, touch" : "desktop";
+    const name = touch ? "phone" : "desktop";
+    const choose = touch ? press : drag;
+    const hit = (locator) => (touch ? locator.tap() : locator.click());
+    const id = await article(`Soup keeps well.\n\n${SERVE}\n\nIt freezes too.`);
+    const { context, page, errors } = await open(id, touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } });
+    const pickPage = async () => {
+      await page.keyboard.type("opening");
+      await hit(picker(page).getByRole("option", { name: /Opening hours/ }).first());
+      await picker(page).waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(`${where}: choosing a page left the picker open`));
+    };
+    /** The picker is drawn, and nothing lies over it. */
+    const onTop = async () => {
+      await picker(page).waitFor({ timeout: 10_000 }).catch(() => fail(`${where}: Link didn't open the picker`));
+      await until(`${where}: something lies over the picker`, () =>
+        picker(page).evaluate((el) => {
+          const b = el.getBoundingClientRect();
+          const inside = b.left >= 0 && b.right <= innerWidth + 1 && b.top >= 0 && b.bottom <= innerHeight + 1;
+          return inside && [[b.left + 20, b.top + 8], [b.right - 20, b.top + 8], [b.left + b.width / 2, b.bottom - 8]].every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
+        }));
+      if (touch) want(await picker(page).evaluate((el) => { const b = el.getBoundingClientRect(); return b.left <= 0 && b.right >= innerWidth - 1 && Math.abs(b.bottom - innerHeight) <= 1; }), "the picker on a phone isn't a sheet from the bottom");
+      if (touch) {
+        const seen = () =>
+          page.evaluate(() => {
+            const words = document.querySelector(".rt-chosen")?.getBoundingClientRect();
+            return { top: words?.top, bottom: words?.bottom, sheet: document.querySelector(".link-picker-place")?.getBoundingClientRect().top, scrolled: scrollY, room: document.documentElement.scrollHeight - innerHeight - scrollY };
+          });
+        await until(async () => `${where}: the sheet hides the words it links: ${JSON.stringify(await seen())}`, async () => {
+          const at = await seen();
+          return at.top >= 88 && at.bottom <= at.sheet;
+        });
+      }
+    };
+
+    // 1. Words chosen, Link, typing, a page: those words are the link and nothing was typed into the text.
+    await choose(page, "good bread");
+    await hit(tool(page, "Link"));
+    await onTop();
+    want(((await picker(page).getByRole("heading").textContent()) ?? "").includes("good bread"), `${where}: the picker's heading doesn't say which words it links`);
+    want((await page.locator(".rt-chosen").allTextContents()).join("") === "good bread", `${where}: the chosen words aren't marked while the picker is open`);
+    want(await picker(page).getByRole("combobox").evaluate((el) => el === document.activeElement), `${where}: the picker's box doesn't have the focus`);
+    await check(page, errors, `the link picker (en, light, ${where})`, { strict: true });
+    await shoot(page, `picker-en-light-${name}`);
+    await pickPage();
+    want((await blocks(page))[1] === SERVE, `${where}: the text became ${JSON.stringify((await blocks(page))[1])}`);
+    want(JSON.stringify(await linked(page, 1)) === JSON.stringify([{ text: "good bread", bold: false, link: link.id }]), `${where}: the links are ${JSON.stringify(await linked(page, 1))}`);
+    await until(async () => `${where}: after the picker the focus isn't in the text with the words still chosen ("${await chosen(page)}")`, async () => (await inText(page)) && (await chosen(page)) === "good bread");
+    want((await tool(page, "Link").getAttribute("aria-pressed")) === "true", `${where}: Link isn't pressed with the caret in a link`);
+    ok(`${where}: the chosen words, and only those, became the link; what was typed stayed in the picker`);
+
+    // 2. Bold on chosen words; and with nothing chosen, for what is typed next.
+    await choose(page, "butter");
+    await hit(tool(page, "Bold"));
+    await page.waitForTimeout(80);
+    want((await runs(page, 1)).some((r) => r.bold && r.text === "butter") && (await chosen(page)) === "butter" && (await inText(page)), `${where}: Bold on "butter": ${JSON.stringify(await runs(page, 1))}, chosen "${await chosen(page)}"`);
+    want((await tool(page, "Bold").getAttribute("aria-pressed")) === "true", `${where}: Bold isn't pressed on bold words`);
+    const end = await at(page, "too.");
+    if (touch) await page.touchscreen.tap(end.x2 + 20, end.y2);
+    else await page.mouse.click(end.x2 + 20, end.y2);
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Then ");
+    await hit(tool(page, "Bold"));
+    want((await tool(page, "Bold").getAttribute("aria-pressed")) === "true", `${where}: Bold isn't pressed after it was turned on with nothing chosen`);
+    await page.keyboard.type("salt it");
+    await hit(tool(page, "Bold"));
+    await page.keyboard.type(" well");
+    want(JSON.stringify(await runs(page, 2)) === JSON.stringify([{ text: "It freezes too. Then ", bold: false, link: null }, { text: "salt it", bold: true, link: null }, { text: " well", bold: false, link: null }]), `${where}: Bold as you type: ${JSON.stringify(await runs(page, 2))}`);
+    ok(`${where}: Bold on chosen words keeps them chosen, and with nothing chosen makes the next words bold`);
+
+    // 3. Words changed before and inside the link, and undone: the link stays on its words.
+    await choose(page, "Serve");
+    await page.keyboard.type("Enjoy");
+    want((await linked(page, 1)).map((r) => r.text).join("|") === "good bread", `${where}: a change before the link moved it: ${JSON.stringify(await linked(page, 1))}`);
+    await page.waitForTimeout(700);
+    await choose(page, "ood brea");
+    await page.keyboard.type("reen toas");
+    want((await linked(page, 1)).map((r) => r.text).join("|") === "green toasd", `${where}: a change inside the link: ${JSON.stringify(await runs(page, 1))}`);
+    await page.keyboard.press("Control+z");
+    want((await linked(page, 1)).map((r) => r.text).join("|") === "good bread", `${where}: undo inside the link: ${JSON.stringify(await runs(page, 1))}`);
+    await page.keyboard.press("Control+z");
+    want((await linked(page, 1)).map((r) => r.text).join("|") === "good bread" && (await blocks(page))[1] === SERVE, `${where}: undo before the link: ${JSON.stringify(await runs(page, 1))}`);
+    ok(`${where}: the link stayed on its words through changes before and inside it, and undo`);
+
+    // 4. Enter in the middle of a paragraph of a draft, and undo.
+    const middle = await at(page, "keeps");
+    if (touch) await page.touchscreen.tap(middle.x1, middle.y1);
+    else await page.mouse.click(middle.x1, middle.y1);
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    want((await blocks(page)).slice(0, 2).join("|") === "Soup |keeps well.", `${where}: Enter made ${JSON.stringify(await blocks(page))}`);
+    await page.waitForTimeout(1500);
+    want((await blocks(page)).slice(0, 2).join("|") === "Soup |keeps well.", `${where}: once saved, the split was ${JSON.stringify(await blocks(page))}`);
+    await page.keyboard.press("Control+z");
+    want((await blocks(page))[0] === "Soup keeps well." && (await blocks(page)).length === 3, `${where}: undoing the split gave ${JSON.stringify(await blocks(page))}`);
+    ok(`${where}: a paragraph split with Enter kept both halves, saved too, and Undo joined it`);
+
+    // 5. Four paragraphs pasted, as plain text and as HTML.
+    const four = ["One.", "Two.", "Three.", "Four."];
+    for (const [kind, data] of [["plain text", { "text/plain": four.join("\n\n") }], ["plain text with single line ends", { "text/plain": four.join("\n") }], ["HTML", { "text/plain": four.join("\n\n"), "text/html": `<meta charset="utf-8">${four.map((t) => `<p class="MsoNormal"><span style="font-size:12pt">${t}</span></p>`).join("")}` }], ["HTML from Google Docs", { "text/plain": four.join("\n\n"), "text/html": `<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1">${four.map((t) => `<p dir="ltr"><span style="font-weight:400">${t}</span></p>`).join("")}</b>` }]]) {
+      const end = page.locator('.rt[data-path="body"] .ProseMirror > p').last();
+      await end.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const last = await end.boundingBox();
+      if (touch) await page.touchscreen.tap(last.x + last.width - 4, last.y + last.height / 2);
+      else await page.mouse.click(last.x + last.width - 4, last.y + last.height / 2);
+      await page.keyboard.press("Control+End");
+      await page.keyboard.press("Enter");
+      const before = (await blocks(page)).length;
+      await page.evaluate((values) => {
+        const transfer = new DataTransfer();
+        for (const [type, value] of Object.entries(values)) transfer.setData(type, value);
+        document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+      }, data);
+      const now = await blocks(page);
+      want(now.length === before + 3 && now.slice(-4).join("|") === four.join("|"), `${where}: four paragraphs pasted as ${kind} became ${JSON.stringify(now.slice(before - 1))}`);
+      want((await runs(page, now.length - 1)).every((r) => !r.bold), `${where}: four plain paragraphs pasted as ${kind} came out bold`);
+    }
+    ok(`${where}: four paragraphs pasted as plain text and as HTML are four paragraphs`);
+
+    // 6. The caret in a link: where it leads, options kept, the caret back after every way of closing, removing.
+    const inside = await at(page, "bread and");
+    if (touch) await page.touchscreen.tap(inside.x1 + 12, inside.y1);
+    else await page.mouse.click(inside.x1 + 12, inside.y1);
+    await page.waitForTimeout(400);
+    await hit(tool(page, "Link"));
+    await onTop();
+    want(/good bread.*Opening hours/.test((await picker(page).getByRole("heading").textContent()) ?? ""), `${where}: the picker doesn't say where the link leads: ${await picker(page).getByRole("heading").textContent()}`);
+    want((await page.locator(".rt-chosen").allTextContents()).join("") === "good bread", `${where}: the link isn't marked while the picker is open`);
+    await check(page, errors, `the link picker in a link (en, light, ${where})`, { strict: true });
+    await shoot(page, `picker-in-a-link-en-light-${name}`);
+    const caret = () => page.evaluate(() => { const s = getSelection(); return s.isCollapsed ? `${s.anchorNode?.textContent}@${s.anchorOffset}` : "a selection"; });
+    await page.keyboard.press("Escape");
+    await picker(page).waitFor({ state: "detached", timeout: 5_000 });
+    await until(`${where}: Escape didn't give the caret back`, async () => (await inText(page)) && (await page.locator(".rt-chosen").count()) === 0);
+    const before = await caret();
+    await hit(tool(page, "Link"));
+    await onTop();
+    if (touch) await page.touchscreen.tap(195, 60);
+    else await page.mouse.click(1400, 880);
+    await picker(page).waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(`${where}: a click outside didn't close the picker`));
+    await until(async () => `${where}: a click outside left the caret at ${await caret()}, not ${before}`, async () => (await inText(page)) && (await caret()) === before);
+    await hit(tool(page, "Link"));
+    await hit(picker(page).getByRole("button", { name: "Close" }));
+    await picker(page).waitFor({ state: "detached", timeout: 5_000 });
+    await until(async () => `${where}: Close left the caret at ${await caret()}, not ${before}`, async () => (await inText(page)) && (await caret()) === before);
+    await hit(tool(page, "Link"));
+    await picker(page).getByRole("combobox").fill("https://example.com/bread");
+    await page.keyboard.press("Enter");
+    await until(async () => `${where}: an address typed in the box gave ${JSON.stringify(await linked(page, 1))}`, async () => JSON.stringify(await linked(page, 1)) === JSON.stringify([{ text: "good bread", bold: false, link: "https://example.com/bread" }]));
+    await hit(tool(page, "Link"));
+    await hit(picker(page).getByRole("button", { name: "Remove link" }));
+    await until(async () => `${where}: removing the link gave ${JSON.stringify(await runs(page, 1))}`, async () => (await linked(page, 1)).length === 0 && (await blocks(page))[1] === SERVE);
+    want(await inText(page), `${where}: removing the link left the focus out of the text`);
+    ok(`${where}: the picker said where the link led, changed it to an address and removed it with its words kept; every way of closing gave the caret back`);
+
+    // 7. The toolbar: targets, one tab stop, arrow keys.
+    const small = await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item]').evaluateAll((els, least) => els.map((el) => [el.dataset.rtItem, el.getBoundingClientRect()]).filter(([, b]) => b.width < least || b.height < least).map(([n, b]) => `${n} ${b.width}x${b.height}`), touch ? 44 : 24);
+    want(small.length === 0, `${where}: the toolbar has targets that are too small: ${small.join(", ")}`);
+    want((await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item][tabindex="0"]').count()) + (await page.locator('.rt[data-path="body"] .rt-toolbar button[data-rt-item]:not([tabindex])').count()) === 1, `${where}: the toolbar isn't one tab stop`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    want(wide <= 0, `${where}: the page scrolls sideways by ${wide} px`);
+    await page.locator('[data-path="heading"] :is(input, textarea)').first().focus();
+    await until(`${where}: the text wasn't saved`, async () => (await stored(id)).length === 19);
+    await page.evaluate(() => scrollTo(0, 0));
+    await check(page, errors, `the text after writing (en, light, ${where})`, { strict: true });
+    await choose(page, "butter");
+    await shoot(page, `toolbar-en-light-${name}`);
+    if (errors.length > 0) fail(`${where}: the page logged errors: ${errors.join(" | ")}`);
+    await context.close();
+  }
+
+  // 8. Norwegian and dark, on both.
+  const id = await article(`Soup keeps well.\n\n${SERVE}`);
+  for (const touch of [false, true]) {
+    const name = touch ? "phone" : "desktop";
+    const { context, page, errors } = await open(id, { lang: "nb", theme: "dark", ...(touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } }) });
+    await (touch ? press : drag)(page, "good bread");
+    await tool(page, "Lenke").click();
+    await picker(page).getByRole("option").first().waitFor({ timeout: 15_000 });
+    // On touch react-aria keeps a dialog hidden until the keyboard is there, or for a moment where none comes.
+    await until(`the link picker (nb, dark, ${name}) stayed hidden`, () => page.locator(".link-picker-place").evaluate((el) => getComputedStyle(el).opacity === "1" && el.getAnimations().length === 0));
+    await check(page, errors, `the link picker (nb, dark, ${name})`, { strict: true });
+    await shoot(page, `picker-nb-dark-${name}`);
+    await context.close();
+  }
+  ok("the picker and the toolbar in Norwegian and dark, on a desktop and a phone");
+
+  // 9. Little room: a phone with its keyboard up, a small one, and a desktop at 200 %. The words stand over the sheet, for a link too.
+  const words = await article(`Soup keeps well.\n\n${SERVE}\n\nIt freezes too.`);
+  for (const [size, keys, touch] of [[{ width: 390, height: 844 }, 336, true], [{ width: 320, height: 568 }, 0, true], [{ width: 640, height: 400 }, 0, false]]) {
+    const name = `${size.width}x${size.height}${keys ? "-keyboard" : ""}`;
+    const { context, page, errors } = await open(words, touch ? { device: "phone" } : { viewport: size });
+    if (touch) await page.setViewportSize(size);
+    for (const linkIt of [false, true]) {
+      if (linkIt) {
+        await picker(page).getByRole("combobox").fill("https://example.com/bread");
+        await page.keyboard.press("Enter");
+        await picker(page).waitFor({ state: "detached", timeout: 5_000 });
+      } else await (touch ? press : drag)(page, "good bread");
+      await (touch ? tool(page, "Link").tap() : tool(page, "Link").click());
+      await picker(page).getByRole("option").nth(1).waitFor({ timeout: 15_000 });
+      await page.evaluate((px) => window.__keyboard(px), keys);
+      let hides;
+      await until(() => `the link picker at ${name}${linkIt ? ", in a link" : ""}: ${hides}`, async () => (hides = await sheetHides(page)) === null);
+      await until(`the link picker at ${name} never came to rest`, () => page.locator(".link-picker-place").evaluate((el) => getComputedStyle(el).opacity === "1" && el.getAnimations().length === 0));
+      await check(page, errors, `the link picker at ${name}`, { strict: true });
+      await shoot(page, `picker-${linkIt ? "in-a-link-" : ""}${name}`);
+    }
+    await context.close();
+  }
+  ok("with the keyboard up at 390x844, at 320x568 and at 640x400 the words stand over the sheet, with the box and two results in view");
   return written;
 }

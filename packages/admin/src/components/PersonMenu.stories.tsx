@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { PersonMenu } from "./PersonMenu.js";
 
-/** Who is signed in, at the sidebar's foot, with Settings and Sign out. */
+/** Who is signed in, at the panel's foot, with Settings and Sign out. */
 const meta = {
   title: "Frame/Person's menu",
   component: PersonMenu,
@@ -10,7 +10,7 @@ const meta = {
   decorators: [
     (Story) => (
       <StoryRouter>
-        <div className="story-rail story-rail-tall">
+        <div className="story-panel story-panel-tall">
           <Story />
         </div>
       </StoryRouter>

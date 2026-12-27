@@ -78,43 +78,34 @@ body {
   gap: 10px;
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
-  background: var(--rail);
-  color: var(--rail-ink);
+  background: var(--bar);
+  color: var(--bar-ink);
   font-size: var(--text-xl);
   font-weight: 680;
   letter-spacing: -0.035em;
   text-transform: lowercase;
 }
 /* A piece of the sidebar on its own (the site switcher, the person's menu): on the sidebar's teal, at its width. */
-.story-rail {
+.story-panel {
   display: grid;
-  width: var(--nav-width);
-  padding: var(--space-4) 14px;
-  border-radius: var(--radius-lg);
-  background: var(--rail);
-  color: var(--rail-ink);
-}
-.story-rail :focus-visible,
-.story-rail [data-focus-visible] {
-  outline-color: var(--rail-focus);
-}
-/* A piece of the top line on its own (the working-in switch). */
-.story-topline {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px var(--space-6);
+  width: var(--panel-width);
+  max-width: 100%;
+  padding: var(--space-3) var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--surface);
 }
-.story-topline[data-layer="changeset"] {
-  background: color-mix(in srgb, var(--cs-soft) 70%, var(--bg));
-  box-shadow: inset 0 3px 0 var(--cs);
-}
-.story-rail-tall {
+.story-panel-tall {
   min-height: 320px;
   display: flex;
   align-items: flex-end;
+}
+/* The bar at the foot of an empty page (the transform keeps the fixed bar in the story). */
+.story-bar {
+  transform: translateZ(0);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 360px;
 }
 .story-index {
   max-width: 260px;
@@ -181,14 +172,13 @@ body {
 /* The assistant's panel on its own: as tall as it is docked, beside its button. */
 .story-assistant {
   display: grid;
-  grid-template-columns: 1fr 400px;
-  gap: var(--space-4);
-  align-items: start;
+  width: var(--panel-width);
+  max-width: 100%;
   height: 720px;
 }
 .story-assistant > .assistant {
-  position: relative;
   height: 720px;
+  padding: var(--space-2);
   border: 1px solid var(--border);
 }
 /* A site's page under the assistant's window over the full-screen preview (M22-C). */

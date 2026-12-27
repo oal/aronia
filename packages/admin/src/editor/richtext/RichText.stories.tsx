@@ -1,11 +1,13 @@
-// Covers: Toolbar.tsx (the rich-text field's toolbar), ComponentView.tsx (the quote component inside the text)
+// Covers: Toolbar.tsx (the rich-text field's toolbar), toolsSlot.tsx (where it is drawn), ComponentView.tsx (the quote component inside the text)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { Json } from "../../../testing/fakeHost.js";
 import { FieldStates, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../../testing/editorStory.js";
 import { ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { LinkDialog, type LinkAttrs } from "./LinkDialog.js";
+import type { ChosenWords } from "./chosenWords.js";
+import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { TextToolsSlot } from "./toolsSlot.js";
 
 function Field(props: FieldStatesProps) {
   return (
@@ -35,7 +37,7 @@ const withComponent = doc(
 
 /**
  * Rich text (TipTap on the document format, so nothing converts): the toolbar above the text, sticky while the field
- * scrolls; links through the link dialog; components as nodes in the text, each with its own fields.
+ * scrolls; links through the link picker; components as nodes in the text, each with its own fields.
  */
 const meta = {
   title: "Editor/Fields/Rich text",
@@ -64,23 +66,47 @@ export const ComponentNode: Story = {
   parameters: { fakeHost: formHost(nodeScratch) },
 };
 
-function LinkOpen({ current }: { current: LinkAttrs | null }) {
-  const [open, setOpen] = useState(true);
+function LinkOpen({ text, link, gone }: { text: string; link: LinkAttrs | null; gone?: boolean }) {
+  const [words, setWords] = useState<ChosenWords | null>({ spans: [{ from: 1, to: 1 + text.length }], text, link, gone: gone === true });
+  const close = () => setWords(null);
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={nodeScratch}>
-        {() => <LinkDialog isOpen={open} onOpenChange={setOpen} current={current} needsText={current === null} targets={["landingPage"]} onApply={() => setOpen(false)} onRemove={() => setOpen(false)} />}
+        {() => <LinkPicker words={words} targets={["landingPage"]} anchor={() => ({ left: 80, top: 60, right: 180, bottom: 80, scroller: null, tools: 0 })} onClose={close} onClosed={() => {}} onApply={close} onRemove={close} />}
       </ScratchForm>
     </StoryRouter>
   );
 }
 
-/** The link dialog for a new link: its text, and an address or an entry with a page. */
-export const LinkDialogNew: Story = { args: states, render: () => <LinkOpen current={null} />, parameters: { fakeHost: formHost(nodeScratch) } };
+/** The link picker for chosen words: one box finds a page or takes an address. */
+export const LinkPickerWords: Story = { args: states, render: () => <LinkOpen text="opening hours" link={null} />, parameters: { fakeHost: formHost(nodeScratch) } };
 
-/** The link dialog over a link the cursor is in: change it or remove it. */
-export const LinkDialogEdit: Story = {
+/** With nothing chosen it says that the page's title is put in, and Options has a text of one's own. */
+export const LinkPickerNoWords: Story = { args: states, render: () => <LinkOpen text="" link={null} />, parameters: { fakeHost: formHost(nodeScratch) } };
+
+/** With the caret in a link it says where the link leads, and changes or removes it. */
+export const LinkPickerInLink: Story = {
   args: states,
-  render: () => <LinkOpen current={{ kind: "external", href: "https://events.example.org/garden-talk", newTab: true }} />,
+  render: () => <LinkOpen text="our spring talk" link={{ kind: "external", href: "https://events.example.org/garden-talk", newTab: true }} />,
   parameters: { fakeHost: formHost(nodeScratch) },
 };
+
+/** Someone else changed the words while it was open: it says so, and links nothing. */
+export const LinkPickerWordsGone: Story = { args: states, render: () => <LinkOpen text="opening hours" link={null} gone />, parameters: { fakeHost: formHost(nodeScratch) } };
+
+const twoTexts: Scratch = { fields: [{ key: "intro", kind: "richText", label: "Introduction" }, { key: "body", kind: "richText", label: "Text" }], values: { intro: doc(p(text("Come and see the courtyard."))), body } };
+
+function InStrip() {
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
+  return (
+    <StoryRouter path="/entries/sample">
+      <TextToolsSlot element={strip}>
+        <ScratchForm scratch={twoTexts} />
+      </TextToolsSlot>
+      <div ref={setStrip} data-testid="tools-strip" />
+    </StoryRouter>
+  );
+}
+
+/** The tools in a strip of the parent's, under the form: those of the text that has the focus, and none without one. */
+export const ToolsInAStrip: Story = { args: states, render: () => <InStrip />, parameters: { fakeHost: formHost(twoTexts) } };

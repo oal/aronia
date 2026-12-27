@@ -119,7 +119,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   });
 
   useDocumentTitle(changeset.data ? changesetTitle(changeset.data, i18n) : t("nav.changesets"));
-  // The top line's breadcrumbs lead back to the list (they replace the page's own back link since M16-B).
+  // The bar's breadcrumbs lead back to the list (they replace the page's own back link since M16-B).
   useBreadcrumbs([{ label: t("nav.changesets"), to: "/changesets" }, { label: changeset.data ? changesetTitle(changeset.data, i18n) : t("nav.changesets") }]);
 
 

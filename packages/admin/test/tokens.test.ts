@@ -27,8 +27,10 @@ describe.each([
 it("has a light and a dark tile for every site tint", () => {
   const { light, dark } = themes(admin);
   for (let i = 1; i <= SITE_TINTS; i++) {
-    for (const name of [`site-${i}-soft`, `site-${i}-ink`, `site-${i}-rail`]) expect(light.has(name), name).toBe(true);
-    for (const name of [`site-${i}-soft`, `site-${i}-ink`]) expect(admin.dark.has(name), `dark ${name}`).toBe(true);
+    for (const name of [`site-${i}-soft`, `site-${i}-ink`]) {
+      expect(light.has(name), name).toBe(true);
+      expect(admin.dark.has(name), `dark ${name}`).toBe(true);
+    }
     expect(dark.get(`site-${i}-soft`)).not.toBe(light.get(`site-${i}-soft`));
   }
 });
@@ -78,20 +80,23 @@ const TEXT: [string, string][] = [
   ["text", "added"],
   ["text", "removed"],
   ["text-2", "cs-shared-soft"],
-  ["rail-ink", "rail"],
-  ["rail-dim", "rail"],
-  ["rail-ink", "rail-2"],
-  ["rail-dim", "rail-2"],
-  // Sites' letter tiles: on cards and in lists, and on the sidebar (the tile brighter, the letters the sidebar's dark).
-  ...Array.from({ length: SITE_TINTS }, (_, i): [string, string][] => [
-    [`site-${i + 1}-ink`, `site-${i + 1}-soft`],
-    ["rail", `site-${i + 1}-rail`],
-  ]).flat(),
+  // The bar: its text, what is chosen on it, and where edits go in a changeset and in one that is closed.
+  ["bar-ink", "bar"],
+  ["bar-dim", "bar"],
+  ["bar-ink", "bar-2"],
+  ["bar-dim", "bar-2"],
+  ["bar-cs-ink", "bar-cs-soft"],
+  ["bar-attn-ink", "bar-attn-soft"],
+  // Sites' letter tiles.
+  ...Array.from({ length: SITE_TINTS }, (_, i): [string, string] => [`site-${i + 1}-ink`, `site-${i + 1}-soft`]),
 ];
 const EDGES: [string, string][] = [
   ...["control-border", "focus"].flatMap((edge): [string, string][] => grounds.map((g) => [edge, g])),
   ["focus", "accent-soft"],
-  ["rail-focus", "rail"],
+  ["bar-focus", "bar"],
+  ["bar-line", "bar"],
+  ["bar-cs", "bar"],
+  ["bar-attn", "bar"],
   ["accent-solid", "surface"],
   ["cs", "surface"],
   ["cs", "bg"],

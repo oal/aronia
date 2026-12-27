@@ -72,8 +72,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   what the first did; every way a turn ends answers its open tool calls. What both MCP servers' host side and the assistant
   do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
   (`Aronia.Testing`), never a provider. The admin's side is `packages/admin/src/assistant`: `wire.ts` is the only module
-  that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, the panel docks in the
-  frame and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from
+  that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, it is a tab of the frame's
+  panel and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from
   the full screen and the editor's pane, and **Work in** a chosen changeset is `Conversation.chosen`. Stories and tests
   script turns with `testing/assistantScript.ts` and `assistantFixtures.ts` (`assistantHost()`; the full screen's in
   `test/assistant-full-screen.test.tsx`). In `e2e-admin.sh`, `E2E_ONLY=m22a` runs the full screen's flow, `m22b` the panel's
@@ -1062,7 +1062,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `ARONIA_E2E_PREBUILT=1` skips the builds. The table is `E2E_FLOWS`/`E2E_PARTS` in `admin-shots.mjs`: a new flow goes in
   exactly one part (the run fails otherwise), with what it needs from earlier flows (its comment says how).
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `stage`: links, bold, undo and pasting in rich text with a mouse, keys and touch, into `artifacts/admin-shots/stage/`, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.

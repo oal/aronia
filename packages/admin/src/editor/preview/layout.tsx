@@ -68,6 +68,8 @@ export interface TabItem<T extends string> {
   icon?: IconName;
   /** A count beside the label (problems). */
   count?: string | null;
+  /** A mark after the label, and the sentence it adds to the tab's name (something waits there). */
+  mark?: { drawn: ReactNode; words: string } | null;
 }
 
 /** The id of a tab and of the panel it controls. */
@@ -86,7 +88,8 @@ export function TabBar<T extends string>({
   prefix: string;
   tabs: readonly TabItem<T>[];
   selected: T;
-  onSelect: (id: T) => void;
+  /** `by`: pressed (a click, Enter or Space on it), or reached with the arrow keys along the bar. */
+  onSelect: (id: T, by: "press" | "keys") => void;
   end?: ReactNode;
   className?: string;
 }) {
@@ -96,7 +99,7 @@ export function TabBar<T extends string>({
     if (to === null) return;
     event.preventDefault();
     const next = tabs[to]!;
-    onSelect(next.id);
+    onSelect(next.id, "keys");
     document.getElementById(tabIds(prefix, next.id).tab)?.focus();
   };
   return (
@@ -116,12 +119,18 @@ export function TabBar<T extends string>({
               aria-controls={ids.panel}
               tabIndex={isSelected ? 0 : -1}
               data-testid={`${prefix}-tab-${tab.id}`}
-              onClick={() => onSelect(tab.id)}
+              onClick={() => onSelect(tab.id, "press")}
               onKeyDown={(e) => move(e, index)}
             >
               {tab.icon ? <Icon name={tab.icon} /> : null}
               <span>{tab.label}</span>
               {tab.count ? <span className="panel-count">{tab.count}</span> : null}
+              {tab.mark ? (
+                <>
+                  {tab.mark.drawn}
+                  <span className="visually-hidden"> {tab.mark.words}</span>
+                </>
+              ) : null}
             </button>
           );
         })}

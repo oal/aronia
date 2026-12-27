@@ -1,7 +1,8 @@
 // The rich-text toolbar (docs/spec/13-admin.md#rich-text): only what the field allows, as a toolbar with a roving
 // tabindex (one stop in the tab order; the arrow keys, Home and End move along it; Escape goes back to the text; Alt+F10
 // in the text comes here), toggles with aria-pressed and their shortcuts named, and menus for the block type, inserting
-// (components, a table, a horizontal line) and a table's rows and columns.
+// (components, a table, a horizontal line) and a table's rows and columns. Where it is drawn is its parent's choice
+// (toolsSlot.tsx): it knows nothing about the field around it.
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useState, type RefObject } from "react";
@@ -52,7 +53,10 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
   const [active, setActive] = useState<string | null>(null);
   const s = useEditorState({
     editor,
-    selector: ({ editor: e }) => {
+    // The editor of this render, not the one handed in: that is still the last one after the field has made a new one,
+    // and every tool would stay off until something changed in the text.
+    selector: () => {
+      const e = editor;
       const can = e.can();
       const marks = Object.fromEntries(MARK_TOOLS.map(({ mark }) => [mark, { on: e.isActive(mark), can: allowed.marks.has(mark) && can.toggleMark(mark) }])) as {
         [M in Mark]: { on: boolean; can: boolean };
@@ -78,7 +82,8 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
   const toggle = (name: string, icon: RichIconName, key: PlainKey, pressed: boolean, enabled: boolean, run: () => void, keys?: string) => ({ name, icon, key, pressed, enabled, run, keys });
   const groups: ReturnType<typeof toggle>[][] = [];
   const markGroup = MARK_TOOLS.filter((m) => allowed.marks.has(m.mark)).map((m) => toggle(m.mark, m.icon, m.label, s.marks[m.mark].on, s.marks[m.mark].can, () => editor.chain().focus().toggleMark(m.mark).run(), m.keys));
-  if (allowed.marks.has("link")) markGroup.push(toggle("link", "link", "rt.link", s.link, s.canLink, onLink, "Mod-K"));
+  // After bold and italic: where the toolbar is one row that scrolls (a phone), it is in sight.
+  if (allowed.marks.has("link")) markGroup.splice(markGroup.filter((m) => m.name === "bold" || m.name === "italic").length, 0, toggle("link", "link", "rt.link", s.link, s.canLink, onLink, "Mod-K"));
   const blockGroup = [
     ...(n.has("bulletList") ? [toggle("bulletList", "bulletList", "rt.bulletList", s.bulletList, true, () => editor.chain().focus().toggleBulletList().run(), "Mod-Shift-8")] : []),
     ...(n.has("orderedList") ? [toggle("orderedList", "orderedList", "rt.orderedList", s.orderedList, true, () => editor.chain().focus().toggleOrderedList().run(), "Mod-Shift-7")] : []),

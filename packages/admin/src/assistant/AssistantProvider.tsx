@@ -1,5 +1,5 @@
 // The tab's assistant (docs/spec/13-admin.md#the-assistant-m22): one conversation per tab, the same wherever the panel
-// is drawn (docked in the frame, or as a window over the full-screen preview, M22-C). It holds the conversation and the
+// is drawn (in the panel's Assistant tab, or as a window over the full-screen preview, M22-C). It holds the conversation and the
 // turn on its way, runs turns through the wire module, and tells whoever listens about the assistant's writes (an open
 // form reads its draft again, the full-screen preview follows the changeset). Since M22-C it also holds the pointer a
 // page with a preview offers (pointing.ts) and what was pointed at, which goes with the next message. No rule lives
@@ -11,6 +11,7 @@ import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
 import {
   changesOf,
   EMPTY,
+  endWorthSaying,
   FORGOTTEN_EVENT,
   forgetWithOtherTabs,
   keepTurn,
@@ -46,6 +47,9 @@ export interface AssistantFocus {
   changeset: string | null;
 }
 
+/** What a turn that ended out of sight left for the person: an answer, a question to answer, or an end short of either. */
+export type AssistantWaits = "answered" | "question" | "unfinished";
+
 export interface AssistantApi {
   /** Whether the assistant is offered here at all: the host has it on (`aronia-config`) and the person holds `assistant.use`. */
   available: boolean;
@@ -54,14 +58,17 @@ export interface AssistantApi {
   state: AssistantState | undefined;
   stateError: unknown;
   open: boolean;
-  setOpen: (open: boolean) => void;
+  /** `quietly`: without the focus going to it (its tab shown as the person left it, or passed with the arrow keys). */
+  setOpen: (open: boolean, quietly?: boolean) => void;
   /** The button that opens the panel: focus goes back to it when the panel closes. */
   opener: RefObject<HTMLButtonElement | null>;
   /**
-   * Whether the person opened the panel since this was last asked: a panel drawn anew while it was open (the full-screen
-   * preview opened with it open) leaves the focus where the page puts it.
+   * Whether the person opened it and it hasn't been drawn since: then it takes the focus, and says so here. Drawn anew
+   * while it was open (the full-screen preview opened with it open), it leaves the focus where the page puts it.
    */
-  takeOpened: () => boolean;
+  opened: { current: boolean };
+  /** What the person hasn't seen of the assistant, null once they have opened it. */
+  waits: AssistantWaits | null;
   conversation: Conversation;
   live: LiveTurn | null;
   running: boolean;
@@ -307,16 +314,38 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   });
 
   const opened = useRef(false);
-  const takeOpened = useCallback(() => {
-    const was = opened.current;
-    opened.current = false;
-    return was;
-  }, []);
-  const setOpen = useCallback((next: boolean) => {
-    opened.current = next;
+  const setOpen = useCallback((next: boolean, quietly = false) => {
+    opened.current = next && !quietly;
     setOpenState(next);
     if (!next) requestAnimationFrame(() => opener.current?.focus());
   }, []);
+
+  // A turn that ends while the panel is out of sight leaves something to see, and so does a question or a broken-off turn
+  // the page started with. Opening the panel is seeing it.
+  const [unseen, setUnseen] = useState(false);
+  const asks = !running && (conversation.pending !== null || problem !== null || stopped !== null || unsaved);
+  const ranBefore = useRef(running);
+  useEffect(() => {
+    const ended = ranBefore.current && !running;
+    ranBefore.current = running;
+    if (open || running) setUnseen(false);
+    else if (ended) setUnseen(true);
+  }, [open, running]);
+  const openNow = useRef(open);
+  openNow.current = open;
+  useEffect(() => {
+    if (asks && !openNow.current) setUnseen(true);
+  }, [asks]);
+  const waits: AssistantWaits | null =
+    !unseen || open || running || !available
+      ? null
+      : problem !== null || stopped !== null || unsaved || endWorthSaying(conversation.end)
+        ? "unfinished"
+        : conversation.pending !== null
+          ? "question"
+          : conversation.messages.length > 0
+            ? "answered"
+            : null;
 
   const subscribeWrites = useCallback((listener: (write: AssistantWrite) => void) => {
     listeners.current.add(listener);
@@ -549,7 +578,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       open: open && available,
       setOpen,
       opener,
-      takeOpened,
+      opened,
+      waits,
       conversation,
       live,
       running,
@@ -575,7 +605,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, takeOpened, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, waits, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

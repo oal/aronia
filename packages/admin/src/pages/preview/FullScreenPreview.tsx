@@ -484,7 +484,7 @@ function FullScreen({
         }))}
         onOpenTab={frame.secret && frame.src ? frame.openInTab : null}
         onExit={exit}
-        extra={<AssistantButton inBar />}
+        extra={<AssistantButton />}
         folded={folded}
         onFold={(next) => {
           setFolded(next);

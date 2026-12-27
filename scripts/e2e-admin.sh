@@ -27,7 +27,7 @@
 #      artifacts/admin-shots/m12-a/.
 #   7. Since M12-B (scripts/admin-shots.mjs m12bFlow): Add locale from the locale switcher (a copy of English), translation
 #      mode with Copy, the history with a diff between two versions and Restore, Discard, a conflict marker resolved,
-#      working in a new changeset from the header (the frame, the editor following it) and the picker's Create new
+#      working in a new changeset from the bar (its edge, the editor following it) and the picker's Create new
 #      there; each checked over the API, with axe and CSP; screenshots in artifacts/admin-shots/m12-b/.
 #   8. Since M13-A rich text (m13aFlow, artifacts/admin-shots/m13-a/), and since M13-B the preview pane (m13bFlow): the
 #      sample front end (samples/web, built and served on http://localhost, the same site as the host) is the host's
@@ -67,8 +67,8 @@
 #      these pages). Then the host restarts with Aronia:Approvals:FourEyes (fourEyesFlow): Ola can't approve what she
 #      wrote, Kari signs in from an invitation and approves it, Ola publishes; an agent's changeset is approved by Ola
 #      and published. Screenshots in artifacts/admin-shots/m15-b/. E2E_ONLY=m15b skips the other milestones' flows.
-#  11. Since M16-B the screenshot tour (step 5's) is the Enamel frame: the sidebar, the top line with the breadcrumbs and
-#      the working-in switch as the changeset frame (in place of the banner), the phone's tab bar and More sheet, and
+#  11. The screenshot tour (step 5's) is the frame, since the redesign's A1 the panel and the bar: the address and the
+#      working-in switch with the bar's changeset edge, the panel over the page on a phone, and
 #      the Content section's tree (also framed in a changeset) and a type list; saved to artifacts/admin-shots/m16/.
 #      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor's arrangements, and since
 #      M16-D the rest (a changeset's Schedule and Publish dialogs, the schema plan, the media library with an upload,
@@ -113,10 +113,10 @@
 #      page, asked about by Exit and by closing the tab, and resolved in the editor; Exit lands back on the changeset's
 #      page; Norwegian and dark at phone width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
 #  19. Since M22-B (scripts/admin-shots.mjs m22bFlow): the admin assistant. The host again with a model: the scripted
-#      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The panel opened from the top line beside the
+#      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The Assistant tab opened beside the
 #      editor, a request streamed with its tool rows into the conversation's changeset (the shared draft untouched), the
 #      offer to work in it and the form following, a delete asked first (the card with the dry run) and applied, the
-#      conversation kept across a reload, the changeset's page from its card, Norwegian and dark, a phone's sheet, and
+#      conversation kept across a reload, the changeset's page from its card, Norwegian and dark, the panel on a phone, and
 #      New conversation abandoning the changeset. Screenshots in artifacts/admin-shots/m22-b/. E2E_ONLY=m22b.
 #      A real model instead: ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY} (OpenAI's protocol; private networks allowed,
 #      for a model on loopback), screenshots in artifacts/admin-shots/m22-b-live/. Keep those values in the environment.
@@ -179,6 +179,11 @@
 #      short hint in the field's head stays on one line over nothing. The canvas form (Choose… and the Tags Add… below
 #      it) and write mode with and without a lead image (the shared hero place, a chip's Choose… and Done), each on a
 #      desktop and a phone. Screenshots in artifacts/admin-shots/first-click/. E2E_ONLY=first-click.
+#  29. Writing (scripts/admin-shots.mjs stageFlow, docs/plans/admin-redesign.md's checks): with a mouse on a desktop and
+#      by touch at 390 x 844, words chosen and linked in the link picker with nothing typed into the text, Bold on
+#      chosen words and for the next ones, a link that stays on its words through edits and undo, a paragraph split and
+#      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
+#      the toolbar's targets; Norwegian and dark. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

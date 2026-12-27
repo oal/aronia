@@ -244,7 +244,7 @@ describe("the full-screen preview", () => {
     expect(screen.queryByTestId("working-in")).toBeNull();
     const bar = screen.getByRole("toolbar", { name: "Preview" });
     // The layer (the changeset's title, in its colour), the locale, the page's title and path.
-    await waitFor(() => expect(within(bar).getByText("Spring campaign").className).toContain("badge-tone-changeset"));
+    await waitFor(() => expect(within(bar).getByText("Spring campaign").closest(".badge")?.className).toContain("badge-tone-changeset"));
     expect(within(bar).getByText("English")).toBeTruthy();
     await waitFor(() => expect(within(bar).getByTestId("fs-title").textContent).toBe("Hello"));
     expect(within(bar).getByTestId("fs-path").textContent).toBe("/news/hello");

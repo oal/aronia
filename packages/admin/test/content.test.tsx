@@ -4,14 +4,16 @@
 // dry runs and confirm tokens, deleted pages, changeset mode, the type lists' sorts, filters and paging, and the
 // singletons opened directly. The admin holds no rules: these check what it sends and how it shows what comes back.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readForm } from "../src/model/form.js";
 import { ContentTree } from "../src/pages/content/ContentTree.js";
 import { canPlace, childTypesFor, contentGroups, mayPlace, moveInput, type Placed } from "../src/pages/content/rules.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
-import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, type Answer, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -241,11 +243,11 @@ describe("the manifest's tree rules", () => {
 });
 
 describe("the page tree", () => {
-  it("is a section of its own, between Home and Changesets, with each page's type, statuses and leases", async () => {
+  it("is a section of its own, with each page's type, statuses and leases", async () => {
     const h = host();
     await openTree(h);
     const nav = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Content", "Assets", "Changesets", "People", "Settings"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Content", "Assets", "Changesets"]);
     expect(within(nav).getByRole("link", { name: "Content" }).getAttribute("aria-current")).toBe("page");
     const home = row("Home");
     expect(within(home).getByText("Section")).toBeTruthy();
