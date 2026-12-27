@@ -9,14 +9,15 @@ namespace Aronia.Cli.IntegrationTests;
 
 /// <summary>
 /// A seeded random check of the three export promises over plan shapes: two or three articles in random locale sets,
-/// some naming an image by id, an image made by a create step or only by <c>$asset</c> values, <c>set</c> steps
-/// anywhere (before their create steps too), <c>blob</c> values with a name and focal point, visibility, a plain and a
-/// localized field with an earlier key, entries and images without the default locale, the author created in en or nb,
-/// random edits (including clearing a bio, alt or caption, adding an empty locale to the author or image, clearing or
-/// deleting an article, and changing an image's blob), and exports naming all, some or one of the entries. An
-/// unchanged site leaves the plan byte for byte, the plan of the first export gives an empty host the same content or
-/// warns about exactly what it leaves out, and applying the export to the source changes nothing except where the
-/// plan's steps write one value twice with different values.
+/// some naming an image by id, by `{ $key: "asset:<hash>" }` or by an `$asset` value, an image made by a create step or
+/// only by <c>$asset</c> values, <c>set</c> steps anywhere (before their create steps too), <c>blob</c> values with a
+/// name and focal point, visibility, a plain and a localized field with an earlier key, entries and images without the
+/// default locale, the author created in en or nb, some plans with an alt text held only by one article, random edits
+/// (including clearing a bio, alt or caption, adding an empty locale to the author or image, clearing or deleting an
+/// article, and changing an image's blob), and exports naming all, some or one of the entries. An unchanged site
+/// leaves the plan byte for byte, the plan of the first export gives an empty host the same content or warns about
+/// exactly what it leaves out, and applying the export to the source changes nothing except where the plan's steps
+/// write one value twice with different values.
 /// <c>ARONIA_PROPERTY_SEED</c> sets the seed (default 860) and <c>ARONIA_PROPERTY_ITERATIONS</c> the rounds (default 4).
 /// </summary>
 public sealed class PlanExportShapeRandomTests
@@ -105,7 +106,7 @@ public sealed class PlanExportShapeRandomTests
         return string.Concat(raw.Select(c => (char)('a' + Convert.ToInt32(c.ToString(), 16))));
     }
 
-    private static JsonObject Plan(int seed, string ns, string tag, string assetId, string dotSha)
+    private static (JsonObject Plan, string? ExclusiveAltKey) Plan(int seed, string ns, string tag, string assetId, string dotSha)
     {
         var random = new Random(seed);
         var twoLocales = Chance(random, 0.5);
@@ -129,10 +130,10 @@ public sealed class PlanExportShapeRandomTests
                 step["visibility"] = visibility;
             }
         }
-        JsonObject AssetValue()
+        JsonObject AssetValue(bool allowAlt = true, bool forceAlt = false)
         {
             var value = new JsonObject { ["$asset"] = "@files/dot.png" };
-            if (Chance(random, 0.6))
+            if (forceAlt || (allowAlt && Chance(random, 0.6)))
             {
                 value["alt"] = Text("Alt");
             }
@@ -142,14 +143,14 @@ public sealed class PlanExportShapeRandomTests
             }
             return value;
         }
-        JsonObject ImageFields(bool allowBlob)
+        JsonObject ImageFields(bool allowBlob, bool allowAlt = true)
         {
             var fields = new JsonObject();
             if (allowBlob && Chance(random, 0.45))
             {
                 fields["blob"] = BlobValue(dotSha, random, Tag(seed));
             }
-            if (Chance(random, 0.8))
+            if (allowAlt && Chance(random, 0.8))
             {
                 fields["alt"] = Text("Alt");
             }
@@ -159,7 +160,14 @@ public sealed class PlanExportShapeRandomTests
             }
             if (fields.Count == 0)
             {
-                fields["alt"] = Text("Alt set");
+                if (allowAlt)
+                {
+                    fields["alt"] = Text("Alt set");
+                }
+                else
+                {
+                    fields["caption"] = Text("Cap set");
+                }
             }
             return fields;
         }
@@ -212,21 +220,34 @@ public sealed class PlanExportShapeRandomTests
             AddVis(step, broad: true);
             movable.Add(step);
         }
-        // Two or three articles; some name the image by id, at least one names it with $asset.
+        // Two or three articles; some name the image by id, `{ $key: "asset:<hash>" }` or `$asset`, at least one names
+        // it with $asset. Some plans have an alt text one article holds alone.
         var articles = random.Next(2, 4);
+        var exclusiveAltIndex = Chance(random, 0.5) ? random.Next(articles) : -1;
+        var exclusiveAltKey = exclusiveAltIndex >= 0 ? "article" + (exclusiveAltIndex + 1) : null;
         var articleKeys = new List<string>();
         var articleCreates = new List<JsonObject>();
         for (var i = 0; i < articles; i++)
         {
             var key = "article" + (i + 1);
             articleKeys.Add(key);
-            JsonNode Hero(bool mayId)
+            var allowsAlt = exclusiveAltIndex < 0 || i == exclusiveAltIndex;
+            JsonNode Hero(bool mayId, bool forceAlt = false)
             {
-                if (mayId && Chance(random, 0.5))
+                if (!forceAlt)
                 {
+                    var choice = random.Next(mayId ? 3 : 2);
+                    if (choice == 0)
+                    {
+                        return new JsonObject { ["$key"] = "asset:" + dotSha };
+                    }
+                    if (!mayId || choice == 1)
+                    {
+                        return AssetValue(allowsAlt);
+                    }
                     return JsonValue.Create(assetId)!;
                 }
-                return AssetValue();
+                return AssetValue(allowsAlt, forceAlt: true);
             }
             var create = new JsonObject
             {
@@ -235,7 +256,8 @@ public sealed class PlanExportShapeRandomTests
                 ["fields"] = new JsonObject
                 {
                     ["slug"] = key + "-" + tag, ["heading"] = Text("Heading"), ["publishedOn"] = "2026-01-0" + (i + 2),
-                    ["author"] = new JsonObject { ["$key"] = "author" }, ["hero"] = Hero(i > 0 || Chance(random, 0.5)),
+                    ["author"] = new JsonObject { ["$key"] = "author" },
+                    ["hero"] = Hero(i > 0 || Chance(random, 0.5), forceAlt: i == exclusiveAltIndex),
                 },
             };
             if (Chance(random, 0.7))
@@ -273,7 +295,7 @@ public sealed class PlanExportShapeRandomTests
                     && typeName == "article" && step["fields"] is JsonObject fields && fields["hero"] is JsonObject hero && hero.ContainsKey("$asset")))
             {
                 var create = articleCreates[0];
-                create["fields"]!["hero"] = AssetValue();
+                create["fields"]!["hero"] = AssetValue(allowAlt: exclusiveAltIndex <= 0);
             }
         }
         if (hasImageCreate)
@@ -281,7 +303,7 @@ public sealed class PlanExportShapeRandomTests
             var imageCreate = new JsonObject
             {
                 ["create"] = "image", ["id"] = assetId, ["locale"] = twoLocales ? "en" : only,
-                ["fields"] = ImageFields(true),
+                ["fields"] = ImageFields(true, allowAlt: exclusiveAltIndex < 0),
             };
             if (!imageCreate["fields"]!.AsObject().ContainsKey("blob"))
             {
@@ -293,7 +315,7 @@ public sealed class PlanExportShapeRandomTests
         var imageTarget = assetId;
         for (var n = random.Next(1, 4); n > 0; n--)
         {
-            var fields = ImageFields(Chance(random, 0.4));
+            var fields = ImageFields(Chance(random, 0.4), allowAlt: exclusiveAltIndex < 0);
             var step = new JsonObject { ["set"] = imageTarget, ["locale"] = Locale(), ["fields"] = fields };
             AddVis(step);
             movable.Add(step);
@@ -316,7 +338,7 @@ public sealed class PlanExportShapeRandomTests
             bool IsImageSet(JsonObject step) => step["set"] is JsonValue value && value.TryGetValue<string>(out var id)
                 && id.Equals(imageId, StringComparison.OrdinalIgnoreCase);
             bool MakesImage(JsonObject step) => step["fields"] is JsonObject fields && HasAssetNode(fields);
-            bool UsesImage(JsonObject step) => IsImageSet(step) || (step["fields"] is { } fields && UsesAssetId(fields, imageId));
+            bool UsesImage(JsonObject step) => IsImageSet(step) || (step["fields"] is { } fields && UsesAssetId(fields, imageId, dotSha));
             var firstMaker = ordered.FindIndex(MakesImage);
             if (firstMaker >= 0)
             {
@@ -340,14 +362,14 @@ public sealed class PlanExportShapeRandomTests
             }
         }
         steps.AddRange(ordered);
-        return new JsonObject
+        return (new JsonObject
         {
             ["version"] = 1,
             ["namespace"] = ns,
             ["changeset"] = new JsonObject { ["title"] = "Shapes " + tag },
             ["steps"] = new JsonArray([.. steps.Select(s => (JsonNode)s)]),
             ["publish"] = true,
-        };
+        }, exclusiveAltKey);
     }
 
     private static bool HasAssetNode(JsonNode? node)
@@ -377,13 +399,18 @@ public sealed class PlanExportShapeRandomTests
         return false;
     }
 
-    private static bool UsesAssetId(JsonNode? node, string assetId)
+    private static bool UsesAssetId(JsonNode? node, string assetId, string dotSha)
     {
         var pending = new Stack<JsonNode?>([node]);
         while (pending.TryPop(out var current))
         {
             if (current is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String
                 && string.Equals(value.GetValue<string>(), assetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (current is JsonObject keyed && keyed["$key"] is JsonValue keyValue && keyValue.GetValueKind() == System.Text.Json.JsonValueKind.String
+                && string.Equals(keyValue.GetValue<string>(), "asset:" + dotSha, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -568,18 +595,19 @@ public sealed class PlanExportShapeRandomTests
         Directory.CreateDirectory(Path.Combine(folder, "files"));
         await File.WriteAllBytesAsync(Path.Combine(folder, "files", "dot.png"), dot, ct);
         var planPath = Path.Combine(folder, "plan.yaml");
-        var plan = Plan(seed, ns, tag, assetId, dotSha);
+        var (plan, exclusiveAltKey) = Plan(seed, ns, tag, assetId, dotSha);
         var plannedArticleKeys = plan["steps"]!.AsArray().OfType<JsonObject>()
             .Where(s => s["create"] is not null && (string?)s["key"] is string key && key.StartsWith("article", StringComparison.Ordinal))
             .Select(s => (string)s["key"]!).ToList();
         var ids = new List<string> { Id(ns, "front"), Id(ns, "author") };
         ids.AddRange(plannedArticleKeys.Select(k => Id(ns, k)));
         ids.Add(assetId);
+        var singleArticle = exclusiveAltKey ?? (plannedArticleKeys.Count > 0 ? plannedArticleKeys[random.Next(plannedArticleKeys.Count)] : null);
         var selection = Pick(random,
             Array.Empty<string>(),
             plannedArticleKeys.Count > 1 ? ids.Where(id => id != Id(ns, plannedArticleKeys[^1])).ToArray() : Array.Empty<string>(),
             plannedArticleKeys.Select(k => Id(ns, k)).ToArray(),
-            plannedArticleKeys.Count > 0 ? [Id(ns, plannedArticleKeys[random.Next(plannedArticleKeys.Count)])] : Array.Empty<string>());
+            singleArticle is not null ? [Id(ns, singleArticle)] : Array.Empty<string>());
         var selected = selection.Length == 0 ? ids.ToHashSet(StringComparer.OrdinalIgnoreCase) : selection.ToHashSet(StringComparer.OrdinalIgnoreCase);
         await File.WriteAllTextAsync(planPath, YamlWriter.Write(plan), ct);
         async Task<CliRun> ExportAsync() => (await from.RunAsync(["export", .. selection, "--into", planPath])).Ok();
@@ -668,7 +696,7 @@ public sealed class PlanExportShapeRandomTests
                 var set = Chance(random, 0.5)
                     ? new JsonObject { ["heading"] = "Heading edit " + tag + " " + random.Next(100, 999) }
                     : new JsonObject { ["summary"] = "Summary edit " + tag + " " + random.Next(100, 999) };
-                if (Chance(random, 0.3) && selection.Length != 1)
+                if (Chance(random, selection.Length == 1 ? 0.7 : 0.3))
                 {
                     set = new JsonObject { ["hero"] = null };
                 }

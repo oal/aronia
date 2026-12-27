@@ -24,7 +24,6 @@ internal sealed class PlanImages
 
     private readonly Dictionary<string, List<JsonObject>> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<JsonObject, List<string>> _idsByNode = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<string, List<string>> _madeBy = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _fileShas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonObject> _reads = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JsonArray> _visibility = new(StringComparer.OrdinalIgnoreCase);
@@ -53,8 +52,6 @@ internal sealed class PlanImages
     public Dictionary<string, List<JsonObject>> Values => _values;
 
     public Dictionary<JsonObject, List<string>> IdsByNode => _idsByNode;
-
-    public Dictionary<string, List<string>> MadeBy => _madeBy;
 
     public Dictionary<string, List<string>> FileShas => _fileShas;
 
@@ -164,10 +161,6 @@ internal sealed class PlanImages
                 foreach (var id in form.Ids)
                 {
                     AddUse(id, value);
-                }
-                if (form.FileReference is not null)
-                {
-                    _madeBy[form.FileReference] = form.Ids;
                 }
             }
             foreach (var value in Walk(fields).OfType<JsonObject>())
