@@ -6,8 +6,8 @@ namespace Aronia.Core.Tests;
 
 /// <summary>
 /// Matched lists: the pure carry function over every shape it walks (items, nested lists, plain objects, single
-/// components, recursive components, invariant values holding lists, shared components, keyless and duplicate keys),
-/// and that its steps grow linearly with the list's size.
+/// components, recursive components, invariant values holding lists, shared components, moves and swaps), key settling
+/// for whole lists written without nested keys, and that its steps grow linearly with the list's size.
 /// </summary>
 public sealed class MatchedListsTests
 {
@@ -167,7 +167,6 @@ public sealed class MatchedListsTests
         Assert.Null(Item(result.List, "c"));
         Assert.True(result.OtherLostTexts);
         Assert.True(result.WriterLostTexts);
-        Assert.Empty(result.Warnings);
     }
 
     [Fact]
@@ -393,73 +392,6 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
-    public void Items_without_unique_keys_pair_by_position_and_type_when_the_lists_are_the_same_length_and_warn()
-    {
-        static JsonObject Keyless(string type, string? label, string? name) => new()
-        {
-            ["type"] = type,
-            ["fields"] = new JsonObject { ["label"] = label, ["name"] = name },
-        };
-        var before = List(Keyless("input", "A en", "old"), Keyless("input", "B en", "b"));
-        var after = List(Keyless("input", "A en", "new"), Keyless("input", "B en", "b"));
-        var other = List(Keyless("input", "A nb", "old"), Keyless("input", "B nb", "b"));
-
-        var result = Carry(before, after, other);
-
-        Assert.Equal("A nb", (string?)result.List[0]!["fields"]!["label"]);
-        Assert.Equal("new", (string?)result.List[0]!["fields"]!["name"]);
-        Assert.Equal("B nb", (string?)result.List[1]!["fields"]!["label"]);
-        var warning = Assert.Single(result.Warnings);
-        Assert.Equal("matchedListKeys", warning.Code);
-
-        // A mixed keyed and keyless list pairs by position too, with a warning.
-        var mixedBefore = List(new JsonObject { ["key"] = "k1", ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "old" } },
-            Keyless("input", "B", "b"));
-        var mixedAfter = List(new JsonObject { ["key"] = "k1", ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "new" } },
-            Keyless("input", "B", "b"));
-        var mixed = Carry(mixedBefore, mixedAfter, other);
-        Assert.Equal("new", (string?)mixed.List[0]!["fields"]!["name"]);
-        Assert.Equal("A nb", (string?)mixed.List[0]!["fields"]!["label"]);
-        Assert.Single(mixed.Warnings);
-    }
-
-    [Fact]
-    public void Items_without_unique_keys_that_cannot_be_paired_are_new_and_the_old_other_items_are_replaced_with_a_warning()
-    {
-        static JsonObject Keyless(string type, string? label) => new()
-        {
-            ["type"] = type,
-            ["fields"] = new JsonObject { ["label"] = label, ["name"] = null },
-        };
-        var before = List(Keyless("input", "one"));
-        var after = List(Keyless("input", "one"), Keyless("input", "two"));
-        var other = List(Keyless("input", "Etikett"));
-
-        var result = Carry(before, after, other);
-
-        Assert.Equal(2, result.List.Count);
-        Assert.Null((string?)result.List[0]!["fields"]!["label"]);
-        Assert.Null((string?)result.List[1]!["fields"]!["label"]);
-        Assert.True(result.OtherLostTexts);
-        Assert.Single(result.Warnings);
-
-        // Duplicate keys are not unique keys either; with the same length and types they pair by position.
-        static JsonObject Dup(string key, string? label, string? name) => new()
-        {
-            ["key"] = key,
-            ["type"] = "input",
-            ["fields"] = new JsonObject { ["label"] = label, ["name"] = name },
-        };
-        var withDuplicates = List(Dup("x", "A", "old"), Dup("x", "B", "b"));
-        var afterDuplicates = List(Dup("x", "A", "new"), Dup("x", "B", "b"));
-        var dupOther = List(Dup("x", "A nb", "old"), Dup("x", "B nb", "b"));
-        var duplicate = Carry(withDuplicates, afterDuplicates, dupOther);
-        Assert.Equal("A nb", (string?)duplicate.List[0]!["fields"]!["label"]);
-        Assert.Equal("new", (string?)duplicate.List[0]!["fields"]!["name"]);
-        Assert.Single(duplicate.Warnings);
-    }
-
-    [Fact]
     public void An_added_item_keeps_the_other_languages_texts_when_same_key_and_type_is_already_there()
     {
         var before = List(FieldSet("a", "input", "A en", "n"));
@@ -502,30 +434,64 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
-    public void PrepareKeys_reuses_positional_keys_or_keeps_explicit_keys_and_warns_only_when_items_are_gone()
+    public void SettleKeys_reuses_positional_keys_or_keeps_explicit_keys_and_warns_only_when_items_are_gone()
     {
         var old = new JsonArray(FieldSet("a", "input", "A", "n"), FieldSet("b", "input", "B", "n"));
         var positional = new JsonArray(
             new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "n" } },
             new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
         var warnings = new List<WriteWarning>();
-        MatchedLists.PrepareKeys(Inputs, old, positional, "/fields/inputs", warnings);
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, positional, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal(["a", "b"], positional.Select(i => (string?)i!["key"]));
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
 
         var addition = new JsonArray(FieldSet("a", "input", "A", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
         warnings.Clear();
-        MatchedLists.PrepareKeys(Inputs, new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings);
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal("a", (string?)addition[0]!["key"]);
         Assert.Null(addition[1]!["key"]);
         Assert.Empty(warnings);
 
         var replaced = new JsonArray(FieldSet("x", "input", "X", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "Y", ["name"] = "n" } });
         warnings.Clear();
-        MatchedLists.PrepareKeys(Inputs, old, replaced, "/fields/inputs", warnings);
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, replaced, "/fields/inputs", warnings, new HashSet<string>());
         Assert.Equal("x", (string?)replaced[0]!["key"]);
         Assert.Null(replaced[1]!["key"]);
         Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
+    public void SettleKeys_reuses_nested_matched_keys_by_position_and_a_single_component_key_by_type()
+    {
+        var old = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o1", "v1", "One"), Option("o2", "v2", "Two")),
+            choices: List(Choice("c1", "cv1", "C1")),
+            extra: Extra("e1", "Note", "code")));
+        var next = List(new JsonObject
+        {
+            ["key"] = "a",
+            ["type"] = "input",
+            ["fields"] = new JsonObject
+            {
+                ["label"] = "A",
+                ["name"] = "n",
+                ["options"] = new JsonArray(
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v1", ["text"] = "One" } },
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v2", ["text"] = "Two" } }),
+                ["choices"] = new JsonArray(new JsonObject { ["fields"] = new JsonObject { ["value"] = "cv1", ["text"] = "C1" } }),
+                ["detail"] = null,
+                ["extra"] = new JsonObject { ["type"] = "extra", ["fields"] = new JsonObject { ["code"] = "code", ["title"] = "Note" } },
+                ["fixed"] = new JsonArray(),
+                ["tree"] = null,
+            },
+        });
+        var warnings = new List<WriteWarning>();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, next, "/fields/inputs", warnings, new HashSet<string>());
+        var fields = next[0]!["fields"]!;
+        Assert.Equal(["o1", "o2"], fields["options"]!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.Equal("c1", (string?)fields["choices"]![0]!["key"]);
+        Assert.Equal("e1", (string?)fields["extra"]!["key"]);
+        Assert.Equal(2, warnings.Count(w => w.Code == "matchedListKeys"));
     }
 
     [Fact]

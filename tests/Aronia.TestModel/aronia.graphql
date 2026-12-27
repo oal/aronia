@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:0f0fec0c10824189127209e14253eb7ebd356b43401dd09384f02a78f01c1384). The model build writes it; don't edit it by hand.
+# manifest (sha256:50a6c117e56b378bd8d003453d6c04f8baacc711fa3533e768a097c959e98bf2). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -689,6 +689,8 @@ type FormOption {
   key: String
   value: String
   text: String
+  options: [FormOption!]!
+  extra: FormExtra
 }
 
 "Hero: the component type 'hero'."

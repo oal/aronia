@@ -46,6 +46,17 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
         runner.AssertCoverage((int)Math.Min(int.MaxValue, Iterations));
     }
 
+    [Fact]
+    public async Task Matched_lists_carry_moves_with_changes_inside_swap_and_settle_nested_keys()
+    {
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
+        var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        foreach (var program in MatchedListPrograms.BlockerPrograms())
+        {
+            await runner.RunAsync(program);
+        }
+    }
+
     private void Print(MatchedListRunner runner)
     {
         var kinds = string.Join(", ", runner.Kinds.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}: {p.Value}"));

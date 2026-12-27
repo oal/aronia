@@ -40,7 +40,6 @@ public static class CheckpointReasons
     /// with <c>move</c>): the work stays in the history, so entries.restoreVersion can bring it back.
     /// </summary>
     public const string Discard = "discard";
-
 }
 
 /// <summary>
@@ -112,7 +111,7 @@ internal static class Checkpoints
         schema.Carry(schema.Upgrade(raw), raw);
 
     private static JsonObject Stored(OperationContext ctx, PartState part, VersionRow version) =>
-        ctx.Schema.History.Rekey(part.Schema.Type, version.Data, version.SchemaHash);
+        Snapshot(part.Schema, ctx.Schema.History.Rekey(part.Schema.Type, version.Data, version.SchemaHash));
 
     /// <summary>
     /// Saves a checkpoint before a matched list removes or replaces content in one language, whatever the autosave

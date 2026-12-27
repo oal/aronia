@@ -725,13 +725,9 @@ comes due.
     `Aronia:History:AutosaveInterval` (default 10 minutes; zero turns it off) first copies the draft as it stood, with
     the actor and time of its last write, so every bucket a draft was written in keeps its final state (the current
     state is the draft itself). It copies nothing when the latest checkpoint is at or after the draft's last write and holds the
-    same contents, or when the draft changes nothing. Schema actions don't autosave. Before a matched-list carry removes
-    or replaces texts in a language, the language's contents before the removal are written as a checkpoint whatever the
-    autosave interval, with reason `autosave`, the draft's author and time, unless the latest checkpoint already holds
-    those contents; a published language with no draft has no checkpoint to write because its published version holds
-    the texts. On a host on an older model the writer's checkpoint keeps top-level fields only the newer model knows. A review
-    request (`changesets.requestReview`, M8-B2) writes a checkpoint with reason `review` of each of the changeset's
-    drafts through the same function.
+    same contents, or when the draft changes nothing. Schema actions don't autosave. On a host on an older model the writer's
+    checkpoint keeps top-level fields only the newer model knows. A review request (`changesets.requestReview`, M8-B2)
+    writes a checkpoint with reason `review` of each of the changeset's drafts through the same function.
   - Checkpoints and published versions share one number sequence per part, so numbers never repeat. A checkpoint's
     parent is the layer's previous checkpoint since that layer last published (and the draft's base too, when the
     draft was rebased onto another layer's publish since), else the draft's base. A publish names the published
@@ -934,15 +930,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   down, by the same rule carrying uses. A write into an entry with only one language asks for no other language. A write
   compares the list its patch was applied to, including a changeset write that forks a language only in the shared
   drafts, not the defaults the changeset shows before the write.
-  - **Items without unique keys.** Items are paired by key when both lists have unique keys. Missing or duplicated keys
-    in either language pair items by position and type when the lists have the same length and the same types at each
-    position. When they cannot be paired, items the writer has no prior copy of are new and the other language's old
-    items are replaced. The result warns `matchedListKeys` at the field's pointer, even when the entry has no other language to carry to.
-    A matched list sent whole with keyless items reuses stored keys by position and warns `matchedListKeys` when it has
-    the same length, the same type at every position, and any named key matches the stored position; otherwise named
-    keys stay, the others get new keys, and it warns `matchedListKeys` when an existing item goes away, while keeping
-    every existing item and only adding is a plain addition without a warning. Lists that aren't matched keep the rule
-    of reusing keys by position without a warning.
+  - **Lists sent without keys.** A matched list sent whole with keyless items reuses stored keys by position and warns
+    `matchedListKeys` at the field's pointer when it has the same length, the same type at every position, and any named
+    key matches the stored position; otherwise named keys stay, the others get new keys, and it warns `matchedListKeys`
+    when an existing item goes away, while keeping every existing item and only adding is a plain addition without a
+    warning. The same rule applies at every nested matched list: a list inside an item is compared with the list the
+    item with the same key, or the same position when the outer list was paired so, held before. A single component or
+    plain object without a key keeps the stored key when its type is the same. Lists that aren't matched keep the rule
+    of reusing keys by position without a warning. Stored lists always have unique keys.
   - **Layers and revisions.** In the shared draft layer, the carried change goes to the shared drafts of the entry's
     other languages. In a changeset, another language that is live comes into the changeset forked from its published
     version; one the changeset unpublishes or deletes is skipped, and one that exists only in the shared drafts is
@@ -957,8 +952,10 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
     in it, unless an added or moved item takes them by its key and type as above. Before that happens, a checkpoint of
     each language whose texts in the removed or replaced value are lost is written, whether the write language or the
-    other language, even when both writes fall in the same autosave interval. The checkpoint's reason is `autosave`,
-    with the draft's author and time, so the texts stay in the history for `entries.restoreVersion`.
+    other language, even when both writes fall in the same autosave interval, unless the latest checkpoint already holds
+    those contents; a published language with no draft has no checkpoint to write because its published version holds
+    the texts. The checkpoint's reason is `autosave`, with the draft's author and time, so the texts stay in the history
+    for `entries.restoreVersion`.
   - **Leases and grants.** A lease on another language warns `leasedBy` or, with blocking leases, refuses the whole
     write with `draftLeased`. A grant limited to some languages may edit texts in a covered language; a change that
     alters another language outside the grant is refused whole with `missingPermission` before any part is saved, and

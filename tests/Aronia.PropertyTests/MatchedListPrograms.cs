@@ -68,6 +68,14 @@ internal static class MatchedListPrograms
                 (MatchedCommand)new ChangeType(actor, changeset, locale, b, key, text, code))),
             11 => Gen.Const<MatchedCommand>(new AddLocaleCommand(0, false, MatchedModel.Fr, 0)),
             12 => Gen.Const<MatchedCommand>(new ReplacePartCommand(0, false, MatchedModel.Fr, 0)),
+            13 => Gen.Select(
+                Gen.Int[0, 3],
+                Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))),
+                Text,
+                Text,
+                (optionCase, clear, note, code) => (MatchedCommand)new MoveOptionCase(actor, changeset, locale, 0, optionCase, clear, false, note, code)),
+            14 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, false)),
+            15 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, true)),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -124,10 +132,36 @@ internal static class MatchedListPrograms
         commands.Add(new PathWrite(1, false, MatchedModel.De, 0, PathTarget.Label, "a", null, "Leased de", false));
         commands.Add(new LeaseCommand(0, false, MatchedModel.De, 0, false));
         commands.Add(new InsertInput(2, false, MatchedModel.En, 0, "covlim", "L", "l"));
+        commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 0, false, false, null, null));
+        commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 1, false, false, null, null));
+        commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, false, "Note", "code"));
+        commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 2, true, false, null, null));
+        commands.Add(new MoveOptionCase(0, false, MatchedModel.En, 0, 3, false, false, null, null));
+        commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, false));
+        commands.Add(new ResendKeys(0, false, MatchedModel.En, 0, true));
         commands.Add(new AddLocaleCommand(0, false, MatchedModel.Fr, 0));
         commands.Add(new ReplacePartCommand(0, false, MatchedModel.Fr, 0));
         return [.. commands];
     }
+
+    /// <summary>Deterministic programs for moves with changes inside, a swap, keyless nested lists and the autosave A, B, A, C draft.</summary>
+    public static MatchedCommand[][] BlockerPrograms() =>
+    [
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 0, false, false, null, null)],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 1, false, false, null, null)],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, true, false, null, null)],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, false, "Changed note", "changed-code")],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, true, "Set note", "set-code")],
+        [new MoveOptionCase(0, false, MatchedModel.En, 0, 3, false, false, null, null)],
+        [new ResendKeys(0, false, MatchedModel.En, 0, false)],
+        [new ResendKeys(0, false, MatchedModel.En, 0, true)],
+        [
+            new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "A", false),
+            new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "B", false),
+            new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "A", false),
+            new PathWrite(0, false, MatchedModel.En, 0, PathTarget.Summary, "a", null, "C", false),
+        ],
+    ];
 
     public static Gen<MatchedCommand[]> ProgramFor(bool allowLimited)
     {
@@ -146,7 +180,10 @@ internal static class MatchedListPrograms
                 (1, Gen.Const(9)),
                 (1, Gen.Const(10)),
                 (1, Gen.Const(11)),
-                (1, Gen.Const(12))).SelectMany(kind => Kind(kind, t)));
+                (1, Gen.Const(12)),
+                (2, Gen.Const(13)),
+                (1, Gen.Const(14)),
+                (1, Gen.Const(15))).SelectMany(kind => Kind(kind, t)));
         var command = Gen.Frequency((12, write), (2, Lease(allowLimited)));
         return command.Array[1, 12];
     }

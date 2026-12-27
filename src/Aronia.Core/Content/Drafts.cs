@@ -22,6 +22,10 @@ public sealed record PatchOutcome(JsonObject Snapshot, IReadOnlyList<FieldChange
 public sealed record PreparedChange(string Path, string Field, IReadOnlyList<PathSegment> Segments, JsonNode? Value, bool Unset)
 {
     public FieldSchema? Schema { get; init; }
+
+    internal MatchedContext Matched { get; init; } = MatchedContext.Entry;
+
+    internal string Pointer { get; init; } = "";
 }
 
 /// <summary>
@@ -107,11 +111,11 @@ public static partial class Drafts
         var view = nested ? (JsonObject)snapshot.DeepClone() : snapshot;
         var positions = new ItemPositions();
 
-        var targets = new List<(string Path, JsonNode? Value, bool Unset, FieldSchema Field, List<PathSegment> Segments, string Pointer)>();
+        var targets = new List<(string Path, JsonNode? Value, bool Unset, FieldSchema Field, List<PathSegment> Segments, string Pointer, MatchedContext Context)>();
         foreach (var (path, value, isUnset) in given)
         {
-            var (field, segments, pointer, current) = ResolveIn(path);
-            targets.Add((path, value, isUnset, field, segments, pointer));
+            var (field, segments, pointer, current, context) = ResolveIn(path);
+            targets.Add((path, value, isUnset, field, segments, pointer, context));
             if (normalizer is not null && !isUnset && !inside.Contains(path))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
@@ -123,7 +127,7 @@ public static partial class Drafts
                 Lay(view, segments, isUnset ? field.CreateDefault() : value?.DeepClone(), positions);
             }
         }
-        foreach (var (path, value, isUnset, field, segments, pointer) in targets)
+        foreach (var (path, value, isUnset, field, segments, pointer, context) in targets)
         {
             if (isUnset)
             {
@@ -131,7 +135,7 @@ public static partial class Drafts
                 {
                     throw Fail.Usage(UsageReason.BadInput, $"'{path}' is an item of a list; it can't be unset.", "Remove it with a remove op, or by setting its list without it.");
                 }
-                changes.Add(new PreparedChange(path, segments[0].Field!, segments, field.CreateDefault(), true) { Schema = field });
+                changes.Add(new PreparedChange(path, segments[0].Field!, segments, field.CreateDefault(), true) { Schema = field, Matched = context, Pointer = pointer });
                 continue;
             }
             if (normalizer is not null)
@@ -157,7 +161,7 @@ public static partial class Drafts
             {
                 item["key"] = key;
             }
-            changes.Add(new PreparedChange(path, segments[0].Field!, segments, normalized, false) { Schema = field });
+            changes.Add(new PreparedChange(path, segments[0].Field!, segments, normalized, false) { Schema = field, Matched = context, Pointer = pointer });
         }
 
         if (normalizer is not null)
@@ -167,27 +171,27 @@ public static partial class Drafts
             {
                 Walk(change, (set, values) => used.UnionWith(ComponentKeys.Collect(normalizer.Schema, set, values)));
             }
-            // A whole field sent again without keys (a Markdown body's directives, a seed's list) keeps the keys its
-            // components have, place by place, so applying the same input twice changes nothing.
-            var whole = changes.Where(c => c.Segments.Count == 1).Select(c => c.Segments[0].Field!).ToHashSet(StringComparer.Ordinal);
-            var previous = whole.Count == 0 ? [] : ComponentKeys.ByPointer(normalizer.Schema, type, snapshot, whole);
-            if (type is ContentTypeSchema content)
+            // Whole values keep their stored keys wherever their input leaves keys out: matched lists at every level
+            // compare with the list the item held before, and other lists and single components keep the stored key by
+            // position and type. Applying the same input twice then changes nothing.
+            var previousPositions = new ItemPositions();
+            foreach (var change in changes)
             {
-                foreach (var change in changes.Where(c => c.Segments.Count == 1 && c.Value is JsonArray))
-                {
-                    if (change.Schema is { } matched && matched.IsMatchedList(MatchedContext.Entry) && matched.Key == change.Segments[0].Field)
-                    {
-                        MatchedLists.PrepareKeys(matched, snapshot[matched.Key] as JsonArray, (JsonArray)change.Value!, "/fields/" + matched.Key, normalizer.Notes);
-                    }
-                }
-            }
-            foreach (var change in changes.Where(c => c.Segments.Count == 1))
-            {
-                if (change.Schema is { } matched && matched.IsMatchedList(MatchedContext.Entry))
+                if (change.Value is null || change.Unset || change.Schema is not { } field)
                 {
                     continue;
                 }
-                Walk(change, (set, values) => ComponentKeys.Inherit(normalizer.Schema, set, values, previous, used));
+                var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous);
+                if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
+                {
+                    MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
+                        item, change.Pointer, normalizer.Notes, used);
+                }
+                else
+                {
+                    MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, change.Value,
+                        change.Pointer, normalizer.Notes, used);
+                }
             }
             var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);
             taken.UnionWith(used);
@@ -233,7 +237,7 @@ public static partial class Drafts
 
         // A path resolved against the patch's view: when that fails only because an outer value the patch writes no
         // longer has what it addresses, say so.
-        (FieldSchema, List<PathSegment>, string, JsonNode?) ResolveIn(string path)
+        (FieldSchema, List<PathSegment>, string, JsonNode?, MatchedContext) ResolveIn(string path)
         {
             if (!nested || ReferenceEquals(view, snapshot))
             {
@@ -482,15 +486,16 @@ public static partial class Drafts
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(path);
         var canonical = CanonicalPath(type, path);
-        var (field, segments, _, value) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+        var (field, segments, _, value, _) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
         return (field, type.FindField(segments[0].Field!)!, value);
     }
 
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
-    private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
+    private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current, MatchedContext Context) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
     {
         var segments = Parse(path);
         var field = type.FindField(segments[0].Field!) ?? throw UnknownField(type, segments[0].Field!, path);
+        var context = MatchedContext.Entry;
         if (field.Kind == FieldKind.Component)
         {
             segments[0] = segments[0] with { HasFields = true };
@@ -506,6 +511,7 @@ public static partial class Drafts
                 {
                     throw BadPath(path, $"'{field.Key}' isn't a list of components or plain objects, so it can't be addressed by key");
                 }
+                context = field.ChildContext(context);
                 var index = IndexOf(list, key, positions, path);
                 value = list[index];
                 pointer += "/" + index;
@@ -522,6 +528,7 @@ public static partial class Drafts
                         throw BadPath(path, $"'{field.Key}' is null; set the whole object");
                     }
                     inner = field.Object;
+                    context = field.ChildContext(context);
                     break;
                 case FieldKind.Objects:
                     if (segments[i - 1].Key is null)
@@ -551,6 +558,7 @@ public static partial class Drafts
                     }
                     inner = schema?.FindType((string)item["type"]!);
                     value = item["fields"];
+                    context = field.ChildContext(context);
                     pointer += "/fields";
                     break;
                 default:
@@ -568,7 +576,7 @@ public static partial class Drafts
                 segments[i] = segment with { HasFields = true };
             }
         }
-        return (field, segments, pointer, value);
+        return (field, segments, pointer, value, context);
     }
 
     private static List<PathSegment> Parse(string path)
@@ -589,6 +597,55 @@ public static partial class Drafts
             throw BadPath(path, "use a field key, 'object.field' or 'list[k:KEY].field'");
         }
         return segments;
+    }
+
+    /// <summary>The value a path holds in <paramref name="root"/>, if the path resolves through what is there.</summary>
+    private static bool TryPathValue(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions, out JsonNode? value)
+    {
+        JsonNode? container = root;
+        for (var i = 0; i < segments.Count - 1; i++)
+        {
+            var segment = segments[i];
+            if (segment.Key is { } key)
+            {
+                if (container is not JsonArray list || positions.Find(list, key) is < 0)
+                {
+                    value = null;
+                    return false;
+                }
+                value = list[positions.Find(list, key)];
+            }
+            else
+            {
+                if (container is not JsonObject obj)
+                {
+                    value = null;
+                    return false;
+                }
+                value = obj[segment.Field!];
+            }
+            container = segment.HasFields && segments[i + 1].Field is not null && value is JsonObject item
+                ? item["fields"]
+                : value;
+        }
+        var leaf = segments[^1];
+        if (leaf.Key is { } leafKey)
+        {
+            if (container is not JsonArray list || positions.Find(list, leafKey) is < 0)
+            {
+                value = null;
+                return false;
+            }
+            value = list[positions.Find(list, leafKey)];
+            return true;
+        }
+        if (container is not JsonObject leafObject)
+        {
+            value = null;
+            return false;
+        }
+        value = leafObject[leaf.Field!];
+        return true;
     }
 
     /// <summary>The object or list that holds the last segment of a path, and the type of the innermost component it is in.</summary>

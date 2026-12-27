@@ -746,12 +746,10 @@ the first one's id and number at the top for single-part entries, the locales th
 
 - `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
   merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
-  change to it ([03](03-content-model.md#components)): its locale, the part's new revision, which is the operation's
-  one revision, and the fields its draft changes. It is empty when the write changed no other language, as for an
-  entry type without a matched list and a write that only edits one language's texts.
-  Every entry write result carries `otherLocales`; it is empty unless a matched-list carry changed another language,
-  which `entries.update`, `entries.replacePart` and `entries.addLocale` can do. `entries.create`, `entries.duplicate` and `entries.addLocale`
-  with `from` report it empty. A dry run gives the same `otherLocales` as the real call. A matched-list carry warns
+  change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
+  revision for every part it changes), and the fields its draft changes. It is empty unless a carry changed another
+  language, and every entry write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale`
+  with `from` report it empty, and a dry run gives the same as the real call. A matched-list carry warns
   `matchedListKeys` as [03](03-content-model.md#components) says.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
@@ -1008,11 +1006,8 @@ write reports the list once, its items and order compared with what was there. A
 `sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are detected per
 top-level field, so a component list counts as one field.
 
-A matched-list write changes the entry's other languages in the layer written as [03](03-content-model.md#components)
-describes; the operation takes one revision for every part it changes, and its result's `otherLocales` names each
-changed language, that part's revision and the fields the language's draft changes. A matched list sent whole with
-items without keys reuses stored keys by position and warns `matchedListKeys` when length, types and any named
-positions match, and otherwise keeps named keys, gives new keys to the rest, and warns when an existing item goes away.
+A matched-list write changes the entry's other languages in the layer written, as [03](03-content-model.md#components)
+describes.
 
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same

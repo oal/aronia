@@ -242,7 +242,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (type.HasMatchedList)
         {
             var touchedMatched = TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, writerBefore, outcome.Snapshot, entryChanges, touchedMatched, ct);
+            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, writerBefore, outcome.Snapshot, entryChanges, touchedMatched);
         }
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -310,7 +310,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Draft = savedDraft,
             Changes = outcome.Changes,
             OtherLocales = carried.OtherLocales,
-            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op), .. carried.Warnings],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
             Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision, target, rights),
             Unchanged = false,

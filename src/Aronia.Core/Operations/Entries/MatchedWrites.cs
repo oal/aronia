@@ -24,13 +24,10 @@ internal static class MatchedWrites
         IReadOnlyList<string> ChangedFields,
         bool LostTexts);
 
-    /// <summary>What carrying changes in the other languages, before any part is saved, and whether the write loses texts in either language.</summary>
-    internal sealed record CarryPlan(
-        IReadOnlyList<LocaleCarry> Locales,
-        bool WriterLostTexts,
-        IReadOnlyList<WriteWarning> Warnings)
+    /// <summary>What carrying changes in the other languages, before any part is saved, and whether the write loses texts in writing language.</summary>
+    internal sealed record CarryPlan(IReadOnlyList<LocaleCarry> Locales, bool WriterLostTexts)
     {
-        public static CarryPlan None { get; } = new([], false, []);
+        public static CarryPlan None { get; } = new([], false);
     }
 
     /// <summary>
@@ -40,7 +37,7 @@ internal static class MatchedWrites
     /// the caller already has. <paramref name="changes"/> are the entry's changes in the changeset layer, when there is one.
     /// </summary>
     public static CarryPlan Plan(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? writerLocale,
-        JsonObject writerBefore, JsonObject writerAfter, IReadOnlyList<ChangeRow>? changes, IReadOnlyCollection<string>? onlyFields, CancellationToken ct)
+        JsonObject writerBefore, JsonObject writerAfter, IReadOnlyList<ChangeRow>? changes, IReadOnlyCollection<string>? onlyFields)
     {
         if (!loaded.Type.HasMatchedList || writerLocale is null || !loaded.Type.HasVariants)
         {
@@ -53,7 +50,6 @@ internal static class MatchedWrites
             return CarryPlan.None;
         }
         var writerLost = false;
-        var warnings = new List<WriteWarning>();
         var locales = new List<LocaleCarry>();
 
         // A patch that changes no item and no invariant value carries nothing: probe into the language written itself.
@@ -65,7 +61,6 @@ internal static class MatchedWrites
             var before = writerBefore[field.Key] as JsonArray ?? [];
             var probe = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before, "/fields/" + field.Key);
             writerLost |= probe.WriterLostTexts;
-            warnings.AddRange(probe.Warnings);
             carries[field.Key] = probe.Changed;
         }
         foreach (var locale in AvailableLocales(loaded, target, changes, writerLocale))
@@ -83,7 +78,6 @@ internal static class MatchedWrites
                 }
                 var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry,
                     writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray, "/fields/" + field.Key);
-                warnings.AddRange(carried.Warnings);
                 writerLost |= carried.WriterLostTexts;
                 if (!carried.Changed)
                 {
@@ -98,7 +92,7 @@ internal static class MatchedWrites
                 locales.Add(new LocaleCarry(locale, part, before, after, changed, lost));
             }
         }
-        return new CarryPlan(locales, writerLost, [.. warnings.DistinctBy(w => (w.Code, w.Path, w.Message))]);
+        return new CarryPlan(locales, writerLost);
     }
 
     /// <summary>The languages a layer has and the changeset doesn't take down: what carrying and a new language's source choose from.</summary>
@@ -124,12 +118,12 @@ internal static class MatchedWrites
     /// rules and rights, saving the draft (with a checkpoint before texts are removed), and emitting its own
     /// <c>entry.draftSaved</c>. The caller projects the layer once with the returned entry.
     /// </summary>
-    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales, IReadOnlyList<WriteWarning> Warnings)> SaveAsync(
+    public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
         OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct)
     {
         if (plan.Locales.Count == 0)
         {
-            return (after, [], plan.Warnings);
+            return (after, []);
         }
         var type = after.Type;
         var entryId = after.Entry.Id;
@@ -156,12 +150,10 @@ internal static class MatchedWrites
                 RefuseOtherLanguages(ctx, after, refused, [.. refused.SelectMany(c => c.ChangedFields).Distinct(StringComparer.Ordinal)], Access.Permissions.ContentWrite);
             }
         }
-        var rightsByLocale = new Dictionary<string, FieldRights>(StringComparer.Ordinal);
         var denied = new List<(LocaleCarry Carry, string Field, string Permission)>();
         foreach (var carry in plan.Locales)
         {
             var rights = await FieldRights.ForAsync(ctx, after, carry.Locale, ct).ConfigureAwait(false);
-            rightsByLocale[carry.Locale] = rights;
             foreach (var fieldKey in carry.ChangedFields)
             {
                 if (type.FindField(fieldKey) is { } field && !EntryWrites.ReadOnly(field) && !rights.CanWrite(field, localized: true))
@@ -176,7 +168,6 @@ internal static class MatchedWrites
         }
         foreach (var carry in plan.Locales)
         {
-            var rights = rightsByLocale[carry.Locale];
             EntryWrites.CheckFieldWrites(ctx, type, carry.Before, carry.After, carry.ChangedFields);
             var part = carry.Part;
             if (target.Layer is not null && part.Draft is null)
@@ -197,7 +188,7 @@ internal static class MatchedWrites
             EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision, draft?.ChangedFields ?? [], carry.ChangedFields);
             result.Add(new OtherLocale(carry.Locale, revision, draft?.ChangedFields ?? carry.ChangedFields));
         }
-        return (after, result, plan.Warnings);
+        return (after, result);
     }
 
     /// <summary>

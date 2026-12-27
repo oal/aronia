@@ -110,7 +110,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private async Task<MatchedOutcome> SendWriteAsync(int step, string id, MatchedCommand command, MatchedModel model)
     {
         var outcome = model.Execute(command, blockingLeases, limitedActor);
-        var body = Request(command);
+        var body = Request(command, model);
         var baseRevision = BaseRevision(step, command);
         if (baseRevision is { } revision)
         {
@@ -356,7 +356,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         return id;
     }
 
-    private JsonObject Request(MatchedCommand command)
+    private JsonObject Request(MatchedCommand command, MatchedModel model)
     {
         var body = new JsonObject { ["locale"] = MatchedModel.LocaleCode(command.Locale) };
         if (command.Changeset)
@@ -488,6 +488,10 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
                         ["fields"] = new JsonObject { ["text"] = change.Text, ["code"] = change.Code },
                     },
                 };
+                break;
+            case MoveOptionCase:
+            case ResendKeys:
+                body["set"] = model.SetBodyFor(command);
                 break;
         }
         return body;
@@ -645,6 +649,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             "insert-input", "remove-input", "move-input", "insert-option", "move-option", "remove-option",
             "insert-choice", "move-choice", "remove-choice", "set-whole", "set-extra", "clear-extra",
             "set-detail", "clear-detail", "set-fixed", "change-type", "lease", "release-lease", "add-locale", "replace-part",
+            "move-option-0", "move-option-1", "move-option-2", "move-option-3", "set-nested-list-keyless", "resend-list-keyless",
         ];
         var missing = kinds.Where(k => !_kinds.ContainsKey(k)).ToList();
         if (missing.Count > 0)

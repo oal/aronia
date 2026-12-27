@@ -362,7 +362,7 @@ public sealed partial record FormInput : IFormItem
     public Component<Hero>? Shared { get; init; }
 }
 
-/// <summary>One option in a nested matched list inside a form input.</summary>
+/// <summary>One option in a nested matched list inside a form input or another option: it holds options and a component too.</summary>
 [Component("formOption")]
 public sealed partial record FormOption : IComponent
 {
@@ -370,6 +370,10 @@ public sealed partial record FormOption : IComponent
     public string? Value { get; init; }
 
     public string? Text { get; init; }
+
+    public Components<FormOption> Options { get; init; } = [];
+
+    public Component<FormExtra>? Extra { get; init; }
 }
 
 /// <summary>One choice in a nested list of plain objects inside a form input, or an invariant value holding a list.</summary>

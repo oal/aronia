@@ -101,7 +101,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         if (type.HasMatchedList)
         {
             var touched = op.Fields?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal);
-            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched, ct);
+            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched);
         }
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -154,8 +154,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             OtherLocales = carried.OtherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes,
                 .. notCopied.Where(f => !(op.Fields ?? []).Any(p => EntryWrites.TopField(p.Key) == f)).Select(f => new WriteWarning("fieldNotCopied", "/fields/" + f,
-                    $"'{f}' holds a value that {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have the permission to set, so it isn't copied from '{op.From}'")),
-                .. carried.Warnings],
+                    $"'{f}' holds a value that {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have the permission to set, so it isn't copied from '{op.From}'"))],
             Links = new WriteLinks(null, null, null),
             Undo = null,
             Unchanged = false,
