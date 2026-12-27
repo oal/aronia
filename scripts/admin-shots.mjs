@@ -8711,7 +8711,8 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         return range.getBoundingClientRect();
       };
       const y = box(chars[from]).top;
-      if (y < 200 || y > innerHeight - 60) chars[from][0].parentElement.scrollIntoView({ block: "center" });
+      // Clear of the strip of tools and the bar.
+      if (y < 200 || y > innerHeight - 240) chars[from][0].parentElement.scrollIntoView({ block: "center" });
       const first = box(chars[from]);
       const last = box(chars[from + text.length - 1]);
       return { x1: first.left + 0.5, y1: first.top + first.height / 2, x2: last.right - 0.5, y2: last.top + last.height / 2 };
@@ -8970,5 +8971,83 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await context.close();
   }
   ok("with the keyboard up at 390x844, at 320x568 and at 640x400 the words stand over the sheet, with the box and two results in view");
+
+  // 10. The strip of tools: right over the bar, or over the keyboard on a phone, with the caret's line over it, and nothing moves.
+  const long = await article(Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1} of a long text about soup.`).join("\n\n"));
+  const measured = (page) =>
+    page.evaluate(() => {
+      const box = (el) => el?.getBoundingClientRect();
+      const tools = box(document.querySelector('[data-testid="text-tools"]'));
+      const selection = getSelection();
+      const line = selection.rangeCount > 0 ? selection.getRangeAt(0).getClientRects()[0] : undefined;
+      return { tools: tools && tools.height > 0 ? { top: Math.round(tools.top), bottom: Math.round(tools.bottom) } : null, bar: Math.round(box(document.querySelector(".bar")).top), line: line && Math.round(line.bottom), first: Math.round(box(document.querySelector('.rt[data-path="body"] .ProseMirror > *')).top) };
+    });
+  for (const touch of [false, true]) {
+    const where = touch ? "phone, touch" : "desktop";
+    const { context, page, errors } = await open(long, touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } });
+    const before = await measured(page);
+    want(touch ? before.tools === null : before.tools?.bottom === before.bar, `${where}: the strip of tools is at ${JSON.stringify(before)} before the caret is in a text`);
+    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
+    await (touch ? first.tap() : first.click());
+    await tool(page, "Bold").waitFor();
+    const during = await measured(page);
+    want(during.tools?.bottom === during.bar && during.first === before.first, `${where}: the caret in the text moved something: ${JSON.stringify({ before, during })}`);
+    await page.keyboard.press("Control+End");
+    if (touch) await page.evaluate(() => window.__keyboard(336));
+    const floor = touch ? page.viewportSize().height - 336 : during.bar;
+    let now;
+    await until(() => `${where}: the strip or the last line isn't where it should be: ${JSON.stringify(now)}`, async () => ((now = await measured(page)).tools?.bottom === floor && now.line <= now.tools.top));
+    await check(page, errors, `the strip of tools (${where})`, { strict: true });
+    await shoot(page, `strip-${touch ? "phone-keyboard" : "desktop"}`);
+    // A menu of the strip gives the caret back.
+    await page.keyboard.type(" The end.");
+    await (touch ? tool(page, /^Text style/).tap() : tool(page, /^Text style/).click());
+    await page.getByRole("menuitem", { name: "Heading 2" }).click();
+    await until(`${where}: a menu of the strip didn't give the caret back`, () => inText(page));
+    await page.keyboard.type(" And more.");
+    await until(async () => `${where}: writing went on in the wrong place: ${JSON.stringify((await blocks(page)).slice(-2))}`, async () => (await blocks(page)).at(-1).endsWith("The end. And more."));
+    await until(`${where}: the text wasn't saved`, async () => JSON.stringify((await stored(long)).at(-1)).includes("And more."));
+    await context.close();
+  }
+  ok("the tools stand right over the bar, or over the keyboard on a phone, clear of the line being written, and nothing moves as they come");
+
+  // 11. Carry on writing in Today: the entry in Edit, with the caret at the end of its text and in sight.
+  {
+    const { context, page, errors } = await openWith({ storageState, viewport: { width: 1440, height: 900 } });
+    await writeMode(context);
+    await page.goto(`${host}/admin`);
+    await page.getByTestId("panel-tab-today").click();
+    await page.locator(`.today-link[href*="${long}"]`).click();
+    await until("Carry on writing didn't put the caret in the text", () => inText(page));
+    await page.keyboard.type(" Again.");
+    await until(async () => `Carry on writing put the caret elsewhere: ${JSON.stringify((await blocks(page)).slice(-1))}`, async () => (await blocks(page)).at(-1).endsWith("And more. Again."));
+    const at = await measured(page);
+    want(at.line > 0 && at.line <= at.tools.top, `the caret isn't in sight after Carry on writing: ${JSON.stringify(at)}`);
+    await check(page, errors, "carry on writing", { strict: true });
+    await shoot(page, "carry-on-writing");
+    await context.close();
+  }
+  ok("Carry on writing opens the text with the caret at its end, in sight");
+
+  // 12. Waiting for approval: who asked and the way to the review, over the bar; editing goes on.
+  const changeset = (await asDev("POST", "changesets", { title: "Soup for the winter" })).id;
+  const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", body: md("Soup keeps well.") } })).entry.id;
+  await asDev("POST", `changesets/${changeset}/request-review`, {});
+  for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
+    const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
+    await writeMode(context);
+    await page.goto(`${host}/admin/entries/${waits}?locale=en&changeset=${changeset}&mode=edit`);
+    const note = page.getByTestId("approval-note");
+    await note.waitFor({ timeout: 20_000 });
+    want((await page.locator(`a[href*="/changesets/${changeset}"]:visible`).count()) > 0, `${name}: there is no way to the review`);
+    await page.locator('[data-path="heading"] :is(input, textarea)').first().fill(`A soup for ${name} days`);
+    await until(`${name}: an edit while it waits wasn't saved`, async () => (await asDev("GET", `entries/${waits}?locale=en&changeset=${changeset}`)).fields.heading === `A soup for ${name} days`);
+    want((await note.getAttribute("data-state")) === "waiting", `${name}: an edit while it waits changed what the note says`);
+    await check(page, errors, `waiting for approval (${lang}, ${theme}, ${name})`, { strict: true });
+    await shoot(page, `waiting-${lang}-${theme}-${name}`);
+    await context.close();
+  }
+  await asDev("POST", `changesets/${changeset}/abandon`, {});
+  ok("an entry whose changeset waits for approval says who asked and since when, and takes edits");
   return written;
 }
