@@ -64,7 +64,7 @@ const firstClickOut = join(repo, "artifacts/admin-shots/first-click");
 // one with E2E_ASSISTANT_LIVE=1, whose shots go to m22-b-live).
 const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
 const m22bOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-b-live" : "artifacts/admin-shots/m22-b");
-// M22-C's flow (E2E_ONLY=m22): the assistant in the full-screen preview, in the same phase.
+// M22-C's flow (E2E_ONLY=m22): the assistant pointing at the page on the stage, in the same phase.
 const m22cOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-c-live" : "artifacts/admin-shots/m22-c");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
@@ -434,12 +434,11 @@ try {
   // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
   if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
-  // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
-  // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
-  // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,
-  // Exit back to the changeset; Norwegian and dark at phone width); m22-a.
+  // 9r. M22-A: a page by its address (/admin/preview) on the stage (a changeset's Preview, the site walked in the frame and
+  // Back, the heading edited on the page into the changeset, an edit over a change made elsewhere, a refused edit asked
+  // about, an address without an entry; an old full-screen link in Norwegian and dark at phone width); m22-a.
   if (runs("m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
-  // 9s. M23: the page's fields opened over the full-screen preview (beside the region, in a dialog without room, in a
+  // 9s. M23: the page's fields opened over the page on the stage (beside the region, in a dialog without room, in a
   // drawer on a phone with a simulated keyboard; Escape's question, Undo, links, a held entry; Norwegian and dark); m23.
   if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
   // 9t. M24-A2: an open changeset compared on its pages (both frames, outlines, scrolling together, a Reviewed tick kept and

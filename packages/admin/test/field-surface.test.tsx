@@ -1,8 +1,8 @@
-// Fields opened over the full-screen preview (M23, docs/spec/13-admin.md#editing-fields-in-full-screen): a region's field
-// opens beside it on a double-click (the page's `open`), another takes its place on a click, a click elsewhere closes it;
-// a dialog where it would cover its region; a drawer on a phone, offered by the bar; changes autosave on the page's own
-// session; Escape asks when something changed; Undo takes back the person's own changes; held entries show why; a site
-// with an older overlay keeps what it had. With the units beside it: what a path opens, undoing, placing.
+// Fields opened over the page on the stage in Edit (M23): a region's field opens beside it on a press, another takes its
+// place, a press elsewhere closes it; a dialog where it would cover its region; a drawer on a phone; changes autosave on
+// the entry's one session; Escape asks when something changed; Undo takes back the person's own changes; held entries
+// show why; another entry's region says whose it is; an older overlay gets the drawer All fields. With the units beside
+// it: what a path opens, undoing, placing.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
@@ -15,9 +15,11 @@ import { applyOp, getAt, setAt, topOf, type ListOp } from "../src/model/patch.js
 import { merge, writesTo } from "../src/model/undo.js";
 import type { JsonObject } from "../src/model/diff.js";
 import { PreviewChannel } from "../src/editor/preview/link.js";
-import { placeField } from "../src/pages/preview/fieldPlace.js";
-import { placeBeside, placeOn } from "../src/pages/preview/fieldPlacement.js";
-import { readVisible } from "../src/pages/preview/useVisible.js";
+import { fromLocalInput } from "../src/editor/fields.js";
+import { builtInEditors } from "../src/editor/builtins.js";
+import { placeField } from "../src/editor/surface/fieldPlace.js";
+import { placeBeside, placeOn } from "../src/editor/surface/fieldPlacement.js";
+import { readVisible } from "../src/editor/surface/useVisible.js";
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -178,7 +180,7 @@ afterEach(() => {
 });
 
 async function open(site = cms(), features: string[] = FEATURES) {
-  const router = memoryRouter("/admin/preview?site=main&layer=shared&path=%2Fnews%2Fhello&locale=en");
+  const router = memoryRouter(`/admin/entries/${ID}?locale=en&mode=edit`);
   render(
     <FakeAdmin services={servicesFor(site.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` })} queries={testQueryClient()}>
       <RouterProvider router={router} />
@@ -195,7 +197,7 @@ async function open(site = cms(), features: string[] = FEATURES) {
     });
   };
   const sent = (type: string) => post.mock.calls.map(([m]) => m).filter((m) => m.type === type);
-  await waitFor(() => expect(screen.getByTestId("fs-title").textContent).toBe("Hello"));
+  await screen.findByTestId("editor-drawer-toggle");
   say({ type: "aronia:ready", path: "/news/hello", features });
   await waitFor(() => expect(sent("aronia:fields").at(-1)).toMatchObject({ entry: ID }));
   const rect = { x: 100, y: 100, width: 200, height: 40 };
@@ -212,14 +214,15 @@ async function open(site = cms(), features: string[] = FEATURES) {
   return { site, router, iframe, say, sayAll, sent, ask, tap, reread, rect };
 }
 const surface = () => screen.getByTestId("field-surface");
+/** Whether the drawer All fields is open. */
+const allFields = () => screen.getByTestId("editor-drawer-toggle").getAttribute("aria-expanded") === "true";
 const none = () => expect(screen.queryByTestId("field-surface")).toBeNull();
 const headline = () => screen.getByRole("textbox", { name: /Headline/ }) as HTMLInputElement;
 
 describe("a field open over the page (M23)", () => {
-  it("opens beside its region with the form's own editor, saves as patches on the page's session, and Done gives the page the focus back", async () => {
+  it("opens beside its region with the form's own editor, saves as patches on the entry's session, and Done gives the page the focus back", async () => {
     const { site, ask, sent, iframe } = await open();
     expect(sent("aronia:fields").at(-1)).toMatchObject({ open: "double" });
-    expect(site.leased()).toBe(false);
     ask("featured");
     const dialog = screen.getByRole("dialog", { name: "Featured" });
     expect(dialog.dataset["surface"]).toBe("popover");
@@ -243,7 +246,7 @@ describe("a field open over the page (M23)", () => {
     say({ type: "aronia:edit", path: "heading", value: "Hello", phase: "start" });
     // The frame has the person's focus (they double-clicked there).
     none();
-    expect(screen.getByTestId("fs-editing").textContent).toBe("Editing Heading");
+    expect(document.querySelector('form.editor-form [data-path="heading"]')!.hasAttribute("data-on-page")).toBe(true);
   });
 
   it("switches to another field on one click, its own region changing nothing, and closes on a click elsewhere on the page", async () => {
@@ -414,6 +417,40 @@ describe("a field open over the page (M23)", () => {
     expect(screen.getByTestId("field-surface")).toBeTruthy();
   });
 
+  it("has the formatted text's tools in the strip over the bar, and the text keeps its words and the caret", async () => {
+    const { ask } = await open();
+    ask("body");
+    const surfaceEl = await screen.findByRole("dialog", { name: "Text" });
+    await waitFor(() => expect(surfaceEl.querySelector(".ProseMirror")).toBeTruthy());
+    const editor = surfaceEl.querySelector<HTMLElement & { editor?: Editor }>(".ProseMirror")!.editor!;
+    act(() => void editor.chain().focus().selectAll().run());
+    const tools = await within(screen.getByTestId("text-tools")).findByRole("toolbar");
+    expect(within(surfaceEl).queryByRole("toolbar")).toBeNull();
+    fireEvent.click(within(tools).getByRole("button", { name: "Bold" }));
+    expect(editor.isActive("bold")).toBe(true);
+    expect(editor.state.selection.empty).toBe(false);
+    expect(surface()).toBe(surfaceEl);
+    // Pressed from the strip only, it is a change of this field all the same.
+    fireEvent.click(await screen.findByTestId("field-surface-undo"));
+    await waitFor(() => expect(screen.queryByTestId("field-surface-undo")).toBeNull());
+  });
+
+  it("opens the / menu only where the person types, not in the form's own editor of the same text behind", async () => {
+    const { ask } = await open();
+    ask("body");
+    const both = () => [...document.querySelectorAll<HTMLElement & { editor?: Editor }>(".ProseMirror")];
+    await waitFor(() => expect(both()).toHaveLength(2));
+    const typing = both().find((pm) => surface().contains(pm))!;
+    const behind = both().find((pm) => pm !== typing)!;
+    act(() => {
+      typing.editor!.commands.focus("end");
+      typing.editor!.commands.insertContent(" /");
+    });
+    await waitFor(() => expect(behind.editor!.getText()).toBe("Body text. /"));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getAllByTestId("slash-menu")).toHaveLength(1);
+  });
+
   it("asks for an Escape pressed on the page too", async () => {
     const { ask, say } = await open();
     ask("sections[k:a].headline");
@@ -422,64 +459,101 @@ describe("a field open over the page (M23)", () => {
     expect(screen.getByRole("group", { name: "Keep your changes?" })).toBeTruthy();
   });
 
-  it("offers a click on the page's own field in the bar, and a region of another entry as before", async () => {
-    const { tap, ask, router } = await open();
+  it("opens the field on one press, and widens to the group around it", async () => {
+    const { tap } = await open();
     tap("seo.title");
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Search title" }));
-    expect(screen.getByRole("dialog", { name: "Search title" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "All of Search" })).toBeTruthy();
+    // Text the page edits in place waits out a double-click first.
+    expect(await screen.findByRole("dialog", { name: "Search title" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    expect(screen.getByRole("dialog", { name: "Search" })).toBeTruthy();
+  });
+
+  it("says whose another entry's region is, and opens the field over the page there", async () => {
+    const { ask, router, site } = await open();
+    ask("featured");
     ask("name", { entry: AUTHOR, locale: "en" });
     none();
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Ingrid" }));
+    const note = await screen.findByTestId("editor-other-entry");
+    expect(note.textContent).toContain("This belongs to Ingrid");
+    expect(await axeViolations()).toEqual([]);
+    expect(router.state.location.pathname).toBe(`/entries/${ID}`);
+    fireEvent.click(screen.getByTestId("editor-edit-other"));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/entries/${AUTHOR}`));
+    expect(router.state.location.search).toMatchObject({ field: "name", mode: "edit" });
+    // Nothing of it is written to the entry that was open.
+    expect(site.patches).toEqual([]);
   });
 
-  it("offers the editor for what this form has no field for: a hidden field, a shared component's", async () => {
+  it("says that another entry can't be opened when the person may not read it", async () => {
+    const { ask } = await open(cms({ extra: (call) => (pathOf(call) === `${BASE}/entries/${AUTHOR}` ? problem(404, "not_found", "entry") : undefined) }));
+    ask("name", { entry: AUTHOR, locale: "en" });
+    expect(await screen.findByTestId("editor-other-closed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("editor-other-closed")).toBeNull();
+  });
+
+  it("opens the drawer All fields for what has no rows of its own: a hidden field, a shared component's", async () => {
     const { ask, router } = await open();
-    ask("internal");
-    none();
-    ask("sections[k:s].headline");
-    none();
-    fireEvent.click(screen.getByRole("button", { name: "Edit Hello" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/entries/${ID}`));
-    expect(router.state.location.search).toMatchObject({ field: "sections[k:s].headline" });
+    for (const path of ["internal", "sections[k:s].headline"]) {
+      expect(allFields()).toBe(false);
+      ask(path);
+      none();
+      expect(allFields()).toBe(true);
+      fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    }
+    expect(router.state.location.pathname).toBe(`/entries/${ID}`);
   });
 
-  it("opens the field in the entry's own form from the surface", async () => {
+  it("goes on in the drawer All fields at the same field, from the surface and from the bar", async () => {
     const { ask, router } = await open();
-    ask("featured");
-    fireEvent.click(screen.getByRole("button", { name: "Open this field in the editor" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/entries/${ID}`));
-    expect(router.state.location.search).toMatchObject({ field: "featured" });
+    for (const button of ["field-surface-fields", "editor-drawer-toggle"]) {
+      ask("featured");
+      fireEvent.click(screen.getByTestId(button));
+      none();
+      expect(allFields()).toBe(true);
+      await waitFor(() => expect(document.querySelector('form.editor-form [data-path="featured"]')!.contains(document.activeElement)).toBe(true));
+      fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    }
+    expect(router.state.location.pathname).toBe(`/entries/${ID}`);
   });
 
-  it("shows a field read-only with why when someone else has the entry, taking no lease", async () => {
-    const leases = [{ actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" }] as unknown as Json[];
-    const site = cms({ leases });
+  it("keeps the frame and the form as they are while fields open, switch, widen and close", async () => {
+    const { ask, iframe } = await open();
+    const form = document.querySelector("form.editor-form")!;
+    const heading = form.querySelector('[data-path="heading"] input')!;
+    const src = iframe.src;
+    ask("sections[k:a].headline");
+    ask("seo.title");
+    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
+    expect(screen.getByTestId("preview-frame")).toBe(iframe);
+    expect(iframe.src).toBe(src);
+    expect(document.querySelector("form.editor-form")).toBe(form);
+    expect(form.querySelector('[data-path="heading"] input')).toBe(heading);
+  });
+
+  it("gives its rows ids of their own beside the form's, and shows in both what is typed in one", async () => {
+    const { ask } = await open();
+    ask("seo.title");
+    const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    const input = within(surface()).getByRole("textbox", { name: /Search title/ }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Found" } });
+    expect(document.querySelector<HTMLInputElement>('form.editor-form [data-path="seo.title"] input')!.value).toBe("Found");
+  });
+
+  it("shows a field read-only with why when someone else has the entry", async () => {
+    const site = cms();
+    site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
     const { ask } = await open(site);
     ask("sections[k:a].headline");
-    expect(screen.getByTestId("field-surface-why").textContent).toBe("Kari is editing this page");
+    expect((await screen.findByTestId("field-surface-why")).textContent).toBe("Kari is editing this page");
     expect(headline().readOnly).toBe(true);
     expect(await axeViolations()).toEqual([]);
-    await act(() => new Promise((r) => setTimeout(r, 50)));
-    expect(site.leased()).toBe(false);
     fireEvent.keyDown(headline(), { key: "Escape" });
     none();
-  });
-
-  it("says the page can't be changed without the permission", async () => {
-    const { ask } = await open(cms({ operations: operations.filter((o) => o !== "entries.update") }));
-    ask("featured");
-    expect(screen.getByTestId("field-surface-why").textContent).toBe("You can read this page, but not change it");
-  });
-
-  it.each([
-    [false, "your roles from Example SSO don't count now. Sign in through Example SSO again."],
-    [true, "your roles from Example SSO don't count any more. Ask an administrator for a role given here."],
-  ])("names the identity provider when its roles don't count (removed: %s)", async (removed, why) => {
-    const { ask } = await open(cms({ operations: operations.filter((o) => o !== "entries.update"), signInAgain: [{ provider: "Example SSO", ...(removed ? { removed } : {}) }] }));
-    ask("featured");
-    expect(screen.getByTestId("field-surface-why").textContent).toContain(why);
+    expect(site.patches).toEqual([]);
   });
 
   it.each([
@@ -506,14 +580,15 @@ describe("a field open over the page (M23)", () => {
     await waitFor(() => expect(site.patches).toEqual([expect.objectContaining({ set: { featured: true } })]));
   });
 
-  it("leaves a site with an older overlay as it was: the editor offered, nothing opened, plain text in place on a phone", async () => {
+  it("opens the drawer All fields at the field on a site with an older overlay, plain text in place on a phone", async () => {
     const { tap, sent } = await open(cms(), ["stega", "patch", "edit", "point"]);
     expect(sent("aronia:fields").at(-1)).not.toHaveProperty("open");
     tap("featured");
-    expect(await screen.findByRole("button", { name: "Edit Hello" })).toBeTruthy();
+    expect(allFields()).toBe(true);
     none();
     expect(sent("aronia:opened")).toEqual([]);
     cleanup();
+    localStorage.clear();
     viewport(390, 844);
     const phone = await open(cms(), ["stega", "patch", "edit", "point"]);
     expect(phone.sent("aronia:fields").at(-1)!["editable"]).not.toEqual([]);
@@ -597,7 +672,7 @@ describe("Undo changes beside another writer (M23)", () => {
     site.host.refuse = (patch) => (patch.ops ?? []).some((op) => op.op === "insert");
     ask("sections");
     fireEvent.click(within(surface()).getByRole("button", { name: /^Add/ }));
-    await screen.findByTestId("field-refused");
+    await within(surface()).findByTestId("field-refused");
     undo();
     await settled();
     calm();
@@ -663,7 +738,7 @@ describe("something typed that isn't finished (M23)", () => {
       () => say({ type: "aronia:region", path: "tags", rect: null, ended: "away" }),
       () => say({ type: "aronia:region", path: "tags", rect: null, ended: "escape" }),
       () => tap("featured"),
-      () => fireEvent.click(screen.getByTestId("field-surface-editor")),
+      () => fireEvent.click(screen.getByTestId("field-surface-fields")),
       () => say({ type: "aronia:edit", path: "heading", value: "Hello", phase: "start" }),
     ]) {
       leave();
@@ -719,6 +794,71 @@ describe("something typed that isn't finished (M23)", () => {
     await within(surface()).findByTestId("upload-site");
     fireEvent.click(screen.getByTestId("field-surface-done"));
     expect(asks()).toBeTruthy();
+  });
+
+  it("is asked about by Go to field in Problems", async () => {
+    const { ask } = await open(
+      cms({
+        operations: [...operations, "entries.publish"],
+        extra: (call) => (pathOf(call) === `${BASE}/entries/${ID}/publish` ? problem(422, "validation", "invalidContent", { errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "Too short.", entry: ID, locale: "en" }] }) : undefined),
+      }),
+    );
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    fireEvent.click(screen.getByRole("tab", { name: /Problems/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Check/ }));
+    const go = await screen.findByRole("button", { name: /Go to field/ });
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    fireEvent.click(go);
+    expect(asks()).toBeTruthy();
+    expect(minutes().value).toBe("12x");
+    fireEvent.click(screen.getByTestId("field-surface-go-on"));
+    notAsked();
+    fireEvent.change(minutes(), { target: { value: "15" } });
+    fireEvent.click(go);
+    none();
+  });
+
+  it("is asked about once by another entry, language or mode, in the question every leaving asks", async () => {
+    const { ask, router } = await open();
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    const ways: { [way: string]: () => unknown } = {
+      mode: () => fireEvent.click(screen.getByTestId("editor-mode-browse")),
+      language: () => router.navigate({ to: "/entries/$id", params: { id: ID }, search: { locale: "nb", mode: "edit" } }),
+      page: () => router.navigate({ to: "/content" }),
+    };
+    for (const [way, go] of Object.entries(ways)) {
+      await act(async () => void go());
+      const dialog = await screen.findByTestId("unfinished-dialog");
+      expect(screen.queryByTestId("field-surface-question"), way).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue editing" }));
+      await waitFor(() => expect(screen.queryByTestId("unfinished-dialog"), way).toBeNull());
+      expect(minutes().value, way).toBe("12x");
+      expect(router.state.location.pathname, way).toBe(`/entries/${ID}`);
+      expect(router.state.location.search, way).toMatchObject({ locale: "en", mode: "edit" });
+    }
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(none);
+    expect(router.state.location.search).toMatchObject({ mode: "browse" });
+  });
+
+  it("is asked about when the page goes to an address without an entry", async () => {
+    const { ask, say } = await open(cms({ extra: (call) => (call.path.includes("/resolve?") && call.path.includes("search") ? problem(404, "not_found", "route") : undefined) }));
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    say({ type: "aronia:ready", path: "/search", features: FEATURES });
+    await screen.findByTestId("no-entry");
+    await waitFor(() => expect(asks()).toBeTruthy());
+    expect(minutes().value).toBe("12x");
+    fireEvent.click(screen.getByTestId("field-surface-go-on"));
+    fireEvent.change(minutes(), { target: { value: "15" } });
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
   });
 
   it("keeps what was saved beside it by closing, and offers to take that back too", async () => {
@@ -791,6 +931,172 @@ describe("what an editor shows after Undo changes (M23)", () => {
   });
 });
 
+/** Every kind of editor: a value set in the form, one set over the page, and what is typed in the form after that. */
+describe("a value set over the page, in the form's own editor of it", () => {
+  const every: Json = (() => {
+    const edited = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[]; enums: Json[] };
+    edited.types[0]!.fields.push(
+      ...([
+        { key: "accent", kind: "text", format: "color", label: "Accent", nullable: true },
+        { key: "day", kind: "date", label: "Day", nullable: true },
+        { key: "hour", kind: "time", label: "Hour", nullable: true },
+        { key: "moment", kind: "instant", label: "Moment", nullable: true },
+        { key: "tone", kind: "enum", enum: "tone", label: "Tone", nullable: true },
+        { key: "scores", kind: "list", label: "Scores", item: { kind: "number" } },
+        { key: "writer", kind: "ref", label: "Writer", targets: ["author"], nullable: true },
+        { key: "writers", kind: "refs", label: "Writers", targets: ["author"] },
+      ] as Json[]),
+    );
+    edited.enums.push({ name: "tone", values: ["Calm", "Loud"] } as unknown as Json);
+    return edited as unknown as Json;
+  })();
+  type Row = HTMLElement;
+  const box = (row: Row, n = 0) => row.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=radio]):not([type=checkbox]):not([type=color]), textarea")[n]!;
+  const type = (n = 0) => (row: Row, value: string) => void fireEvent.change(box(row, n), { target: { value } });
+  const shows = (n = 0) => (row: Row) => box(row, n).value;
+  const pick = (name: string) => (row: Row) => void fireEvent.click(within(row).getByRole("radio", { name, hidden: true }));
+  const picked = (row: Row) => within(row).getAllByRole<HTMLInputElement>("radio", { hidden: true }).find((r) => r.checked)?.closest("label")?.textContent;
+  const web = (row: Row, value: string) => {
+    pick("A web address")(row);
+    type()(row, value);
+  };
+  const add = (row: Row, value: string) => {
+    const inputs = row.querySelectorAll("input");
+    const last = inputs[inputs.length - 1]!;
+    fireEvent.change(last, { target: { value } });
+    fireEvent.keyDown(last, { key: "Enter" });
+  };
+  interface Case {
+    path: string;
+    /** In the form first; some leave text that isn't a value. */
+    first: (row: Row) => void;
+    over: (row: Row) => void;
+    look: (row: Row) => unknown;
+    shown: unknown;
+    then: (row: Row) => void;
+    saved: Json;
+  }
+  const plain = (path: string, first: string, over: string, then: string, saved: Json = then): Case => ({ path, first: (r) => type()(r, first), over: (r) => type()(r, over), look: shows(), shown: over, then: (r) => type()(r, then), saved });
+  const cases: [string, Case][] = [
+    ["text", plain("summary", "One", "Two", "Two more")],
+    ["color", plain("accent", "#111111", "#222222", "#222223")],
+    ["slug", plain("slug", "one", "two", "two-more")],
+    ["slug, half typed", plain("slug", "one two", "two", "two-more")],
+    ["number", plain("minutes", "13", "14", "145", 145)],
+    ["number, half typed", plain("minutes", "13x", "14", "145", 145)],
+    ["decimal, half typed", plain("price", "9 kr", "9.50", "9.505")],
+    ["date", plain("day", "2027-01-01", "2027-01-02", "2027-01-03")],
+    ["time", plain("hour", "10:00:01", "11:00:01", "12:00:01")],
+    ["instant", plain("moment", "2027-01-01T10:00", "2027-01-02T10:00", "2027-01-03T10:00", fromLocalInput("2027-01-03T10:00"))],
+    ["JSON, half typed", { ...plain("data", '{"rows":', "7", "78", 78), look: (r) => [shows()(r), within(r).queryByRole("alert", { hidden: true })], shown: ["7", null] }],
+    ["boolean", { path: "featured", first: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), over: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), look: (r) => within(r).getByRole<HTMLInputElement>("switch", { hidden: true }).checked, shown: false, then: (r) => fireEvent.click(within(r).getByRole("switch", { hidden: true })), saved: true }],
+    ["enum", { path: "tone", first: pick("Calm"), over: pick("Loud"), look: picked, shown: "Loud", then: pick("Calm"), saved: "Calm" }],
+    ["list", { path: "tags", first: (r) => add(r, "one"), over: (r) => add(r, "two"), look: (r) => [...r.querySelectorAll(".chip span")].map((c) => c.textContent), shown: ["garden", "one", "two"], then: (r) => add(r, "three"), saved: ["garden", "one", "two", "three"] }],
+    ["list of numbers", { path: "scores", first: (r) => add(r, "1"), over: (r) => type()(r, "2"), look: shows(), shown: "2", then: (r) => type()(r, "23"), saved: [23] }],
+    [
+      "position, half typed",
+      {
+        path: "place",
+        first: (r) => type(0)(r, "59"),
+        over: (r) => (type(0)(r, "60"), type(1)(r, "10")),
+        look: (r) => [shows(0)(r), shows(1)(r)],
+        shown: ["60", "10"],
+        then: (r) => type(1)(r, "105"),
+        saved: { lat: 60, lng: 105 },
+      },
+    ],
+    [
+      "position, one half cleared",
+      {
+        path: "place",
+        first: (r) => (type(0)(r, "59"), type(1)(r, "10"), type(0)(r, "")),
+        over: (r) => type(1)(r, "11"),
+        look: (r) => [shows(0)(r), shows(1)(r)],
+        shown: ["59", "11"],
+        then: (r) => type(1)(r, "115"),
+        saved: { lat: 59, lng: 115 },
+      },
+    ],
+    ["link", { path: "more", first: (r) => web(r, "https://old.example.com"), over: (r) => type()(r, "https://new.example.com"), look: shows(), shown: "https://new.example.com", then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
+    ["link, taken away", { path: "more", first: (r) => web(r, "https://old.example.com"), over: pick("Nothing"), look: picked, shown: "Nothing", then: (r) => web(r, "https://x.example.com"), saved: { kind: "external", href: "https://x.example.com" } }],
+    ["link, its kind chosen only", { path: "more", first: pick("A page or entry"), over: (r) => web(r, "https://new.example.com"), look: (r) => [picked(r), box(r)?.value], shown: ["A web address", "https://new.example.com"], then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
+    ["object", { path: "seo", first: (r) => type(0)(r, "One"), over: (r) => type(0)(r, "Two"), look: shows(0), shown: "Two", then: (r) => type(0)(r, "Two more"), saved: { title: "Two more", description: "Yours" } }],
+  ];
+  it.each(cases)("%s", async (_, c) => {
+    const { ask, site } = await open(cms({ manifest: every }));
+    const row = () => document.querySelector<HTMLElement>(`form.editor-form [data-path="${c.path}"]`)!;
+    await waitFor(() => expect(site.leased()).toBe(true));
+    act(() => c.first(row()));
+    ask(c.path);
+    act(() => c.over(surface()));
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
+    expect(c.look(row())).toEqual(c.shown);
+    act(() => c.then(row()));
+    await waitFor(() => expect(site.fields()[c.path]).toEqual(c.saved), { timeout: 4000 });
+  });
+
+  it("covers every kind of editor", () => {
+    const covered = new Set(["text", "slug", "number", "decimal", "json", "date", "time", "boolean", "enum", "list", "geo", "link", "object", "instant"]);
+    // Held elsewhere: rich text by its own test below; the rest keep no text, their rows or chips are the value's own.
+    const elsewhere = new Set(["richText", "ref", "refs", "asset", "blob", "component", "components", "objects"]);
+    expect(builtInEditors().kinds().map((k) => k.split(":")[0]!).filter((k) => !covered.has(k) && !elsewhere.has(k))).toEqual([]);
+  });
+});
+
+describe("the second press of a double press", () => {
+  /** What a mouse or a finger sends, where the region was. */
+  const press = (el: Element, at = { clientX: 150, clientY: 120 }) => {
+    const init = { ...at, button: 0, pointerId: 1, pointerType: "mouse", detail: 1 };
+    fireEvent.pointerDown(el, init);
+    fireEvent.mouseDown(el, init);
+    fireEvent.pointerUp(el, init);
+    fireEvent.mouseUp(el, init);
+    fireEvent.click(el, init);
+  };
+  const covering = () => {
+    for (const side of ["offsetWidth", "offsetHeight"] as const)
+      vi.spyOn(HTMLElement.prototype, side, "get").mockImplementation(function (this: HTMLElement) {
+        return this.matches("[data-testid=field-surface]") ? 1300 : 0;
+      });
+  };
+  const later = () => vi.spyOn(performance, "now").mockReturnValue(performance.now() + 600);
+
+  it("doesn't close a dialog that opened under it, and a press outside later does", async () => {
+    covering();
+    const { tap } = await open();
+    tap("featured");
+    await waitFor(() => expect(surface().closest("[data-surface=dialog]")).toBeTruthy());
+    const overlay = document.querySelector(".modal-overlay")!;
+    press(overlay);
+    expect(surface()).toBeTruthy();
+    later();
+    press(overlay);
+    none();
+  });
+
+  it.each([["popover", 1440], ["drawer", 390]] as const)("presses nothing in a %s that opened under it", async (kind, width) => {
+    viewport(width, 844);
+    const { tap } = await open();
+    tap("featured");
+    expect(surface().dataset["surface"]).toBe(kind);
+    press(screen.getByTestId("field-surface-done"));
+    expect(surface()).toBeTruthy();
+    // Beside the region the person didn't press before: it is a press of its own.
+    press(screen.getByTestId("field-surface-done"), { clientX: 500, clientY: 500 });
+    none();
+  });
+
+  it("presses nothing in the note about another entry's region", async () => {
+    const { tap, router } = await open();
+    tap("name", { entry: AUTHOR, locale: "" });
+    const edit = await screen.findByTestId("editor-edit-other");
+    press(edit);
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(router.state.location.pathname).toBe(`/entries/${ID}`);
+  });
+});
+
 describe("where the region is, said late (M23)", () => {
   it("doesn't open a field again that was closed, or go back to one that was left", async () => {
     const { ask, sayAll, rect } = await open();
@@ -811,13 +1117,11 @@ describe("where the region is, said late (M23)", () => {
 describe("on a phone (M23)", () => {
   beforeEach(() => viewport(390, 844));
 
-  it("outlines a tapped region and offers it in the bar, which opens the drawer: plain text too, none in place", async () => {
-    const { tap, sent, site } = await open();
+  it("opens a tapped region's field in the drawer: plain text too, none in place", async () => {
+    const { tap, sent, site, iframe } = await open();
     expect(sent("aronia:fields").at(-1)).toMatchObject({ open: "tap", editable: [] });
     tap("heading");
-    none();
     await waitFor(() => expect(sent("aronia:highlight").at(-1)).toMatchObject({ entry: ID, path: "heading" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit Heading" }));
     const drawer = screen.getByRole("dialog", { name: "Heading" });
     expect(drawer.dataset["surface"]).toBe("drawer");
     // The drawer takes the focus, not its input, and the page gives way to it.
@@ -832,14 +1136,21 @@ describe("on a phone (M23)", () => {
     fireEvent.click(screen.getByTestId("field-surface-done"));
     none();
     expect(document.documentElement.dataset["fieldDrawer"]).toBeUndefined();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Featured" })));
+    await waitFor(() => expect(document.activeElement).toBe(iframe));
     await waitFor(() => expect(site.fields()["heading"]).toBe("Hi"));
+  });
+
+  it("has the formatted text's tools in the drawer, which covers the strip", async () => {
+    const { tap } = await open();
+    tap("body");
+    const drawer = await screen.findByRole("dialog", { name: "Text" });
+    expect(await within(drawer).findByRole("toolbar")).toBeTruthy();
+    expect(within(screen.getByTestId("text-tools")).queryByRole("toolbar")).toBeNull();
   });
 
   it("grows and shrinks by its handle, dragged or tapped, and closes when swiped down, keeping the changes", async () => {
     const { tap, site } = await open();
     tap("heading");
-    fireEvent.click(screen.getByRole("button", { name: "Edit Heading" }));
     const handle = () => screen.getByTestId("field-drawer-handle");
     fireEvent.click(handle());
     expect(handle().getAttribute("aria-expanded")).toBe("true");
@@ -899,7 +1210,6 @@ describe("on a phone (M23)", () => {
     vi.stubGlobal("visualViewport", view);
     const { tap } = await open();
     tap("heading");
-    fireEvent.click(screen.getByRole("button", { name: "Edit Heading" }));
     expect(surface().style.getPropertyValue("bottom")).toBe("344px");
     expect(surface().style.getPropertyValue("max-height")).toBe("250px");
     tap("sections");
@@ -1004,15 +1314,15 @@ describe("what a path opens, undoing and placing (M23)", () => {
     expect(writesTo(shape, "summary", "mine", null)).toEqual([{ kind: "set", path: "summary", value: null, unset: false }]);
   });
 
-  it("takes the first side with room beside the region, clear of the assistant's window where one is, and none where none has", () => {
+  it("takes the first side with room beside the region, and none where none has", () => {
     const within = { left: 0, top: 0, right: 1000, bottom: 800 };
     const size = { width: 300, height: 200 };
     const region = { left: 400, top: 100, right: 550, bottom: 140 };
-    expect(placeBeside(region, size, within, null)).toMatchObject({ side: "right", left: 564, top: 100 });
-    expect(placeBeside(region, size, within, { left: 600, top: 0, right: 1000, bottom: 500 })).toMatchObject({ side: "left", left: 86 });
-    expect(placeBeside({ left: 0, top: 10, right: 1000, bottom: 60 }, size, within, null)).toMatchObject({ side: "below", top: 74 });
-    expect(placeBeside({ left: 0, top: 500, right: 1000, bottom: 790 }, size, within, null)).toMatchObject({ side: "above", top: 286 });
-    expect(placeBeside({ left: 0, top: 0, right: 1000, bottom: 800 }, size, within, null)).toBeNull();
+    expect(placeBeside(region, size, within)).toMatchObject({ side: "right", left: 564, top: 100 });
+    expect(placeBeside({ ...region, left: 600, right: 750 }, size, within)).toMatchObject({ side: "left", left: 286 });
+    expect(placeBeside({ left: 0, top: 10, right: 1000, bottom: 60 }, size, within)).toMatchObject({ side: "below", top: 74 });
+    expect(placeBeside({ left: 0, top: 500, right: 1000, bottom: 790 }, size, within)).toMatchObject({ side: "above", top: 286 });
+    expect(placeBeside({ left: 0, top: 0, right: 1000, bottom: 800 }, size, within)).toBeNull();
     // Scrolled away, it stays in the window on the side it has.
     expect(placeOn("right", { ...region, top: -900, bottom: -860 }, size, within)).toMatchObject({ top: 12, covers: false });
   });

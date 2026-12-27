@@ -2,7 +2,7 @@
 // same place, and a line on how to begin while there is none. On a phone it is there only with the tools, over the keyboard.
 import { useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../i18n/i18n.js";
-import { useVisible } from "../pages/preview/useVisible.js";
+import { useVisible } from "./surface/useVisible.js";
 import { keepLineInView } from "./keepLine.js";
 
 export function TextToolsStrip({ slot, page }: { slot: (element: HTMLElement | null) => void; /** The page has the stage, not a text to write in. */ page: boolean }) {

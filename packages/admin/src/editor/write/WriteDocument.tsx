@@ -23,7 +23,7 @@ import { defaultsOf, newItemKey, REVEAL_EVENT } from "../lists.js";
 import { ValuePreview } from "../fields.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { PLACE_BACK_EVENT } from "../richtext/events.js";
-import { EDGE, placeOn } from "../../pages/preview/fieldPlacement.js";
+import { EDGE, placeOn } from "../surface/fieldPlacement.js";
 import type { Appearance } from "../registry.js";
 import { focusInto, whenDrawn, writable } from "./focus.js";
 

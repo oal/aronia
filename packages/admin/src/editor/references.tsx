@@ -22,7 +22,7 @@ import { typeLabel } from "../model/form.js";
 import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import type { FieldEditorProps } from "./registry.js";
-import { useUnfinished } from "./unfinished.js";
+import { useNewer, useUnfinished } from "./unfinished.js";
 
 /** A reference as the form writes it: the entry's id and type (the core stores `{ id }` and answers with the stub). */
 function stub(entry: Picked): JsonObject {
@@ -230,6 +230,10 @@ export function LinkEditor(p: FieldEditorProps) {
   const savedHref = link?.["kind"] === "external" && typeof link["href"] === "string" ? link["href"] : "";
   const [href, setHref] = useState<string | null>(null);
   const text = href ?? savedHref;
+  useNewer(JSON.stringify([savedKind, savedHref, isObject(link?.["ref"]) ? link["ref"]["id"] : null, link?.["anchor"] ?? null]), () => {
+    setChosenKind(null);
+    setHref(null);
+  });
   const [open, setOpen] = useState(false);
   const name = useId();
   const hrefId = `${p.id}-href`;

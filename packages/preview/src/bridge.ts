@@ -304,6 +304,8 @@ export interface OverlayOptions {
  */
 export const PREVIEW_PROTOCOL_VERSION = 2;
 
+/** How far a pointer moves between press and release, in the page's pixels, before it is a drag. */
+const DRAGGED = 8;
 /** What a press and a release send before a click: swallowed while pointing (M22-A). */
 const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
 
@@ -578,7 +580,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   exit.href = exitHref();
   exit.textContent = "Exit";
   badge.append(label, exit);
-  // In the admin's frame (the pane, the full-screen preview) the admin shows the layer and its own way out, so the
+  // In the admin's frame (the stage) the admin shows the layer and its own way out, so the
   // badge, whose Exit would leave the frame's preview rather than the admin's view, is left out.
   const inFrame = win.parent !== win;
   const adminOrigin = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
@@ -766,7 +768,19 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     event.preventDefault();
     event.stopPropagation();
   };
+  // Where the press before a click began: dragged from there (selecting words), the click is no press on what is under it.
+  // By the distance, not by what is selected: Chromium selects nothing on a page the admin draws scaled down.
+  let pressedAt: { x: number; y: number } | null = null;
+  const onPressed = (event: MouseEvent) => {
+    pressedAt = { x: event.clientX, y: event.clientY };
+  };
+  const draggedTo = (event: MouseEvent): boolean => {
+    const from = pressedAt;
+    pressedAt = null;
+    return from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAGGED;
+  };
   const onClick = (event: MouseEvent) => {
+    const dragged = draggedTo(event);
     // Pointing (M22-A): the click is the admin's, never the page's (no link followed, no button pressed); a region's
     // goes to the admin as its focus and ends pointing, a click elsewhere waits for the next.
     if (pointing) {
@@ -802,6 +816,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       // A disclosure (`<summary>`) still opens and closes; links and buttons don't act in the admin's pane.
       if (!(event.target as Element).closest?.("summary")) event.preventDefault();
       event.stopPropagation();
+      if (dragged && !event.altKey) return;
       // At once, while the click still counts as the person's (the admin takes a focus only then). For a field the
       // page can edit, the admin waits out the double-click time itself and drops the focus when an edit starts
       // (M17-C3; before, the frame waited, and the admin could find the click no longer counting by then). A
@@ -1654,6 +1669,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   }
   win.addEventListener("popstate", later);
   for (const type of PRESSES) win.addEventListener(type, onPressWhilePointing, true);
+  doc.addEventListener("mousedown", onPressed, true);
   doc.addEventListener("click", onClick, true);
   doc.addEventListener("dblclick", onDoubleClick, true);
   doc.addEventListener("keydown", onEnterKey, true);
@@ -1682,6 +1698,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.removeEventListener("popstate", later);
     editing?.end("cancel");
     for (const type of PRESSES) win.removeEventListener(type, onPressWhilePointing, true);
+    doc.removeEventListener("mousedown", onPressed, true);
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("dblclick", onDoubleClick, true);
     doc.removeEventListener("keydown", onEnterKey, true);

@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { memo, useEffect, useMemo, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -10,7 +10,7 @@ import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
-import { FormContext, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
+import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
@@ -22,8 +22,8 @@ import type { Appearance } from "./registry.js";
 const CONTAINERS = new Set(["component", "components", "object", "objects"]);
 
 /** A DOM id for a path (`sections[k:7Hq2].headline` → `f-sections-k-7Hq2-headline`). */
-export function idFor(path: string): string {
-  return `f-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
+export function idFor(path: string, start = "f"): string {
+  return `${start}-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
 }
 
 /**
@@ -123,7 +123,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
   const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
   const hints = hintsFor(field, i18n);
-  const id = idFor(path);
+  const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;
   const descId = description ? `${id}-desc` : null;
   const hintId = hints.length > 0 ? `${id}-hint` : null;

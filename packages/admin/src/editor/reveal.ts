@@ -6,10 +6,10 @@ import { idFor } from "./Form.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { parentPath } from "./preview/link.js";
 
-/** A field's row in the form, or a list item's card, if it is there. */
+/** A field's row in the entry's form (not in a field open over the page), or a list item's card, if it is there. */
 function rowOf(path: string): HTMLElement | null {
   const at = CSS.escape(path);
-  return document.querySelector<HTMLElement>(`.editor-form [data-path="${at}"]`) ?? document.querySelector<HTMLElement>(`.editor-form [data-item-path="${at}"]`) ?? document.getElementById(idFor(path));
+  return document.querySelector<HTMLElement>(`form.editor-form [data-path="${at}"]`) ?? document.querySelector<HTMLElement>(`form.editor-form [data-item-path="${at}"]`) ?? document.getElementById(idFor(path));
 }
 
 /**

@@ -87,6 +87,8 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   the exception there). The overlay's side is the `open` feature (additive, version 2 stays): `aronia:opened`,
   `aronia:region` and `open`/`rect` on `aronia:focus`, sent only when the other side named it, so older packages on sites keep
   today's behaviour; `test/open.test.ts` and `test/field-surface.test.tsx` hold both ways. `E2E_ONLY=m23` runs its flow.
+  The form stays mounted while a field is open over the page, so its rows exist twice: scope a test's queries to `form.editor-form` or the
+  surface, and mark a rich-text transaction that comes from outside with `TAKEN_IN`, or both editors open their menus.
 - **Comparing a changeset on its pages (M24, [13](../../docs/spec/13-admin.md#comparing-on-the-pages-m24),
   [07](../../docs/spec/07-frontend.md#comparing-two-frames-m24), ADR 0037, done).** The route is `/admin/changesets/$id/compare`
   (`pages/compare`): three views in the address (`view=`: Text, Text and page, Pages; an entry of only text and rich text opens on

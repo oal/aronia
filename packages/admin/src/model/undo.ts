@@ -1,4 +1,4 @@
-// Undo changes of a field open over the page (M23, docs/spec/13-admin.md#editing-fields-in-full-screen), as one three-way
+// Undo changes of a field open over the page (M23, docs/spec/13-admin.md#on-the-page), as one three-way
 // merge: `was`, what the field would hold without what the person changed, is merged with every change that isn't theirs
 // as it comes, so undoing is writing what still differs from it. What someone else wrote is in `was` by then, and stays.
 // Lists merge item by item and objects field by field, as `entries.update` writes them; anything else is one value. The

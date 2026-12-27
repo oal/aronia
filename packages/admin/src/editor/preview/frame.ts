@@ -1,4 +1,4 @@
-// What the preview pane and the full-screen preview share (docs/spec/13-admin.md#preview, #full-screen-m22-a): the
+// What the page on an entry's stage, the page at an address and the review's pages share (docs/spec/13-admin.md#preview): the
 // preview token for a layer (made again before it expires), the frame's link (the tab's slot, the admin's origin, the
 // page it shows kept across a renewal), the messages from the site in the frame (`aronia:ready`, `aronia:focus` after a
 // person's gesture there, `aronia:edit` for the fields offered, and since M22-A the region pointed at), the pages the
@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useApp, useUiLanguage } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
 import { PREVIEW_SUPPORT, supportKey } from "./support.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
+import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -145,7 +145,7 @@ export interface PreviewFrameOptions {
   versions?: "before" | "after" | null;
   /**
    * Letters after the tab's slot (`a`, `b`): a frame of its own beside another of the same site in this tab, on a slot of its
-   * own (the compare route's two; M24). The pane and the full screen use the tab's slot itself.
+   * own (the compare route's two; M24). The stage uses the tab's slot itself.
    */
   slotSuffix?: string;
   /** The person scrolled the page (`aronia:scroll`, from an overlay that compares; M24): where it is now. */
@@ -375,7 +375,7 @@ function useOutdated(versions: boolean, site: string, secret: string | null, pro
 /**
  * The site drawn at a device's width and scaled down to fit the stage's width, as tall as the stage (set through the
  * DOM: the page's CSP allows no style attribute). The box around the frame takes the scaled size, so the focus ring it
- * draws lines up. `width` null: the stage's own width, unscaled (the full-screen preview's Desktop); with `fill`, the stage's own width
+ * draws lines up. `width` null: the stage's own width, unscaled (a phone's); with `fill`, the stage's own width
  * where that is `width` or more. Measured again when
  * `layoutKey` changes (the frame's link: the stage is drawn anew).
  */
@@ -413,9 +413,4 @@ export function useDeviceFit(width: number | null, layoutKey: string | null, fil
     // `layoutKey`: what lays the stage out anew (the frame's link).
   }, [width, layoutKey, fill]);
   return { stage, box, sizer, shown };
-}
-
-/** The pixels a device is drawn at. */
-export function devicePixels(device: DeviceWidth): number {
-  return DEVICE_PIXELS[device];
 }

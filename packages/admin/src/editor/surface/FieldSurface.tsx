@@ -1,33 +1,35 @@
-// A field opened over the full-screen preview (M23, docs/spec/13-admin.md#editing-fields-in-full-screen): the form's own
-// rows for it, on the page's editor session (autosave as patches, leases, refusals and conflicts are the form's), in one
-// of three surfaces: a popover beside its region, a modal dialog where the popover would cover the region, and on a phone
-// a drawer from the bottom. Which one is settled until the person types; it never changes under their typing. Done, a
-// click elsewhere on the page and a swipe down keep what was changed (it is in the draft already); Undo changes takes
-// back what the person changed since the field opened (the session keeps what that is, `trackUndo`). Escape with changes
-// asks inside the surface, and with none closes it. Something typed that isn't a value yet is in no draft, so whatever
-// would close the field over it asks too. Holds no rule: a field the person may not change is the form's read-only field, with why.
+// A field opened over the page on the stage (M23, docs/spec/13-admin.md#on-the-page): the form's own rows for it, on the
+// editor's one session (autosave as patches, leases, refusals and conflicts are the form's), in one of three surfaces: a
+// popover beside its region, a modal dialog where the popover would cover the region, and on a phone a drawer from the
+// bottom. Which one is settled until the person types; it never changes under their typing. Done, a click elsewhere on
+// the page and a swipe down keep what was changed (it is in the draft already); Undo changes takes back what the person
+// changed since the field opened (the session keeps what that is, `trackUndo`). Escape with changes asks inside the
+// surface, and with none closes it. Something typed that isn't a value yet is in no draft, so whatever would close the
+// field over it asks too. The same field is in the entry's form (All fields), so the rows here have ids of their own.
+// Holds no rule: a field the person may not change is the form's read-only field, with why.
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
-import { FormContext, useForm, type FormContextValue } from "../../editor/context.js";
-import { FieldProblems } from "../../editor/FieldProblems.js";
-import { whyReadOnly } from "../../editor/Form.js";
-import { focusTarget } from "../../editor/focusTarget.js";
-import { useMediaQuery } from "../../editor/preview/layout.js";
-import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
-import type { EditorTarget } from "../../editor/session.js";
+import { FormContext, RowIds, useForm, type FormContextValue } from "../context.js";
+import { FieldProblems } from "../FieldProblems.js";
+import { whyReadOnly } from "../Form.js";
+import { focusTarget } from "../focusTarget.js";
+import { useMediaQuery } from "../preview/layout.js";
+import { ToolsInField } from "../richtext/toolsSlot.js";
+import type { PreviewChannel, RegionRect } from "../preview/link.js";
+import type { EditorTarget } from "../session.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { UnfinishedContext, useUnfinishedIn } from "../../editor/unfinished.js";
+import { UnfinishedContext, useUnfinishedIn } from "../unfinished.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
 import { isWithin } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 import { FieldPopover } from "./FieldPopover.js";
-import { placeField, type PlacedField } from "./fieldPlace.js";
+import { fieldWords, placeField, type PlacedField } from "./fieldPlace.js";
 
 /** Whether a field opens from the bottom, and the page offers it on a tap: a phone, upright or on its side. */
-export function useDrawer(): boolean {
+export function useFieldDrawer(): boolean {
   const upright = useMediaQuery("(max-width: 759px)");
   const onItsSide = useMediaQuery("(max-height: 480px) and (pointer: coarse)");
   return upright || onItsSide;
@@ -35,13 +37,9 @@ export function useDrawer(): boolean {
 
 /** The field open over the page. */
 export interface OpenField {
-  /** The page's session it belongs to. */
-  key: string;
   path: string;
   /** The region it was opened from (its own path, or that of a list item it was widened from), and where that is. */
   region: { path: string; locale: string; rect: RegionRect | null };
-  /** Where the focus goes back to: the page, or the bar's button. */
-  from: "page" | "bar";
   /** It took the place of another one (no entrance). */
   switched?: boolean;
 }
@@ -52,6 +50,8 @@ export interface SurfaceControl {
   escape: () => void;
   /** Whether the field may close, or another take its place. Where something typed isn't finished, it asks, and it may not. */
   mayLeave: () => boolean;
+  /** Whether something typed isn't finished, for a question that is asked elsewhere. */
+  unfinished: () => boolean;
 }
 
 export interface FieldSurfaceProps {
@@ -61,15 +61,12 @@ export interface FieldSurfaceProps {
   channel: PreviewChannel;
   /** Why nothing in the entry can be changed, in words (someone else has it, no permission); null when it can. */
   why: string | null;
-  /** What a list says as it changes (an item moved, added, removed), for screen readers. */
-  said: string;
   control: Ref<SurfaceControl>;
   /** The whole list or object around it. */
   onWiden: (path: string) => void;
-  /** The field in the entry's own form. */
-  onEditor: () => void;
-  /** `back`: the surface had the focus, which goes back to where it was opened from. */
-  onClose: (back: boolean) => void;
+  /** The field among all the entry's fields. */
+  onFields: () => void;
+  onClose: () => void;
 }
 
 /** What each surface draws: the parts are the same, their arrangement is its own. */
@@ -79,8 +76,8 @@ export interface SurfaceParts {
   title: string;
   /** Widen to the list, above the title. */
   crumb: ReactNode;
-  /** Open in the editor. */
-  editor: ReactNode;
+  /** All fields. */
+  fields: ReactNode;
   rows: ReactNode;
   /** The question Escape asks, in place of the buttons; null when it isn't asked. */
   question: ReactNode;
@@ -114,17 +111,14 @@ function focusField(root: HTMLElement, tries = 0): (() => void) | undefined {
   };
 }
 
-export function FieldSurface({ open, type, target, channel, why, said, control, onWiden, onEditor, onClose }: FieldSurfaceProps) {
+export function FieldSurface({ open, type, target, channel, why, control, onWiden, onFields, onClose }: FieldSurfaceProps) {
   const { t } = useI18n();
   const form = useForm();
   const { session } = form;
   const { path } = open;
   const { entry } = target;
   const root = useRef<HTMLDivElement>(null);
-  const placed = placeField(form.model, type, form.valueAt, path, {
-    label: (owner: FieldOwner, field: FieldDef) => fieldLabel(form.model, owner, field, builtInLabel(t)),
-    item: (position) => t("editor.item.numbered", { position }),
-  });
+  const placed = placeField(form.model, type, form.valueAt, path, fieldWords(form.model, t));
 
   // What Undo changes takes back is the session's to say, from here until the field closes (widened, it goes on). The slug
   // a title writes as it is typed is part of the change.
@@ -136,12 +130,14 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const readOnly = form.readOnly || whyInside !== null;
   const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
+  // What a list says as it changes (an item moved, added, removed) is said here: a dialog hides the editor's own announcer.
+  const [said, setSaid] = useState("");
   const ctx = useMemo((): FormContextValue => {
     const own = (write: () => void) => {
       typed.current = true;
       write();
     };
-    return { ...form, readOnly, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
+    return { ...form, readOnly, announce: setSaid, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
   }, [form, readOnly]);
   // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
   const [undone, setUndone] = useState(0);
@@ -163,7 +159,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const askedFrom = useRef<Element | null>(null);
   const close = useCallback(() => {
     void session.flush();
-    onClose(true);
+    onClose();
   }, [session, onClose]);
   const ask = (about: "changes" | "unfinished") => {
     if (asking === null) askedFrom.current = document.activeElement;
@@ -189,7 +185,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     else if (changed) ask("changes");
     else close();
   };
-  useImperativeHandle(control, () => ({ escape, mayLeave }));
+  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished }));
   // The menu's marker is gone by the time the event bubbles (the menu closed in the meantime), so read it on the way
   // down, as WriteDocument does.
   const menuEscape = useRef<Element | null>(null);
@@ -234,7 +230,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     if (gone) close();
   }, [gone, close]);
 
-  const drawer = useDrawer();
+  const drawer = useFieldDrawer();
   const [noRoom, setNoRoom] = useState(false);
   const kind = drawer ? "drawer" : noRoom ? "dialog" : "popover";
   const settled = useRef(kind);
@@ -268,7 +264,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     titleId,
     title: placed.label,
     crumb: placed.around ? <Crumb around={placed.around} onWiden={(at) => leave(() => onWiden(at))()} /> : null,
-    editor: <Button size="sm" variant="quiet" icon="external" className="field-surface-editor" aria-label={t("fullScreen.field.openEditor")} onPress={leave(onEditor)} data-testid="field-surface-editor" />,
+    fields: <Button size="sm" variant="quiet" icon="list" className="field-surface-fields" aria-label={t("drawer.fields")} onPress={leave(onFields)} data-testid="field-surface-fields" />,
     rows: (
       <UnfinishedContext.Provider value={addUnfinished}>
         <Rows
@@ -291,7 +287,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
           changed
             ? () => {
                 undo();
-                onClose(true);
+                onClose();
               }
             : null
         }
@@ -311,13 +307,16 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   };
   return (
     <div className="field-surface-scope" onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}>
-      {surface === "drawer" ? (
-        <FieldDrawer {...parts} switched={open.switched === true} />
-      ) : surface === "dialog" ? (
-        <FieldDialog {...parts} />
-      ) : (
-        <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
-      )}
+      {/* Beside the popover the strip over the bar is in reach; the other two cover it. */}
+      <ToolsInField when={surface !== "popover"}>
+        {surface === "drawer" ? (
+          <FieldDrawer {...parts} switched={open.switched === true} />
+        ) : surface === "dialog" ? (
+          <FieldDialog {...parts} />
+        ) : (
+          <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
+        )}
+      </ToolsInField>
     </div>
   );
 }
@@ -335,23 +334,25 @@ function Rows({ ctx, placed, why, onTouch, onFocus }: { ctx: FormContextValue; p
   );
   return (
     <FormContext.Provider value={ctx}>
-      <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
-        {why !== null ? (
-          <p className="field-surface-why" data-testid="field-surface-why">
-            <Icon name="lock" />
-            {why}
-          </p>
-        ) : null}
-        {placed.item ? (
-          // Always here for an item, so a problem that comes while the person types never makes its fields anew.
-          <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
-            <FieldProblems id="field-surface-problems" problems={problems} />
-            {rows}
-          </div>
-        ) : (
-          rows
-        )}
-      </div>
+      <RowIds.Provider value="s">
+        <div className="field-surface-rows editor-form" data-surface-rows="" data-one={placed.item ? undefined : ""} onPointerDown={onTouch} onFocus={onFocus}>
+          {why !== null ? (
+            <p className="field-surface-why" data-testid="field-surface-why">
+              <Icon name="lock" />
+              {why}
+            </p>
+          ) : null}
+          {placed.item ? (
+            // Always here for an item, so a problem that comes while the person types never makes its fields anew.
+            <div className="field-surface-item" role="group" aria-label={placed.label} aria-describedby={problems.length > 0 ? "field-surface-problems" : undefined}>
+              <FieldProblems id="field-surface-problems" problems={problems} />
+              {rows}
+            </div>
+          ) : (
+            rows
+          )}
+        </div>
+      </RowIds.Provider>
     </FormContext.Provider>
   );
 }
@@ -361,7 +362,7 @@ function Crumb({ around, onWiden }: { around: { path: string; label: string }; o
   return (
     <button type="button" className="field-surface-crumb" onClick={() => onWiden(around.path)} data-testid="field-surface-widen">
       <Icon name="arrowLeft" />
-      {t("fullScreen.field.all", { list: around.label })}
+      {t("surface.all", { list: around.label })}
     </button>
   );
 }
@@ -370,7 +371,7 @@ function Saving({ state, said }: { state: "saving" | "saved" | "unsaved" | "atte
   const { t } = useI18n();
   const trouble = state === "unsaved" || state === "attention";
   return (
-    <span className={`field-surface-saving${trouble ? " fs-trouble" : ""}`}>
+    <span className={`field-surface-saving${trouble ? " field-surface-trouble" : ""}`}>
       <span role="status" data-testid="field-surface-saving">
         {state === null ? "" : t(`editor.save.${state}`)}
       </span>
@@ -392,20 +393,20 @@ export function Question({ about, onKeep, onUndo, onGoOn }: { about: "changes" |
   const unfinished = about === "unfinished";
   const goOn = (
     <Button ref={unfinished ? first : null} size="sm" variant={unfinished ? "primary" : "quiet"} onPress={onGoOn} data-testid="field-surface-go-on">
-      {t("fullScreen.field.goOn")}
+      {t("surface.goOn")}
     </Button>
   );
   return (
     <div className="field-surface-question" role="group" aria-labelledby="field-surface-question" data-testid="field-surface-question">
-      <p id="field-surface-question">{t(unfinished ? "fullScreen.field.unfinished" : "fullScreen.field.ask")}</p>
+      <p id="field-surface-question">{t(unfinished ? "surface.unfinished" : "surface.ask")}</p>
       <div className="field-surface-answers">
         {unfinished ? goOn : null}
         <Button ref={unfinished ? null : first} size="sm" variant={unfinished ? "secondary" : "primary"} onPress={onKeep} data-testid="field-surface-keep">
-          {t(unfinished ? "fullScreen.field.without" : "fullScreen.field.keep")}
+          {t(unfinished ? "surface.without" : "surface.keep")}
         </Button>
         {onUndo ? (
           <Button size="sm" onPress={onUndo} data-testid="field-surface-undo-close">
-            {t("fullScreen.field.undo")}
+            {t("surface.undo")}
           </Button>
         ) : null}
         {unfinished ? null : goOn}
@@ -423,18 +424,18 @@ export function SurfaceFoot({ question, saving, undo, done }: Pick<SurfaceParts,
       {saving}
       {undo ? (
         <Button size="sm" variant="quiet" onPress={undo} data-testid="field-surface-undo">
-          {t("fullScreen.field.undo")}
+          {t("surface.undo")}
         </Button>
       ) : null}
       <Button size="sm" variant="primary" onPress={done} data-testid="field-surface-done">
-        {t("fullScreen.field.done")}
+        {t("surface.done")}
       </Button>
     </div>
   );
 }
 
 /** Where a popover would cover its region: a modal dialog (a press outside it is Done). */
-function FieldDialog({ root, title, crumb, editor, rows, question, saving, undo, done, wide }: SurfaceParts) {
+function FieldDialog({ root, title, crumb, fields, rows, question, saving, undo, done, wide }: SurfaceParts) {
   return (
     <ModalOverlay className="modal-overlay" isOpen isDismissable isKeyboardDismissDisabled onOpenChange={(isOpen) => (isOpen ? undefined : done())}>
       <Modal className={`modal field-dialog${wide ? " field-dialog-wide" : ""}`}>
@@ -447,7 +448,7 @@ function FieldDialog({ root, title, crumb, editor, rows, question, saving, undo,
                   {title}
                 </Heading>
               </div>
-              {editor}
+              {fields}
             </header>
             <div className="field-surface-body">{rows}</div>
             <SurfaceFoot question={question} saving={saving} undo={undo} done={done} />

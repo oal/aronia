@@ -5,7 +5,7 @@
 // something still isn't saved, the person chooses to keep editing, copy it, or discard it and go. Shared by the entry
 // editor and the picker's Create new form. Holds no rule.
 import { useBlocker } from "@tanstack/react-router";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
@@ -17,7 +17,6 @@ import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, 
 import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.js";
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
-import { letGo } from "./handOver.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
@@ -26,8 +25,6 @@ export interface OpenForm {
   session: EditorSession;
   model: FormModel;
   type: TypeDef;
-  /** The entry's title, where more than one entry may be open (the full-screen preview). */
-  title?: string;
 }
 
 /**
@@ -65,9 +62,10 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
  * unload) and before the working-in switch moves the tab's edits elsewhere (`useWorkingIn().guard`). Returns the two
  * dialogs to render. `passed`: the address has already moved on (the form stays on screen while the next entry is
  * read), so there is nothing left to ask. Text that isn't a value yet is asked about too, wherever its field would go: with
- * the form, or with a mode that draws the fields anew.
+ * the form, with a mode that draws the fields anew, or with the field open over the page. `onStay`: the person was asked, and
+ * stays.
  */
-export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, fields: FormFields = NO_FIELDS): ReactNode {
+export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, fields: FormFields = NO_FIELDS, onStay?: () => void): ReactNode {
   const { guard } = useWorkingIn();
   const leaving = useLeaveQuestion("leave");
   const switching = useLeaveQuestion("switch");
@@ -105,14 +103,18 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
     };
   }, [guard, form, session, target.changeset, passed, askSwitch, cancelSwitch, askUnfinished]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
+  const blocks = async (to: Parameters<typeof samePart>[0]) => {
+    const { mode, changeset } = to.next.search as EditorSearch;
+    if (samePart(to)) return fields.redrawn(mode ?? null) && !(await askUnfinished());
+    if (session.unsaved && !(await leaving.ask([form]))) return true;
+    if (switched.current === (changeset ?? null)) return false;
+    return !(await askUnfinished());
+  };
   useBlocker({
     shouldBlockFn: async (to) => {
-      const stays = samePart(to);
-      const { mode, changeset } = to.next.search as EditorSearch;
-      if (stays) return fields.redrawn(mode ?? null) && !(await askUnfinished());
-      if (session.unsaved && !(await leaving.ask([form]))) return true;
-      if (switched.current === (changeset ?? null)) return false;
-      return !(await askUnfinished());
+      const stays = await blocks(to);
+      if (stays) onStay?.();
+      return stays;
     },
     enableBeforeUnload: () => session.unsaved || any(),
     disabled: passed,
@@ -153,11 +155,11 @@ export function UnfinishedDialog({ isOpen, onKeep, onDiscard }: { isOpen: boolea
             {t("editor.unfinished.title")}
           </Heading>
           <div className="dialog-body">
-            <p>{t("fullScreen.field.unfinished")}</p>
+            <p>{t("surface.unfinished")}</p>
           </div>
           <div className="dialog-actions">
             <Button variant="primary" onPress={onKeep} autoFocus>
-              {t("fullScreen.field.goOn")}
+              {t("surface.goOn")}
             </Button>
             <Button variant="danger" onPress={onDiscard}>
               {t("editor.leave.confirm")}
@@ -234,7 +236,7 @@ function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>
     if (none) setCopied("no");
   }, [none]);
   const warnings: string[] = [];
-  const text = forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type, warnings)].filter(Boolean).join("\n\n")).join("\n\n");
+  const text = forms.map((f) => unsavedText(f.session, f.model, f.type, warnings)).join("\n\n");
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -263,48 +265,6 @@ function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>
     </p>
   ) : null;
   return { copy, feedback, warning };
-}
-
-/**
- * An edit handed over from the full-screen preview that no form could take (the entry couldn't be read, or its form
- * opened in another layer): what it holds, to copy or discard. Leaving asks about it first, and then it is gone.
- */
-export function WaitingNotice({ form }: { form: OpenForm }) {
-  const { t } = useI18n();
-  const { session } = form;
-  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
-  const forms = useMemo(() => [form], [form]);
-  const { copy, feedback, warning } = useCopyUnsaved(forms);
-  const leaving = useLeaveQuestion("leave");
-  useBlocker({
-    shouldBlockFn: async (to) => {
-      if (samePart(to)) return false;
-      if (session.unsaved && !(await leaving.ask(forms))) return true;
-      letGo(session);
-      return false;
-    },
-    enableBeforeUnload: () => session.unsaved,
-  });
-  if (!session.unsaved) return leaving.dialog;
-  return (
-    <>
-      <Notice tone="danger" role="alert" testId="waiting-edit" title={form.title ? t("editor.waiting.title", { title: form.title }) : t("editor.leave.what")}>
-        <p>{t("editor.waiting.text")}</p>
-        <UnsavedList form={form} />
-        {warning}
-        {feedback}
-        <div className="buttons">
-          <Button size="sm" icon="copy" onPress={() => void copy()}>
-            {t("editor.leave.copy")}
-          </Button>
-          <Button size="sm" variant="quiet" onPress={() => letGo(session)}>
-            {t("refused.discardAll")}
-          </Button>
-        </div>
-      </Notice>
-      {leaving.dialog}
-    </>
-  );
 }
 
 /**
@@ -344,14 +304,7 @@ export function LeaveDialog({
           <div className="dialog-body">
             <p>{t(kind === "switch" ? "editor.leave.switchText" : "editor.leave.text")}</p>
             {forms.map((form, i) => (
-              <Fragment key={i}>
-                {form.title !== undefined ? (
-                  <p className="unsaved-entry">
-                    <strong>{form.title}</strong>
-                  </p>
-                ) : null}
-                <UnsavedList form={form} />
-              </Fragment>
+              <UnsavedList key={i} form={form} />
             ))}
             {warning}
             {feedback}
@@ -374,7 +327,7 @@ export function LeaveDialog({
 }
 
 /** What a form holds that isn't saved: each place in words, with why. */
-function UnsavedList({ form: { session, model, type, title } }: { form: OpenForm }) {
+function UnsavedList({ form: { session, model, type } }: { form: OpenForm }) {
   const { t } = useI18n();
   const held = session.heldAt();
   const conflicts = session.conflictList();
@@ -383,7 +336,7 @@ function UnsavedList({ form: { session, model, type, title } }: { form: OpenForm
   const values = session.values;
   const shape = session.buffer.shape;
   return (
-    <ul className="unsaved-list" aria-label={title ?? t("editor.leave.what")} data-testid="leave-unsaved">
+    <ul className="unsaved-list" aria-label={t("editor.leave.what")} data-testid="leave-unsaved">
       {held.map((h, i) => (
         <li key={`h${i}`}>
           <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}

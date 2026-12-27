@@ -2,13 +2,14 @@
 // first took. Not modal: the page stays live, and a click on another region takes its place. Where no side leaves the
 // region in view, or the editor grows over it as its code loads, the surface is a dialog instead (`onNoRoom`).
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
+import type { PreviewChannel, RegionRect } from "../preview/link.js";
+import { stageBottom } from "../../components/frame.js";
 import { SurfaceFoot, type SurfaceParts } from "./FieldSurface.js";
 import { EDGE, placeBeside, placeOn, type Box, type Side } from "./fieldPlacement.js";
 import { readVisible } from "./useVisible.js";
 
 /** Where the region is in the admin's window (the frame may be drawn scaled: Tablet, Phone). */
-function inWindow(frame: HTMLIFrameElement | null, rect: RegionRect | null): Box {
+export function inWindow(frame: HTMLIFrameElement | null, rect: RegionRect | null): Box {
   const box = frame?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   const scale = frame && frame.offsetWidth > 0 ? box.width / frame.offsetWidth : 1;
   // A page that doesn't show the region (yet): near the top, in the middle.
@@ -16,21 +17,16 @@ function inWindow(frame: HTMLIFrameElement | null, rect: RegionRect | null): Box
   return { left: box.left + r.x * scale, top: box.top + r.y * scale, right: box.left + (r.x + r.width) * scale, bottom: box.top + (r.y + r.height) * scale };
 }
 
-/** The window above the bar and the on-screen keyboard. */
-function room(): Box {
+/** The stage the page is on, above the bar and the on-screen keyboard: the panel, the drawer and the notes stay in sight. */
+function room(frame: HTMLIFrameElement | null): Box {
   const seen = readVisible();
-  const bar = document.querySelector(".fs-bar")?.getBoundingClientRect();
-  const bottom = seen.top + seen.height;
-  return { left: 0, top: seen.top, right: document.documentElement.clientWidth || window.innerWidth, bottom: bar && bar.height > 0 ? Math.min(bar.top, bottom) : bottom };
+  const whole = { left: 0, top: seen.top, right: document.documentElement.clientWidth || window.innerWidth, bottom: Math.min(stageBottom(), seen.top + seen.height) };
+  const stage = frame?.closest(".editor-stage")?.getBoundingClientRect();
+  if (!stage || stage.width === 0 || stage.height === 0) return whole;
+  return { left: Math.max(stage.left, 0), top: Math.max(stage.top, whole.top), right: Math.min(stage.right, whole.right), bottom: Math.min(stage.bottom, whole.bottom) };
 }
 
-/** The assistant's window, where it is open over the page. */
-function assistantWindow(): Box | null {
-  const box = document.querySelector('#assistant-panel[data-variant="window"]')?.getBoundingClientRect();
-  return box && box.width > 0 && box.height > 0 ? box : null;
-}
-
-export function FieldPopover({ root, titleId, title, crumb, editor, rows, question, saving, undo, done, wide, rect, channel, onNoRoom }: SurfaceParts & { rect: RegionRect | null; channel: PreviewChannel; onNoRoom: () => void }) {
+export function FieldPopover({ root, titleId, title, crumb, fields, rows, question, saving, undo, done, wide, rect, channel, onNoRoom }: SurfaceParts & { rect: RegionRect | null; channel: PreviewChannel; onNoRoom: () => void }) {
   const side = useRef<Side | null>(null);
   // Scrolled out of the page or not drawn for a moment: it stays where it was.
   const last = useRef<RegionRect | null>(rect);
@@ -39,16 +35,18 @@ export function FieldPopover({ root, titleId, title, crumb, editor, rows, questi
     (grew: boolean) => {
       const el = root.current;
       if (!el) return;
-      const within = room();
+      const within = room(channel.element);
       el.style.setProperty("max-height", `${Math.max(160, within.bottom - within.top - EDGE * 2)}px`);
       const size = { width: el.offsetWidth, height: el.offsetHeight };
       const region = inWindow(channel.element, last.current);
-      side.current ??= placeBeside(region, size, within, assistantWindow())?.side ?? null;
-      if (side.current === null) {
+      const on = side.current ?? placeBeside(region, size, within)?.side ?? null;
+      if (on === null) {
         onNoRoom();
         return;
       }
-      const at = placeOn(side.current, region, size, within);
+      // Settled once the page has said where the region is.
+      if (last.current !== null) side.current = on;
+      const at = placeOn(on, region, size, within);
       if (grew && at.covers) onNoRoom();
       el.style.setProperty("left", `${Math.round(at.left)}px`);
       el.style.setProperty("top", `${Math.round(at.top)}px`);
@@ -85,7 +83,7 @@ export function FieldPopover({ root, titleId, title, crumb, editor, rows, questi
             {title}
           </h2>
         </div>
-        {editor}
+        {fields}
       </header>
       <div className="field-surface-body">{rows}</div>
       <SurfaceFoot question={question} saving={saving} undo={undo} done={done} />

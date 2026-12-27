@@ -218,6 +218,11 @@ async function frame(): Promise<HTMLIFrameElement> {
 
 const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 
+/** A region of another entry was pressed: the strip says whose it is, and leads there. */
+async function editOther(title: string) {
+  fireEvent.click(within(await screen.findByTestId("editor-other-entry")).getByRole("button", { name: `Edit ${title}` }));
+}
+
 /** A message from the site in the frame; `aronia:focus` follows a click there (the frame has the focus) unless `gesture: false`. */
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN, source: unknown = siteOf(iframe), gesture = true) {
   act(() => {
@@ -255,7 +260,7 @@ describe("the preview pane", () => {
     fireEvent.click(screen.getByRole("button", { name: "How the page is shown: Desktop" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Desktop", "Tablet", "Phone"]);
-    expect(within(menu).getAllByRole("menuitem").map((r) => r.textContent)).toEqual(["Reload the preview", "Open the preview in a new tab", "Show the preview full screen"]);
+    expect(within(menu).getAllByRole("menuitem").map((r) => r.textContent)).toEqual(["Reload the preview", "Open the preview in a new tab"]);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -335,6 +340,7 @@ describe("the preview pane", () => {
     const iframe = await frame();
     await screen.findByRole("textbox", { name: /Headline/ });
     fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // A new page: the shell's move to its main heading would take the focus from the field.
     await new Promise((r) => setTimeout(r, 700));
@@ -427,6 +433,7 @@ describe("the preview pane", () => {
     const src = iframe.src;
     fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
     fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // The page it was clicked on uses it: the frame stays there, picked in the page picker.
     await waitFor(() => expect(iframe.title).toBe("Preview of Ingrid"));
@@ -467,6 +474,10 @@ describe("the preview pane", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(patches()).toEqual([]);
     fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch"] });
+    // What isn't saved yet is drawn on the page that loaded: the site renders what is saved.
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(post).toHaveBeenLastCalledWith({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "heading", previous: "Hello", value: "Hello t" }, SITE_ORIGIN);
+    post.mockClear();
     // Keystrokes in one frame are one patch, from the value the field showed before the first.
     fireEvent.change(heading, { target: { value: "Hello th" } });
     fireEvent.change(heading, { target: { value: "Hello the" } });
@@ -667,14 +678,6 @@ describe("the preview pane", () => {
     await fromMenu("preview-view", "preview-other-pages");
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     await waitFor(async () => expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/elsewhere", null]));
-
-    // Full screen opens the same page in the same locale.
-    await fromMenu("preview-view", "preview-other-pages");
-    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
-    await waitFor(async () => expect((await query()).get("path")).toBe("/news/hei"));
-    await fromMenu("preview-view", "preview-full-screen");
-    await waitFor(() => expect(screen.queryByTestId("entry-editor")).toBeNull());
-    expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
   });
 
   it("lays the drawer over the page on a phone: closed each time, the page inert behind it, Escape back to the button", async () => {
@@ -765,6 +768,7 @@ describe("the preview pane", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
     fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
+    await editOther("Ingrid");
     const name = await screen.findByRole("textbox", { name: /^Name/ });
     await waitFor(() => expect(document.activeElement).toBe(name), { timeout: 3000 });
     expect(name.closest("[inert], [hidden]")).toBeNull();

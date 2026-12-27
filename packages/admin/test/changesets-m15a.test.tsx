@@ -541,9 +541,10 @@ describe("Preview on a changeset's page", () => {
 
   it("steps over an entry it deletes and one that can't be read, to the first with a page", async () => {
     const fake = previewHost([E1, E2, E3]);
-    renderAt(`/admin/changesets/${CS}`, fake, { previewUrl: PREVIEW });
+    const { router } = renderAt(`/admin/changesets/${CS}`, fake, { previewUrl: PREVIEW });
     await act("changeset-preview");
-    expect((await screen.findByTestId("fs-path")).textContent).toBe("/news/bulbs");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/preview"));
+    expect(router.state.location.search).toEqual({ site: "main", layer: CS, path: "/news/bulbs", locale: "en" });
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${E2}`)).toBe(true);
   });
 
@@ -551,7 +552,7 @@ describe("Preview on a changeset's page", () => {
     renderAt(`/admin/changesets/${CS}`, previewHost([E1]), { previewUrl: PREVIEW });
     await act("changeset-preview");
     expect(await screen.findByText("There is nothing to preview.")).toBeTruthy();
-    expect(screen.queryByTestId("full-screen")).toBeNull();
+    expect(screen.queryByTestId("address-stage")).toBeNull();
   });
 });
 
