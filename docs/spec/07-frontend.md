@@ -41,9 +41,9 @@ and mutations are refused. Documents are registered with the host before the fro
 The typed client (REST) and GraphQL use the same engine, so filtering, expansion, visibility, preview and cache tags are the same
 ([ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md)). A project may mix them.
 
-`cms.graphql(document)` sends a trusted document's id in production and its text in development:
+`cms.graphql(document)` sends a trusted document's id with `trustedDocuments`, the default in production, and its text without:
 
-- **A stale documents module is never silent.** When a document's own text differs from its registered entry, development warns and runs the text. Production throws,
+- **A stale documents module is never silent.** When a document's own text differs from the module's, the client warns and runs the text. With `trustedDocuments` it throws,
   since the id would name another document.
 - **An id the host doesn't know** is sent again as text, once. A production host refuses it, and that refusal is the error.
 - **Cache tags, preview tokens and the bound site** work as in a REST call. The client fills in a `$site` variable that the operation declares and the call left out.
@@ -52,7 +52,7 @@ The typed client (REST) and GraphQL use the same engine, so filtering, expansion
 ## The client and the typed query builder
 
 - **The result type is inferred from `select`.** Unknown fields, presets, component types, filters on fields that aren't `[Filterable]` and sorts on fields that aren't
-  `[Sortable]` are compile errors. At run time a wrong selection is a `TypeError`, and the host refuses a wrong filter or sort.
+  `[Sortable]` are compile errors. System fields can always be filtered and sorted on. At run time an unknown field or component type is a `TypeError`, and the host refuses the rest.
 - **Equal queries give equal URLs** (sorted keys, canonical encoding), so they share a CDN entry. One place turns a query into a URL, and a batch entry is the same
   description of the query.
 - **A GET whose URL would be too long goes as a `POST`** (`batchGetLimit`, 4000 characters). Shared caches don't keep that, and it isn't retried.
@@ -66,13 +66,13 @@ The typed client (REST) and GraphQL use the same engine, so filtering, expansion
 
 **Time limits**
 
-- `timeoutMs` and `retries` are per attempt. A GET is retried after a dropped connection or a 502, 503 or 504. **A timeout is not retried**, or a slow host would get
+- `timeoutMs` is per attempt. A GET is retried (`retries`, once by default) after a network failure or a 502, 503 or 504. **A timeout is not retried**, or a slow host would get
   more work.
 - **A page view has one deadline**, and every read it makes shares it (`client.withDeadline(at)`). A read past it fails at once with a
   `DeadlineError` and doesn't start. It costs a page that is slow but working: the visitor gets the error page even if the CMS would have answered a
   moment later. The next request starts over with a new limit.
 - One caller's deadline never aborts a read that others share. That caller stops waiting, and new callers start a fresh read.
-- The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views and get no deadline.
+- The change feed, static builds, preview's routes and stream, statistics and the revalidate endpoint are not page views and get no deadline of their own accord. A call may name one.
 
 ## Routing: one catch-all route
 
@@ -109,7 +109,7 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
   a failed `fetch`, is logged on the server and thrown as a copy without details. Other errors pass as they are. Development shows the original.
 - **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, because a
   fallback page belongs to the address's locale. A redirect that never used the shell doesn't carry its tags.
-- **Entering preview** is refused when the browser says that the post comes from another origin, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
+- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
 
 **Astro's own**
 
@@ -133,10 +133,10 @@ The rule is `siteOfRequest` and `resolveOfRequest` in `@aronia-cms/preview`, and
 2. the host's only site
 3. in a preview, the token's site
 4. the site with an origin, for any locale, on the request's host
-5. the site that the CMS says the host is an alias of: a permanent redirect to its origin
+5. the site that the CMS says the host is an alias of. The answer is then a redirect to its origin
 
 **A host name that is nobody's.** Where the host name picks the site or the locale, it gets a 404 if the site is indexable, so a proxy that rewrites `Host` is noticed. If the site isn't indexable it gets the page. A probe host always gets a page,
-since health checks use one. Such a page is `noindex` and `no-store`. Where the host name picks nothing, any host shows the page, and the canonical URL names the origin.
+since health checks use one. Such a page is `noindex` and `no-store` in Razor, and in the adapters on a site with a host per locale. Where the host name picks nothing, any host shows the page, and the canonical URL names the origin.
 
 **The locale** comes from the path. On a site with a host per locale (`urlStrategy: "hostPerLocale"`, [03](03-content-model.md#sites)) paths name none, so it
 is the locale whose origin the host is. Every URL the helpers write is then on its own locale's origin, and each host has its own sitemap and `robots.txt`.
@@ -353,7 +353,7 @@ sent before, so packages and admins of different versions work together. The cod
 - **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break when items are reordered. A shared component's fields are addressed in its own entry.
 - `editable()` writes the address as `data-aronia`, in preview only. Its paths are typed.
 - **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`, for a developer or an agent. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
-- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`: the badge's link, hidden hints, a region being edited). Custom properties set the look of regions.
+- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`), such as a region being edited and hidden hints. Custom properties set the look of regions.
 
 ### Component views
 
@@ -369,7 +369,7 @@ A list picks the view for each component and tells it where its fields are edite
 In the admin's pane, preview responses carry each field's address hidden in its text, so a click finds the field without `editable()`. It is the same address. Published reads, a preview in a tab of its own and a frame without a confirmed admin origin never carry marks.
 
 - **A read asks for them** with a preview token and `Aronia-Stega: 1`. The query engine writes them as it projects values, so REST and GraphQL mark the same ones. `Aronia:Preview:Stega` or an adapter's `stega: false` turns them off.
-- **Only text a person reads is marked**: text without a format, items of a list of such text, and the first text of each rich-text block. Never slugs, links, enums, numbers, dates, ids, keys, assets, `[Unique]`, `[Hidden]` or computed values, code blocks, `sys` or paths. `[Stega(false)]` leaves out one field.
+- **Only text a person reads is marked**: text without a format, items of a list of such text, and the first text of each top-level rich-text block. Never slugs, links, enums, numbers, dates, ids, keys, assets, `[Unique]`, `[Hidden]` or computed values, code blocks, `sys` or paths. `[Stega(false)]` leaves out one field.
 - **The mark** is `U+2064`, the address's UTF-8 bytes as four zero-width characters each, then `U+2064`. It comes after a plain value and before a rich-text block's first text, which is how the overlay knows that the region is the block. A mark that doesn't decode is junk: it is removed, and is never an address.
 - **Don't compare, cut, look up or put a marked string in a URL.** Clean it first (`stegaClean`). The adapters' helpers clean what they write outside the body.
 - **Marks stay in text** and in `alt`, `title` and `aria-label`. Razor and Astro take them out of everything else as the page is sent (Astro not with `stream: true`, nor in an `astro-island`, which hydrates from its props). TanStack Start can't, because the page's data is also in a script for hydration, and the two would differ. There a template cleans
@@ -396,7 +396,7 @@ In the admin's pane the page follows the form as an editor types, and plain text
 
 **Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so a pane whose clicks went to the form couldn't navigate. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
-**A click's focus is sent at once, and the admin waits** 500 ms for a second click. If the frame waited, the click might no longer count as the person's when the message arrives.
+**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click might no longer count as the person's when the message arrives.
 
 ### Fields opened over the page
 
@@ -422,8 +422,8 @@ A preview read with `Aronia-Hints: 1` also gets the label and placeholder of eac
 The admin shows a changeset's page before and after, side by side ([13](13-admin.md#comparing-on-the-pages-m24)). The feature is `compare`, and `blocks` adds single blocks of rich text.
 
 - **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text. When it isn't found, the field's region is outlined.
-- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame maps them to its own and holds still through a stretch that only the first one has.
-- **Each frame has a slot of its own, kept in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time, and says that the site's packages should be updated.
+- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame moves in proportion between the regions that both have, so shared content stays level and a stretch that only the first one has barely moves it.
+- **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time, and says that the site's packages should be updated.
 - **Pictures of pages** are frames with `static=1`. The overlay draws nothing in them, and they open no stream, since a browser allows six connections a host over HTTP/1.1 and each live frame would hold one.
 - **What the frames read** follows the token, not what the adapter understood: published content and the changeset for an open one, two version overlays for a published one ([06](06-api.md#comparing-a-changeset-m24)).
 
@@ -445,7 +445,7 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 **Markdown** is for agents and imports. It is a subset of GFM that maps onto the schema, parsed by `@aronia-cms/richtext` and by the core. The cases in `tests/fixtures/richtext/markdown` define it.
 
 - **Reading reports what it can't express**: `unsupported` lists the kinds, and `issues` gives the place of each. Raw HTML and images stay as text.
-- **What `toMarkdown` writes reads back as the same document**, except for what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and some components. The text of a mark stays.
+- **What `toMarkdown` writes reads back as the same document**, except for what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and alignment, a table without a header row, and some components. The text of a mark stays. An internal link is written as its URL unless `internalLinks: "ref"` is given.
 - **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`. In a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key may hold `?`, so a key link has no query.
 - **A component** at the top level is a directive:
 
