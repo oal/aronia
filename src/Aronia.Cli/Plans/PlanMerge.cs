@@ -1047,7 +1047,6 @@ internal static class PlanMerge
         // A step about such an asset goes when nothing makes or names it. One that stands before the first step that
         // makes the image moves after that step; steps already after it keep their place, and moved steps keep their order
         // among themselves (they are handled from last to first).
-        var movedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var aboutSteps = sequence.OfType<JsonObject>().Where(About).ToList();
         for (var aboutIndex = aboutSteps.Count - 1; aboutIndex >= 0; aboutIndex--)
         {
@@ -1073,24 +1072,216 @@ internal static class PlanMerge
             {
                 sequence.RemoveAt(at);
                 sequence.Insert(firstMaker, step);
-                movedAssets.Add(asset);
-            }
-        }
-        if (movedAssets.Count > 0)
-        {
-            // A set step that moved past a writer of the same field takes what the later writer gave the image, as the
-            // plan applied before the move did.
-            images.InvalidateWriters();
-            foreach (var asset in movedAssets.Where(images.Values.ContainsKey).ToList())
-            {
-                if (images.Reads.ContainsKey(asset) && await images.SyncFieldsAsync(asset, Projected()).ConfigureAwait(false))
-                {
-                    await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
-                }
             }
         }
         sequence.AddRange(assetSteps.Where(s => !converted.Contains((string)s["set"]!) && made.Contains((string)s["set"]!)));
         NormalizeSets();
+
+        // Every move a step can make (a set after its create, a set about an image after its maker) comes through here.
+        // The writer order the plan was applied in decided which value the site has. A step moved past a later writer of
+        // the same value takes that writer's value, so the moved plan still says what the site has.
+        await ReconcileMovedStepsAsync().ConfigureAwait(false);
+
+        async Task ReconcileMovedStepsAsync()
+        {
+            var stepWriters = new Dictionary<JsonObject, (int Original, int Final)>(ReferenceEqualityComparer.Instance);
+            var projected = new List<JsonObject>();
+            for (var i = 0; i < sequence.Count; i++)
+            {
+                JsonObject step;
+                int original;
+                if (sequence[i] is string id)
+                {
+                    step = creates[id];
+                    original = !converted.Contains(id) && originals.TryGetValue(id, out var originalCreate) ? steps.IndexOf(originalCreate) : int.MaxValue;
+                }
+                else
+                {
+                    var item = (JsonObject)sequence[i];
+                    step = StepOf(item);
+                    original = originalOf.TryGetValue(item, out var originalStep) ? steps.IndexOf(originalStep)
+                        : steps.IndexOf(item) >= 0 ? steps.IndexOf(item) : int.MaxValue;
+                }
+                projected.Add(step);
+                if (!stepWriters.ContainsKey(step))
+                {
+                    stepWriters[step] = (original, i);
+                }
+            }
+            var owners = new Dictionary<string, PlanWriters?>(StringComparer.OrdinalIgnoreCase);
+            PlanWriters? WritersOf(string id)
+            {
+                if (owners.TryGetValue(id, out var known))
+                {
+                    return known;
+                }
+                ManifestType? type = null;
+                string? site = null;
+                if (export.Entries.TryGetValue(id, out var entry))
+                {
+                    type = entry.Type;
+                    site = entry.Site;
+                }
+                else if (images.Reads.TryGetValue(id, out var read))
+                {
+                    type = PlanWriters.Text(read["type"]) is { } typeKey ? export.Schema.Types.FirstOrDefault(t => t.Key == typeKey) : null;
+                }
+                else if (originals.TryGetValue(id, out var before) && (string?)before["create"] is { } createdType)
+                {
+                    type = export.Schema.Types.FirstOrDefault(t => t.Key == createdType);
+                    site = (string?)before["site"];
+                }
+                if (type is null)
+                {
+                    return owners[id] = null;
+                }
+                if (type.Kind == "asset")
+                {
+                    site = null;
+                }
+                return owners[id] = new PlanWriters(export.Schema, type, PlanWriters.DefaultLocale(export.Schema, site));
+            }
+            var fields = new Dictionary<(string Target, string Field, string? Locale, string? Path), List<FieldWrite>>();
+            var visibility = new Dictionary<string, List<VisibilityWrite>>(StringComparer.OrdinalIgnoreCase);
+            await AddStepWritersAsync().ConfigureAwait(false);
+            ReconcileFields();
+            ReconcileVisibility();
+
+            async Task AddStepWritersAsync()
+            {
+                foreach (var step in projected)
+                {
+                    var (original, final) = stepWriters[step];
+                    string? owner = step["create"] is not null ? EntryOf(step) : step["set"] is not null ? Target(step["set"]) : null;
+                    var writers = owner is null ? null : WritersOf(owner);
+                    if (owner is not null && writers is not null && step["fields"] is JsonObject stepFields)
+                    {
+                        var stepLocale = PlanWriters.Text(step["locale"]);
+                        foreach (var (name, _) in stepFields)
+                        {
+                            if (writers.ReadKey(name) is { } key)
+                            {
+                                var identity = (owner, key.Field.Key, writers.Locale(key, stepLocale), key.Path);
+                                if (!fields.TryGetValue(identity, out var list))
+                                {
+                                    fields[identity] = list = [];
+                                }
+                                list.Add(new FieldWrite(owner, stepFields, name, original, final));
+                            }
+                        }
+                    }
+                    if (owner is not null && writers is not null && step["fields"] is JsonObject assetFields)
+                    {
+                        var stepLocale = PlanWriters.Text(step["locale"]);
+                        foreach (var node in AssetDirectives(assetFields))
+                        {
+                            foreach (var asset in await images.IdsOfAsync(node).ConfigureAwait(false))
+                            {
+                                var assetWriters = WritersOf(asset);
+                                if (assetWriters is null)
+                                {
+                                    continue;
+                                }
+                                foreach (var (name, _) in node)
+                                {
+                                    if (name is "$asset" or "type" || name.StartsWith('$') || assetWriters.ReadKey(name) is not { } key)
+                                    {
+                                        continue;
+                                    }
+                                    var identity = (asset, key.Field.Key, assetWriters.Locale(key, stepLocale), key.Path);
+                                    if (!fields.TryGetValue(identity, out var list))
+                                    {
+                                        fields[identity] = list = [];
+                                    }
+                                    list.Add(new FieldWrite(asset, node, name, original, final));
+                                }
+                            }
+                        }
+                    }
+                    if (step["visibility"] is not null && owner is not null && WritersOf(owner) is not null)
+                    {
+                        if (!visibility.TryGetValue(owner, out var list))
+                        {
+                            visibility[owner] = list = [];
+                        }
+                        list.Add(new VisibilityWrite(step, original, final));
+                    }
+                }
+            }
+
+            static IEnumerable<JsonObject> AssetDirectives(JsonNode? node)
+            {
+                var pending = new Stack<JsonNode?>([node]);
+                while (pending.TryPop(out var current))
+                {
+                    if (current is JsonObject withAsset)
+                    {
+                        if (withAsset.ContainsKey("$asset"))
+                        {
+                            yield return withAsset;
+                            continue;
+                        }
+                        foreach (var (_, child) in withAsset)
+                        {
+                            if (child is not null)
+                            {
+                                pending.Push(child);
+                            }
+                        }
+                    }
+                    else if (current is JsonArray array)
+                    {
+                        for (var i = array.Count - 1; i >= 0; i--)
+                        {
+                            if (array[i] is not null)
+                            {
+                                pending.Push(array[i]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            void ReconcileFields()
+            {
+                foreach (var group in fields.Values)
+                {
+                    var lastOriginal = group.OrderBy(w => w.Original).ThenBy(w => w.Final).Last();
+                    var value = lastOriginal.Source[lastOriginal.Key];
+                    foreach (var writer in group)
+                    {
+                        if (ReferenceEquals(writer, lastOriginal))
+                        {
+                            continue;
+                        }
+                        if (group.Any(other => other.Original > writer.Original && other.Final < writer.Final))
+                        {
+                            writer.Source[writer.Key] = value?.DeepClone();
+                        }
+                    }
+                }
+            }
+
+            void ReconcileVisibility()
+            {
+                foreach (var group in visibility.Values)
+                {
+                    var lastOriginal = group.OrderBy(w => w.Original).ThenBy(w => w.Final).Last();
+                    var value = lastOriginal.Step["visibility"];
+                    foreach (var writer in group)
+                    {
+                        if (ReferenceEquals(writer, lastOriginal))
+                        {
+                            continue;
+                        }
+                        if (group.Any(other => other.Original > writer.Original && other.Final < writer.Final))
+                        {
+                            writer.Step["visibility"] = value?.DeepClone();
+                        }
+                    }
+                }
+            }
+        }
 
         // Each step with the original step it stands for: an entry's create step and its set steps by locale.
         var index = new Dictionary<JsonObject, int>(ReferenceEqualityComparer.Instance);
@@ -1135,6 +1326,10 @@ internal static class PlanMerge
         // The caller writes the plan first and these text files after it.
         return new Result(plan, header, added, removed, mapper.Texts, mapper.TextWrites, dropped, merged, lost);
     }
+
+    private sealed record FieldWrite(string Target, JsonObject Source, string Key, int Original, int Final);
+
+    private sealed record VisibilityWrite(JsonObject Step, int Original, int Final);
 
     /// <summary>
     /// The visibility a step written again gives: what the entry has now (<paramref name="own"/>; null when public), in the

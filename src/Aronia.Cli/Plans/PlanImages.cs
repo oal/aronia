@@ -341,6 +341,9 @@ internal sealed class PlanImages
         return ids;
     }
 
+    /// <summary>The asset ids an <c>$asset</c> value names, for any node including one cloned by export.</summary>
+    public async Task<IReadOnlyList<string>> IdsOfAsync(JsonObject node) => (await ReadAsync(node).ConfigureAwait(false)).Ids;
+
     public async Task<bool> SyncFieldsAsync(string asset, IReadOnlyList<JsonObject> steps)
     {
         if (!_reads.TryGetValue(asset, out var read) || _export is null || _mapper is null)

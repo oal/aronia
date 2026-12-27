@@ -709,7 +709,9 @@ publish: true
   values and `set` steps about it alike: a later whole value replaces an earlier one and a path changes its part, as
   applying the plan does. When what the writers give a field and locale together is what the site has, every writer
   stays as written, comments included. When it differs and the last writer writes the whole field, that writer gets the
-  site's value and earlier writers stay. When it differs and paths write after the last whole value, or no writer writes
+  site's value and earlier writers stay. Who writes last is decided by the order the plan had when it was applied, for
+  visibility and every field, on entries and images alike; when the export moves a step past a later writer of the same
+  value, the moved step takes that writer's value. When it differs and paths write after the last whole value, or no writer writes
   it whole, the last writer's step gets the whole field under its name and the keys that are paths into that field go
   from the steps of that locale; a step never carries a path and the whole field for one field. A field no writer has
   goes where a new field goes: the create step for the create step's locale and the invariant part, else the last
@@ -737,7 +739,7 @@ publish: true
   withholds keeps the plan's value. Its uses become `$key` references and its visibility goes on its create step. An
   asset the plan makes with `$asset` that no step makes or names any more goes, with a warning, on its `set` step; a
   `set` step about an image stands after the first step that makes it, and one that only says its visibility after
-  every step that does (moved past a later writer, it takes the value that writer gave the field); when
+  every step that does; when
   the image still exists on the host and the selection covers it, the same export adds its create step instead, so the
   plan says what the site has. Each `$asset` value stays as its own step and field wrote it, with its reference form
   (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field,
