@@ -9,24 +9,27 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal sealed class FileBatch : IDisposable
 {
-    private readonly List<(string Final, string Temporary)> _staged = [];
+    private readonly List<(string Final, string Temporary, UnixFileMode? Mode)> _staged = [];
     private readonly List<string> _madeDirectories = [];
     private bool _committed;
 
     /// <summary>
-    /// A temporary path beside <paramref name="final"/> to write before <see cref="Commit"/>. A path is staged once: staging
-    /// it again replaces what was staged for it, and the replaced temporary file is deleted.
+    /// A temporary path beside <paramref name="final"/> to write before <see cref="Commit"/>. A symbolic link is written
+    /// through to its resolved target, so the link stays and its target gets the content; the temporary file sits in the
+    /// target's folder under a short name of its own, and an existing file keeps its Unix mode. A path is staged once:
+    /// staging it again replaces what was staged for it, and the replaced temporary file is deleted.
     /// </summary>
     public string StagePath(string final)
     {
-        var full = Path.GetFullPath(final);
+        var full = FinalPath(final);
         if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0)
         {
             throw new UnauthorizedAccessException($"Access to the path '{final}' is denied.");
         }
+        UnixFileMode? mode = !OperatingSystem.IsWindows() && File.Exists(full) ? File.GetUnixFileMode(full) : null;
         var directory = Path.GetDirectoryName(full)!;
         EnsureDirectory(directory);
-        var temporary = Path.Combine(directory, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.partial");
+        var temporary = Path.Combine(directory, $".aronia-{Guid.NewGuid():N}.partial");
         var replaced = _staged.FindIndex(s => SamePath(s.Final, full));
         if (replaced >= 0)
         {
@@ -34,8 +37,37 @@ internal sealed class FileBatch : IDisposable
             _staged.RemoveAt(replaced);
             File.Delete(replacedTemporary);
         }
-        _staged.Add((full, temporary));
+        _staged.Add((full, temporary, mode));
         return temporary;
+    }
+
+    /// <summary>The file a path names, following symbolic links to the file they lead to.</summary>
+    private static string FinalPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        try
+        {
+            if (new FileInfo(full).LinkTarget is not null)
+            {
+                var resolved = File.ResolveLinkTarget(full, returnFinalTarget: true);
+                if (resolved is not null)
+                {
+                    return Path.GetFullPath(resolved.FullName);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+        return full;
+    }
+
+    private static void KeepMode(string temporary, UnixFileMode? mode)
+    {
+        if (mode is { } value && !OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(temporary, value);
+        }
     }
 
     /// <summary>Writes a text file for <see cref="Commit"/>.</summary>
@@ -59,14 +91,15 @@ internal sealed class FileBatch : IDisposable
             for (var index = 0; index < _staged.Count; index++)
             {
                 ct.ThrowIfCancellationRequested();
-                var (final, temporary) = _staged[index];
+                var (final, temporary, mode) = _staged[index];
                 string? backup = null;
                 if (File.Exists(final))
                 {
-                    backup = Path.Combine(Path.GetDirectoryName(final)!, $".{Path.GetFileName(final)}.{Guid.NewGuid():N}.backup");
+                    backup = Path.Combine(Path.GetDirectoryName(final)!, $".aronia-{Guid.NewGuid():N}.backup");
                     File.Move(final, backup);
                     moved.Add((final, backup, Replaced: false));
                 }
+                KeepMode(temporary, mode);
                 File.Move(temporary, final);
                 if (backup is not null)
                 {
@@ -123,8 +156,8 @@ internal sealed class FileBatch : IDisposable
     /// <summary>The temporary file <paramref name="path"/> is staged at while this batch is open, else <paramref name="path"/> itself.</summary>
     public string StagedPath(string path)
     {
-        var full = Path.GetFullPath(path);
-        foreach (var (final, temporary) in _staged)
+        var full = FinalPath(path);
+        foreach (var (final, temporary, _) in _staged)
         {
             if (SamePath(final, full))
             {
@@ -161,7 +194,7 @@ internal sealed class FileBatch : IDisposable
         {
             return;
         }
-        foreach (var (_, temporary) in _staged)
+        foreach (var (_, temporary, _) in _staged)
         {
             try
             {

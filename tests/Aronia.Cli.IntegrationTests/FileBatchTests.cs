@@ -172,6 +172,66 @@ public sealed class FileBatchTests
     }
 
     [Fact]
+    public async Task Writing_through_a_symlink_updates_its_target_and_keeps_the_link()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var folder = TempDirectory();
+        var seed = Directory.CreateDirectory(Path.Combine(folder, "seed")).FullName;
+        var target = Path.Combine(seed, "plan.yaml");
+        await File.WriteAllTextAsync(target, "old", Ct);
+        var link = Path.Combine(folder, "plan.yaml");
+        File.CreateSymbolicLink(link, target);
+        using var batch = new FileBatch();
+
+        await batch.WriteTextAsync(link, "new", Ct);
+        batch.Commit(Ct);
+
+        Assert.NotNull(new FileInfo(link).LinkTarget);
+        Assert.Equal("new", await File.ReadAllTextAsync(target, Ct));
+        Assert.Equal("new", await File.ReadAllTextAsync(link, Ct));
+        Assert.Equal([], Leftovers(folder));
+    }
+
+    [Fact]
+    public async Task An_existing_files_unix_mode_is_kept()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var folder = TempDirectory();
+        var path = Path.Combine(folder, "secret.yaml");
+        await File.WriteAllTextAsync(path, "old", Ct);
+        SetMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using var batch = new FileBatch();
+
+        await batch.WriteTextAsync(path, "new", Ct);
+        batch.Commit(Ct);
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        Assert.Equal("new", await File.ReadAllTextAsync(path, Ct));
+        Assert.Equal([], Leftovers(folder));
+    }
+
+    [Fact]
+    public async Task A_long_file_name_is_staged_under_a_short_temporary_name()
+    {
+        var folder = TempDirectory();
+        var name = string.Concat(Enumerable.Repeat("Ж", 95)) + ".png";
+        var path = Path.Combine(folder, name);
+        using var batch = new FileBatch();
+
+        await batch.WriteTextAsync(path, "content", Ct);
+        batch.Commit(Ct);
+
+        Assert.Equal("content", await File.ReadAllTextAsync(path, Ct));
+        Assert.Equal([], Leftovers(folder));
+    }
+
+    [Fact]
     public async Task A_failed_rollback_does_not_stop_the_others_and_reports_the_first_error()
     {
         var (folder, files) = await StageAsync(4);
