@@ -625,7 +625,7 @@ public sealed partial class AssistantTurnTests
             }
         }
         var body = text.ToString();
-        Assert.True(body.Split(": keep-alive\n\n").Length > 3, body);
+        Assert.True(body.Split(": keep-alive\n\n").Length > 3, $"Expected at least three keep-alive comments.\n{body}");
         // Comments stand between events, never inside one.
         Assert.All(body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries), chunk => Assert.True(chunk == ": keep-alive" || chunk.StartsWith("event: ", StringComparison.Ordinal), chunk));
         Assert.Contains("event: done", body, StringComparison.Ordinal);
