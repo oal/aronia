@@ -1664,6 +1664,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
   await until("the version isn't in the draft", async () => (await read(article)).summary === wanted);
   await h.page.getByTestId("version-stage").waitFor({ state: "detached", timeout: 15_000 });
+  await h.page.frameLocator('[data-testid="preview-frame"]').getByText(wanted).first().waitFor({ timeout: 15_000 }).catch(() => fail("the page doesn't show what was brought back"));
   await shoot(h.page, "brought-back-en-light-desktop");
   await openDrawer(h.page);
   await until("the form didn't re-read after restoring", async () => (await h.page.locator('[data-path="summary"] textarea').inputValue()) === wanted);

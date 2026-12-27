@@ -7066,6 +7066,16 @@ img.ProseMirror-separator {
   width: 16px;
   height: 16px;
 }
+/* Two texts to choose between stand side by side with their buttons in sight; the one before both is under them. */
+.field-surface .conflict-sides {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row;
+}
+.field-surface .conflict-side-base {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  border-left: 0;
+}
 /* One field: the surface is headed by its label already. What else its head says (shared, who reads it) stays. */
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-label {
   position: absolute;
@@ -7077,7 +7087,7 @@ img.ProseMirror-separator {
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-required-mark {
   display: none;
 }
-.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head:not(:has(.field-shared, .field-visibility, .field-readonly)) {
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head:not(:has(.field-shared, .field-visibility, .field-readonly, .field-changed)) {
   position: absolute;
 }
 /* Without the label before it, the globe says what it means: the whole sentence, never the short words too. */
