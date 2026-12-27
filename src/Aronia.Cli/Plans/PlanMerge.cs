@@ -610,13 +610,16 @@ internal static class PlanMerge
         foreach (var (asset, own) in images.Visibility)
         {
             var said = steps.Where(s => s["visibility"] is not null && string.Equals(EntryOf(s), asset, StringComparison.OrdinalIgnoreCase)).ToList();
-            foreach (var step in said)
+            if (said.Count > 0)
             {
-                var copy = (JsonObject)step.DeepClone();
-                copy["visibility"] = Visibility(PlanExport.IsPublic(own) ? null : own, true, step, planned: true);
-                replaced[step] = copy;
+                // The last step that gave the asset its visibility gets what it has now; earlier steps stay as written, as
+                // applying them writes both and the last one wins.
+                var last = said[^1];
+                var copy = (JsonObject)last.DeepClone();
+                copy["visibility"] = Visibility(PlanExport.IsPublic(own) ? null : own, true, last, planned: true);
+                replaced[last] = copy;
             }
-            if (said.Count == 0 && !PlanExport.IsPublic(own))
+            else if (!PlanExport.IsPublic(own))
             {
                 assetSteps.Add(new JsonObject { ["set"] = asset, ["visibility"] = own.DeepClone() });
             }
@@ -1028,9 +1031,9 @@ internal static class PlanMerge
         }
         made = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
         var named = await NamedAsync(sequence).ConfigureAwait(false);
-        // A step about such an asset goes when nothing makes or names it, and a set step about it stands after the first
-        // step that makes it (a step that only says its visibility after every step that does). A set step that came
-        // earlier in the plan never stood before the entry it names.
+        // A step about such an asset goes when nothing makes or names it. One that stands before the first step that
+        // makes the image moves after that step; steps already after it keep their place, and moved steps keep their order
+        // among themselves (they are handled from last to first).
         var movedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var aboutSteps = sequence.OfType<JsonObject>().Where(About).ToList();
         for (var aboutIndex = aboutSteps.Count - 1; aboutIndex >= 0; aboutIndex--)
@@ -1041,30 +1044,23 @@ internal static class PlanMerge
             {
                 sequence.Remove(step);
                 connection.Output.Warnings.Add($"No step of the plan makes or names the asset {asset} any more, so its set step is gone.");
+                continue;
             }
-            else if (step.All(p => p.Key is "set" or "visibility"))
+            var at = sequence.IndexOf(step);
+            var firstMaker = -1;
+            for (var i = 0; i < sequence.Count; i++)
             {
-                sequence.Remove(step);
-                sequence.Add(step);
+                if (await MakesAsync(sequence[i], asset).ConfigureAwait(false))
+                {
+                    firstMaker = i;
+                    break;
+                }
             }
-            else
+            if (firstMaker >= 0 && at < firstMaker)
             {
-                var at = sequence.IndexOf(step);
-                var firstMaker = -1;
-                for (var i = 0; i < sequence.Count; i++)
-                {
-                    if (await MakesAsync(sequence[i], asset).ConfigureAwait(false))
-                    {
-                        firstMaker = i;
-                        break;
-                    }
-                }
-                if (firstMaker > at)
-                {
-                    sequence.RemoveAt(at);
-                    sequence.Insert(firstMaker, step);
-                    movedAssets.Add(asset);
-                }
+                sequence.RemoveAt(at);
+                sequence.Insert(firstMaker, step);
+                movedAssets.Add(asset);
             }
         }
         if (movedAssets.Count > 0)

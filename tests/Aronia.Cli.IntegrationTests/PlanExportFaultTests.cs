@@ -285,6 +285,66 @@ public sealed class PlanExportFaultTests
             f => f.Contains(".partial", StringComparison.Ordinal) || f.Contains(".backup", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Two_visibility_steps_about_an_image_stay_as_written_and_in_order()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: art\n    site: docs\n    parent: { $key: front }\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot } }\n"
+            + $"  - set: {asset}\n    visibility: [members, staff]\n"
+            + $"  - set: {asset}\n    visibility: [members]\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    [Fact]
+    public async Task Set_steps_that_precede_an_images_maker_move_after_it_in_their_order()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        const string Head = "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n";
+        const string Article = "  - create: article\n    key: art\n    site: docs\n    parent: { $key: front }\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot } }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Head + Article
+            + $"  - set: {asset}\n    visibility: [members]\n"
+            + $"  - set: {asset}\n    fields: {{ caption: One }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await File.WriteAllTextAsync(plan, Plan(
+            Head
+            + $"  - set: {asset}\n    visibility: [members]\n"
+            + $"  - set: {asset}\n    fields: {{ caption: One }}\n"
+            + Article), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = await ReadPlanAsync(plan);
+        var steps = exported["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var article = steps.FindIndex(s => (string?)s["create"] == "article");
+        var visibility = steps.FindIndex(s => string.Equals((string?)s["set"], asset, StringComparison.OrdinalIgnoreCase) && s["visibility"] is not null);
+        var fields = steps.FindIndex(s => string.Equals((string?)s["set"], asset, StringComparison.OrdinalIgnoreCase) && s["fields"] is not null);
+        Assert.True(article >= 0 && visibility > article && fields > visibility, $"order: {article}, {visibility}, {fields}");
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(
+            (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
+            (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
     // #850: an image file replaced in a draft is downloaded too, published or restricted, and no signed URL shows.
     [Theory]
     [InlineData(false)]

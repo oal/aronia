@@ -717,7 +717,8 @@ publish: true
   such value exists. Two sites, duplicate `set` steps and a `set` step in another locale than the create step follow
   the same rule. A path into an object that a whole value left out starts from the field's default, as applying does.
   A field the host didn't give is left as the plan wrote it, and goes into an image's own step with a
-  warning naming the field. A `set` step with only `visibility` stays without `fields`.
+  warning naming the field. A `set` step with only `visibility` stays without `fields`. A plan whose own steps set one
+  value twice, such as two visibility steps with different values, is kept as written, so applying it writes both.
 
   An image's own `create` step writes its fields as a `set` step about it does. An asset the plan makes with `$asset`
   has no create step, so its visibility goes on a `set` step of its own (when an
