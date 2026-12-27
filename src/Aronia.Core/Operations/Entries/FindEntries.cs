@@ -132,6 +132,12 @@ public sealed record EntrySummary(
 {
     public IReadOnlyList<EntryLocaleStatus> Statuses { get; init; } = [];
 
+    /// <summary>
+    /// Whether the layer holds unpublished edits of the entry: a draft of one of its parts there changes a field. False for one
+    /// that isn't live and has nothing drafted: its shared draft moved into a changeset, was discarded, or it was unpublished as it was.
+    /// </summary>
+    public bool HasDraftChanges { get; init; }
+
     /// <summary>The newest write of the entry as the layer has it: its drafts there and its parts' published versions (its creation when it has neither).</summary>
     public EntryEdit? LastEdit { get; init; }
 
@@ -349,6 +355,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             locales, type.IsPage ? loaded.CurrentParent : null, loaded.PartsFor(readLocale).Max(p => p.Part.UpdatedAt))
         {
             Statuses = statuses,
+            HasDraftChanges = loaded.AllParts.Any(p => p.Draft is { ChangedFields.Count: > 0 }),
             Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)),
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.ToNames() : null,
             VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility ? true : null,

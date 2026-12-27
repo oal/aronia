@@ -17,6 +17,8 @@ export const ids = {
 
 /** The person signed in: Ingrid, who writes for the journal and reviews what Claude drafts. */
 export const ingrid: Actor = { kind: "user", id: "ingrid@example.com", client: null, name: "Ingrid Berg" };
+/** A colleague, with an unpublished edit of their own. */
+export const nora: Actor = { kind: "user", id: "nora@example.com", client: null, name: "Nora Berg" };
 /** Claude, as a service client of its own: its changeset is "Claude's changes". */
 export const claude: Actor = { kind: "service", id: "service:claude", client: "Claude", name: "Claude" };
 

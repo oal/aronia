@@ -595,11 +595,12 @@ List the host's operations (GET /operations) with their effect and summary, or d
 
 ## `aronia publish <ref>`
 
-Publish an entry's shared draft (entries.publish), or some locales of it. Confirmed first.
+Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries. Confirmed first.
 
 | Option | Description |
 |---|---|
 | `--locale`, `-l` `<locale>` | Only these locales' variants (repeat it for several). |
+| `--with` `<entry>` | Another entry whose shared draft goes live in the same transaction (repeat it for several): all of them go live or none does. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

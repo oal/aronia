@@ -393,7 +393,7 @@ What the entry adds to the frame's bar (`EditorBar.tsx`), from the left:
 - **All fields**.
 - The **"…" menu**: Check for problems, Save a version and Duplicate, then apart Unpublish, Discard and Delete. Each shows only when
   the actor may run it.
-- The **main action**, always one: **Publish…**, **Request review** or the changeset's **Publish…**. **3 things to fix** takes its place
+- The **main action**, always one: **Publish…**, **Ask for approval…** or the changeset's **Publish…**. **3 things to fix** takes its place
   when the last check found problems or an edit waits for a decision, and goes to the first. **Nothing to publish** is a
   text with a check mark. A person who may not publish has none.
 
@@ -403,7 +403,7 @@ text the parts wrap and never cover each other (`barSize` in `components/Bar.tsx
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage (`EditorNotices.tsx`): someone else's edits here with
-**Take over**, work that a review request moved into a changeset, conflicts, and a change that isn't saved. What is always so of the
+**Take over**, conflicts, and a change that isn't saved. What is always so of the
 entry stands at the top of the form: that it can only be read and why, or that its site has no preview.
 
 ### Write mode
@@ -900,12 +900,18 @@ publishing does.
 
 ### Publishing
 
-- **From the shared draft**, Publish runs `entries.publish` as a dry run first and shows what it would publish (the
-  locales with drafts, the changed fields, new references that must publish too, problems), then publishes with the
-  confirm token when one is needed.
-- **Where the policy needs approval** for direct publishes (the dry run is refused with `approvalRequired`), the button
-  is **Request review**: it moves the entry's shared drafts into a new changeset (`changesets.addEntry` with `move`,
-  which forks and discards in one transaction) and opens the changeset to request review.
+- **From the shared draft**, Publish opens a dialog about the entry it was opened from, which is ticked. The person's other
+  unpublished edits and then others', with their names, are listed under it, unticked. One dry run of `entries.publish` for
+  everything ticked says what each entry would publish (the languages with drafts, the changed fields, the address) or its
+  problems, each linked to its field. A ticked entry with a problem stops the publish until the person unticks it: the dialog
+  never leaves one out by itself.
+- **What is ticked** goes out with one `entries.publish`, the other entries in `with`
+  ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token. It goes live in one transaction or not at all.
+- **Schedule…** and **Ask for approval…** are in the same dialog and move what is ticked into a changeset of
+  its own (`changesets.create`, `changesets.addEntry` with `move` for each), then schedule it or send it for review.
+- **Where the policy needs approval** for direct publishes (a dry run is refused with `approvalRequired`), asking for it is
+  the dialog's main action and the bar's button says so. The person stays on the entry, now shown in the changeset it
+  moved to.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for
   confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
@@ -922,11 +928,51 @@ offers it too: a changeset is created (titled "Publish {title}", editable), the 
 (`changesets.addEntry` with `move`), its review requested (with an optional comment), and its page opened with the tab
 working in it. In a changeset the button is **Publish changeset…**, the changeset's publish dialog.
 
-*As built (M15-B2)*: a request that moved the shared draft but didn't get its review out (the review step failed and the
-dialog was closed) leaves the editor on the shared draft, which no longer holds that work. The editor then shows a
-dismissible notice, "Your work is in a changeset now", linking to the changeset that holds the drafts. The dialog's own
-notice says the same while it is open ("The shared draft is in the changeset …, but it hasn't been sent for review
-yet"); nothing else explained the emptied shared draft before.
+- **The lists** (`editor/publish/edits.ts`) come from `entries.find` in the shared draft, newest first: `changed` (live with
+  draft changes) and `draft` (not live), merged, with `editedBy: me` for the person's own. Five rows show, and five more
+  with each Show more, in each list for itself. An entry whose shared draft holds nothing (`hasDraftChanges` is false,
+  [06](06-api.md#finding-entries)) is left out: its edits moved into a changeset, or it was unpublished as it was. The lists
+  hold the entry's own site and the entries of no site (authors, files), whose types `access.mine` lists (`unsited`).
+  Without the right to make a changeset the dialog is about the opened entry alone.
+- **The dry run** (`editor/publish/checks.ts`) runs once what the form holds is written, and again when a tick changes, one at a
+  time and always for the newest ticks. The core judges the entries together. The dialog only shows its answer, by entry. An
+  entry that is the same as on the site says so, and that there is nothing to publish. A dry run without an answer has **Try
+  again**. `approvalRequired`, or `missingPermission` for an entry the core's rights say the person may write, makes asking for
+  approval the main action for all that is ticked.
+- **A row that can't go out** stays ticked, is marked as such and says "Untick it to publish the rest". The main action is off
+  until it is unticked or right. The other rows say nothing of what they would publish meanwhile, since a refused dry run
+  doesn't tell.
+- **An entry that needs another.** When an error is that another entry isn't live (`requiredRefNotLive`, `parentNotLive`), the row
+  names and links that entry (the error's `target`) and the languages it lacks. **Tick both** is there only when a second dry
+  run, with that entry in it, no longer has the error and has none that stops that entry. Otherwise the row says why: its
+  edits are in a changeset, which is linked, they can't go out as they are, or it has none that would put it there. An entry
+  ticked this way may need another in turn, and its own row says so.
+- **Right before anything goes out**, what is typed is saved, and it stops while something isn't (a failed save, a refused
+  or conflicting value), with **Try again**. A publish carries the dry run's
+  confirm token, which the core refuses when an entry was edited, moved or deleted since, or gets another address or visibility
+  because of a page above it ([06](06-api.md#dry-runs)). The dry run is then asked again. Schedule… and Ask for approval…
+  ask it again before they make the changeset, since `baseRevision` doesn't tell of a move. If an entry isn't what was shown,
+  was edited since (`drafts.list`'s revisions) or is gone, nothing goes out: the dialog names it and shows it as it is now. Of an
+  entry that only has another address, it says that it moved, and the new address.
+  A page that was never live and whose draft moved into a changeset meanwhile says so, with a link to the changeset.
+- **A link in the dialog**, to a problem's field for one, closes it, and the field gets the focus.
+- **The steps of scheduling and asking** (`editor/publish/sharedMove.ts`): make the changeset, look for others' edit leases with a
+  dry run of every move, move each entry with a dry run right before it, then schedule or request the review. Each move names
+  the shared draft's revision that was checked (`baseRevision`), so an edit saved since stops it. Every write carries an
+  idempotency key, kept while the same call is tried again. Leases are shown once, with **Move it and schedule** (or ask for
+  approval). Going no further abandons the empty changeset.
+- **A step that fails** keeps what was made. The dialog names the entry it stopped at, links the changeset and says what is
+  in it, and **Try again** goes on from that step. Closed after something moved, the editor opens the entry in the changeset,
+  and a toast says that it isn't scheduled or waiting for approval yet. When the answer to the last step is lost, the changeset
+  is read before anything is said about it. If it can't be read either, the dialog says that the step may have gone through.
+- **Asking** takes a title ("Publish {title}", or "Publish {title} and 2 more", editable) and a message for the reviewer.
+  **Scheduling** has the changeset's fields ([Changesets](#changesets)), and a time that has passed is refused before
+  anything moves.
+- **After it**, a toast (`editor/publish/released.ts`) says how many pages went live, as the publish answered, or which changeset is waiting for
+  approval or goes live when, with **Open the changeset**. An opened entry that moved stays open, in that changeset, and the
+  tab works in it.
+- **Words.** The button counts what is ticked: "Publish this page", "Publish 3 pages", and "entry" and "entries" where one of
+  them has no page of its own. Ctrl/Cmd+Enter does the main action from anywhere in the dialog.
 
 ### Visibility (M20)
 
@@ -1781,7 +1827,7 @@ page; the working-in switch's **New changeset…** works in it where the person 
   when it is approved as it is, and publishes with the dry run's confirm token and the same hash. `approvalRequired` and
   `approvalStale` are a notice saying plainly that it needs approval, with **Request review** when it is open (or that
   it waits for review); other refusals list their errors as the editor's do.
-- **Scheduling** asks for a date, a time and a time zone (a native select of the browser's IANA zones, the browser's own
+- **Scheduling** asks for a date (its weekday beside it), a time and a time zone (a native select of the browser's IANA zones, the browser's own
   first chosen and marked), shows the instant in that zone and, when it differs, in the browser's, and runs
   `changesets.schedule` as a dry run whenever the time settles (with the content hash): its refusals
   (`GuardScheduledAsync`'s among them) show in the dialog, and Schedule sends that exact instant with the dry run's
@@ -2732,7 +2778,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
 - *As built (M15-A)*: `m15aFlow` writes to `artifacts/admin-shots/m15-a/`: the new changeset dialog, the add-entry
   picker, the schedule dialog with New York's time and the browser's (Oslo), the changeset page (English light, Norwegian
   dark, phone), the publish dry run and the published page, an agent's changeset with its approval dropped live and
-  published, Request review from a tag's shared draft (the e2e host needs approval for tags:
+  published, approval asked for from a tag's shared draft (the e2e host needs approval for tags:
   `Aronia__Approvals__Types__0=tag`), and the library and the tree in a changeset with shared-draft-only entries; each
   checked over the API, with axe and CSP. Its step-ups use Ola's passkey in each new browser context (a virtual
   authenticator with her credentials). `E2E_ONLY=m15a` skips the other milestones' flows. Vitest adds

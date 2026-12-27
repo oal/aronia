@@ -28,6 +28,9 @@ export interface ExtraEntrySeed {
   createdAt?: string;
   updatedAt?: string;
   publishedAt?: string | null;
+  /** Unpublished changes in the shared draft, and who made them (the visitor when left out). */
+  draft?: Fields;
+  by?: Actor;
 }
 
 interface ExtraEntry {
@@ -42,6 +45,8 @@ interface ExtraEntry {
   updatedAt: string;
   publishedAt: string | null;
   deleted: boolean;
+  /** Who edited it last. */
+  by: Json;
 }
 
 export interface BlobInfo {
@@ -105,6 +110,20 @@ export interface ExtraEntries {
   rows: (layer?: string) => Row[];
   /** Entry ids the store owns (so the journal host can route them here). */
   has: (id: string) => boolean;
+  /** Its entries in a changeset. */
+  heldIn: (changeset: string) => HeldEntry[];
+  /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
+  moveInto: (id: string, changeset: string) => void;
+  publishIn: (changeset: string) => void;
+}
+
+/** One of the store's entries as a changeset holds it. */
+export interface HeldEntry {
+  id: string;
+  type: string;
+  title: string;
+  created: boolean;
+  parts: { locale: string | null; revision: number; changes: { path: string; before: JsonValue; after: JsonValue }[]; url: string | null; fields: Fields }[];
 }
 
 /** The entry store behind the journal world's non-article entries and uploads. */
@@ -201,12 +220,14 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       updatedAt: seed.updatedAt ?? ago(60 * 6),
       publishedAt: seed.publishedAt === undefined ? ago(60 * 24 * 2) : seed.publishedAt,
       deleted: false,
+      by: seed.by ? { kind: seed.by.kind, id: seed.by.id, client: seed.by.client, name: seed.by.name } : actorJson,
     };
     const k = keyOf("shared", seed.localized ? "en" : null);
     entry.fields.set(k, copy(fields));
     entry.published.set(k, copy(fields));
     entry.revision.set(k, 2);
     if (entry.publishedAt !== null) addVersion(entry, seed.localized ? "en" : null, "published", fields, null, null, null);
+    if (seed.draft) entry.fields.set(k, { ...copy(fields), ...copy(seed.draft) });
     entries.set(seed.id, entry);
   }
 
@@ -214,7 +235,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     const k = keyOf(layer, locale);
     return entry.fields.get(k) ?? (layer !== "shared" ? entry.fields.get(keyOf("shared", locale)) : undefined) ?? entry.published.get(keyOf("shared", locale)) ?? entry.published.get(k) ?? null;
   };
-  const publishedOf = (entry: ExtraEntry, locale: string | null): Fields | null => entry.published.get(keyOf("shared", locale)) ?? entry.fields.get(keyOf("shared", locale)) ?? null;
+  const publishedOf = (entry: ExtraEntry, locale: string | null): Fields | null => entry.published.get(keyOf("shared", locale)) ?? null;
   const statusOf = (entry: ExtraEntry, layer: string, locale: string | null): "published" | "unpublished" | "changed" => {
     if (entry.deleted) return "unpublished";
     const live = publishedOf(entry, locale);
@@ -223,6 +244,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     if (live === null) return "unpublished";
     return fieldChanges(live, draft).length > 0 ? "changed" : "published";
   };
+  const localesOf = (entry: ExtraEntry): (string | null)[] => (entry.localized ? ["en", "nb"] : [null]);
   const urlOf = (entry: ExtraEntry, fields: Fields): string | null => {
     if (entry.type !== "article") return null;
     const slug = typeof fields["slug"] === "string" ? fields["slug"] : "untitled";
@@ -269,8 +291,9 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       locales: entry.localized ? ["en", "nb"] : [],
       parent: null,
       updatedAt: entry.updatedAt,
-      lastEdit: { at: entry.updatedAt, by: actorJson },
+      lastEdit: { at: entry.updatedAt, by: entry.by },
       leases: [],
+      hasDraftChanges: statusOf(entry, layer, locale) !== "published",
       ...(blob ? { asset: blobField(blob) } : {}),
       ...(entry.deleted ? { deleted: true } : {}),
     };
@@ -282,7 +305,8 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     const draft = fieldsOf(entry, layer, locale);
     if (draft === null) return refused(404, "not_found", "variantNotFound", "The entry has nothing to publish in that language here.");
     const changes = fieldChanges(before, draft);
-    if (dryRun) return ok({ entry: viewOf(entry, layer, locale), draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null }, { "aronia-confirm-token": "ct_publish" });
+    const warnings: Json = changes.length === 0 ? [{ code: "nothingToPublish", path: null, message: "The entry is published as it is.", count: null, entries: null }] : [];
+    if (dryRun) return ok({ entry: viewOf(entry, layer, locale), draft: null, changes, sideEffects: [], warnings, links: { preview: null, admin: null, live: null }, undo: null }, { "aronia-confirm-token": "ct_publish" });
     entry.published.set(keyOf("shared", locale), copy(draft));
     entry.fields.set(keyOf("shared", locale), copy(draft));
     if (layer !== "shared") entry.fields.delete(keyOf(layer, locale));
@@ -353,6 +377,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
         updatedAt: now(),
         publishedAt: null,
         deleted: false,
+        by: actorJson,
       };
       const layer = layerOf(body["changeset"] ?? (body["target"] === "shared" ? null : body["changeset"]));
       const k = keyOf(layer, locale);
@@ -402,6 +427,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
         entry.fields.set(keyOf(layer, locale), next);
         entry.revision.set(keyOf(layer, locale), (entry.revision.get(keyOf(layer, locale)) ?? 2) + 1);
         entry.updatedAt = now();
+        entry.by = actorJson;
         options.notify();
       }
       const view = viewOf(entry, layer, locale)!;
@@ -462,9 +488,35 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
   return {
     handler,
     has: (id) => entries.has(id),
-    rows: (layer = "shared") => [...entries.values()].filter((e) => !e.deleted).map((e) => {
+    // One only a changeset has isn't in another layer.
+    rows: (layer = "shared") => [...entries.values()].filter((e) => !e.deleted && localesOf(e).some((l) => fieldsOf(e, layer, l) !== null)).map((e) => {
       const locale = e.localized ? "en" : null;
       return findRow(e, layer, locale);
     }),
+    heldIn: (changeset) =>
+      [...entries.values()].flatMap((entry): HeldEntry[] => {
+        const parts = localesOf(entry).flatMap((locale) => {
+          const fields = entry.fields.get(keyOf(changeset, locale));
+          if (fields === undefined) return [];
+          return [{ locale, revision: entry.revision.get(keyOf(changeset, locale)) ?? 1, changes: fieldChanges(publishedOf(entry, locale), fields), url: urlOf(entry, fields), fields }];
+        });
+        return parts.length === 0 ? [] : [{ id: entry.id, type: entry.type, title: titleOf(entry, parts[0]!.fields), created: entry.published.size === 0, parts }];
+      }),
+    moveInto: (id, changeset) => {
+      const entry = entries.get(id);
+      if (!entry) return;
+      for (const locale of localesOf(entry)) {
+        const from = keyOf("shared", locale);
+        const draft = entry.fields.get(from);
+        if (draft === undefined || fieldChanges(publishedOf(entry, locale), draft).length === 0) continue;
+        entry.fields.set(keyOf(changeset, locale), draft);
+        entry.revision.set(keyOf(changeset, locale), entry.revision.get(from) ?? 2);
+        entry.fields.delete(from);
+      }
+      options.notify();
+    },
+    publishIn: (changeset) => {
+      for (const entry of entries.values()) for (const locale of localesOf(entry)) if (entry.fields.has(keyOf(changeset, locale))) publish(entry, changeset, locale, false);
+    },
   };
 }

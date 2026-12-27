@@ -44,6 +44,8 @@ export interface I18n {
   percent(fraction: number): string;
   /** A list joined the language's way ("a, b and c"). */
   list(items: readonly string[]): string;
+  /** The same with React nodes (links) as its items. */
+  richList(items: readonly ReactNode[]): ReactNode;
   /** A list of alternatives joined the language's way ("a, b or c"). */
   listOr(items: readonly string[]): string;
   /** A content locale's language by name in the UI language ("Norwegian Bokmål" for `nb`), else the code. */
@@ -147,6 +149,8 @@ export function createI18n(lang: UiLanguage): I18n {
     number,
     percent: (fraction) => percents.format(fraction),
     list: (items) => lists.format(items),
+    richList: (items) =>
+      lists.formatToParts(items.map((_, i) => String(i))).map((part, i) => <Fragment key={i}>{part.type === "element" ? items[Number(part.value)] : part.value}</Fragment>),
     listOr: (items) => alternatives.format(items),
     languageName: (code, inSentence = false) => {
       try {

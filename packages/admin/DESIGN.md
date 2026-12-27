@@ -458,6 +458,15 @@ by the text, `spark` among them.
   visible. Modals over `--overlay`.
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
+- **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
+  title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
+  ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
+  lists under it have a 600 heading. A row that stops the publish stays
+  ticked, with "Untick it to publish the rest" last in its notice. An entry that needs another one says which, linked, with a
+  small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
+  ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
+  Cancel's place.
+- **A date to schedule for** (`.schedule-date`) has its weekday in `--text-2` beside it.
 - **A page is never wider than the window.** A grid that holds a person's content gives its columns `minmax(0, 1fr)`, and code in
   a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
@@ -612,8 +621,9 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
   a phone the buttons go under the words.
 
 ### The toast
-`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar: what was just done, **Undo**, and a
-close button. It never leaves by itself and there is one at a time; use it only where there is something to take back.
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar: what was just done, one action, and a
+close button. It never leaves by itself and there is one at a time. Use it where there is something to take back (**Undo**), and where
+the publish dialog is done: that it is live, or which changeset the work went to (**Open the changeset**).
 
 ### Diffs (M24-C)
 - **Rich text inline** (`.rich-diff`): one column on `--surface`. Inserted words are `<ins>` on `--added`, underlined in

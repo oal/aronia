@@ -171,8 +171,8 @@ internal static class Publisher
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
     /// problem found; with one it works in phases (entries, then routes) and collects them, going on to the next phase
-    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (a path that can't be
-    /// planned at all, or the move checks after the route checks, stop the phase at the first). Scheduled changesets are
+    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (paths that can't be
+    /// planned at all stop it before the route checks, and the move checks after those stop at the first). Scheduled changesets are
     /// checked after this by <see cref="ChangesetPublishing.ValidateNowAsync"/>, which collects only the first one broken.
     /// </summary>
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
@@ -610,22 +610,108 @@ internal static class Publisher
     /// </summary>
     /// <param name="rerouted">The types and sites a schema plan recomputes the routes of, when it is one (<see cref="ChangesetPublishing.GuardScheduledAsync"/>).</param>
     /// <param name="earlier">What the plan's own anchor moves found (<see cref="Routing.MoveAnchorAsync"/>).</param>
+    /// <param name="problems">
+    /// For entries published together (<c>entries.publish</c> with <c>with</c>): collects each entry's refusals and problems, instead of
+    /// throwing the first. With any in it, some of them from before the call perhaps, nothing is written and nothing returned. What isn't
+    /// about one of the entries (a scheduled changeset they would break) is thrown.
+    /// </param>
     public static async ValueTask<List<EntryPublication>> RunAsync(OperationContext ctx, IReadOnlyList<EntryPlan> plans, CancellationToken ct,
-        ChangesetPublishing.Rerouted? rerouted = null, IReadOnlyList<RouteRow>? earlier = null)
+        ChangesetPublishing.Rerouted? rerouted = null, IReadOnlyList<RouteRow>? earlier = null, ICollection<ChangesetProblem>? problems = null)
     {
-        // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
-        // through a changeset (schema actions recomputing routes are Aronia's own and need none).
-        Changesets.ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
         var outcomes = Prepare(ctx, plans, null);
-        // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
-        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var baseline = new FutureState(ctx) { Reroutes = rerouted is not null };
         var state = baseline.Clone();
-        await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
-        await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        if (problems is null)
+        {
+            // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
+            // through a changeset (schema actions recomputing routes are Aronia's own and need none).
+            ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
+            // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
+            await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
+            await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
+            await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        else if (!await CheckTogetherAsync(ctx, state, outcomes, problems, ct).ConfigureAwait(false))
+        {
+            return [];
+        }
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
+        await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
+    }
+
+    /// <summary>The entries the environment policy needs a person's approval for, each on its own, and then all of them (a policy of the host's may look at them together).</summary>
+    private static void CollectNeedingApproval(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, ICollection<ChangesetProblem> problems)
+    {
+        var before = problems.Count;
+        foreach (var entry in outcomes.Select(o => o.Before.Entry))
+        {
+            try
+            {
+                ChangesetReviews.EnsureDirectAllowed(ctx, [entry]);
+            }
+            catch (ProblemException ex) when (ex.Problem.Reason == "approvalRequired")
+            {
+                problems.Add(new ChangesetProblem(entry.Id, ex.Problem));
+            }
+        }
+        if (problems.Count == before)
+        {
+            ChangesetReviews.EnsureDirectAllowed(ctx, outcomes.Select(o => o.Before.Entry));
+        }
+    }
+
+    /// <summary>
+    /// The checks of entries published together, those one entry gets, against one future state: collects the problems of each. An entry
+    /// the actor may not publish has that refusal alone; one that needs an approval has its problems too, which an approval doesn't
+    /// solve. False when there are any.
+    /// </summary>
+    private static async ValueTask<bool> CheckTogetherAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes,
+        ICollection<ChangesetProblem> problems, CancellationToken ct)
+    {
+        CollectNeedingApproval(ctx, outcomes, problems);
+        var refused = await EntryLimits.RefusedPublishesAsync(ctx, outcomes, ct).ConfigureAwait(false);
+        foreach (var (entry, refusal) in refused)
+        {
+            problems.Add(new ChangesetProblem(entry, refusal));
+        }
+        var found = new List<ChangesetProblem>();
+        await ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);
+        var denied = refused.Select(r => (Guid?)r.Entry).ToHashSet();
+        foreach (var problem in found.Where(p => !denied.Contains(p.Entry)))
+        {
+            problems.Add(problem);
+        }
+        if (problems.Count > 0)
+        {
+            return false;
+        }
+        try
+        {
+            await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
+        {
+            // Asked again of each, to say which entry it is about.
+            foreach (var outcome in outcomes)
+            {
+                try
+                {
+                    await CheckWideningAsync(ctx, state, [outcome], ct).ConfigureAwait(false);
+                }
+                catch (ProblemException own) when (!Fail.IsBusy(own))
+                {
+                    problems.Add(new ChangesetProblem(outcome.After.Entry.Id, own.Problem));
+                }
+            }
+            if (problems.Count == 0)
+            {
+                throw;
+            }
+            return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -663,6 +749,55 @@ internal static class Publisher
         Visibilities.RequirePermissionToWiden(ctx, "Publishing it", widening.Count);
         // Grant limits: content.visibility where each widening entry will be (ADR 0033).
         await EntryLimits.RequireWideningAsync(ctx, widened, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Observes where the publish puts each entry that will be live, as validation planned it: its parent and its own key among its
+    /// siblings, its addresses, and its effective visibility. A confirm token binds to this result and not only to the entry's revisions,
+    /// which don't change when the page, or one above it, is moved, or when one above it changes its address or visibility.
+    /// A sibling's move changes none of it. Pages of which only the routes are recomputed (a schema plan) are left out.
+    /// </summary>
+    public static async ValueTask ObservePlacesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var placed = outcomes.Where(o => !o.Plan.OnlyReroutes && state.LiveKeys(o.After).Count > 0).ToList();
+        var effective = new Dictionary<Guid, string>();
+        foreach (var after in placed.Select(o => o.After))
+        {
+            // Up to the first page that isn't published here, then down. FutureState.EffectiveVisibilityAsync climbs placements alone,
+            // and a page that goes live for the first time has only its drafted place yet.
+            var climbed = new Stack<LoadedEntry>();
+            var met = new HashSet<Guid>();
+            string? above = null;
+            for (LoadedEntry? at = after; at is not null && met.Add(at.Entry.Id);)
+            {
+                if (effective.TryGetValue(at.Entry.Id, out above))
+                {
+                    break;
+                }
+                climbed.Push(at);
+                if (!at.Type.IsTreePage || at.CurrentParent is not { } parent)
+                {
+                    break;
+                }
+                at = state.Get(parent);
+                if (at is null)
+                {
+                    above = (await state.EffectiveVisibilityAsync(parent, ct).ConfigureAwait(false)).Encoded;
+                }
+            }
+            while (climbed.TryPop(out var page))
+            {
+                above = effective[page.Entry.Id] = Visibilities.Effective(page.Type, page.Visibility, above).Encoded;
+            }
+        }
+        foreach (var outcome in placed)
+        {
+            var after = outcome.After;
+            var key = after.Placement?.SortKey ?? after.Created?.SortKey ?? after.Created?.Order;
+            ctx.Observe($"place:{after.Entry.Id}", string.Join(";",
+                outcome.Routes.Select(r => $"{r.SiteId}:{r.Locale}:{r.Kind}:{r.Path}").Order(StringComparer.Ordinal)
+                    .Prepend($"{(after.Type.IsTreePage ? $"{after.CurrentParent}:{key}" : "")}:{effective[after.Entry.Id]}")));
+        }
     }
 
     /// <summary>A publish with unresolved conflict markers fails: someone must decide which value to keep.</summary>

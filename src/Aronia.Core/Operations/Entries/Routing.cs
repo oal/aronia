@@ -35,8 +35,8 @@ internal static class Routing
     /// once everything is planned, and then the moves the publish causes (subtrees and anchors) with the pages those bring to a
     /// redirect's path. Without
     /// <paramref name="problems"/> it throws the first problem found; with one it collects every route check's problem
-    /// (each page's reserved and taken checks, and each redirect), while a path that can't be planned at all ends the
-    /// phase there (later pages depend on it) and the move checks still stop at the first problem.
+    /// (each page's reserved and taken checks, and each redirect). Paths that can't be planned at all end the phase once every page
+    /// that doesn't depend on one of them was tried, and the move checks still stop at the first problem.
     /// </summary>
     public static async ValueTask PlanAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct,
         ICollection<ChangesetProblem>? problems = null)
@@ -75,16 +75,31 @@ internal static class Routing
         var followed = new List<(Guid Entry, IReadOnlyList<RouteRow> Moved)>();
         var anchors = new Dictionary<(string, string, string, Guid?), string?>();
         var following = new Queue<LoadedEntry>(follow.OrderBy(e => e.Type.IsTreePage ? 0 : 1).ThenBy(e => depths.GetValueOrDefault(e.Entry.Id)));
+        var unplanned = new HashSet<Guid>();
+        var treeFailed = false;
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
             await FollowAsync(before: outcome.After).ConfigureAwait(false);
+            // Without its parent's path a page has none, which says nothing of the page. The other pages may hang off any tree page
+            // (a mount), so they are left alone once one failed.
+            if (outcome.After.Type.IsTreePage ? outcome.After.CurrentParent is { } parent && unplanned.Contains(parent) : treeFailed)
+            {
+                unplanned.Add(outcome.After.Entry.Id);
+                continue;
+            }
             var (routes, failed) = await TryNamedAsync(outcome, () => PlanEntryAsync(ctx, state, outcome.After, ct), problems).ConfigureAwait(false);
             if (failed)
             {
-                // Working out the paths comes first: later pages depend on them, so it ends the phase.
-                return;
+                unplanned.Add(outcome.After.Entry.Id);
+                treeFailed |= outcome.After.Type.IsTreePage;
+                continue;
             }
             outcome.Routes = routes;
+        }
+        if (unplanned.Count > 0)
+        {
+            // Working out the paths comes first: the checks below compare all of them.
+            return;
         }
         await FollowAsync(before: null).ConfigureAwait(false);
         // Who holds each planned path in storage, read at once.
@@ -397,7 +412,7 @@ internal static class Routing
                 return fallback ? null : throw Fail.Validation(ValidationReason.ParentNotLive, "The entry can't be published",
                     $"The parent page '{parentId}' of '{entry.Id}' isn't published in '{locale}', so the page would have no URL there.",
                     "Publish the parent first (in this locale).",
-                    [new ProblemError("/sys/parent", "parentNotLive", $"The parent page isn't published in '{locale}'")],
+                    [new ProblemError("/sys/parent", "parentNotLive", $"The parent page isn't published in '{locale}'") { Target = parentId, Locale = locale }],
                     new ProblemFix("entries.publish", new JsonObject { ["entry"] = parentId.ToString() }));
             }
             return Make(RoutePaths.TreePath(site, locale, parentRoute.Path, slug));

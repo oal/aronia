@@ -8,6 +8,7 @@ import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
 import { ids as journal, SITE as journalSite } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
+import { publishingTogether } from "../testing/publishTogether.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
 
 type Body = { [key: string]: Json };
@@ -118,6 +119,39 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(host, "GET", at))["sys"] as Body)["status"]).toBe("published");
   });
 
+  it.each([
+    ["the journal", () => demoHost().handler],
+    ["the library", libraryWorld],
+  ])("publishes several of %s's edits together, sends one for approval and schedules one", async (_, world) => {
+    const host = world();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"]));
+    const edits = async () => (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const before = await edits();
+    expect(before.length).toBeGreaterThan(1);
+    const [first, second] = before.map((e) => String(e["id"]));
+    const make = async (entries: string[]) => {
+      const { body } = await send(host, "POST", "/changesets", { title: "Together" });
+      const id = String(body["id"]);
+      for (const entry of entries) {
+        expect(((await ask(host, "POST", `/entries/${entry}/publish?dryRun=true`, {}))["changes"] as Json[]).length).toBeGreaterThan(0);
+        await ask(host, "POST", `/changesets/${id}/entries?dryRun=true`, { entry, move: true });
+        await ask(host, "POST", `/changesets/${id}/entries`, { entry, move: true });
+      }
+      expect(((await ask(host, "GET", `/changesets/${id}`))["entries"] as Body[]).map((e) => e["id"]).sort()).toEqual([...entries].sort());
+      return id;
+    };
+    const asked = await make([first!]);
+    expect((await edits()).map((e) => e["id"])).not.toContain(first);
+    expect((await ask(host, "POST", `/changesets/${asked}/request-review`, {}))["state"]).toBe("in_review");
+    const both = await make([second!]);
+    await ask(host, "POST", `/changesets/${both}/schedule?dryRun=true`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["state"]).toBe("scheduled");
+    await ask(host, "POST", `/changesets/${both}/unschedule`, {});
+    expect(((await ask(host, "POST", `/changesets/${both}/publish`, {}))["changeset"] as Body)["state"]).toBe("published");
+    expect(((await ask(host, "GET", `/entries/${second}`))["sys"] as Body)["status"]).toBe("published");
+    expect((await ask(host, "POST", `/entries/${second}/publish?dryRun=true`, {}))["warnings"]).toMatchObject([{ code: "nothingToPublish" }]);
+  });
+
   it("names the section a grant is limited to", async () => {
     expect(((await ask(libraryWorld(), "GET", `/entries/${ids.news}`))["sys"] as Body)["title"]).toBe("News");
   });
@@ -214,6 +248,19 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+
+  it("publishes several edits together, as the publish dialog asks", async () => {
+    const host = publishingTogether(libraryWorld());
+    await ask(host, "PATCH", `/entries/${ids.about}`, { locale: "en", set: { title: "About the library" } });
+    const input = { with: [ids.contact] };
+    const dry = await ask(host, "POST", `/entries/${ids.about}/publish?dryRun=true`, input);
+    expect(dry["published"]).not.toBeNull();
+    expect((dry["with"] as Body[]).map((w) => w["entry"])).toEqual([ids.contact]);
+    const done = await ask(host, "POST", `/entries/${ids.about}/publish`, input);
+    expect(done["dryRun"]).toBe(false);
+    expect(done["published"]).not.toBeNull();
+    expect((await ask(host, "GET", `/entries/${ids.about}?locale=en`))["sys"]).toMatchObject({ status: "published" });
   });
 
   it("shows the seeded media as the starter blog's real photos", async () => {

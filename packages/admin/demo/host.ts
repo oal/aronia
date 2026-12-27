@@ -9,7 +9,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import { accessOf, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
-import { claude, claudeNb, ids, ingrid, manifest, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
+import { claude, claudeNb, ids, ingrid, manifest, nora, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
 import { createExtraEntries } from "./extra-entries.js";
 import { createPeopleHost, demoRoles } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
@@ -57,6 +57,7 @@ interface ChangesetState {
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
+  publishAt?: string | null;
   version: number;
   steps: Step[];
 }
@@ -332,6 +333,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       statuses: view.sys.locales.map((l) => ({ locale: l, status: statusOf(layer, l) })),
       lastEdit: { at: view.sys.updatedAt, by: ingrid },
       leases: [],
+      hasDraftChanges: view.sys.status !== "published",
     };
   };
 
@@ -367,7 +369,10 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
   // ---- Changesets ----
 
   const partsIn = (id: string) => LOCALES.filter((l) => drafts.has(`${id}|${l}`));
-  const contentHash = (id: string) => hashOf(partsIn(id).map((l) => `${l}:${canonical(drafts.get(`${id}|${l}`) as JsonValue)}`).join("|"));
+  // The other entries it holds (the publish dialog moves them in): from the store beside the article.
+  const heldIn = (id: string) => extra.heldIn(id);
+  const contentHash = (id: string) =>
+    hashOf([...partsIn(id).map((l) => `${l}:${canonical(drafts.get(`${id}|${l}`) as JsonValue)}`), ...heldIn(id).flatMap((e) => e.parts.map((p) => `${e.id}|${p.locale}:${canonical(p.fields as JsonValue)}`))].join("|"));
 
   const reviewOf = (cs: ChangesetState) => {
     const hash = contentHash(cs.id);
@@ -396,7 +401,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       kind: cs.kind,
       state: cs.state,
       owner: cs.owner,
-      publishAt: null,
+      publishAt: cs.publishAt ?? null,
       version: cs.version,
       contentHash: contentHash(cs.id),
       createdAt: cs.createdAt,
@@ -406,8 +411,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       failure: null,
       conflicts: 0,
       authors: [{ ...cs.owner, agent: cs.owner.client !== null, firstAt: cs.createdAt }],
-      entries:
-        parts.length === 0
+      entries: [
+        ...(parts.length === 0
           ? []
           : [
               {
@@ -418,14 +423,16 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
                 parts: parts.map((l) => ({ locale: l, revision: revisionOf(cs.id, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${cs.id}|${l}`) ?? null).map((c) => c.path), conflicts: [] })),
                 changes: [],
               },
-            ],
+            ]),
+        ...heldIn(cs.id).map((e) => ({ id: e.id, type: e.type, title: e.title, created: e.created, parts: e.parts.map((p) => ({ locale: p.locale, revision: p.revision, changedFields: p.changes.map((c) => c.path), conflicts: [] })), changes: [] })),
+      ],
       review: reviewOf(cs),
     };
   };
 
   const changesetDiff = (cs: ChangesetState) => {
     const parts = partsIn(cs.id);
-    const entries =
+    const article =
       parts.length === 0
         ? []
         : [
@@ -438,12 +445,13 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
               changes: [],
             },
           ];
+    const entries = [...article, ...heldIn(cs.id).map((e) => ({ entry: e.id, type: e.type, title: e.title, created: e.created, parts: e.parts.map((p) => ({ locale: p.locale, changes: p.changes, conflicts: [] })), changes: [] }))];
     return { changeset: cs.id, contentHash: contentHash(cs.id), state: cs.state, review: reviewOf(cs), total: entries.length, next: null, entries };
   };
 
   const publishPlan = (cs: ChangesetState, dryRun: boolean) => ({
     changeset: changesetView(cs),
-    entries: partsIn(cs.id).length === 0 ? [] : [{ entry: ids.article, type: "article", published: partsIn(cs.id).map((l) => ({ locale: l, version: `v-${l}`, number: versions.filter((v) => v.locale === l).length + 1 })), unpublished: [], lifecycle: "update", routes: partsIn(cs.id).map((l) => ({ site: SITE, locale: l, path: entryView(cs.id, l)!.sys.url })) }],
+    entries: [...(partsIn(cs.id).length === 0 ? [] : [{ entry: ids.article, type: "article", published: partsIn(cs.id).map((l) => ({ locale: l, version: `v-${l}`, number: versions.filter((v) => v.locale === l).length + 1 })), unpublished: [], lifecycle: "update", routes: partsIn(cs.id).map((l) => ({ site: SITE, locale: l, path: entryView(cs.id, l)!.sys.url })) }]), ...heldIn(cs.id).map((e) => ({ entry: e.id, type: e.type, published: e.parts.map((p) => ({ locale: p.locale, version: `v-${e.id}`, number: 2 })), unpublished: [], lifecycle: e.created ? "create" : "update", routes: e.parts.flatMap((p) => (p.url ? [{ site: SITE, locale: p.locale, path: p.url }] : [])) }))],
     dryRun,
     warnings: [],
   });
@@ -461,6 +469,19 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const version = addVersion({ locale: l, kind: "published", reason: null, note: null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: true, fields: copy(fields) });
       if (layer !== SHARED) comparedParts.set(layer, [...(comparedParts.get(layer) ?? []), { locale: l, before: replaced, after: version.id }]);
       addEvent({ type: "entry.published", changeset: layer === SHARED ? null : layer, actor: ingrid, at: now(), payload: { locale: l } });
+    }
+    notify();
+  };
+
+  /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
+  const moveInto = (entry: string, changeset: string) => {
+    if (entry !== ids.article) return extra.moveInto(entry, changeset);
+    for (const l of LOCALES) {
+      const draft = drafts.get(`${SHARED}|${l}`);
+      if (!draft) continue;
+      drafts.set(`${changeset}|${l}`, draft);
+      revisions.set(`${changeset}|${l}`, revisionOf(SHARED, l));
+      drafts.delete(`${SHARED}|${l}`);
     }
     notify();
   };
@@ -491,6 +512,11 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "preview.createToken",
     "changesets.list",
     "changesets.get",
+    "changesets.create",
+    "changesets.addEntry",
+    "changesets.schedule",
+    "changesets.unschedule",
+    "changesets.abandon",
     "changesets.diff",
     "changesets.validate",
     "changesets.requestReview",
@@ -582,6 +608,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         createdAt: ago(60 * 24 * 18),
         updatedAt: ago(60 * 30),
         publishedAt: ago(60 * 24 * 2),
+        draft: { alt: "A tent lit from outside at dusk, below dark hills on Fløyen" },
       },
       {
         id: assetIds.guide,
@@ -591,6 +618,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         createdAt: ago(60 * 24 * 10),
         updatedAt: ago(60 * 15),
         publishedAt: ago(60 * 24),
+        draft: { title: "A weekend in Bergen: the printable guide" },
+        by: nora,
       },
     ],
   });
@@ -683,10 +712,16 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const site = q.get("site");
       const text = (q.get("q") ?? "").trim();
       if (q.get("deleted")) return ok({ items: [], next: null });
+      const status = q.get("status");
+      const mine = q.get("editedBy") === "me";
+      const listed = (row: { [key: string]: Json }) =>
+        (status === null || (status === "draft" ? row["status"] === "unpublished" : status === "published" ? row["status"] !== "unpublished" : row["status"] === status)) &&
+        (!mine || ((row["lastEdit"] as { by: { id: string } } | null)?.by.id ?? null) === ingrid.id);
       const extras = extra.rows(layer).filter((row) => inType(row, types) && inSite(row, site) && matchesText(row, text));
       const article = inType({ type: "article", site: SITE }, types) && inSite({ site: SITE }, site) ? [summaryOf(layer, "en")] : [];
       const limit = Number(q.get("limit") ?? 20);
-      const items = [...article, ...extras]
+      const items = [...(article as unknown as { [key: string]: Json }[]), ...extras]
+        .filter(listed)
         .sort((a, b) => String((b as { updatedAt?: Json })["updatedAt"] ?? "").localeCompare(String((a as { updatedAt?: Json })["updatedAt"] ?? "")))
         .slice(0, Number.isFinite(limit) && limit > 0 ? limit : 20);
       return ok({ items, next: null });
@@ -785,7 +820,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const changes = changesBetween(published[locale] ?? null, fieldsIn(SHARED, locale));
       if (!dryRun) publishLayer(SHARED, [locale]);
       const view = entryView(SHARED, locale)!;
-      return ok({ entry: view, draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? { "aronia-confirm-token": "ct_publish" } : undefined);
+      const warnings = changes.length === 0 ? [{ code: "nothingToPublish", path: null, message: "The entry is published as it is.", count: null, entries: null }] : [];
+      return ok({ entry: view, draft: null, changes, sideEffects: [], warnings, links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? { "aronia-confirm-token": "ct_publish" } : undefined);
     }
     return undefined;
   };
@@ -806,6 +842,12 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       if (q.get("owner") === "me") return pick((c) => c.owner.id === ingrid.id && (q.get("state") === null || c.state === q.get("state")));
       if (q.get("state")) return pick((c) => c.state === q.get("state"));
       return pick(() => true);
+    }
+    if (segments.length === 1 && call.method === "POST") {
+      const id = `0195f3b0-0000-7000-8000-${(0xd000 + changesets.size).toString(16).padStart(12, "0")}`;
+      const made: ChangesetState = { id, title: typeof body["title"] === "string" ? body["title"] : "", description: null, kind: "named", state: "open", owner: ingrid, createdAt: now(), updatedAt: now(), publishedAt: null, version: 1, steps: [] };
+      changesets.set(id, made);
+      return created(changesetView(made));
     }
     const cs = changesets.get(segments[1] ?? "");
     if (!cs) return refused(404, "not_found", "changesetNotFound", "No changeset has that id.");
@@ -839,6 +881,25 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: null, publishedBy: null, visibility: "current" });
     }
     if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id), problems: [], problemCount: 0 });
+    if (action === "entries" && call.method === "POST") {
+      const entry = String(body["entry"] ?? "");
+      if (!dryRun) {
+        if (body["move"] === true) moveInto(entry, cs.id);
+        cs.version++;
+        cs.updatedAt = now();
+      }
+      return ok({ ...changesetView(cs), warnings: [] }, confirmed("ct_add"));
+    }
+    if (action === "schedule" || action === "unschedule") {
+      const publishAt = action === "schedule" && typeof body["publishAt"] === "string" ? body["publishAt"] : null;
+      const state = action === "schedule" ? "scheduled" : cs.steps.some((s) => s.kind === "approved") ? "approved" : "open";
+      if (!dryRun) Object.assign(cs, { state, publishAt });
+      return ok({ ...changesetView(cs), state, publishAt, warnings: [] }, confirmed("ct_schedule"));
+    }
+    if (action === "abandon") {
+      if (!dryRun) cs.state = "abandoned";
+      return ok({ ...changesetView(cs), state: "abandoned" }, confirmed("ct_abandon"));
+    }
     if (action === "request-review") {
       if (!dryRun) {
         cs.state = "in_review";
@@ -864,6 +925,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       if (dryRun) return ok(publishPlan(cs, true), confirmed("ct_publish"));
       const plan = publishPlan(cs, false);
       publishLayer(cs.id, partsIn(cs.id));
+      extra.publishIn(cs.id);
       cs.state = "published";
       cs.publishedAt = now();
       return ok({ ...plan, changeset: changesetView(cs) });

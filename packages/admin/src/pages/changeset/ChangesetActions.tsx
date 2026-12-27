@@ -4,7 +4,7 @@
 // through a dry run first and the real call carries its confirm token when the dry run gave one.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -13,11 +13,13 @@ import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
+import { lapseOf, type Lapse } from "../../editor/publish/sharedMove.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { changesetOffers, changesetTitle } from "../../model/review.js";
 import { PublishChangesetDialog } from "./PublishChangeset.js";
 import { PublishProblems } from "./PublishProblems.js";
-import { browserZone, formatInZone, timeZones, wallClockInputs, zonedInstant, zoneLabel } from "./zones.js";
+import { LapseNotice, ScheduleFields, useScheduleTime } from "./ScheduleFields.js";
+import { browserZone, formatInZone } from "./zones.js";
 
 type View = AuthoringResult<"changesets.get">;
 
@@ -275,49 +277,26 @@ export function RequestReviewDialog({ view, isOpen, onClose, onDone }: { view: V
   );
 }
 
-/** A default time for a new schedule: the next whole hour after an hour from now. */
-function defaultInstant(now: number): number {
-  const hour = 3_600_000;
-  return Math.ceil((now + hour) / hour) * hour;
-}
-
 export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; isOpen: boolean; onClose: () => void; onDone: (when: string) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const client = useQueryClient();
-  const own = useMemo(() => browserZone(), []);
-  const zones = useMemo(() => timeZones(own), [own]);
-  const [zone, setZone] = useState(own);
-  const [date, setDate] = useState("");
-  const [time, setTime] = useState("");
-  const [dry, setDry] = useState<{ at: string; token: string | null; rolesLapse: "signIn" | "removed" | null } | null>(null);
+  const when = useScheduleTime();
+  const { iso, own } = when;
+  const [dry, setDry] = useState<{ at: string; token: string | null; rolesLapse: Lapse | null } | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
   const [rechecked, setRechecked] = useState(false);
-  const ids = { date: useId(), time: useId(), zone: useId() };
   useEffect(() => {
     if (!isOpen) return;
     setRechecked(false);
-    const start = view.publishAt ? Date.parse(view.publishAt) : defaultInstant(Date.now());
-    const inputs = wallClockInputs(start, own);
-    setZone(own);
-    setDate(inputs.date);
-    setTime(inputs.time);
+    when.start(view.publishAt);
     setDry(null);
     setError(null);
   }, [isOpen]);
-  const instant = zonedInstant(date, time, zone);
-  const iso = instant ? instant.toISOString() : null;
-  // Each zone by its place and its offset on the chosen day (the IANA name stays the value), sorted by place.
-  const at = instant ? instant.getTime() : Date.now();
-  const day = Math.floor(at / 86_400_000);
-  const zoneOptions = useMemo(
-    () => zones.map((z) => ({ id: z, label: zoneLabel(z, i18n.lang, day * 86_400_000 + 43_200_000) })).sort((a, b) => a.label.localeCompare(b.label, i18n.lang)),
-    [zones, i18n.lang, day],
-  );
   // A dry run whenever the time settles: what the core says about publishing then (the time in the past, another
   // scheduled changeset in the way, an approval it needs), and the confirm token for exactly that time.
   useEffect(() => {
@@ -383,57 +362,14 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
             </Heading>
             <div className="dialog-body">
               <p>{t("schedule.text")}</p>
-              <div className="schedule-fields">
-                <div className="field">
-                  <label className="field-label" htmlFor={ids.date}>
-                    {t("schedule.date")}
-                  </label>
-                  <input id={ids.date} className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required data-testid="schedule-date" />
-                </div>
-                <div className="field">
-                  <label className="field-label" htmlFor={ids.time}>
-                    {t("schedule.time")}
-                  </label>
-                  <input id={ids.time} className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} required data-testid="schedule-time" />
-                </div>
-                <div className="field schedule-zone">
-                  <label className="field-label" htmlFor={ids.zone}>
-                    {t("schedule.zone")}
-                  </label>
-                  <select id={ids.zone} className="input native-select" value={zone} onChange={(e) => setZone(e.target.value)} data-testid="schedule-zone">
-                    {zoneOptions.map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.id === own ? t("schedule.zoneOwn", { zone: z.label }) : z.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              {instant ? (
-                <dl className="schedule-when" data-testid="schedule-when">
-                  <dt>{t("schedule.inZone", { zone: zoneLabel(zone, i18n.lang, at) })}</dt>
-                  <dd>{formatInZone(instant, zone, i18n.lang)}</dd>
-                  {zone !== own ? (
-                    <>
-                      <dt>{t("schedule.inYours", { zone: zoneLabel(own, i18n.lang, at) })}</dt>
-                      <dd data-testid="schedule-when-own">{formatInZone(instant, own, i18n.lang)}</dd>
-                    </>
-                  ) : null}
-                </dl>
-              ) : (
-                <p className="muted">{t("schedule.pick")}</p>
-              )}
+              <ScheduleFields when={when} />
               {checking ? <Loading label={t("schedule.checking")} /> : null}
               {rechecked && !checking && dry !== null ? (
                 <Notice tone="info" role="status" testId="schedule-rechecked">
                   <p>{t("publish.rechecked")}</p>
                 </Notice>
               ) : null}
-              {dry?.rolesLapse ? (
-                <Notice tone="warning" role="status" testId="schedule-roles-lapse">
-                  <p>{t(dry.rolesLapse === "removed" ? "schedule.rolesRemoved" : "schedule.rolesLapse")}</p>
-                </Notice>
-              ) : null}
+              {dry?.rolesLapse ? <LapseNotice lapse={dry.rolesLapse} /> : null}
               {error ? <PublishProblems error={error} changeset={view.id} /> : null}
             </div>
             <div className="dialog-actions">
@@ -522,10 +458,4 @@ export function AbandonDialog({ view, isOpen, onClose }: { view: View; isOpen: b
       </Modal>
     </ModalOverlay>
   );
-}
-
-/** Whether a schedule's warnings say that the person's right to publish won't count when it is due, and whether signing in helps. */
-function lapseOf(warnings: readonly { readonly code: string }[]): "signIn" | "removed" | null {
-  if (warnings.some((w) => w.code === "providerRemoved")) return "removed";
-  return warnings.some((w) => w.code === "providerRolesLapse") ? "signIn" : null;
 }

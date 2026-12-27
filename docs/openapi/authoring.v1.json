@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:060006da8f520ef59628b993cd782e711c2317a7db9b362b4962a4428d9ff70d"
+    "x-aronia-catalog-hash": "sha256:82f74a16a2bd1409f3b12d5b3113534346c577543ae720e774921cb7f5bb0d2b"
   },
   "servers": [
     {
@@ -1007,6 +1007,15 @@
             }
           },
           {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
+          },
+          {
             "name": "dryRun",
             "in": "query",
             "required": false,
@@ -1096,6 +1105,7 @@
           "not_found/changeset",
           "not_found/entry",
           "conflict/changesetNotOpen",
+          "conflict/revisionMismatch",
           "usage/badInput",
           "refused/draftLeased"
         ]
@@ -5035,7 +5045,7 @@
     "/entries/{entry}/publish": {
       "post": {
         "operationId": "entries.publish",
-        "summary": "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed.",
+        "summary": "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together.",
         "tags": [
           "entries"
         ],
@@ -5101,6 +5111,14 @@
                   "value": {
                     "locales": [
                       "nb"
+                    ]
+                  }
+                },
+                "example3": {
+                  "summary": "Publish a new page together with its new parent",
+                  "value": {
+                    "with": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"
                     ]
                   }
                 }
@@ -14079,6 +14097,12 @@
               "boolean",
               "null"
             ]
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -14666,6 +14690,12 @@
           "move": {
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
               "null"
             ]
           }
@@ -22929,6 +22959,69 @@
                   "routes"
                 ]
               },
+              "with": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "published": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "version": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "number": {
+                          "type": "integer"
+                        },
+                        "routes": {
+                          "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/published/properties/routes"
+                        },
+                        "parts": {
+                          "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/published/properties/parts"
+                        },
+                        "locales": {
+                          "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/published/properties/locales"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "number",
+                        "routes"
+                      ]
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/changes/items"
+                      }
+                    },
+                    "unchanged": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "type",
+                    "published",
+                    "changes",
+                    "unchanged"
+                  ]
+                }
+              },
               "moved": {
                 "type": [
                   "object",
@@ -23705,6 +23798,69 @@
                   "number",
                   "routes"
                 ]
+              },
+              "with": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "published": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "version": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "number": {
+                          "type": "integer"
+                        },
+                        "routes": {
+                          "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/published/properties/routes"
+                        },
+                        "parts": {
+                          "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/published/properties/parts"
+                        },
+                        "locales": {
+                          "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/published/properties/locales"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "number",
+                        "routes"
+                      ]
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/changes/items"
+                      }
+                    },
+                    "unchanged": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "type",
+                    "published",
+                    "changes",
+                    "unchanged"
+                  ]
+                }
               },
               "moved": {
                 "type": [
@@ -25728,6 +25884,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -26519,6 +26738,69 @@
               "number",
               "routes"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
           },
           "moved": {
             "type": [
@@ -27360,6 +27642,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesCreateResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesCreateResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesCreateResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesCreateResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -28084,6 +28429,69 @@
               "number",
               "routes"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesDeleteResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesDeleteResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesDeleteResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesDeleteResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
           },
           "moved": {
             "type": [
@@ -28962,6 +29370,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesDuplicateResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesDuplicateResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesDuplicateResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesDuplicateResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -29405,6 +29876,9 @@
                       "status"
                     ]
                   }
+                },
+                "hasDraftChanges": {
+                  "type": "boolean"
                 },
                 "lastEdit": {
                   "type": [
@@ -30760,6 +31234,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesMoveResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesMoveResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesMoveResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesMoveResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -30985,6 +31522,24 @@
               "boolean",
               "null"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "maxItems": 100
           }
         },
         "required": [
@@ -31554,6 +32109,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesPublishResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesPublishResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesPublishResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesPublishResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -31701,6 +32319,24 @@
               "boolean",
               "null"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "maxItems": 100
           }
         },
         "additionalProperties": false
@@ -32312,6 +32948,69 @@
               "number",
               "routes"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesReplacePartResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesReplacePartResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesReplacePartResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesReplacePartResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
           },
           "moved": {
             "type": [
@@ -33067,6 +33766,69 @@
               "number",
               "routes"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesRestoreResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesRestoreResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesRestoreResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesRestoreResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
           },
           "moved": {
             "type": [
@@ -33833,6 +34595,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -34142,6 +34967,9 @@
                           "status"
                         ]
                       }
+                    },
+                    "hasDraftChanges": {
+                      "type": "boolean"
                     },
                     "lastEdit": {
                       "type": [
@@ -35051,6 +35879,69 @@
               "number",
               "routes"
             ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
           },
           "moved": {
             "type": [
@@ -36109,6 +37000,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesUnpublishResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesUnpublishResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesUnpublishResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesUnpublishResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -36952,6 +37906,69 @@
               "routes"
             ]
           },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesUpdateResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesUpdateResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesUpdateResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesUpdateResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
           "moved": {
             "type": [
               "object",
@@ -37600,6 +38617,9 @@
                           "status"
                         ]
                       }
+                    },
+                    "hasDraftChanges": {
+                      "type": "boolean"
                     },
                     "lastEdit": {
                       "type": [
@@ -40870,6 +41890,9 @@
                             ]
                           }
                         },
+                        "hasDraftChanges": {
+                          "type": "boolean"
+                        },
                         "lastEdit": {
                           "type": [
                             "object",
@@ -41319,6 +42342,9 @@
                         "statuses": {
                           "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/statuses"
                         },
+                        "hasDraftChanges": {
+                          "type": "boolean"
+                        },
                         "lastEdit": {
                           "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/lastEdit"
                         },
@@ -41682,6 +42708,9 @@
                           "status"
                         ]
                       }
+                    },
+                    "hasDraftChanges": {
+                      "type": "boolean"
                     },
                     "lastEdit": {
                       "type": [
@@ -50737,7 +51766,12 @@
                 },
                 "locale": {
                   "type": "string",
-                  "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part)."
+                  "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part). With a target: the locale the target isn't live in."
+                },
+                "target": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "requiredRefNotLive and parentNotLive: the entry that must be live first, or be published with this one (entries.publish's with)."
                 }
               }
             }

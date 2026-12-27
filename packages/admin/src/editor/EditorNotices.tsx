@@ -1,7 +1,6 @@
 // What the person must know about the open entry (docs/spec/13-admin.md#notes). Over the bar, whatever has the stage: someone
-// else's edits here, work that moved into a changeset, conflicts, and what isn't saved. At the top of the form, what is
+// else's edits here, conflicts, and what isn't saved. At the top of the form, what is
 // always so of the entry: that it can only be read, or that its site has no preview.
-import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { throughAgent, useAdminClient, useSite } from "../app.js";
 import { Icon } from "../components/icons.js";
@@ -17,17 +16,12 @@ import type { EditorSession } from "./session.js";
 export function StripNotices({
   lease,
   onTakeOver,
-  movedTo,
-  onDismissMoved,
   session,
   model,
   type,
 }: {
   lease: LeaseState;
   onTakeOver: () => void;
-  /** The changeset a review request moved the shared draft into before it stopped. */
-  movedTo: { id: string; title: string } | null;
-  onDismissMoved: () => void;
   session: EditorSession;
   model: FormModel;
   type: TypeDef;
@@ -65,24 +59,6 @@ export function StripNotices({
             </Button>
           }
         />
-      ) : null}
-      {movedTo ? (
-        <Notice tone="info" role="status" testId="editor-moved" title={t("editor.moved.title")}>
-          <p>
-            {i18n.rich("editor.moved.text", {
-              changeset: (
-                <Link to="/changesets/$id" params={{ id: movedTo.id }} search={{}}>
-                  {movedTo.title}
-                </Link>
-              ),
-            })}
-          </p>
-          <div className="buttons">
-            <Button onPress={onDismissMoved} data-testid="editor-moved-dismiss">
-              {t("editor.moved.dismiss")}
-            </Button>
-          </div>
-        </Notice>
       ) : null}
       {leasedBy.length > 0 && lease.status === "mine" ? (
         <Notice tone="warning" testId="leased-by">

@@ -4232,30 +4232,229 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   ok("an agent's changeset was reviewed, worked in and edited, approved, dropped live by its next edit, approved again and published");
   await b.context.close();
 
-  // 6. Request review from the shared draft where the type needs approval (tags here): the draft moves into a new
-  // changeset sent for review, approved and published from its page.
+  // 6. Ask for approval from the shared draft where the type needs one (tags here): the draft moves into a new changeset
+  // that waits for approval, the tag stays open as that changeset has it, and a toast leads there.
   const tag = (await asOla("POST", "entries", { type: "tag", locale: "en", target: "shared", fields: { label: "Pruning" } })).entry.id;
   const directly = await fetch(`${host}/api/authoring/v1/entries/${tag}/publish?dryRun=true`, { method: "POST", headers: { Authorization: `Bearer ${olaToken}`, "Content-Type": "application/json" }, body: "{}" });
   if (directly.status !== 403 || (await directly.json()).reason !== "approvalRequired") fail(`publishing the tag directly isn't refused for approval (${directly.status})`);
   const c = await open({ authenticator: true });
   await c.page.goto(`${host}/admin/entries/${tag}?locale=en&mode=edit`);
   const request = c.page.getByTestId("editor-publish");
-  await request.filter({ hasText: "Request review" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Request review: ${await request.textContent().catch(() => "none")}`));
+  await request.filter({ hasText: "Ask for approval" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Ask for approval: ${await request.textContent().catch(() => "none")}`));
   await request.click();
   const dialog = c.page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-needs-approval").waitFor({ timeout: 10_000 });
-  await check(c.page, c.errors, "request review from the shared draft");
-  await shoot(c.page, "request-review-shared-draft-en-light-desktop");
+  await check(c.page, c.errors, "ask for approval from the shared draft");
+  await shoot(c.page, "ask-for-approval-en-light-desktop");
   await dialog.getByTestId("publish-request-confirm").click();
-  await c.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
-  const tagCs = c.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  const asked = c.page.getByTestId("toast");
+  await asked.filter({ hasText: "is waiting for approval. You find it under Changesets." }).waitFor({ timeout: 15_000 }).catch(() => fail("no toast says that the tag waits for approval"));
+  await c.page.waitForURL(new RegExp(`/admin/entries/${tag}\\?.*changeset=[0-9a-f-]{36}`), { timeout: 15_000 }).catch(() => fail(`the tag isn't open in its changeset after asking: ${c.page.url()}`));
+  const tagCs = c.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
+  await c.page.getByRole("textbox", { name: "Label" }).waitFor({ timeout: 15_000 });
+  await check(c.page, c.errors, "the tag in its changeset after asking for approval");
+  await shoot(c.page, "asked-for-approval-en-light-desktop");
+  await asked.getByRole("button", { name: "Open the changeset" }).click();
+  await c.page.waitForURL(new RegExp(`/admin/changesets/${tagCs}`), { timeout: 15_000 });
   const requested = await changesetOf(tagCs);
   if (requested.state !== "in_review" || !requested.entries.some((e) => e.id === tag)) fail(`the tag's changeset is ${requested.state} with ${JSON.stringify(requested.entries.map((e) => e.id))}`);
   await approve(c.page, tagCs);
   await publish(c.page, tagCs);
   if ((await asDev("GET", `entries/${tag}?locale=en`)).sys.status !== "published") fail("the tag isn't published after its changeset");
-  ok("Request review moved the tag's shared draft into a changeset in review; approved, it published");
+  ok("asking for approval moved the tag's shared draft into a changeset in review, with the tag still open there; approved, it published");
   await c.context.close();
+
+  // 6b. The publish dialog with several edits: a page with a problem stops the others until it is unticked, two pages go out
+  // together in one publish, a page that is live as it is says so, and one is scheduled.
+  const paths = await page("garden-paths", "Garden paths", "Which paths are open in winter.");
+  const orchardPage = await page("orchard-in-winter", "The orchard in winter", "Forty trees and a bench.");
+  // Its address is another live page's.
+  const taken = await page("visiting", "Visiting in winter", "Shorter days, warmer gloves.");
+  const states = async (...entries) => Promise.all(entries.map(async (e) => (await asDev("GET", `entries/${e}?locale=en`)).sys.status));
+  const before = (await asDev("GET", "changesets?state=published&limit=100")).items.map((x) => x.id);
+  const openDialog = async (p, entry) => {
+    await p.goto(`${host}/admin/entries/${entry}?locale=en`);
+    await p.getByTestId("editor-publish").click({ timeout: 15_000 });
+    const shown = p.getByTestId("publish-entry");
+    await shown.waitFor({ timeout: 10_000 });
+    return shown;
+  };
+  const rowOf = (shown, entry) => shown.locator(`[data-testid="publish-row"][data-entry="${entry}"]`);
+  const tick = async (shown, entry, state) => {
+    await rowOf(shown, entry).locator("label").click({ timeout: 15_000 });
+    await shown.locator(`[data-entry="${entry}"][data-state="${state}"]`).waitFor({ timeout: 15_000 }).catch(async () => fail(`the row is ${await rowOf(shown, entry).getAttribute("data-state")}, not ${state}: ${await rowOf(shown, entry).innerText()}`));
+  };
+  const e = await open();
+  const several = await openDialog(e.page, paths);
+  await several.locator(`[data-testid="publish-here"] [data-entry="${paths}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await several.getByRole("button", { name: "Publish this page", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish this page"));
+  await tick(several, orchardPage, "ready");
+  await tick(several, taken, "stopped");
+  if ((await rowOf(several, taken).getByTestId("publish-problems").getByRole("link").count()) === 0) fail("the refused page's problem has no link");
+  if (!(await rowOf(several, taken).locator("input").isChecked())) fail("the dialog unticked a page by itself");
+  await rowOf(several, taken).getByText("Untick it to publish the rest.").waitFor({ timeout: 5_000 });
+  if (await several.getByTestId("publish-confirm").isEnabled()) fail("the main button is on while a ticked page can't go out");
+  await check(e.page, e.errors, "publish dialog, one page stops the rest");
+  await shoot(e.page, "publish-stopped-en-light-desktop");
+  await rowOf(several, taken).locator("label").click();
+  await rowOf(several, orchardPage).and(several.locator('[data-state="ready"]')).waitFor({ timeout: 15_000 });
+  if (/aronia-admin/.test(await several.innerText())) fail("the dialog names the admin as the client of an edit");
+  await check(e.page, e.errors, "publish dialog with several pages");
+  await shoot(e.page, "publish-several-en-light-desktop");
+  await several.getByRole("button", { name: "Publish 2 pages", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish 2 pages"));
+  await e.page.keyboard.press("Control+Enter");
+  await e.page.getByTestId("toast").filter({ hasText: "2 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the two pages weren't published: ${await several.innerText().catch(() => "")}`));
+  if ((await states(paths, orchardPage, taken)).join() !== "published,published,unpublished") fail(`after publishing two pages: ${await states(paths, orchardPage, taken)}`);
+  const together = (await asDev("GET", "changesets?state=published&limit=100")).items.filter((x) => !before.includes(x.id));
+  if (together.length !== 0) fail(`the two pages went out through ${JSON.stringify(together.map((x) => x.title))}, not in one publish`);
+  await shoot(e.page, "published-several-en-light-desktop");
+  const same = await openDialog(e.page, paths);
+  await same.getByTestId("publish-nothing").filter({ hasText: "is the same as on the site" }).waitFor({ timeout: 15_000 });
+  await check(e.page, e.errors, "publish dialog with nothing to publish");
+  await e.context.close();
+  ok("two pages were published together with Ctrl+Enter, past one with a problem; a page live as it is says so");
+
+  // A new page under a new section under a new section: each step names the next one, and all go out at once. A page whose draft goes to a changeset
+  // while the dialog is open stops the publish, and isn't listed afterwards. A problem's link leads to its field.
+  const section = await page("workshops", "Workshops", "Learn with the gardeners.");
+  const course = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: section, locale: "en", target: "shared", fields: { slug: "winter", heading: "Winter workshops", summary: "January to March.", body: md("January to March.") } })).entry.id;
+  const lesson = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: course, locale: "en", target: "shared", fields: { slug: "grafting", heading: "Grafting apple trees", summary: "One evening in March.", body: md("One evening in March.") } })).entry.id;
+  const leaving = await page("frost-map", "The frost map", "Where the cold settles.");
+  const g = await open();
+  const pair = await openDialog(g.page, lesson);
+  const needs = rowOf(pair, lesson).getByTestId("publish-needs");
+  await needs.filter({ hasText: "Winter workshops" }).waitFor({ timeout: 15_000 });
+  await check(g.page, g.errors, "publish dialog, a page that needs another");
+  await shoot(g.page, "publish-needs-en-light-desktop");
+  await needs.getByTestId("publish-tick-with").click();
+  const above = rowOf(pair, course).getByTestId("publish-needs");
+  await above.getByRole("link", { name: "Workshops", exact: true }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the section doesn't say it needs the one above: ${await pair.innerText()}`));
+  await above.getByTestId("publish-tick-with").click();
+  await pair.locator(`[data-entry="${section}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await tick(pair, leaving, "ready");
+  const elsewhere = (await asOla("POST", "changesets", { title: "Frost" })).id;
+  await asOla("POST", `changesets/${elsewhere}/entries`, { entry: leaving, move: true });
+  await pair.getByRole("button", { name: "Publish 4 pages", exact: true }).click();
+  await pair.getByTestId("publish-changed").filter({ hasText: /^The frost map changed/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the draft that moved away didn't stop the publish: ${await pair.innerText().catch(() => "")}`));
+  if ((await states(section, lesson, leaving)).join() !== "unpublished,unpublished,unpublished") fail(`something went live past the draft that moved away: ${await states(section, lesson, leaving)}`);
+  await check(g.page, g.errors, "publish dialog, a page changed since it was ticked");
+  await shoot(g.page, "publish-changed-en-light-desktop");
+  await rowOf(pair, leaving).getByTestId("publish-away").getByRole("link", { name: "Frost", exact: true }).waitFor({ timeout: 5_000 });
+  await rowOf(pair, leaving).locator("label").click();
+  await pair.getByRole("button", { name: "Publish 3 pages", exact: true }).click();
+  await g.page.getByTestId("toast").filter({ hasText: "3 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the page and its sections weren't published: ${await pair.innerText().catch(() => "")}`));
+  if ((await states(section, course, lesson)).join() !== "published,published,published") fail(`the page and its sections are ${await states(section, course, lesson)}`);
+  const linked = await openDialog(g.page, taken);
+  await linked.getByTestId("publish-mine").or(linked.getByTestId("publish-others")).first().waitFor({ timeout: 15_000 });
+  if ((await rowOf(linked, leaving).count()) > 0) fail("a page whose draft moved to a changeset is still listed");
+  await rowOf(linked, taken).getByTestId("publish-problems").getByRole("link").first().click({ timeout: 15_000 });
+  await linked.waitFor({ state: "hidden", timeout: 10_000 });
+  await until("the problem's link didn't put the focus in a field of the form", () => g.page.evaluate(() => document.activeElement?.matches("input, textarea, [contenteditable=true]") === true && document.activeElement.closest("[role=dialog]") === null));
+  await g.context.close();
+  await asDev("POST", `changesets/${elsewhere}/abandon`, {});
+  ok("a page went out with the two sections it needs, a draft that moved away stopped the publish, and a problem's link led to its field");
+
+  // Settings that require a new journal page go out with it. Norwegian on a page whose parent is in English only says so and
+  // offers nothing, since no edit would put the parent there. A section in a changeset is said to be there, by its name.
+  const journal = (await asOla("POST", "entries", { type: "newsPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug: "garden-journal", heading: "The garden journal" } })).entry.id;
+  const had = (await asDev("GET", "entries?type=siteSettings&site=main")).items[0]?.id ?? null;
+  const oldJournal = had === null ? null : (await asDev("GET", `entries/${had}`)).fields.newsPage.id;
+  const settings = had ?? (await asOla("POST", "entries", { type: "siteSettings", site: "main", target: "shared", fields: { newsPage: journal } })).entry.id;
+  if (had !== null) await asOla("PATCH", `entries/${had}`, { target: "shared", set: { newsPage: journal } });
+  const h = await open();
+  const needy = await openDialog(h.page, settings);
+  const wants = rowOf(needy, settings).getByTestId("publish-needs");
+  await wants.filter({ hasText: "The garden journal" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the settings don't name the journal they need: ${await needy.innerText()}`));
+  await wants.getByTestId("publish-tick-with").click();
+  await needy.getByRole("button", { name: "Publish 2 entries", exact: true }).click({ timeout: 15_000 });
+  await h.page.getByTestId("toast").filter({ hasText: "2 entries are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the settings and the journal weren't published: ${await needy.innerText().catch(() => "")}`));
+  if ((await states(settings, journal)).join() !== "published,published") fail(`the settings and the journal are ${await states(settings, journal)}`);
+
+  const child = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: paths, locale: "en", target: "shared", fields: { slug: "gravel", heading: "Gravel paths", summary: "Dry in all weathers.", body: md("Dry in all weathers.") } })).entry.id;
+  await asDev("POST", `entries/${child}/publish`, {});
+  await asOla("POST", `entries/${child}/locales`, { locale: "nb", from: "en", target: "shared", fields: { heading: "Grusstier" } });
+  const english = await openDialog(h.page, child);
+  const lacks = rowOf(english, child).getByTestId("publish-needs");
+  await lacks.filter({ hasText: "Garden paths, which isn't on the site in Norwegian Bokmål yet. It has no unpublished edits that would put it there." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
+  if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
+  await check(h.page, h.errors, "publish dialog, a parent in English only");
+  await shoot(h.page, "publish-needs-language-en-light-desktop");
+
+  const nursery = (await asOla("POST", "changesets", { title: "Nursery launch" })).id;
+  const held = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug: "nursery", heading: "The nursery", summary: "Seedlings.", body: md("Seedlings.") } })).entry.id;
+  const seedlings = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: held, locale: "en", target: "shared", fields: { slug: "seedlings", heading: "Seedlings for sale", summary: "From April.", body: md("From April.") } })).entry.id;
+  await asOla("POST", `changesets/${nursery}/entries`, { entry: held, move: true });
+  const waiting = await openDialog(h.page, seedlings);
+  await rowOf(waiting, seedlings).getByTestId("publish-needs").filter({ hasText: /The nursery, .* is in the changeset Nursery launch/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which changeset has the section: ${await waiting.innerText()}`));
+  await shoot(h.page, "publish-needs-changeset-en-light-desktop");
+
+  // An edit saved right before the press isn't published unseen: the dialog says so, and the next press takes it.
+  const pond = await page("pond", "The pond", "Frogs from March.");
+  const pressed = await openDialog(h.page, pond);
+  await rowOf(pressed, pond).and(pressed.locator('[data-state="ready"]')).waitFor({ timeout: 15_000 });
+  await asDev("PATCH", `entries/${pond}`, { target: "shared", locale: "en", set: { summary: "Frogs from April." } });
+  await pressed.getByTestId("publish-confirm").click();
+  await pressed.getByTestId("publish-changed").filter({ hasText: "The pond" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`an edit saved right before the press didn't stop the publish: ${await pressed.innerText().catch(() => "")}`));
+  if ((await states(pond)).join() !== "unpublished") fail(`the page went live with an edit nobody had seen: ${await states(pond)}`);
+  await pressed.getByRole("button", { name: "Publish this page", exact: true }).click();
+  await until("the page wasn't published at the second press", async () => (await states(pond)).join() === "published");
+
+  // Nor does a page go live at an address nobody saw: moved while the dialog is open, it is shown with its new one.
+  const bench = await page("bench", "A bench in the shade", "Under the apple tree.");
+  const moving = await openDialog(h.page, bench);
+  await rowOf(moving, bench).filter({ hasText: "/bench" }).and(moving.locator('[data-state="ready"]')).waitFor({ timeout: 15_000 });
+  await asDev("POST", `entries/${bench}/move`, { parent: pond, target: "shared" });
+  await moving.getByTestId("publish-schedule").click();
+  await moving.getByTestId("schedule-date").fill("2030-12-02");
+  await moving.getByTestId("schedule-time").fill("09:00");
+  await moving.getByTestId("publish-schedule-confirm").click();
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
+  await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
+  await moving.getByTestId("publish-confirm").click();
+  await movedNotice("/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved right before the press didn't stop the publish: ${await moving.innerText().catch(() => "")}`));
+  if ((await states(bench)).join() !== "unpublished") fail(`the page went live at an address nobody had seen: ${await states(bench)}`);
+  await check(h.page, h.errors, "publish dialog, a page moved meanwhile");
+  await shoot(h.page, "publish-moved-en-light-desktop");
+  await moving.getByRole("button", { name: "Publish this page", exact: true }).click();
+  await until("the moved page wasn't published at the second press", async () => (await states(bench)).join() === "published");
+  await h.context.close();
+  // As they were, for the flows after this one.
+  await asDev("POST", `changesets/${nursery}/abandon`, {});
+  if (oldJournal !== null) {
+    await asOla("PATCH", `entries/${settings}`, { target: "shared", set: { newsPage: oldJournal } });
+    await asDev("POST", `entries/${settings}/publish`, {});
+  } else await asDev("POST", `entries/${settings}/unpublish`, {});
+  ok("settings went out with the journal they require, and what a page needs was named where it lacks a language or is in a changeset, and an edit or a move right before the press was shown first");
+
+  const later = await page("winter-hours", "Winter hours", "Open ten to three.");
+  const f = await open({ lang: "nb", theme: "dark", device: "phone" });
+  const small = await openDialog(f.page, later);
+  await small.locator(`[data-entry="${later}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await check(f.page, f.errors, "publish dialog (nb, dark, phone)");
+  await shoot(f.page, "publish-dialog-nb-dark-phone");
+  await small.getByTestId("publish-schedule").click();
+  await small.getByTestId("schedule-date").fill("2030-12-02");
+  await small.getByTestId("schedule-time").fill("09:00");
+  await small.getByTestId("schedule-weekday").filter({ hasText: "mandag" }).waitFor({ timeout: 5_000 }).catch(() => fail("the date doesn't name its weekday"));
+  await check(f.page, f.errors, "publish dialog, schedule (nb, dark, phone)");
+  await shoot(f.page, "publish-schedule-nb-dark-phone");
+  await small.getByTestId("publish-schedule-confirm").click();
+  await f.page.waitForURL(/changeset=[0-9a-f-]{36}/, { timeout: 15_000 });
+  const laterCs = f.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
+  const scheduled = await changesetOf(laterCs);
+  if (scheduled.state !== "scheduled" || Date.parse(scheduled.publishAt) !== Date.parse("2030-12-02T08:00:00Z")) fail(`the page's changeset is ${scheduled.state} for ${scheduled.publishAt}`);
+  await f.page.getByTestId("toast").waitFor({ timeout: 10_000 });
+  await check(f.page, f.errors, "the page in its scheduled changeset (nb, dark, phone)");
+  await shoot(f.page, "scheduled-nb-dark-phone");
+  await f.page.setViewportSize({ width: 320, height: 640 });
+  const sideways = await f.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (sideways > 1) fail(`the entry scrolls sideways at 320 px with the toast (${sideways}px)`);
+  await shoot(f.page, "scheduled-nb-dark-320");
+  await f.context.close();
+  await asDev("POST", `changesets/${laterCs}/unschedule`, {});
+  await asDev("POST", `changesets/${laterCs}/abandon`, {});
+  ok("a page was scheduled from the publish dialog on a phone, in Norwegian and dark, and stayed open in its changeset");
 
   // 7. Entries that exist only as a shared draft, seen from a changeset: marked in the library and the tree, and added
   // there.
@@ -8266,7 +8465,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   if ((await resolve("/old-size-chart")).kind === "redirect") fail("the redirect works before it is published");
   await trace.getByRole("button", { name: "Publish the redirect from /old-size-chart" }).click();
   const dialog = a.page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Publish", exact: true }).and(a.page.locator(":enabled")).click({ timeout: 15_000 });
+  await dialog.getByTestId("publish-confirm").and(a.page.locator(":enabled")).click({ timeout: 15_000 });
   await a.page.locator('[data-testid="address-trace"][data-outcome="page"]').waitFor({ timeout: 15_000 });
   const answer = await resolve("/old-size-chart");
   if (answer.kind !== "redirect" || !answer.location.endsWith("/which-size")) fail(`the site answers ${JSON.stringify(answer)} at /old-size-chart`);

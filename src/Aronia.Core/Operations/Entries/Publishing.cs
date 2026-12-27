@@ -98,7 +98,7 @@ internal static class Publishing
         throw Fail.Validation(ValidationReason.RequiredRefNotLive, "The entry can't be published",
             string.Join(" ", missing.Select(m => $"'{m.Ref.Path}' of '{after.Entry.Id}' requires '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'.").Distinct()),
             "Publish the referenced entries first (in the locale or its fallbacks), or point the references elsewhere.",
-            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "requiredRefNotLive", $"'{m.Ref.Path}' points to '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'") { Target = m.Ref.Target })],
+            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "requiredRefNotLive", $"'{m.Ref.Path}' points to '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'") { Target = m.Ref.Target, Locale = m.Key.Locale })],
             new ProblemFix("entries.publish", new JsonObject { ["entry"] = first.Target.ToString() }));
     }
 
