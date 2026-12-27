@@ -1,7 +1,7 @@
 # 13 Admin
 
 The goal: an editor who never opens a terminal writes, illustrates, translates, reviews and publishes a site's content
-in the browser, and sees and approves the work agents did. The admin is v2, the admin cut ([12](12-roadmap.md#v2-milestones)).
+in the browser, and sees and approves the work agents did.
 
 The admin is a surface, not a second system. It calls the Authoring API only, holds no rules, and can do nothing the
 CLI and MCP can't ([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it seems to apply (a required
@@ -85,8 +85,7 @@ given `tabindex="-1"`), once the router has settled on the page; a page whose he
 second gets focus on `main` instead. The phone menu moves focus to its first link when it opens, and closes on Escape
 or a press outside it, focus going back to its button (after a press outside, only when focus landed nowhere).
 Scheduled publishes on Home come from `changesets.list` with `sort=publishAt`, soonest first, as the host orders them.
-An entry whose end time the worker was refused keeps its published state and shows the problem from `entries.find`'s
-`publishUntilFailed`.
+An entry whose end-time takedown was refused shows its problem on Home.
 
 *As built (M16-B)*: the header is gone; the frame (`components/Shell.tsx`, [Look and layout](#look-and-layout)) holds
 the same things. The sidebar (an `aside` named "Sidebar") has the mark and "Aronia" (a link to Home), the site switcher
@@ -133,7 +132,7 @@ another page meanwhile. A part of a page in use never reloads it: the rich-text 
 
 ### The admin follows the chosen site
 
-With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the **site switcher** offers **All sites**
+With more than one site the **site switcher** offers **All sites**
 and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
 else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
 chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
@@ -874,14 +873,14 @@ publishing does.
   is **Request review**: it moves the entry's shared drafts into a new changeset (`changesets.addEntry` with `move`,
   which forks and discards in one transaction) and opens the changeset to request review.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
-- **Publish until** is beside Publish: the entry's end time (or chosen languages') is `sys.publishUntil` and can be set with
-  `publishUntil` on `entries.publish` or with `entries.setPublishUntil`, cancelled with null, and recorded in a changeset as
-  its own change. `sys.publishUntilEntry` and `sys.publishUntilLocale` say which of the entry's own time and the language's produced the effective `sys.publishUntil`, so the editor changes the right one. Where an approval is needed, the time is part of what is approved. When the worker is refused at the
-  time, the entry stays live and keeps its time: `sys.publishUntilFailed` shows the problem in the editor, and `entries.find`
-  summaries (`publishUntil`, `publishUntilEntry`, `publishUntilLocale`, `publishUntilFailed`, and the `publishUntilFailed=true` filter) show it on Home. A page with live pages below it needs each of them to
-  end no later, and the time is refused where the unpublish would be ([03](03-content-model.md#publish-until)). The
-  scheduled changeset's time and the entry's end time are one timeline: an end time runs first, except that a changeset
-  due at the same moment as a part's old end time that sets or clears that time is the later will and the part stays up.
+- **Publish until** is beside Publish: the entry's end time (or chosen languages') can be set with `publishUntil` on
+  `entries.publish` or with `entries.setPublishUntil`, cancelled with null, and recorded in a changeset as its own
+  change. Where an approval is needed, the time is part of what is approved. When the worker is refused at the time, the
+  entry stays live and keeps its time, and the editor shows the problem; Home lists it with the `publishUntilFailed`
+  filter. A page with live pages below it needs each of them to end no later, and the time is refused where the unpublish
+  would be ([03](03-content-model.md#publish-until)). The scheduled changeset's time and the entry's end time are one
+  timeline: an end time runs first, except that a changeset due at the same moment as a part's old end time that sets or
+  clears that time is the later will and the part stays up.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for
   confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
   builds a confirmation of its own.
@@ -1847,7 +1846,7 @@ and `schemaHost`.
 
 The route for an open changeset is built (M24-A2), and a published changeset's (M24-B: the version overlay and `changesets.compare` in
 M24-B1, the admin's side in M24-B2); the pictures, the inline diffs and Home's panel came
-with M24-C, which finished M24 ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
+with M24-C, which finished M24. A changeset's
 page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
 change, as they were and as they will be. The author checking their own work before publishing uses the same page.
 
@@ -2783,7 +2782,7 @@ other new operations run through `aronia op` (MCP tools of their own come with t
 
 *As built (M11-A2)*: the list view's pages (one type, by last edit or title, with or without a status and a locale)
 cost the page plus an index range over `entries.find`'s sort keys, and in a changeset's view plus the
-changeset's own entries ([06](06-api.md#finding-entries), [docs/perf/v2.md](../perf/v2.md)); untitled entries sort
+changeset's own entries ([06](06-api.md#finding-entries)); untitled entries sort
 last in both directions; `locale` means a variant there with every status, `scheduled` included. *#497*: the title
 order is the language sort key's byte order on both storages (docs/plans/sorting.md), and old title cursors are
 `badInput`.
@@ -2813,7 +2812,7 @@ tree](06-api.md#searching-entries-and-the-authoring-tree)). Choices the table le
   as a `Blob` (routes whose success isn't JSON are marked `file` in the generated module).
 - The CLI gained `search`, `tree [site] [--drafts]` (unpublished pages hidden unless `--drafts`), `duplicate` and
   `discard`; the MCP tools `search` and `diff_versions` come from the catalog.
-- The verifier's M11-B findings: `editedBy` is an index range over the keys' `editor` ([docs/perf/v2.md](../perf/v2.md));
+- The verifier's M11-B findings: `editedBy` is an index range over the keys' `editor`;
   agents' changesets have empty titles with the owner's name and client on the wire; actors carry display names;
   `changesets.list` sorts by publish time; bulk seeds write the find keys (`refresh_entry_find_keys`); a site's or
   type's refresh of the keys and a writer's refresh at commit exclude each other through an advisory lock; and the

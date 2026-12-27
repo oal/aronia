@@ -696,6 +696,57 @@ public sealed class SyncTests : IDisposable
         }
     }
 
+    /// <summary>The step that publishes the sync changeset binds its token to where the pages are placed here (docs/spec/06-api.md#dry-runs).</summary>
+    [Theory]
+    [InlineData("above", true)]
+    [InlineData("visibility", true)]
+    [InlineData("sibling", false)]
+    public async Task An_agents_token_for_the_syncs_publish_binds_to_where_its_pages_are_placed(string change, bool stale)
+    {
+        await using var source = await SourceAsync();
+        var home = await Routes.PageAsync(source, "home");
+        var alpha = await Routes.PageAsync(source, "alpha", home);
+        var beta = await Routes.PageAsync(source, "beta", home);
+        var section = await Routes.PageAsync(source, "section", alpha);
+        var sibling = await Routes.PageAsync(source, "sibling", section);
+        await WaitForFeedAsync(source, items => Shows(items, sibling, i => i.Live));
+        await using var target = await TargetAsync(source);
+        await PullAsync(target);
+        var page = await Routes.PageAsync(source, "page", section);
+        await WaitForFeedAsync(source, items => Shows(items, page, i => i.Live), await CursorAsync(target));
+
+        using var agent = target.CreateAuthoringClient();
+        agent.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+        agent.DefaultRequestHeaders.Add("Aronia-Client", "claude");
+        var input = new JsonObject { ["source"] = "prod" };
+        string? token = null;
+        for (var i = 0; i < 20 && token is null; i++)
+        {
+            var dry = (await agent.PostJson("sync/pull?dryRun=true", input.DeepClone())).Expect(HttpStatusCode.OK);
+            token = dry.Header("Aronia-Confirm-Token");
+            if (token is null)
+            {
+                (await agent.PostJson("sync/pull", input.DeepClone())).Expect(HttpStatusCode.OK);
+            }
+        }
+        Assert.NotNull(token);
+
+        (await (change switch
+        {
+            "above" => Routes.MoveAsync(target, alpha, new JsonObject { ["parent"] = beta }),
+            "visibility" => target.Authoring.PostConfirmed($"entries/{alpha}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") }),
+            _ => Routes.MoveAsync(target, sibling, new JsonObject { ["parent"] = beta }),
+        })).Expect(HttpStatusCode.OK);
+        var reply = await agent.PostJson("sync/pull", input.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token));
+        if (stale)
+        {
+            reply.Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+            reply = await agent.PostConfirmed("sync/pull", input.DeepClone());
+        }
+        Assert.Equal("published", (string?)reply.Expect(HttpStatusCode.OK).Json["step"]);
+        Assert.Equal(page, await Routes.EntryAtAsync(target, change == "above" ? "/beta/alpha/section/page" : "/alpha/section/page") ?? (change == "visibility" ? page : null));
+    }
+
     [Fact]
     public async Task On_a_restored_database_nothing_is_pulled_until_it_is_adopted()
     {

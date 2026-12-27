@@ -57,7 +57,7 @@ internal sealed partial class PostgresContentStore
         var fallback = new List<(string Locale, string Body)>();
         var fallbackAt = new List<int>();
         // Without JIT: the planner estimates the per-locale branches far above what they cost, and compiling the statement
-        // added about 20 ms to a search (docs/perf/v2.md). One batch, one round trip; fallback snippets then one more.
+        // added about 20 ms to a search. One batch, one round trip; fallback snippets then one more.
         await using (var batch = await BatchAsync(ct).ConfigureAwait(false))
         {
             batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));

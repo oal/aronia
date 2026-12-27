@@ -538,7 +538,7 @@ plan that recomputes a type's routes or documents, the publish of a large change
   [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#waiting-730)). A plan's run waits as long as it takes. The site's reads have connections of their own, and the
   admin's reads, files and tokens not seen before have the two thirds left. Saves of the entries the operation locked one by one before it took the
   one lock (for a changeset publish whose pages' sections tip it over, every entry in the changeset) wait on connections, as they did before.
-  A plan over 40,000 pages takes about a minute ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)), so deploy such a change when few people edit.
+  A plan over 40,000 pages takes about a minute, so deploy such a change when few people edit.
 - **To let editors save meanwhile**, raise `max_locks_per_transaction` on the Postgres server (it takes a restart) until a quarter of the product above is more
   than the entries: 1,700 for 40,000 with 100 connections. Each lock takes a few hundred bytes of shared memory.
 - **`unavailable`/`lockTableFull`** means the server had no room for a lock all the same, as other databases and applications on it

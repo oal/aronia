@@ -168,8 +168,12 @@ internal static class ChangesetPublishing
         return (next, problem?.Problem);
     }
 
-    private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
-        bool deciding = false, DateTimeOffset? at = null)
+    private static ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
+        bool deciding = false, DateTimeOffset? at = null) =>
+        deciding ? RunSimulationAsync(ctx, changeset, state, deciding, at, ct) : ctx.UnobservedAsync(() => RunSimulationAsync(ctx, changeset, state, deciding, at, ct));
+
+    private static async ValueTask<(FutureState? State, ProblemException? Problem)> RunSimulationAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, bool deciding,
+        DateTimeOffset? at, CancellationToken ct)
     {
         try
         {
@@ -182,12 +186,36 @@ internal static class ChangesetPublishing
             if (deciding)
             {
                 await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
+                if (state.Entries.Count == 0 || !await ObservePlacesNowAsync(ctx, changeset, ct).ConfigureAwait(false))
+                {
+                    await Publisher.ObservePlacesAsync(ctx, next, outcomes, ct).ConfigureAwait(false);
+                }
             }
             return (next, null);
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             return (null, ex);
+        }
+    }
+
+    /// <summary>
+    /// Observes where the changeset's entries would be if it were published now, although changesets are scheduled before it. False when it
+    /// can't be published without those: then it is what it makes of the state they leave that counts.
+    /// </summary>
+    private static async ValueTask<bool> ObservePlacesNowAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    {
+        try
+        {
+            var outcomes = Publisher.Prepare(ctx, await LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false), changeset.Id);
+            var now = new FutureState(ctx);
+            await Publisher.ValidateAsync(ctx, now, outcomes, changeset.Id, ct).ConfigureAwait(false);
+            await Publisher.ObservePlacesAsync(ctx, now, outcomes, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
+        {
+            return false;
         }
     }
 
@@ -529,6 +557,7 @@ internal static class ChangesetPublishing
         if (publishing)
         {
             await Publisher.CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publisher.ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
         var endTimesChanged = outcomes.Any(o => o.Plan.PublishUntilChanges.Any(c => c.Value is not null));

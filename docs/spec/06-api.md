@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; since issue 828 `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -141,7 +141,7 @@ The catalog today:
 | `entries.restore` | Write | `POST /entries/{entry}/restore` |
 | `entries.whereUsed` | Read | `GET /entries/{entry}/references` (*M14-B*: `changeset`, `limit`, `cursor`, and each item's `summary`; [Where used](#where-used)) |
 | `entries.move` | Publish | `POST /entries/{entry}/move` (`parent`, `root`, `after`, `before`, `changeset`, `target`). *M14-A2*: `after`/`before` may name an unpublished sibling (its draft sort key); moving a published page in the shared draft needs the dry run's confirm token (`needs_confirmation`/`confirmTokenRequired`), and the result's `moved` (`routes`: `entry`, `site`, `locale`, `from`, `to`, the first 100; `total`) lists the addresses that change, each old one redirecting; an unplaced page (a new drafted parent and draft key) or a move recorded in a changeset needs none. *M14-A3*: the token binds to the pages that move with it, their routes and the target parent's routes, and the key it lands at, so a child published under the page or the target parent renamed and published after the dry run makes it stale (`conflict`/`approvalStale`); a neighbour that shares its sort key with other siblings has them re-keyed instead of a `noRoomBetween` ([03](03-content-model.md#entries)) |
-| `entries.setPublishUntil` | Publish | *As built (issue 828)*: `POST /entries/{entry}/publish-until` (`publishUntil`, a time or null to cancel; `locales`, null/absent for the whole entry; `changeset`, `target`). Recorded in a changeset as a `publishUntil` change (applied when it publishes, visible in `changesets.diff`'s `publishUntil` parts), or applied now through publishing; makes no version, needs `content.publish` and the approval a publish needs. The MCP tool is `set_publish_until` ([03](03-content-model.md#publish-until)) |
+| `entries.setPublishUntil` | Publish | `POST /entries/{entry}/publish-until` (`publishUntil`, a time or null to cancel; `locales`, null or absent for the whole entry; `changeset`, `target`). Recorded in a changeset as a `publishUntil` change (applied when it publishes, visible in `changesets.diff`), or applied now through publishing; makes no version, needs `content.publish` and the approval a publish needs ([03](03-content-model.md#publish-until)) |
 | `entries.setVisibility` | Write | *As built (M20-A)*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20)). `entries.create` takes `visibility` too (needing `content.visibility` unless it is `["public"]`). The result's `visibility` has `before`, `after`, `widens`, the first 100 `pages` (each `entry`, `before`, `after`, `widens`) and `count`; the MCP tool is `set_entry_visibility` |
 | `entries.singleton` | Read | `GET /singletons/{type}` (`site`, `key`, `locale`, `changeset`) |
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
@@ -240,7 +240,7 @@ the actor doesn't read is `not_found`/`changeset`, as an unknown id, from every 
 bound to the changeset and checked, otherwise `usage`/`badCursor`) and `total` (how many entries the diff covers: the
 changeset's entries, 0 once it is published or abandoned, when its drafts are gone and the diff is empty).
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
-computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
+computing it still reads every draft in it), so a reader of several pages
 (the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid`,
 the `problem` publishing would raise first, every problem as `problems` (each `{ entry, problem }`, at most 100; the
 entry is null when the problem names none) and `problemCount`, the full number. Validation runs in phases (entries,
@@ -252,7 +252,7 @@ one problem, but its hint points a changeset of more than one entry at `changese
 visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
-`entries.setVisibility`'s dry run is. An entry with recorded `publishUntil` changes carries `publishUntil.parts` (`locale`, null for the whole entry; `before`, `after`), and the parts' end times are in its content hash only when set. `changesets.publish` returns the changeset and, per entry, the versions written,
+`entries.setVisibility`'s dry run is. An entry with recorded `publishUntil` changes carries `publishUntil.parts` (`locale`, null for the whole entry; `before`, `after`). `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -279,8 +279,7 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 
 ### Comparing a changeset (M24)
 
-([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
-[plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
+([13](13-admin.md#comparing-on-the-pages-m24)). The admin compares a changeset on its pages, before and after, in two preview frames.
 Published-only tokens are built (M24-A1), and version overlays and `changesets.compare` (M24-B1).
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
@@ -409,13 +408,12 @@ two can never collide:
 - Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
-  Responses that return an entry carry the revision as their `ETag`. Since issue 828 `entries.get`'s `sys` carries
-  `publishUntil` (the effective end time for the locale read: the earlier of the entry's and its variant's),
-  `publishUntilEntry` (the entry's own time) and `publishUntilLocale` (the locale's variant's own time), beside
-  `publishUntilFailed` (the problem recorded when the worker was refused at its time, while the time stands) and
-  `publishUntilChanged` (true when the layer's changeset records an end-time change); `entries.find` summaries carry
-  `publishUntil`, `publishUntilEntry`, `publishUntilLocale` and `publishUntilFailed` too, and filter with
-  `publishUntilFailed=true|false`.
+  Responses that return an entry carry the revision as their `ETag`. `entries.get`'s `sys` carries `publishUntil`
+  (the effective end time for the locale read: the earlier of the entry's and its variant's), `publishUntilEntry`
+  (the entry's own time) and `publishUntilLocale` (the locale's variant's own time), beside `publishUntilFailed` (the
+  problem recorded when the worker was refused at its time, while the time stands) and `publishUntilChanged` (true when
+  the layer's changeset records an end-time change). `entries.find` summaries carry `publishUntil`, `publishUntilEntry`,
+  `publishUntilLocale` and `publishUntilFailed`, and filter with `publishUntilFailed=true|false`.
 
 ### Refs (identifiers in input)
 
@@ -604,7 +602,17 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   changeset publishes nothing, so its dry run has no token and its real call needs none. It is bound to a
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
-  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
+  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown.
+  **Confirm tokens bind to where a page is placed.** The token of a publish (`entries.publish`, `changesets.publish`, a
+  `plans.apply` or `migrations.run` that publishes, a sync's publish) also binds to where each entry is placed once it is live: its
+  parent and place there, its addresses and its effective visibility. A page moved after the dry run, or a page above it
+  moved, renamed or given another visibility, makes the token stale. The move or creation of a sibling doesn't, and neither does
+  another publish elsewhere, a scheduled changeset's included. A plan chooses the places among the siblings of the pages it creates and moves when it
+  is applied, so its token binds to its steps for those, not to the place they got in the dry run.
+  `changesets.schedule` binds to where a publish now would put the entries; when only the changesets scheduled before it make
+  that possible, to where it puts them after those. `entries.unpublish` and `entries.delete` bind to what goes: the page's parent and the addresses it
+  loses, and for a delete the unpublished pages under it that its warning names, in no order. A plan over the dry-run limit
+  shows no places, so its token binds to the plan and to the content of a changeset it goes on with. The same pattern covers plan tokens, seals and drift fingerprints.
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
@@ -1172,8 +1180,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
-  full, so its cost is the page plus the rows it steps over, not the type's entries ([docs/perf/v2.md](../perf/v2.md):
-  about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
+  full, so its cost is the page plus the rows it steps over, not the type's entries (about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
   (`changeset`) the entries the changeset doesn't touch are read from the published view the same way, and the
   changeset's own entries (its drafts, structural changes and draft documents, and the entries made in it) are walked
   with their sort keys computed as the changeset has them, so the cost is bounded by the page plus the changeset's
@@ -1195,7 +1202,7 @@ a draft write becomes searchable after the indexer's interval, as publishing doe
 layer's drafted documents from them and every other entry's from `search_documents`; each lookup is cut at the newest
 1 000 matches per locale before ranking, so ranking, snippets and summaries cost a bounded number of rows. The index
 lookup itself still grows with the matches: a word every page has costs about 42 ms at 100 000 pages, a rare one
-3–5 ms ([docs/perf/v2.md](../perf/v2.md)). The cursor is the last match's rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
+3–5 ms. The cursor is the last match's rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
 never published is searched in its shared draft's search documents (a third side per locale, cut the same way), and
 its summary carries `layer: "shared"` ([Finding entries](#finding-entries)).
 
@@ -1735,7 +1742,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   budget runs out first: each page steps over at most `Aronia:Query:TreeBudget` pages (2 000 by default) that the
   reader can't see, and probes at most that many children for `hasChildren`. Pages not live in the locale cost
   nothing: they have no row in the tree index. So a page's cost follows the page and the budget, never the size or
-  shape of the tree (docs/perf/v1-readiness.md, finding 3: about 1–4 ms of statement for a page of 500 on a site of
+  shape of the tree (about 1–4 ms of statement for a page of 500 on a site of
   100 000 or 960 000 pages, at any position in the walk).
 - **Cursors** are sealed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
   path of (sort key, id) pairs from the root down to where the page ended, up to 64 levels: about 140 characters one
@@ -1758,8 +1765,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
-  any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows; docs/perf/v1-readiness.md, the paged
-  tree). Layers can together put a page under its own descendant (a changeset's move against a later publish,
+  any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows). Layers can together put a page under its own descendant (a changeset's move against a later publish,
   [03](03-content-model.md#entries)): a child already on the walk's path is left out, so a `root` inside such a loop lists
   each page at most once, and from the top the loop's pages are in no tree.
 - **Cache tags:** `r:{site}:{locale}` and `e:{id}` for each page returned.
@@ -1861,7 +1867,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   a type asked for and admits the reader, by what the document says now. (On Postgres a published search without `where` sorts its
   matches newest first, of the types asked for by their search documents, and looks them up in the documents only until it has
   1 000; with `where` it joins them all first, since the filter's index may find the few documents at once. The
-  result is the same; [numbers](../perf/search-cut.md).) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
+  result is the same.) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
   match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before at most
@@ -1999,8 +2005,7 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
 
 ### GraphQL
 
-[ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md). **GraphQL ships in v1**; the v0 dogfood cut serves
-REST only ([12 Roadmap](12-roadmap.md#left-out-of-v0)). GraphQL and REST are two syntaxes for the same **query
+[ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md). GraphQL and REST are two syntaxes for the same **query
 engine**. A GraphQL selection set and a REST `select` compile to the same query plan, run as the same batched SQL over
 published documents, pass the same visibility check and produce the same cache tags.
 

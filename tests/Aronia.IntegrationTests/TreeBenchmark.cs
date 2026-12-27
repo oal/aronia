@@ -13,7 +13,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The paged tree and the routes listing on the spike's shapes (docs/perf/v1-readiness.md, findings 3 and 19): the walk's
+/// The paged tree and the routes listing on the spike's shapes: the walk's
 /// statement time (<c>EXPLAIN ANALYZE</c>, JIT off, best of five) and a page's time through the engine (the walk, the
 /// documents and shaping, in process; p50 of 15) for pages of 500. Runs only with <c>ARONIA_PERF=1</c>.
 /// </summary>

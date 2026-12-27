@@ -302,7 +302,7 @@ internal sealed partial class PostgresContentStore
         await RefreshFindKeysAsync(ct).ConfigureAwait(false);
         var titleKeys = query.Sort == EntrySorts.Title && query.Changeset is not null ? await ReadTitleKeysAsync(query, ct).ConfigureAwait(false) : "[]";
         // Without JIT: a changeset's walk of its own entries is estimated far above what it costs, and compiling the
-        // statement took about 20 ms a page (docs/perf/v2.md). One batch, one round trip.
+        // statement took about 20 ms a page. One batch, one round trip.
         await using var batch = await BatchAsync(ct).ConfigureAwait(false);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
         var find = new NpgsqlBatchCommand(FindSql(query));
@@ -726,7 +726,7 @@ internal sealed partial class PostgresContentStore
         // The placements probe is a scalar subquery in placements_children's order, not an EXISTS: in an EXISTS the planner,
         // which expects a parent's children to be many, picks a sequential scan that stops at the first child (and drops an
         // ORDER BY ... LIMIT 1), and a leaf has none, so each probe read the whole table (about 0.35 ms a page item at
-        // 10 000 pages; docs/perf/v2.md). Ordered, a sequential scan would have to read everything, so the index wins.
+        // 10 000 pages). Ordered, a sequential scan would have to read everything, so the index wins.
         var rows = await ListAsync(
             """
             SELECT x.id FROM unnest($2::uuid[]) AS x(id)

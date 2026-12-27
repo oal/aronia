@@ -12,9 +12,12 @@ and writes from other processes would never reach webhooks.
   - `entry.created`, `entry.draftSaved`, `entry.moved`, `entry.deleted`, `entry.restored`;
   - `changeset.created`, `changeset.reviewRequested`, `changeset.approved`, `changeset.scheduled`,
     `changeset.published` (the affected entries, parts, versions, routes and cache tags), `changeset.failed`;
-    `entry.publishUntilChanged` (the parts whose end time changed, with their times now) and `entry.publishUntilFailed`
-    (the worker could not take the entry down at its time; the entry stays live and keeps its time, the problem is on the part);
-  - Taking an entry or a language down clears its end time, and `entry.unpublished` is the only event that says so: no `entry.publishUntilChanged` follows it. A takedown at an end time is Aronia's own act even when a scheduled changeset publishes the same entry in the same transaction: its `entry.unpublished` has the system actor and no changeset, and the changeset's own events carry its author.
+    `entry.publishUntilChanged` (the parts whose end time changed) and `entry.publishUntilFailed` (a takedown the
+    worker was refused; the entry stays live with its time, the problem on the part);
+  - Taking an entry or a language down clears its end time, and `entry.unpublished` is the only event that says so. A
+    takedown at an end time is Aronia's own act even when a scheduled changeset publishes the same entry in the same
+    transaction: its `entry.unpublished` has the system actor and no changeset, and the changeset's own events carry
+    its author.
   - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
     As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
@@ -478,14 +481,11 @@ A small scheduler kept in the database, with no external dependency.
   publishing, runs and the search indexer stay their own loops: they are state machines over their own tables and
   must run whether or not jobs are enabled.
 - **Scheduled publishing is not a job.** It is changeset state, processed by a dedicated worker loop that is always
-  on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). As built: `DueWorkPublisher` in
-  the domain core, run through `ScheduledPublisher` by a hosted service in processes with the `worker` role every
-  `Aronia:Worker:ScheduledPublishingInterval` (default 5 s) on the host's `TimeProvider`. An unlocked check comes
-  first, so an idle worker never takes the publish lock. It then processes due end times and changesets in time order:
-  each due changeset tries the joint plan with the takedowns due at its moment, under the publish lock and its own lock,
-  as the actor who scheduled it (whose rights are checked again); what remains due comes down in bounded batches, and
-  changesets whose joint plan was refused are validated alone on what is stored, failing with a generic problem when
-  the database refuses the data.
+  on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). It processes due end times and
+  changesets in time order. Each due changeset tries the joint plan with the takedowns due at its moment as the actor
+  who scheduled it, whose rights are checked again; what remains due comes down in bounded batches, and a changeset
+  whose joint plan was refused is validated alone on what is stored, failing with a generic problem when the database
+  refuses the data.
 
 ### Jobs with input (M18-A)
 

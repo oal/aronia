@@ -456,10 +456,27 @@ public sealed class OperationContext
     /// </summary>
     public void Observe(string key, string value)
     {
-        if (_sealed)
+        if (!_sealed && !_unobserved)
         {
-            return;
+            Record(key, value);
         }
+    }
+
+    /// <summary>
+    /// <see cref="Observe"/> for what a publish worked out before it writes, which counts after <see cref="SealObservations"/> too: a plan
+    /// seals before it publishes what its steps wrote, and where the publish puts it still depends on the state around it. The value
+    /// must be the same in a dry run and its real call: no version id, and no other id made in this call without <see cref="ObserveAs"/>.
+    /// </summary>
+    public void ObservePlanned(string key, string value)
+    {
+        if (!_unobserved)
+        {
+            Record(key, value);
+        }
+    }
+
+    private void Record(string key, string value)
+    {
         foreach (var (id, alias) in _aliases)
         {
             key = key.Replace(id, alias, StringComparison.Ordinal);
@@ -470,12 +487,34 @@ public sealed class OperationContext
 
     private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private bool _sealed;
+    private bool _unobserved;
+
+    /// <summary>
+    /// Runs work whose reads aren't part of what a confirm token binds to: checking that a publish breaks no scheduled changeset reads
+    /// those changesets, which the answer doesn't show, and one of them may publish or change before the real call checks them again.
+    /// </summary>
+    internal async ValueTask<T> UnobservedAsync<T>(Func<ValueTask<T>> work)
+    {
+        var before = _unobserved;
+        _unobserved = true;
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            _unobserved = before;
+        }
+    }
 
     /// <summary>
     /// Stops recording observed state: what the operation reads from here on is what it wrote itself (a plan publishing
     /// the changeset its steps just wrote), which a dry run and its real call can't share (new version ids).
     /// </summary>
     public void SealObservations() => _sealed = true;
+
+    /// <summary>Whether <see cref="SealObservations"/> was called: the operation publishes what it wrote itself.</summary>
+    public bool ObservationsSealed => _sealed;
 
     /// <summary>
     /// Records an id this operation generated (a plan's new changeset) under a stable name in the observed state, so a

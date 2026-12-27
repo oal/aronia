@@ -1006,12 +1006,19 @@ internal sealed class FutureState
     /// <summary>A stored fallback route (full path), cached for the validation.</summary>
     public async ValueTask<RouteRow?> StoredFallbackRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct)
     {
+        var routes = await StoredRoutesAsync(entryId, ct).ConfigureAwait(false);
+        return routes.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+    }
+
+    /// <summary>An entry's stored canonical and fallback routes (full paths), as prefetched (<see cref="PrefetchRoutesAsync"/>) or read now.</summary>
+    public async ValueTask<IReadOnlyList<RouteRow>> StoredRoutesAsync(Guid entryId, CancellationToken ct)
+    {
         if (!_stored.Routes.TryGetValue(entryId, out var routes))
         {
             routes = await _ctx.Content.GetEntryRoutesAsync(entryId, ct).ConfigureAwait(false);
             _stored.Routes[entryId] = routes;
         }
-        return routes.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+        return routes;
     }
 
     /// <summary>A stored placement, cached for the validation.</summary>

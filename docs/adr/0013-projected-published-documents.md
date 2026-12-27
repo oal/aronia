@@ -74,7 +74,7 @@ statements whatever the overlap), merged and projected in memory, on the Query A
 `statement_timeout` applies (a timeout is `unavailable`/`queryTimeout`). Above `Aronia:Query:OverlayLimit` overlapping
 entries (default 200) the rest read as their highest layer has them, and the response says so: an `overlayLimited`
 warning in `meta.warnings` and `Aronia-Overlay: limited; left-out=N`. A preview of a very large stack degrades instead
-of getting slower with every entry; docs/perf/m4.md has the measurements. Caching the overlay per stack and layer
+of getting slower with every entry. Caching the overlay per stack and layer
 revisions was considered and left out: at about 0.2 ms per merged entry it isn't needed yet, and it would need a
 revision per layer that every write bumps.
 

@@ -43,7 +43,7 @@ Names and columns are a starting point, not a final DDL.
 | Table | Key columns | Notes |
 |---|---|---|
 | `entries` | `id uuid`, `type text`, `site_id null`, `lifecycle` (`active`, `deleted`), `created_at`, `created_by_actor`, `revision bigint`, `created_in null`, `singleton_key null` | Identity, and the entry's revision sequence: every write to any of its parts (publishes included) takes the next number, so a read combining the invariant part and a variant has one revision. Writers of an entry are serialised by the entry lock (below). `created_in` names the changeset an entry was created in while it exists only there. `singleton_key` is a singleton's key in its site (empty, or a keyed singleton's value), unique per type and site. |
-| `parts` | `(entry_id, locale)` with `locale = ''` for the invariant part; `published_version_id`, `published_at`, `first_published_at`, `revision`, `field_revisions jsonb`, `published_revision`, `published_field_revisions jsonb`, `publish_until timestamptz null`, `publish_until_failure jsonb null`, `publish_until_retry_at timestamptz null`, `publish_until_attempts integer` | One row per invariant part or variant. `revision` is the revision of the part's authoring view and `field_revisions` the revision at which each field's view last changed. They live on the part, not the draft, so a stale patch is checked against changes made before a publish or a discarded draft; a publish that changes the base under the shared draft (a changeset's) bumps the fields whose view changes. `published_revision` and `published_field_revisions` do the same for the published view, which is what a changeset reads for a part it hasn't forked. `publish_until` is the published part's end time ([03](03-content-model.md#publish-until)); the partial index `parts_publish_until` serves the worker and timeline lookups. `publish_until_failure` and `publish_until_retry_at` keep a refused attempt and its backoff; `publish_until_attempts` counts them. Versions hold no end time. |
+| `parts` | `(entry_id, locale)` with `locale = ''` for the invariant part; `published_version_id`, `published_at`, `first_published_at`, `revision`, `field_revisions jsonb`, `published_revision`, `published_field_revisions jsonb`, `publish_until timestamptz null`, `publish_until_failure jsonb null`, `publish_until_retry_at timestamptz null`, `publish_until_attempts integer` | One row per invariant part or variant. `revision` is the revision of the part's authoring view and `field_revisions` the revision at which each field's view last changed. They live on the part, not the draft, so a stale patch is checked against changes made before a publish or a discarded draft; a publish that changes the base under the shared draft (a changeset's) bumps the fields whose view changes. `published_revision` and `published_field_revisions` do the same for the published view, which is what a changeset reads for a part it hasn't forked. `publish_until` is the part's end time ([03](03-content-model.md#publish-until)); `publish_until_failure` and `publish_until_retry_at` keep a refused attempt and its wait; `publish_until_attempts` counts them. Versions hold no end time. |
 | `versions` | `id uuid`, `entry_id`, `locale`, `number`, `kind` (`published`, `checkpoint`), `data jsonb`, `parent_id` (placement), `schema_hash`, `parent_version_ids uuid[]`, `changeset_id null`, `actor`, `created_at`, `reason null` (`save`, `autosave`, `review`; set exactly for checkpoints), `note null` | Immutable. Inserted only. Full snapshots. A checkpoint's `changeset_id` is its draft's layer (null for the shared draft); a published version's is the changeset that published it. `number` is one sequence per part across both kinds. Indexed by `(entry_id, created_at DESC, number DESC, id DESC)` for history, checkpoints by layer and by age, and published versions by changeset (a partial index, so deciding a changeset's sites doesn't read its checkpoints). |
 | `drafts` | `(entry_id, locale, changeset_id)` with `changeset_id` null for the **shared draft** (`UNIQUE NULLS NOT DISTINCT`); `revision bigint`, `data jsonb` (full snapshot), `parent_id` (the drafted tree parent; a tree page's place is its drafted place, below), `changed_fields text[]`, `bases jsonb` (field → the published version it was based on), `conflicts jsonb`, `field_revisions jsonb null`, `updated_by_actor`, `updated_at` | Mutable. `changed_fields` is recomputed against the base on every write. In v1 it lists top-level fields. `conflicts` holds the conflict markers (`field`, `base`, `published`, `theirs`, `mine`, `at`). `field_revisions` is a changeset draft's view revisions (null for the shared draft, whose live on the part). Checkpoints are copied to `versions` (an explicit save, the autosave history; [03](03-content-model.md#history)). |
 | `draft_places` | `entry_id` (cascades with the entry), `parent_id null`, `sort_key text COLLATE "C" null` | *M14-A4*: a tree page's **drafted place** in the shared draft, while it has no placement (never published, unpublished in every locale, or deleted): the parent the shared draft's tree shows it under and its sort key among its siblings there ([03](03-content-model.md#entries)). One row per such page outside changesets, apart from its drafts, so nothing that throws a draft away (an edit undone, `drafts.discard`, a rebase) loses the place ([#drafted-places](#drafted-places)). A changeset's places are its `create` and `move` changes. |
@@ -106,15 +106,13 @@ A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
   window over them), then filters and sorts, and reads every match. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2)
   … OR (… AND id > last)` with Postgres's null placement. Counts always read every match. On Postgres a listing whose filter has an
   `ancestor` term, its count and its preview-stack form run without JIT (`set_config('jit', 'off', true)` in the same batch, local to the
-  batch's transaction), since from two ancestor terms the estimate can jump past `jit_above_cost`
-  ([docs/perf/listing-ranges.md](../perf/listing-ranges.md#listings-filtered-by-ancestor-710)). `entries/counts` runs without JIT always.
+  batch's transaction), since from two ancestor terms the estimate can jump past `jit_above_cost`. `entries/counts` runs without JIT always.
 
 **What a merged page costs** is its ranges times the page, when the site is read in its own order. The worst case is a
 range that gives few rows of what it holds: a later locale whose entries have a variant earlier in the chain that the
 reader doesn't see or the filter doesn't match, or one translated whole but published long after the translation. It is
 read once to its end, with one key probe for each row the filter and reader keep: never more than the listing's matches
-once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor);
-what a large one gains is measured in [docs/perf/listing-ranges.md](../perf/listing-ranges.md).
+once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor).
 
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
@@ -145,8 +143,7 @@ excerpted from the text kept with the search document ([10](10-platform.md#searc
 excerpts from the whole stored document in SQL and, when the cut leaves out a rich-text searchable field, sends a document cut to the
 searchable fields for the snippet's section; SQLite reads the document for both. Neither is ever returned in the hit's `fields`. Reference
 stubs are already cut to what they show (`ReferencedRow.Whole`); whole documents of expanded references are still read
-whole. A `*` or absent selection returns documents unchanged. Measured in
-[docs/perf/typed-reads.md](../perf/typed-reads.md) and [docs/perf/storage-cut.md](../perf/storage-cut.md).
+whole. A `*` or absent selection returns documents unchanged.
 
 As built (M4-B), `QuerySql.Relation(StackSource)` reads the published documents no layer of the stack has a row for
 (`NOT EXISTS` against `draft_documents`), `UNION ALL` the layers' rows, `DISTINCT ON (site_id, entry_id, locale, type)`
@@ -199,7 +196,7 @@ schema hash no longer applied is refused with `conflict`/`previewOutdated`, and 
 `overlay_documents` and `overlay_routes` (with their indexes in SQLite's `Statistics.cs`);
 the stored overlay is `StackOverlay.Stored` on a `StackSource` with `Versions`, which Postgres reads through a relation on the layer
 id and SQLite copies into the stack's temporary tables with one `INSERT … SELECT` each. The builder is `VersionOverlayBuilder`, the
-sides `PublicationHistory`. Measured in [docs/perf/m24-overlay.md](../perf/m24-overlay.md): on Postgres a read through it costs what
+sides `PublicationHistory`. On Postgres a read through it costs what
 a stack's does at 1, 50 and 500 entries, and building takes about 0.1 ms an entry.
 
 A published-only preview reads the published source, not a stack with no layers: the stack's statement keeps Postgres from using the
@@ -313,8 +310,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
   then the entry. Draft writes to the shared draft lock only the entry. An agent's first write, when it has no open per-client changeset yet, takes an advisory lock on its owner key
   first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
   so a concurrent first write finds the new changeset and locks it in the usual order. The due-work worker takes
-  the publish lock, then a due changeset's lock and reads it again, then every entry of that moment or batch in one
-  entry lock; one transaction takes down at most 500 entries.
+  the publish lock, then the lock of a changeset it joins, then the entries it locks in one entry lock.
 - **Very many entries.** Every transaction that locks entries also tries for, in the same statement, a share of one lock that covers them all, and
   without one gives up and runs again later. One that comes to more entries than a quarter of Postgres' lock table takes that lock exclusively instead of one per entry
   ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179),

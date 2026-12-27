@@ -1,13 +1,10 @@
 # 09 Security
 
-This page describes v1. The v0 dogfood cut has a local developer identity, personal access tokens, read and preview
-tokens, and a minimal OAuth flow for the remote MCP, signed in through one OIDC provider. It has no built-in users,
-passkeys or approvals, and its environment policy defaults to development-like rules
-([12 Roadmap](12-roadmap.md#left-out-of-v0)). M8-A (v1) added built-in users with passkeys, optional passwords,
+M8-A (v1) added built-in users with passkeys, optional passwords,
 identity providers in general, invitations and recovery by email, and users and roles as operations (as built,
 below); M8-B1 the rest of the OAuth server (dynamic registration, remembered consent, connections as operations, the
 device flow, service clients); M8-B2 approvals, step-up and the environment policy's approval rules (as built,
-below). The principles below hold in both.
+below). The principles below hold for all of these.
 
 ## Principles
 
@@ -664,8 +661,7 @@ them here (`users.disable`).
 
 ### Grant limits (M21)
 
-Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md), research in
-[subtree-access.md](../research/subtree-access.md)); M21-A built it in the core and M21-B the admin's side. A grant's
+Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md)); M21-A built it in the core and M21-B the admin's side. A grant's
 limits narrow the role it gives:
 
 - **What the limits narrow.** A **site** limit narrows everything the grant gives, reading included. The **subtree**,
@@ -1008,8 +1004,8 @@ valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included), destroy or act outside Aronia with their dry run's
 token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is. An
-entry's end time is part of what a confirm token observes when it is set, so changing it after a dry run makes the token
-stale (`conflict`/`approvalStale`); an entry without one has the same state hash as before end times existed.
+entry's end time is part of a confirm token's state when set, so changing it after a dry run makes the token stale
+(`conflict`/`approvalStale`).
 
 The environment, its kind and the actor appear in every Authoring API `/meta` response and in CLI and MCP output,
 so production can't be mistaken for anything else.
@@ -1017,13 +1013,12 @@ so production can't be mistaken for anything else.
 ## Approvals
 
 - An approval binds to a changeset's **content hash** (what publishing would apply: its drafts and structural changes,
-  including a `publishUntil` change, each part's end time only when it is set (so approvals recorded before end times
-  existed keep their hash), each entry's lifecycle, published base versions, own/effective visibility, placement or
-  drafted place, routes, and its parent's published placement/routes/visibility). Any edit after approval drops it
-  (`approvalStale`). End times and scheduled publishes form one timeline, and at the same moment the end time runs
-  first; where approval is required, a changeset can't be scheduled at or after the end time of an entry it holds,
-  because its approval would be stale by then (`conflict`/`approvalStale` at schedule, or `breaksScheduled` with that
-  cause when setting a time would do so).
+  including a `publishUntil` change and each part's end time when set, each entry's lifecycle, published base versions,
+  own/effective visibility, placement or drafted place, routes, and its parent's published placement, routes and
+  visibility). Any edit after approval drops it (`approvalStale`). End times and scheduled publishes form one timeline
+  ([03](03-content-model.md#publish-until)); where approval is required, a changeset can't be scheduled at or after the
+  end time of an entry it holds, because its approval would be stale by then (`conflict`/`approvalStale` at schedule, or
+  `breaksScheduled` with that cause when setting a time would do so).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;
   - tokens with API scopes alone can't approve.
@@ -1177,8 +1172,7 @@ so production can't be mistaken for anything else.
 
 ### Visibility (M20)
 
-Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
-[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility), M20-B (field
+Designed after looking at fifteen other CMSs ([ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility), M20-B (field
 visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#visibility-m20)) are built, as below. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
