@@ -4,8 +4,9 @@ For those who build it. Decided with the repository owner after fifteen rounds o
 admin does today is in [13](../spec/13-admin.md); each step below changes that page, [DESIGN.md](../../packages/admin/DESIGN.md) and
 the tests in the same pull request. The one hard decision is [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md).
 
-**Status.** A1 is built: the panel, the stage and the bar are around every page, with today's pages on the stage. The assistant is
-already in its tab, which is part of A4. Nothing else is built.
+**Status.** A1 is built: the panel, the stage and the bar are around every page, with today's pages on the stage. A2 is
+built: the page tree and **Also on the site** are in the Site tab, and `/admin/content` stays as **Organise**, the same tree on the stage.
+The assistant is already in its tab, which is part of A4.
 
 ## Why
 
@@ -107,7 +108,7 @@ time once what they need is in.
 | Step | What | Needs |
 |---|---|---|
 | **A1** | `Panel`, `Stage` and `Bar` in place of the sidebar, the top line and the phone's tab bar. The working-in switch and the address steps in the bar. The panel remembers open or closed and its tab per person. Every page of today drawn on the stage. The Site tab holds links to the sections for now. **Built** | |
-| **A2** | The tree in the Site tab with **Also on the site** under it, the site switcher and **New page** over it. The open page filled and brought into view | A1 |
+| **A2** | The tree in the Site tab with **Also on the site** under it, the site switcher and **New page** over it. The open page filled and brought into view. **Built** | A1 |
 | **A3** | The Today tab from Home, with **With an editor** and **Carry on writing**. `/admin` opens the site's first page with Today showing | A1 |
 | **A4** | The find box, from the palette. The Assistant tab | A1 |
 

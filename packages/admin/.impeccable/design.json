@@ -652,6 +652,14 @@
       "css": ".ds-side{display:grid;gap:2px;width:220px;padding:8px;background:var(--surface);border:1px solid var(--border)}.ds-nav{display:flex;align-items:center;min-height:40px;padding:0 12px;border-radius:6px;color:var(--text);text-decoration:none;font-weight:500}.ds-nav:hover{background:var(--hover)}.ds-nav[aria-current=page]{background:var(--accent-solid);color:var(--on-accent);font-weight:600}.ds-nav:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
     },
     {
+      "name": "Page Tree Row",
+      "kind": "nav",
+      "refersTo": "nav-link-current",
+      "description": "A page in the panel's tree: one 36 px line, a guide line for each level above it, bold where it holds other pages, a mark at its end for an edit, and the open page filled.",
+      "html": "<div class=\"ds-tree\"><div class=\"ds-row ds-holds\">Visit us</div><div class=\"ds-under\"><div class=\"ds-row\">Opening hours</div><div class=\"ds-row\" aria-current=\"page\">Getting here</div></div></div>",
+      "css": ".ds-tree{width:320px;padding:8px;background:var(--surface);color:var(--text)}.ds-row{display:flex;align-items:center;min-height:36px;padding:0 10px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-holds{font-weight:600}.ds-under{margin-left:14px;padding-left:6px;border-left:1px solid var(--control-border)}.ds-row:hover{background:var(--hover)}.ds-row[aria-current=page]{background:var(--accent-solid);color:var(--on-accent)}"
+    },
+    {
       "name": "Attention Notice",
       "kind": "custom",
       "refersTo": "notice",

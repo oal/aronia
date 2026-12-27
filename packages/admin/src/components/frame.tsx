@@ -1,5 +1,5 @@
 // What a page tells the frame (components/Shell.tsx): its place, as the bar's steps; what it puts in the bar: its modes,
-// its save state and its main action; and what it puts at the top of the panel's Site or Today tab. The elements it fills
+// its save state and its main action; and what it puts at the top of the panel's Site or Today tab; and the entry it shows. The elements it fills
 // are the frame's own, so a page keeps its state and its handlers.
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -22,13 +22,59 @@ export type Slots = Readonly<Record<BarPlace | PanelPlace, HTMLElement | null>>;
 
 export const NO_SLOTS: Slots = { modes: null, state: null, action: null, site: null, today: null };
 
+/**
+ * The entry on the stage, as its page tells the frame: the panel marks it, in the tree or by its type, and reads its row
+ * again when its status or its saved title changes.
+ */
+export interface Staged {
+  id: string;
+  type: string;
+  site: string | null;
+  locale: string | null;
+  status: string;
+  /** Its title as last saved. */
+  title: string | null;
+}
+
 export interface ShellControls {
+  /** The entry on the stage, with its title as its form has it (null as it leaves). */
+  setStaged: (staged: Staged | null) => void;
+  setStagedTitle: (title: string | null) => void;
   /** The page's breadcrumbs (null: the section's name). */
   setCrumbs: (crumbs: readonly Crumb[] | null) => void;
   slots: Slots;
 }
 
-export const ShellContext = createContext<ShellControls>({ setCrumbs: () => {}, slots: NO_SLOTS });
+export const ShellContext = createContext<ShellControls>({ setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS });
+
+/** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
+export const StagedContext = createContext<Staged | null>(null);
+export const StagedTitleContext = createContext<string | null>(null);
+
+export function useStaged(): Staged | null {
+  return useContext(StagedContext);
+}
+
+export function useStagedTitle(): string | null {
+  return useContext(StagedTitleContext);
+}
+
+/** Tells the frame which entry the calling page shows, with its title as the form has it. */
+export function useOnStage(staged: Staged, title: string) {
+  const { setStaged, setStagedTitle } = useContext(ShellContext);
+  const key = JSON.stringify(staged);
+  useEffect(() => {
+    setStaged(JSON.parse(key) as Staged);
+  }, [key, setStaged]);
+  useEffect(() => setStagedTitle(title), [title, setStagedTitle]);
+  useEffect(
+    () => () => {
+      setStaged(null);
+      setStagedTitle(null);
+    },
+    [setStaged, setStagedTitle],
+  );
+}
 
 /** The bar's steps for the calling page; the last is the page itself. */
 export function useBreadcrumbs(crumbs: readonly Crumb[]) {

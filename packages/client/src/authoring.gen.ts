@@ -6292,6 +6292,7 @@ export interface SitesTreeInput {
   locale?: string | null;
   limit?: number | null;
   cursor?: string | null;
+  count?: boolean | null;
 }
 
 export interface SitesTreeResult {
@@ -6337,6 +6338,10 @@ export interface SitesTreeResult {
     } | null;
   })[];
   next: string | null;
+  childCount?: {
+    count: number;
+    more: boolean;
+  } | null;
 }
 
 export interface StatisticsBotsInput {

@@ -30,6 +30,21 @@ const PATHS = {
       <path d="M13.5 3.5v4h4M8.5 12.5h7M8.5 16h5" />
     </>
   ),
+  folder: <path d="M3.5 6.5a1 1 0 0 1 1-1h4.8l2 2.5h8.2a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-12Z" />,
+  /** A page that isn't on the site: the globe, struck through. */
+  notOnSite: (
+    <>
+      <circle cx="12" cy="12" r="8.5" strokeDasharray="3.2 2.6" />
+      <path d="M5 19 19 5" />
+    </>
+  ),
+  /** A pencil struck through: it can be read, not changed. */
+  readOnly: (
+    <>
+      <path d="m5 19 1-4L16 5l3 3L9 18l-4 1Z" />
+      <path d="m4 4 16 16" />
+    </>
+  ),
   tree: (
     <>
       <path d="M5 4.5v13a1.5 1.5 0 0 0 1.5 1.5H10M5 10.5h5" />

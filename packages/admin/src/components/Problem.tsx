@@ -6,13 +6,13 @@ import { Notice } from "./ui.js";
 
 /**
  * A problem as the page shows it: a title, the detail, the pages it names (linked in `changeset`, the layer the person works
- * in), and what to do (the problem's hint), announced to screen readers.
+ * in), and what to do (the problem's hint), announced to screen readers; not so where the page `says` it itself.
  */
-export function ProblemNotice({ error, problem, changeset, children }: { error?: unknown; problem?: ProblemView; changeset?: string | null; children?: ReactNode }) {
+export function ProblemNotice({ error, problem, changeset, says = false, children }: { error?: unknown; problem?: ProblemView; changeset?: string | null; says?: boolean; children?: ReactNode }) {
   const i18n = useI18n();
   const view = problem ?? describeProblem(error, i18n);
   return (
-    <Notice tone={view.code === "refused" || view.code === "conflict" ? "warning" : "danger"} role="alert" reason={view.reason ?? undefined} title={view.title}>
+    <Notice tone={view.code === "refused" || view.code === "conflict" ? "warning" : "danger"} role={says ? undefined : "alert"} reason={view.reason ?? undefined} title={view.title}>
       <p>{view.message}</p>
       <CyclePages pages={view.pages} changeset={changeset} />
       {view.hint ? <p className="notice-hint">{view.hint}</p> : null}

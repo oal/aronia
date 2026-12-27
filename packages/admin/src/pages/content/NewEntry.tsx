@@ -2,11 +2,12 @@
 // types the manifest's tree rules allow there, then the picker's create step with the parent fixed), and New in a type's
 // list. The create step is M12-B's (CreateEntry.tsx): the title and slug, an idempotency key per attempt, the tab's
 // layer. Once made, the entry opens in the editor.
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { Button } from "../../components/ui.js";
-import { CreateStep, type CreateScope, type FixedParent } from "../../editor/CreateEntry.js";
+import { CreateStep, type CreateScope, type FixedParent, type SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../../model/form.js";
 
@@ -18,6 +19,8 @@ export function NewEntryDialog({
   parent,
   heading,
   title,
+  suggested,
+  onCreated,
   from = "typeList",
 }: {
   isOpen: boolean;
@@ -28,6 +31,10 @@ export function NewEntryDialog({
   /** New child page: the page it goes under. */
   parent?: FixedParent | undefined;
   heading: string;
+  /** The page a new one is put under unless the person picks another (the one on the stage). */
+  suggested?: SuggestedParent | undefined;
+  /** Told once the entry is made, as it opens. */
+  onCreated?: ((id: string) => void) | undefined;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
   /** Where the dialog was opened from: a type list or the command palette. */
@@ -35,6 +42,7 @@ export function NewEntryDialog({
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const client = useQueryClient();
   const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
   const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
   useEffect(() => {
@@ -64,10 +72,14 @@ export function NewEntryDialog({
               scope={scope}
               from={from}
               parent={parent}
+              suggested={suggested}
               title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
               onCreated={(entry, created) => {
                 onClose();
+                // The tree and the lists show it.
+                void client.invalidateQueries({ queryKey: ["content"] });
+                onCreated?.(entry.id);
                 void navigate({
                   to: "/entries/$id",
                   params: { id: entry.id },

@@ -47,6 +47,13 @@ export interface FixedParent {
   label: string;
 }
 
+/** A parent to begin with, which the person can change: used for the types that may go under a page of its type. */
+export interface SuggestedParent {
+  id: string;
+  type: string;
+  label: string;
+}
+
 /**
  * The types Create new offers: the field's (every type when it names none), when this person may create entries at all,
  * and only those a reference in `reference` may point at (creationTarget decides); the core decides the rest.
@@ -198,6 +205,7 @@ export function CreateStep({
   onBack,
   scope,
   parent: fixedParent,
+  suggested,
   title: given = "",
   from = "typeList",
   reference,
@@ -209,6 +217,8 @@ export function CreateStep({
   scope?: CreateScope | undefined;
   /** The parent chosen already (a tree page's New child page): no parent picker. */
   parent?: FixedParent | undefined;
+  /** The parent the picker begins with (New page's: the page on the stage). */
+  suggested?: SuggestedParent | undefined;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
   /** Where a scope outside a form comes from: a type list or the palette. */
@@ -257,8 +267,11 @@ export function CreateStep({
   useEffect(() => {
     if (pickedSite !== null && target && !target.possibleSites.includes(pickedSite)) setPickedSite(null);
   }, [pickedSite, target]);
+  const begin = suggested && parentTypes.includes(suggested.type) && (scope === undefined || entrySite === scope.site) ? { id: suggested.id, label: `${suggested.label} · ${typeLabel(model, suggested.type)}` } : null;
+  const beginWith = useRef(begin);
+  beginWith.current = begin;
   useEffect(() => {
-    setParent(null);
+    setParent(beginWith.current);
   }, [typeKey, entrySite]);
   if (!type || !target?.offered) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;

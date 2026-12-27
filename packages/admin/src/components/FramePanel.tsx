@@ -1,5 +1,5 @@
-// The panel on the left of every page (docs/spec/13-admin.md#structure): where a person picks. Its tabs are the site and
-// its sections, today, and the assistant where this host has one and the person may use it; its foot has Statistics,
+// The panel on the left of every page (docs/spec/13-admin.md#structure): where a person picks. Its tabs are the site with
+// its pages (SiteTab.tsx), today, and the assistant where this host has one and the person may use it; its foot has Statistics,
 // People and System, for those who have them, and the person. From 1180 px it stands beside the page, open until the
 // person closes it, and is remembered per person (model/panel.ts). Below that it lies over the page, closed until it is
 // opened, and closes when something is picked. A tab is drawn when it is first shown and kept from then on, hidden while
@@ -14,12 +14,12 @@ import { useWaitsWords, WaitsMark } from "../assistant/Waits.js";
 import { tabIds, TabBar, useMediaQuery, type TabItem } from "../editor/preview/layout.js";
 import { useI18n } from "../i18n/i18n.js";
 import { readPanel, writePanel, type PanelChoice, type PanelTab } from "../model/panel.js";
+import { SiteTab } from "../pages/content/SiteTab.js";
 import { SearchButton } from "./CommandPalette.js";
 import type { PanelPlace } from "./frame.js";
 import { Icon } from "./icons.js";
 import { PersonMenu } from "./PersonMenu.js";
 import { SECTIONS, type Section, type SectionPath, type SectionPlace } from "./sections.js";
-import { SiteSwitcher } from "./SiteSwitcher.js";
 
 /** From this width the panel stands beside the page; below it, it lies over the page. */
 export const PANEL_BESIDE = "(min-width: 1180px)";
@@ -181,8 +181,8 @@ export function FramePanel({ ref, panel, owner, onClose, onPick, onSearch, slotR
             {!drawn.current.has(id) ? null : id === "site" ? (
               <>
                 <SearchButton onPress={onSearch} />
-                <SiteSwitcher />
-                <PanelLinks place="site" label={t("shell.sections")} owner={owner} />
+                <SiteTab shown={open && id === tab} onPick={onPick} />
+                <PanelLinks place="siteLink" label={t("shell.sections")} owner={owner} />
               </>
             ) : id === "today" ? (
               <>
