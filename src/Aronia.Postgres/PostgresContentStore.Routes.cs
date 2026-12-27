@@ -641,6 +641,26 @@ internal sealed partial class PostgresContentStore
         return new TreeChildPage([.. rows.Select(r => r.Row)], complete);
     }
 
+    public async ValueTask<int> CountTreeChildrenAsync(string siteId, Guid? parentId, IReadOnlyCollection<Guid> excluded, int limit, CancellationToken ct) =>
+        (await ListAsync(TreeChildCountSql(parentId is null, excluded.Count > 0), r => r.GetInt32(0), ct,
+            Sql.Text(siteId), Sql.Uuid(parentId), Sql.UuidArray(excluded), Sql.Int(limit)).ConfigureAwait(false))[0];
+
+    /// <summary>
+    /// GetTreeChildrenAsync's ranges counted, each to the limit, with nothing read beside the indexes while nothing is
+    /// excluded. In the indexes' order: without it the planner reads the table from its start for a long section, which
+    /// goes through every other page when the section's came last.
+    /// </summary>
+    internal static string TreeChildCountSql(bool top, bool excluding)
+    {
+        string Without(string id) => excluding ? $"AND {id} <> ALL ($3)" : "";
+        return $"""
+            SELECT ((SELECT count(*) FROM (SELECT 1 FROM placements p
+                     WHERE p.site_id = $1 AND {(top ? "p.parent_id IS NULL" : "p.parent_id = $2")} {Without("p.entry_id")} ORDER BY p.sort_key LIMIT $4) placed)
+                 + (SELECT count(*) FROM (SELECT 1 FROM entry_find_keys k
+                     WHERE k.site_id = $1 AND k.tree_parent = coalesce($2, '00000000-0000-0000-0000-000000000000'::uuid) AND k.lifecycle = 'active' {Without("k.entry_id")} ORDER BY k.tree_key LIMIT $4) unplaced))::int
+            """;
+    }
+
     public async ValueTask<IReadOnlyList<PlacementRow>> GetDraftChildrenAsync(string siteId, Guid? parentId, CancellationToken ct) =>
         await ListAsync(
             $"""

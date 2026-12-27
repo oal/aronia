@@ -11,15 +11,16 @@ import { FakeAdmin, servicesFor, testQueryClient, type FakeHost, type RenderOpti
 export { accessOf, fakeHost, problem, servicesFor, type Answer, type Call, type FakeHost, type Handler, type Json, type RenderOptions } from "../testing/fakeHost.js";
 
 /** Renders the admin at `path` against the fake host. */
-export function renderAt(path: string, host: FakeHost, options: RenderOptions = {}): RenderResult & { services: AppServices; router: ReturnType<typeof memoryRouter> } {
+export function renderAt(path: string, host: FakeHost, options: RenderOptions = {}): RenderResult & { services: AppServices; queries: ReturnType<typeof testQueryClient>; router: ReturnType<typeof memoryRouter> } {
   const services = servicesFor(host, options);
   const router = memoryRouter(path);
+  const queries = testQueryClient();
   const result = render(
-    <FakeAdmin services={services} queries={testQueryClient()}>
+    <FakeAdmin services={services} queries={queries}>
       <RouterProvider router={router} />
     </FakeAdmin>,
   );
-  return Object.assign(result, { services, router });
+  return Object.assign(result, { services, queries, router });
 }
 
 /**

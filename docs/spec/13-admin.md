@@ -88,8 +88,9 @@ Scheduled publishes on Home come from `changesets.list` with `sort=publishAt`, s
 preview and the compare route.
 
 - **The panel** (`components/FramePanel.tsx`, an `aside` named "Panel", 340 px) has the tabs **Site**, **Today** and
-  **Assistant** (WAI-ARIA tabs: one tab stop, the arrow keys, Home and End). Site holds Search, the site switcher
-  (`components/SiteSwitcher.tsx`, hidden with one site) and links to Content, Assets and Changesets. Today says what Home
+  **Assistant** (WAI-ARIA tabs: one tab stop, the arrow keys, Home and End). Site holds Search and
+  the site itself: the switcher (`components/SiteSwitcher.tsx`, hidden with one site), New page, the page tree and what else the site has
+  ([Content](#content)), then a link to Changesets. Today says what Home
   shows and links to it. Assistant holds [the assistant](#the-assistant-m22), and isn't there on a host without one or for someone who
   may not use it. The foot, under every tab, has Statistics, People and System, each only for those who have it, and the person's
   menu (`components/PersonMenu.tsx`: their initials; name, email, Settings and Sign out inside).
@@ -174,7 +175,7 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   its mark, its name and host, its locales, its root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and
   how many changesets touching it wait for review (`changesets.list` with `site`, `state: in_review` and `limit: 21`, so
   20 or fewer as counted, then "20+"); no counts of pages or entries. **Open** on a card chooses the site in the
-  switcher for the whole admin, and its page tree takes the card's place, with focus on its heading. The index keeps
+  switcher for the whole admin, and its page tree takes the card's place, with focus on its heading. The panel keeps
   **Sites** (the overview) and only the types whose entries may be shared, as the core says: those in `access.mine`'s
   `unsited` (not a page, a singleton or a redirect, and without `[AllowedIn]`, `ContentTypeSchema.MayBelongToNoSite`),
   entries and assets; where the rest was it says *Pages, menus and site settings show once you open a site*. Their lists
@@ -198,7 +199,7 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   `PreviewChannel` for its life and gives it each frame's origin (`attach(frame, origin)`), so a pane that moves to an
   entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
 - **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
-  its sites: the Content index, New page and New child page in the tree, and the palette's New … . One rule chooses
+  its sites: the panel's lists, New page and New child page in the tree, and the palette's New … . One rule chooses
   where a new entry is offered, which site is sent and its locale (`creationTarget` in `model/create.ts`). A type
   that may be shared is always created without a site, in the place's or the open form's locale, else the default
   locale of the place's site (the palette's locale is the default of the site last chosen). A type that needs a site (a
@@ -222,13 +223,13 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
 Stories: the site mark (one letter and two, every tint, a favicon loaded, loading and failing), the switcher (All
 sites, a site chosen, one site in access, the marks with a favicon and two letters), Home, the Changesets list and the palette under
 All sites and with a site chosen, Content under All sites (the overview with two sites, a site with a changeset waiting
-for review and one without a root page; the index; the frame on desktop and phone) and with a site chosen, a
+for review and one without a root page; the Site tab; the frame on desktop and phone) and with a site chosen, a
 changeset's page touching two sites and one touching only a site without a preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
 address, the full screen on such a site and Settings → Sites (`libraryHost({ twoSites: true })`; the events site has no
 preview address). Tests: `test/multi-site.test.tsx` (and `test/content.test.tsx` for types by site). The browser proof is
 `multisiteFlow` in `scripts/admin-shots.mjs`, run by `e2e-admin.sh` (`E2E_ONLY=multisite`) on the sample's two sites,
-Example and Docs, each previewing at its own address: Content under All sites (the cards, the index, a site's own type
-sent to the overview) and Open, the switcher, each site's tree, Content index and palette types,
+Example and Docs, each previewing at its own address: Content under All sites (the cards, the panel's lists, a site's own type
+sent to the overview) and Open, the switcher, each site's tree, lists and palette types,
 the shared author marked *Shared*, each site's page in the editor's pane, the Changesets list by site, and a guide
 published in Docs; screenshots in `artifacts/admin-shots/multisite/`.
 
@@ -1625,26 +1626,53 @@ from the above or says more:
   and pickers stay in search-rank or edited order, and where-used stays in the reference's order; the statistics page
   list's title tie-break uses the same title keys as `entries.find`.
 
-*As built (M14-A)*: the section (`pages/content/`) is a frame with an index beside the page (on a phone, a disclosure
-above it naming the page it shows, folded again after a choice; M14-A2; open, it floats over the page as a menu, folded
-by a tap outside it or Escape; M14-A3; it reaches down to the screen's bottom edge and, where it still doesn't fit,
-scrolls with a shade at the edge that has more, M14-A4): the page tree, then each type's list grouped as the manifest's kinds group them (pages, entries, assets;
-components have no list), the site's singletons under Settings, and a group per keyed singleton type (menus) listing
-its entries by key with New for another key. Type names are the manifest's labels in the UI language.
+*As built (the redesign's A2)*: a person picks content in the panel's **Site** tab (`pages/content/SiteTab.tsx`), and it opens on
+the stage. From the top the tab has the site switcher, **New page**, the site's page tree and **Also on the site**.
 
-- **The tree** (`/admin/content`, `ContentTree.tsx`, `treeStore.ts`) is a React Aria tree grid. The top level is a
+- **The tree in the panel** (`PageTree.tsx`, `variant="panel"`) draws a page as one line of 36 px (46 px on a phone and a touch screen):
+  an icon (the front page, a page with pages under it, a page), the title, bold where it holds other pages, and its marks. The marks are
+  a pencil for an edit in the shared draft, layers for one in the working changeset, a crossed ring for a page not on the site, locks
+  for restricted and read-only pages, and who has it open. Each has its words for a screen reader, in the row's name too. A title
+  that doesn't fit ends in an ellipsis and shows whole on hover and focus. The row's actions show on hover, on focus and on the open
+  page; a touch screen has the "…" menu always.
+- **The page on the stage** is filled and has `aria-current="page"`, whichever way it was opened. The pages above it open, found by
+  climbing from it (`sites.tree` rooted at the page, `depth: 0, limit: 1`), and it is brought into view when it isn't in view already. That
+  never happens under a person who is on another row, drags or has a menu open. Moved by someone else, the pages above it open again
+  after the next read. A page the person folded stays folded: its row then has a light fill, and its name says that the open page is
+  under it. Another changeset or the shared draft chosen keeps the panel's scroll, at the first row in view that the new tree has. Its title follows its form as it is typed. Its status is
+  read again after a save. Picking a page keeps the changeset, the locale and where the panel is scrolled to.
+- **A long level** shows its first 40 pages in the panel, those after them that are loaded and have edits, and the open one. A last row,
+  **All 2,140**, opens the whole level on the stage (`/admin/content?under={id}`). The number is the core's (`sites.tree` with `count`,
+  asked for with a level's first pages; above 5000 the row says "more than"). While some of the level isn't read, a line under the
+  number says that pages further down may have edits that don't show there. A page not on the site counts as an edit, and the last
+  ten pages made, copied or moved stay shown wherever they are in their level (`TreeStore.keep`).
+- **Also on the site** (`AlsoOnSite.tsx`) lists the site's types without a tree, Media, its menus (a type with an entry per key,
+  folded, its entries read when opened, with New for another key), its settings and Redirects, each only for a person who may read it.
+  An entry on the stage that isn't in the tree is marked there by its type. Type names are the manifest's labels in the UI language.
+- **Out of sight it reads nothing.** The tab stays mounted while another shows, and its reads wait (`shown`).
+- **Organise** opens `/admin/content`, the tree on the stage (`ContentTree.tsx`): the same component over the same store
+  (`variant="stage"`), with columns for the locales, whether the page is on the site and who has it open. It has room for moves over a
+  whole site, shows a long level whole, and holds the deleted pages and the lists of the tree's own types.
+- **States:** a site without pages says so. A failed read says why, with **Try again**. A person who may read no page type gets a line
+  that says it, and still sees the rest of the site.
+
+What the tree does, in either place:
+
+- **The tree** (`PageTree.tsx`, `treeStore.ts`) is a React Aria tree grid. The top level is a
   `sites.tree` walk of depth 0; a page's children are a walk rooted at it, depth 1, read when it is first expanded,
-  50 at a time with "Show more pages" continuing the level's cursor, so what it reads follows what is open, never the
+  50 at a time, with "Show more pages" on the stage continuing the level's cursor, so what it reads follows what is open, never the
   site's size. After a move, a creation or a delete, the levels that are loaded are read again, each as far as it
-  showed (up to 200 a call). Each row has the title, the type, a pill per locale toned by its status (the language and
-  status in words for assistive technology), avatars for other people's leases (the person's own forms in this admin
-  aren't shown; an agent acting for them is) and an actions menu: New child page, Move to…, Cut, Duplicate, Unpublish
+  showed (up to 200 a call). On the stage each row has the title, the type, a pill per locale toned by its status (the language and
+  status in words for assistive technology) and avatars for other people's leases (the person's own forms in this admin
+  aren't shown; an agent acting for them is). Each row has an actions menu: New child page, Move to…, Cut, Duplicate, Unpublish
   and Delete. Arrows, Home/End and type-ahead are the tree grid's; Enter opens the editor. **Keys:** Alt+Up/Down
   moves a page among its siblings (`entries.move` with `before`/`after`), Ctrl/Cmd+X cuts a page and Ctrl/Cmd+V pastes
   it under the focused page when the rules allow it there, else after it; Escape drops the cut; Shift+F10 (or the
-  context menu key) opens the row's menu. A move is announced in a live region and focus follows the moved page; when
+  context menu key) opens the row's menu. A move that is refused, a failed Add to changeset and a move recorded in a new changeset show in a notice stuck to the lower edge
+  of what scrolls, with Close, and the live region says the same with the reason. A move is announced in a live region and focus follows the moved page; when
   it lands beyond the part of its level that is loaded, focus goes to its new parent (or the level's Show more) and the
-  announcement says it is further down (M14-A2). The keyboard hint is left out on a phone and on touch screens.
+  announcement says it is further down (M14-A2). While a page is cut or dragged a line at the tree's foot says how to place it or
+  drop the cut; otherwise no help shows.
 - **Drops and pastes are offered only where the manifest's tree rules allow them**: the child must be a tree page, at
   the top level only without `parentTypes`, under a parent whose `childTypes` and its own `parentTypes` allow it, never
   under itself or a page below it (as far as the tree has read). These are hints: the core decides, and a refusal
@@ -1722,7 +1750,7 @@ What an address does, what may be made and what may be published are the core's 
 - **Where used** lists the entries that use it (`entries.whereUsed`).
 - Cropping per preset and folders come later.
 
-*As built (M14-B)*: **Assets** is a section of the navigation (`/admin/assets`, `pages/assets/`, loaded when first
+*As built (M14-B)*: **Assets** is **Media** under Also on the site in the panel (`/admin/assets`, `pages/assets/`, loaded when first
 opened; the bundle's own files moved to `/admin/static/` so the address is the library's).
 
 - **The library** reads `entries.find` over the model's asset types in the tab's layer, newest edit first, 48 a page

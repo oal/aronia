@@ -21,6 +21,7 @@ import {
   ids,
   libraryHost,
   manifest,
+  notInTree,
   passkeyList,
   people,
   peopleHost,
@@ -929,7 +930,9 @@ export function libraryWorld(): Handler {
       const top = (childOrder.get("") ?? []).map((nodeId) => nodeJson(nodeId, 0));
       return { status: 200, body: { site: "main", changeset: layer, items: top as Json[], next: null } };
     }
-    if (!treeRows.has(root)) return { status: 200, body: { site: "main", changeset: layer, items: [], next: null } };
+    if (!treeRows.has(root)) return notInTree;
+    // One page by itself: how the panel finds where the page on the stage is.
+    if (url.searchParams.get("depth") === "0") return { status: 200, body: { site: "main", changeset: layer, items: [nodeJson(root, 0)] as Json[], next: null } };
     const children = (childOrder.get(root) ?? []).map((nodeId) => nodeJson(nodeId, 1));
     return { status: 200, body: { site: "main", changeset: layer, items: [nodeJson(root, 0), ...children] as Json[], next: null } };
   };

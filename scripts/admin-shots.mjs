@@ -245,6 +245,14 @@ export async function seed({ host, ola, kari, dev }) {
   return { review, about, open: olaOpen };
 }
 
+/** The page tree on the stage (/admin/content), and the panel's Site tab's: both can be on one page. */
+const stageTree = (page) => page.getByTestId("content-tree");
+const panelTree = (page) => page.getByTestId("panel-tree");
+/** A page's row by its title: the row's name goes on with its marks ("Contact, Changed in the shared draft"). */
+const named = (title) => new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(,|$)`);
+const treeRow = (page, title) => stageTree(page).getByRole("row", { name: named(title) });
+const panelRow = (page, title) => panelTree(page).getByRole("row", { name: named(title) });
+
 const VIEWPORTS = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   // Desktop width with room for a long diff in the history drawer.
@@ -443,10 +451,10 @@ export async function tour({ browser, host, storageState, out, review, open }) {
       await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
-        const root = page.locator('[role="row"]').first();
+        const root = stageTree(page).locator('[role="row"]').first();
         await root.waitFor({ timeout: 15_000 });
         if ((await root.getAttribute("aria-expanded")) === "false") await root.locator(".tree-chevron").click();
-        await page.locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
+        await stageTree(page).locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
       }
       if (name === "treecs") {
         // The frame: the switch filled in the changeset colour, naming where edits go; the bar edged.
@@ -3231,8 +3239,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   });
   await asKari("POST", `entries/${hours.id}/leases`, { locale: "en" });
 
-  const tree = (page) => page.getByRole("treegrid");
-  const row = (page, title) => tree(page).getByRole("row", { name: title, exact: true });
+  const tree = stageTree;
+  const row = treeRow;
   const openTree = async (page, lang = "en") => {
     await page.goto(`${host}/admin/content`);
     await tree(page).waitFor({ timeout: 15_000 });
@@ -3248,7 +3256,9 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await openTree(a.page);
   const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
   const sections = [...(await nav.getByRole("link").allTextContents()), ...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
-  if (sections.join("|") !== "Content|Assets|Changesets|Statistics|People|System") fail(`the panel's sections aren't Content, Assets, Changesets, Statistics, People, System: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Changesets|Statistics|People|System") fail(`the panel's sections aren't Changesets, Statistics, People, System: ${sections.join(", ")}`);
+  const also = (await a.page.getByTestId("also-on-site").locator(".nav-list").first().locator(".nav-link").allInnerTexts()).map((s) => s.trim());
+  for (const name of ["Article", "Author", "Media", "Site settings"]) if (!also.includes(name)) fail(`Also on the site doesn't list ${name}: ${also.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
@@ -3276,7 +3286,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await confirmMove(a.page, "Alt+Up on Contact", "move-confirm-en-light-desktop");
   await until("Alt+Up didn't move Contact up a place", async () => (await children(home.id)).map((n) => n.id).indexOf(contact.id) === at - 1);
   await a.page.getByTestId("tree-announcer").filter({ hasText: /^Contact: moved before/ }).waitFor({ timeout: 10_000 }).catch(() => fail("the move wasn't announced"));
-  await until("focus didn't stay on Contact after the move", async () => (await a.page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Contact");
+  await until("focus didn't stay on Contact after the move", async () => (await a.page.evaluate(() => document.activeElement?.getAttribute("aria-label")))?.startsWith("Contact"));
   ok("Alt+Up moved Contact up among its siblings (entries.move with before), announced, focus kept");
 
   // 3. A drag move: Opening hours dropped on About us goes under it.
@@ -3379,6 +3389,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // 8. The tree in Norwegian, dark.
   const nb = await open({ lang: "nb", theme: "dark" });
   await openTree(nb.page, "nb");
+  await nb.page.getByRole("treegrid", { name: "Sidetre", exact: true }).waitFor({ timeout: 10_000 });
   await nb.page.getByRole("treegrid", { name: "Sidene på nettstedet" }).waitFor({ timeout: 10_000 });
   await check(nb.page, nb.errors, "page tree (nb, dark, desktop)");
   await shoot(nb.page, "tree-nb-dark-desktop", { fullPage: true });
@@ -3405,21 +3416,46 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await c.context.close();
   ok("in changeset mode a keyboard move was recorded in the changeset and the shared tree stayed as it was");
 
-  // 10. Phone width: the Content index folds into a disclosure (no sideways scrolling), the keyboard hint is left out.
+  // 10. Phone width: no sideways scrolling, and the panel's tree in rows of 44 px or more; picking a page closes the panel.
   const ph = await open({ device: "phone" });
   await openTree(ph.page);
   await check(ph.page, ph.errors, "page tree (en, light, phone)");
   await shoot(ph.page, "tree-en-light-phone", { fullPage: true });
-  if (await ph.page.locator("#tree-keys").isVisible()) fail("the keyboard hint shows on a phone");
-  const fold = ph.page.getByTestId("content-index-phone");
-  await fold.locator("summary").click();
-  await fold.getByRole("navigation", { name: "Content" }).waitFor({ timeout: 10_000 });
-  const scrolls = await ph.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  if (scrolls) fail("the page scrolls sideways on a phone");
-  await check(ph.page, ph.errors, "Content index (en, light, phone)");
-  await shoot(ph.page, "content-index-en-light-phone");
+  const scrolls = () => ph.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  if (await scrolls()) fail("the page scrolls sideways on a phone");
+  await ph.page.getByTestId("panel-toggle").click();
+  const phoneTree = panelTree(ph.page);
+  await phoneTree.getByRole("row").nth(1).waitFor({ timeout: 15_000 });
+  const low = await phoneTree.getByRole("row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height).filter((h) => h < 44));
+  if (low.length > 0) fail(`${low.length} rows of the panel's tree are lower than 44 px on a phone: ${low.join(", ")}`);
+  await check(ph.page, ph.errors, "the panel's Site tab (en, light, phone)");
+  await shoot(ph.page, "site-tab-en-light-phone");
+  await panelRow(ph.page, "About us").click();
+  await ph.page.waitForURL(new RegExp(`/admin/entries/${about.id}`), { timeout: 15_000 });
+  await ph.page.getByTestId("panel").waitFor({ state: "hidden", timeout: 10_000 }).catch(() => fail("the panel stays open after a page is picked on a phone"));
+  await ph.page.getByTestId("preview-frame").waitFor({ timeout: 15_000 });
+  await ph.page.goto(`${host}/admin/`);
+  await ph.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
   await ph.context.close();
-  ok("the tree at phone width, with the Content index as a disclosure and no sideways scrolling");
+  ok("at phone width neither tree scrolls sideways, the panel's rows are 44 px or more, and picking a page closes the panel");
+
+  // 10b. The panel's tree at desktop width: the page on the stage is filled, whichever way it was opened.
+  const beside = await open();
+  // Content chooses the site (`watch`): under All sites the panel has no tree.
+  await openTree(beside.page);
+  await beside.page.goto(`${host}/admin/entries/${contact.id}?locale=en`);
+  await panelRow(beside.page, "Contact").waitFor({ timeout: 15_000 }).catch(() => fail("the panel's tree doesn't open the pages above the page on the stage"));
+  await until("the page on the stage isn't marked in the panel's tree", async () => (await panelRow(beside.page, "Contact").getAttribute("aria-current")) === "page", 40);
+  await check(beside.page, beside.errors, "the panel's tree beside the page on the stage (en, light, desktop)");
+  await shoot(beside.page, "site-tab-en-light-desktop");
+  await panelRow(beside.page, "About us").click();
+  await beside.page.waitForURL(new RegExp(`/admin/entries/${about.id}`), { timeout: 15_000 });
+  await until("the mark didn't follow to About us", async () => (await panelTree(beside.page).locator('[aria-current="page"]').getAttribute("data-key")) === about.id, 40);
+  await beside.page.locator('[data-path="heading"] :is(input, textarea)').first().waitFor({ timeout: 15_000 });
+  await beside.page.goto(`${host}/admin/`);
+  await beside.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
+  await beside.context.close();
+  ok("the panel's tree opened the pages above Contact, marked it, and followed to About us when that was picked");
 
   // 11. The preview: an image uploaded in place, never published, shows through a URL bound to the preview token.
   const editorUrl = (id, extra = "") => `${host}/admin/entries/${id}?locale=en&mode=edit${extra}`;
@@ -3539,6 +3575,62 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await two.context.close();
   await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: shared0 } });
   await asOla("POST", `changesets/${layer}/abandon`, {});
+  // 13. A long section in the panel, scrolled: a move the core refuses says why where the person is, and choosing another
+  // layer keeps the scroll. A page at the address a move would give stands in the way.
+  const publishedPage = async (parent, slug, heading) => {
+    const id = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent, locale: "en", fields: { slug, heading } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return id;
+  };
+  const section = await publishedPage(home.id, "plant-stories", "Plant stories");
+  for (let n = 1; n <= 30; n++) await publishedPage(section, `story-${n}`, `Story ${n}`);
+  const archive = await publishedPage(home.id, "story-archive", "Story archive");
+  await publishedPage(archive, "story-30", "An older story");
+  const long = await open();
+  await openTree(long.page);
+  await long.page.goto(`${host}/admin/`);
+  await panelRow(long.page, "Plant stories").getByRole("button", { name: /^Show the pages under/ }).click();
+  await panelRow(long.page, "Story 30").focus();
+  await long.page.keyboard.press("Control+x");
+  await panelRow(long.page, "Story archive").focus();
+  await long.page.keyboard.press("Control+v");
+  const refusal = long.page.getByTestId("tree-notice");
+  await refusal.waitFor({ timeout: 15_000 }).catch(() => fail("a refused move says nothing in the panel"));
+  const seen = await refusal.evaluate((el) => {
+    const at = el.getBoundingClientRect();
+    const panel = el.closest(".side-panel-body").getBoundingClientRect();
+    const row = document.activeElement.getBoundingClientRect();
+    const foot = el.closest(".tree-foot").getBoundingClientRect();
+    return {
+      scrolled: el.closest(".side-panel-body").scrollTop,
+      within: at.top >= panel.top && at.bottom <= Math.min(panel.bottom, window.innerHeight),
+      onTop: el.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
+      rowClear: row.bottom <= foot.top || row.top >= foot.bottom,
+    };
+  });
+  if (seen.scrolled === 0) fail("the panel isn't scrolled, so this proves nothing about a refused move there");
+  if (!seen.within || !seen.onTop) fail(`the refused move's notice isn't in view in the scrolled panel: ${JSON.stringify(seen)}`);
+  if (!seen.rowClear) fail(`the refused move's notice covers the row with the focus: ${JSON.stringify(seen)}`);
+  const why = (await refusal.locator(".notice p").allInnerTexts()).slice(1);
+  const spoken = await long.page.getByTestId("panel-tree-announcer").textContent();
+  if (!spoken.startsWith("Story 30 wasn't moved") || !why[0] || !spoken.includes(why[0].replace(/[.\s]+$/, ""))) fail(`the live region doesn't say why the move was refused: "${spoken}", the notice says ${JSON.stringify(why)}`);
+  await check(long.page, long.errors.filter((e) => !/status of 4\d\d/.test(e)), "a refused move in the scrolled panel (en, light, desktop)");
+  await shoot(long.page, "tree-refused-panel-en-light-desktop");
+  await refusal.getByRole("button", { name: "Close" }).click();
+  await until("focus didn't go to the page the refusal was about", async () => (await long.page.evaluate(() => document.activeElement?.getAttribute("aria-label")))?.startsWith("Story 30"), 20);
+  await long.page.keyboard.press("Escape");
+  const topOf = () => panelRow(long.page, "Story 25").evaluate((el) => el.getBoundingClientRect().top);
+  const was = await topOf();
+  const another = (await asOla("POST", "changesets", { title: "Stories in order" })).id;
+  await long.page.getByTestId("working-in").click();
+  await long.page.getByRole("menuitemradio").filter({ hasText: "Stories in order" }).click();
+  await framed(long.page, another).waitFor({ timeout: 15_000 });
+  await panelRow(long.page, "Story 25").waitFor({ timeout: 15_000 });
+  await until("another layer doesn't keep where the panel was scrolled to", async () => Math.abs((await topOf()) - was) < 40, 20);
+  await long.context.close();
+  await asOla("POST", `changesets/${another}/abandon`, {});
+  ok("a refused move showed why at the edge of the scrolled panel and in the live region, and another layer kept the scroll");
+
   ok(`two tabs on different layers kept their own previews across refreshes; ${written.length} screenshots in ${out}`);
   return written;
 }
@@ -3649,8 +3741,8 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
-  if ((await nav.getByRole("link", { name: "Assets" }).getAttribute("aria-current")) !== "page") fail("Assets isn't the current section in the library");
+  const also = a.page.getByTestId("also-on-site");
+  if ((await also.getByRole("link", { name: "Media" }).getAttribute("aria-current")) !== "page") fail("Media isn't marked in the panel in the library");
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
   if (!(await draftCard.locator("img").getAttribute("src"))?.startsWith("data:image/")) fail("the unpublished image's thumbnail isn't a data URL");
@@ -3863,8 +3955,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   }
   const d = await open();
   await d.page.goto(`${host}/admin/content`);
-  const tree = d.page.getByRole("treegrid");
-  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  const row = (title) => treeRow(d.page, title);
   await row(home.title).waitFor({ timeout: 15_000 });
   if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
   await row("Seasonal guides").waitFor({ timeout: 15_000 });
@@ -4474,12 +4565,12 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await until("the image isn't in the changeset", async () => (await changesetOf(picks)).entries.some((e) => e.id === shed));
   await until("the image is still marked as only in the shared draft", async () => (await shedCard.count()) === 0);
   await d.page.goto(`${host}/admin/content`);
-  const row = d.page.locator(`[role="row"][data-key="${tours}"]`);
-  await d.page.locator(`[role="row"][data-key="${homeId}"]`).waitFor({ timeout: 15_000 });
+  const row = stageTree(d.page).locator(`[role="row"][data-key="${tours}"]`);
+  await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"]`).waitFor({ timeout: 15_000 });
   if (!(await row.count())) {
-    await d.page.locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click();
+    await stageTree(d.page).locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click();
   }
-  await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await d.page.locator(".tree-card").innerText().catch(() => "")).slice(0, 600)}`));
+  await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await stageTree(d.page).innerText().catch(() => "")).slice(0, 600)}`));
   await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
   await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
   await row.getByRole("button", { name: "Actions for Garden tours" }).click();
@@ -4882,7 +4973,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const talk = n.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
   await framed(n.page, talk).waitFor({ timeout: 15_000 });
   await n.page.goto(`${host}/admin/content`);
-  const homeRow = n.page.locator(`[role="row"][data-key="${homeId}"]`);
+  const homeRow = stageTree(n.page).locator(`[role="row"][data-key="${homeId}"]`);
   await homeRow.waitFor({ timeout: 15_000 });
   await homeRow.getByRole("button", { name: /^Handlinger for / }).click();
   await n.page.getByRole("menuitem", { name: "Ny underside …" }).click();
@@ -4982,9 +5073,9 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await k.page.getByRole("heading", { level: 1 }).waitFor({ timeout: 15_000 });
   // The sections the person's access adds come once it is read: tabbing before that would pass them by.
   await k.page.getByRole("link", { name: "People", exact: true }).waitFor({ timeout: 15_000 });
-  const homeStops = await tabStops(k.page, 14, "Home");
+  const homeStops = await tabStops(k.page, 40, "Home");
   if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People at the panel's foot: ${homeStops.join(" → ")}`);
-  for (let i = 0; i < 20 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
+  for (let i = 0; i < 50 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
   await k.page.keyboard.press("Enter");
   await k.page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
   await k.page.getByTestId("people-list").waitFor({ timeout: 15_000 });
@@ -5004,9 +5095,9 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     throw e;
   });
   await k.page.goto(`${host}/admin/content`);
-  await k.page.locator('[role="treegrid"], [role="grid"]').first().waitFor({ timeout: 15_000 });
+  await stageTree(k.page).waitFor({ timeout: 15_000 });
   await tabStops(k.page, 16, "Content tree");
-  for (let i = 0; i < 30 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("role") === "row")); i++) await k.page.keyboard.press("Tab");
+  for (let i = 0; i < 60 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("role") === "row" && document.activeElement.closest('[data-testid="content-tree"]') !== null)); i++) await k.page.keyboard.press("Tab");
   if ((await k.page.evaluate(() => document.activeElement?.getAttribute("role"))) !== "row") fail("Tab doesn't reach the tree's rows");
   await k.page.keyboard.press("ArrowDown");
   await shoot(k.page, "keyboard-focus-tree-en-light-desktop");
@@ -5050,7 +5141,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
       }
     };
     await visit(`/admin/entries/${article}?locale=en&mode=edit`, formReady, "editor");
-    await visit("/admin/content", (p) => p.locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
+    await visit("/admin/content", (p) => stageTree(p).locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
     await visit("/admin/people", (p) => p.getByTestId("people-list").waitFor({ timeout: 15_000 }), "people");
     await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("published-entries").waitFor({ timeout: 15_000 }), "changeset");
     await r.context.close();
@@ -5418,8 +5509,8 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   // The preview beside the form refreshes after the change: that finishes before the editor goes away (#455).
   await refreshes.settled("the section's preview after the change");
   await a.page.goto(`${host}/admin/content`);
-  const tree = a.page.getByRole("treegrid");
-  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  const tree = stageTree(a.page);
+  const row = (title) => treeRow(a.page, title);
   await row(home.title).waitFor({ timeout: 15_000 });
   if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
   await row("Members' corner").waitFor({ timeout: 15_000 });
@@ -5593,7 +5684,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await l.page.waitForURL(/\/auth\/done/, { timeout: 15_000 });
   await l.page.goto(`${host}/admin/content`);
   await l.page.getByTestId("tree-limited").waitFor({ timeout: 15_000 });
-  const rowOf = (id) => l.page.locator(`[role="row"][data-key="${id}"]`);
+  const rowOf = (id) => stageTree(l.page).locator(`[role="row"][data-key="${id}"]`);
   await rowOf(home.id).waitFor({ timeout: 15_000 });
   if ((await rowOf(home.id).getByTestId("tree-readonly").count()) !== 1) fail("the front page, outside Liv's section, isn't marked read-only");
   if ((await rowOf(home.id).getByRole("button", { name: /Drag/ }).count()) !== 0) fail("the front page, outside Liv's section, can be dragged");
@@ -7650,7 +7741,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
  * All sites Content shows no tree but a card per site (its root page, what waits for review) and an index of what belongs to
  * no site; Open on a card chooses the site for the whole admin. The
  * switcher lists All sites and both by their labels (Docs as Dokumentasjon in Norwegian); choosing one changes the page
- * tree; the Content index and the palette's New … offer a type only in the sites it is allowed in (`[AllowedIn]`: a guide
+ * tree; the panel's lists and the palette's New … offer a type only in the sites it is allowed in (`[AllowedIn]`: a guide
  * in Docs, an article in Example); a shared author is labelled Shared in the palette's results; the editor's preview pane
  * opens each site's page at that site's preview address (sites.list's `preview`); the Changesets list follows the chosen
  * site, with each changeset's sites; and a guide made in a changeset in Docs is published from the changeset's page. Each
@@ -7731,12 +7822,12 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await mainCard.getByTestId("site-card-root").filter({ hasText: mainHome.title }).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's card doesn't name its root page ${mainHome.title}`));
   await a.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 }).catch(() => fail("Docs' card doesn't name its root page Help centre"));
   await mainCard.getByTestId("site-card-review").locator(".badge").waitFor({ timeout: 15_000 });
-  const index = a.page.locator(".content-index");
-  const indexed = async () => (await index.locator(".content-index-link, a").allInnerTexts()).map((t) => t.trim());
+  const index = a.page.getByTestId("also-on-site");
+  const indexed = async () => (await index.locator(".nav-link").allInnerTexts()).map((t) => t.trim());
   let types = await indexed();
-  if (types[0] !== "Sites" || types.includes("Page tree") || types.includes("Article") || types.includes("Guide") || types.includes("Site settings") || !types.includes("Author"))
-    fail(`under All sites the Content index lists ${types.join(", ")}`);
-  if (!(await index.getByTestId("content-index-sites-hint").isVisible())) fail("under All sites the Content index doesn't say where pages, menus and settings went");
+  if (types[0] !== "Sites" || types.includes("Article") || types.includes("Guide") || types.includes("Site settings") || !types.includes("Author"))
+    fail(`under All sites the panel lists ${types.join(", ")}`);
+  if (!(await index.getByTestId("panel-sites-hint").isVisible())) fail("under All sites the panel doesn't say where pages, menus and settings went");
   const marks = [];
   for (const site of ["main", "docs"]) marks.push(`${site}: ${await markIn(a.page.getByTestId(`site-card-${site}`), `${site}'s card`)}`);
   if ((await markIn(switcher.locator(".site-switcher-mark"), "the switcher under All sites")) !== "all") fail("under All sites the switcher shows a site's mark");
@@ -7748,14 +7839,14 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await a.page.goto(`${host}/admin/content/types/article`);
   await a.page.waitForURL(/\/admin\/content$/, { timeout: 15_000 }).catch(() => fail(`under All sites a link to the article list stays at ${a.page.url()}`));
   await a.page.getByRole("heading", { level: 1, name: "Choose a site" }).waitFor({ timeout: 15_000 });
-  ok(`under All sites Content shows a card per site (its mark, root page, review; ${marks.join(", ")}) and an index of shared types only; a site's own type goes to the overview`);
+  ok(`under All sites Content shows a card per site (its mark, root page, review; ${marks.join(", ")}) and the panel the shared types only; a site's own type goes to the overview`);
 
   // 2. Open on a card chooses the site for the whole admin; the switcher lists All sites, Example and Docs; choosing one changes the page tree.
   await mainCard.getByRole("button", { name: "Open Example" }).click();
   await switcher.locator(".site-switcher-value").filter({ hasText: "Example" }).waitFor({ timeout: 15_000 }).catch(() => fail("Open Example didn't choose Example in the switcher"));
   await a.page.waitForFunction(() => document.activeElement?.tagName === "H1" && document.activeElement.textContent === "Page tree", null, { timeout: 15_000 }).catch(() => fail("after Open focus isn't on the page tree's heading"));
-  const tree = a.page.getByRole("treegrid");
-  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  const tree = stageTree(a.page);
+  const row = (title) => treeRow(a.page, title);
   await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));
   if ((await row("Help centre").count()) !== 0) fail("Example's tree shows the docs site's front page");
   await markIn(switcher.locator(".site-switcher-mark"), "the switcher with Example chosen");
@@ -7767,17 +7858,19 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await shoot(a.page, "switcher-en-light-desktop");
   await a.page.keyboard.press("Escape");
   types = await indexed();
-  if (!types.includes("Article") || !types.includes("Site settings") || types.includes("Guide")) fail(`Example's Content index lists ${types.join(", ")}`);
+  if (!types.includes("Article") || !types.includes("Site settings") || types.includes("Guide")) fail(`Example's Also on the site lists ${types.join(", ")}`);
   await check(a.page, a.errors, "the page tree in Example (en, light, desktop)");
   await shoot(a.page, "tree-example-en-light-desktop");
   await choose(a.page, "Docs");
   await row("Help centre").waitFor({ timeout: 15_000 }).catch(() => fail("Docs' tree doesn't show Help centre"));
   if ((await row(mainHome.title).count()) !== 0) fail(`Docs' tree shows ${mainHome.title}, main's front page`);
   types = await indexed();
-  if (!types.includes("Guide") || types.includes("Article") || types.includes("Journal") || types.includes("Site settings")) fail(`Docs' Content index lists ${types.join(", ")}`);
+// The tree's own types have their lists beside the tree on the stage.
+  const treeTypes = (await a.page.locator(".tree-types li").allInnerTexts()).map((t) => t.trim());
+  if (!treeTypes.includes("Guide") || treeTypes.includes("Journal") || types.includes("Article") || types.includes("Site settings")) fail(`Docs lists ${treeTypes.join(", ")} beside its tree and ${types.join(", ")} in the panel`);
   await check(a.page, a.errors, "the page tree in Docs (en, light, desktop)");
   await shoot(a.page, "tree-docs-en-light-desktop");
-  ok("the switcher lists All sites, Example and Docs; each site's tree and Content index are its own (a guide only in Docs, an article only in Example)");
+  ok("the switcher lists All sites, Example and Docs; each site's tree and Also on the site are its own (a guide only in Docs, an article only in Example)");
 
   // 3. The palette: New … offers the site's types; the shared author is labelled Shared.
   const palette = async (text) => {
@@ -7873,11 +7966,11 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   const nbOptions = await optionNames(nb.page);
   if (!nbOptions.includes("Dokumentasjon") || !nbOptions.includes("Alle nettsteder")) fail(`in Norwegian the switcher offers ${nbOptions.join(", ")}`);
   await nb.page.getByRole("option", { name: "Dokumentasjon", exact: true }).click();
-  await nb.page.getByRole("treegrid").getByRole("row", { name: "Help centre", exact: true }).waitFor({ timeout: 15_000 });
+  await treeRow(nb.page, "Help centre").waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "the page tree in Docs (nb, dark, desktop)");
   await shoot(nb.page, "tree-docs-nb-dark-desktop");
   await nb.context.close();
-  // At phone width: the cards one above the other, the index folded above them.
+  // At phone width: the cards one above the other.
   const phone = await open({ storageState, viewport: { width: 390, height: 844 }, touch: true, site: null });
   await phone.page.goto(`${host}/admin/content`);
   await phone.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 }).catch(() => fail("at phone width the overview doesn't show"));
@@ -8328,9 +8421,9 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   await check(a.page, a.errors, "the editor's Details with the page's numbers (en, light, desktop)");
   await shoot(a.page, "editor-en-light-desktop");
   await a.page.goto(`${host}/admin/content`);
-  const row = a.page.locator(`[role="row"][data-key="${returns}"]`);
-  await a.page.locator(`[role="row"][data-key="${home}"]`).waitFor({ timeout: 15_000 });
-  if ((await row.count()) === 0) await a.page.locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click();
+  const row = stageTree(a.page).locator(`[role="row"][data-key="${returns}"]`);
+  await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).waitFor({ timeout: 15_000 });
+  if ((await row.count()) === 0) await stageTree(a.page).locator(`[role="row"][data-key="${home}"]`).getByRole("button", { name: "Show the pages under" }).click();
   await row.getByRole("button", { name: /^Actions for/ }).click({ timeout: 15_000 });
   await a.page.getByRole("menuitem", { name: /Unpublish/ }).click();
   const unpublish = a.page.getByRole("alertdialog");

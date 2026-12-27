@@ -102,6 +102,52 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
     }
 
     /// <summary>The steps of each statement, for each way to move the pages.</summary>
+    /// <summary>A count of a page's children (sites.tree's <c>count</c>) takes steps for those it counts, never for more than its limit.</summary>
+    [Fact]
+    public async Task Counting_a_pages_children_takes_no_more_steps_than_its_limit()
+    {
+        const int Limit = 500;
+        await using var host = await SqliteHost.StartAsync();
+        var children = 0;
+        async Task SeedAsync(int count)
+        {
+            await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            await session.BecomeWriterAsync(Ct);
+            for (var i = 0; i < count; i++)
+            {
+                var (id, key) = (Guid.CreateVersion7(), (100000 + ++children).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                session.Db.Execute(
+                    "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision) VALUES ($1,$2,$3,'active','2027-01-01T00:00:00Z','{}',$4)",
+                    Sql.Uuid(id), Sql.Text("landingPage"), Sql.Text("main"), Sql.Int(100000 + children));
+                session.Db.Execute(
+                    "INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path) VALUES ($1,$2,$3,$4,$5)",
+                    Sql.Uuid(id), Sql.Uuid(host.Home), Sql.Text(key), Sql.Text("main"), Sql.Text("/x" + key));
+            }
+            await session.CommitAsync(Ct);
+        }
+        async Task<(int Count, int Steps)> CountAsync(IReadOnlyCollection<Guid> excluded)
+        {
+            await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+            Steps(read.Db);
+            read.Db.List(Marker, r => r.GetString(0));
+            return (await read.Content.CountTreeChildrenAsync("main", host.Home, excluded, Limit, Ct), Steps(read.Db).Values.Sum());
+        }
+
+        await SeedAsync(100);
+        var few = await CountAsync([]);
+        Assert.Equal(100, few.Count);
+        await SeedAsync(500);
+        var some = await CountAsync([]);
+        await SeedAsync(1400);
+        var many = await CountAsync([]);
+        var excluding = await CountAsync([host.Home]);
+        output.WriteLine($"{few.Steps} steps for 100, {some.Steps} for 600, {many.Steps} for 2000, {excluding.Steps} with some left out");
+        Assert.Equal((Limit, Limit), (some.Count, many.Count));
+        Assert.Equal(some.Steps, many.Steps);
+        Assert.True(many.Steps <= 20 * Limit, $"{many.Steps} steps");
+        Assert.True(excluding.Steps <= 40 * Limit, $"{excluding.Steps} steps with some left out");
+    }
+
     private static async Task<Dictionary<string, Dictionary<string, int>>> StepsAsync(int pages)
     {
         await using var host = await SqliteHost.StartAsync(fallback: true);

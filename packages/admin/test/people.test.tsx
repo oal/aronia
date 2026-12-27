@@ -152,12 +152,14 @@ describe("People", () => {
   it("is in the navigation only for people who manage users (users.list needs it)", async () => {
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "content.write"] })));
     const nav = await screen.findByTestId("panel");
-    await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Content", "Assets", "Changesets"]));
+    await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toContain("Changesets"));
+    expect(within(nav).queryByRole("link", { name: "People" })).toBeNull();
     cleanup();
     // roles.manage alone: users.list would refuse, so no section (roles are set through the API and CLI).
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "roles.manage"] })));
     const nav2 = await screen.findByTestId("panel");
-    await waitFor(() => expect(within(nav2).getAllByRole("link").map((a) => a.textContent)).toEqual(["Content", "Assets", "Changesets"]));
+    await waitFor(() => expect(within(nav2).getAllByRole("link").map((a) => a.textContent)).toContain("Changesets"));
+    expect(within(nav2).queryByRole("link", { name: "People" })).toBeNull();
     cleanup();
     renderAt("/admin/", peopleHost(undefined, accessOf({ permissions: ["content.read", "users.manage"] })));
     const nav3 = await screen.findByTestId("panel");

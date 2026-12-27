@@ -964,6 +964,21 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         return new TreeChildPage([.. rows.Select(r => r.Row)], complete);
     }
 
+    public async ValueTask<int> CountTreeChildrenAsync(string siteId, Guid? parentId, IReadOnlyCollection<Guid> excluded, int limit, CancellationToken ct)
+    {
+        // GetTreeChildrenAsync's ranges, with nothing read beside the indexes while nothing is excluded.
+        string Without(string id) => excluded.Count == 0 ? "" : $"AND {id} NOT IN (SELECT value FROM json_each($3))";
+        var rows = await ListAsync(
+            $"""
+            SELECT (SELECT count(*) FROM (SELECT 1 FROM placements p
+                     WHERE p.site_id = $1 AND {(parentId is null ? "p.parent_id IS NULL" : "p.parent_id = $2")} {Without("p.entry_id")} LIMIT $4) placed)
+                 + (SELECT count(*) FROM (SELECT 1 FROM entry_find_keys k
+                     WHERE k.site_id = $1 AND k.tree_parent = coalesce($2, '00000000-0000-0000-0000-000000000000') AND k.lifecycle = 'active' {Without("k.entry_id")} LIMIT $4) unplaced)
+            """,
+            r => r.GetInt32(0), ct, Sql.Text(siteId), Sql.Uuid(parentId), Sql.UuidArray(excluded), Sql.Int(limit)).ConfigureAwait(false);
+        return rows[0];
+    }
+
     public async ValueTask<IReadOnlyList<PlacementRow>> GetDraftChildrenAsync(string siteId, Guid? parentId, CancellationToken ct) =>
         await ListAsync(
             $"""

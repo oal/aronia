@@ -36,14 +36,14 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin's home page: the sections in the panel, what waits for your review, your changesets and what you edited recently.",
-    pins: { sections: 'nav[aria-label="Sections"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
+    alt: "The admin's home page: the site's pages and the rest of it in the panel, what waits for your review, your changesets and what you edited recently.",
+    pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
   },
   tree: {
     scene: "tree",
-    alt: "The page tree: the site's pages nested under Home, with their languages, whether they're on the site and who has them open.",
-    click: '[aria-label="Show the pages under"]',
-    pins: { types: 'nav[aria-label="Content"]', newPage: "button:has-text('New page')", drag: '[aria-label="Drag Home"]', actions: '[aria-label="Actions for Home"]' },
+    alt: "The site's pages in the panel, and beside it the page tree to organise them in, with their languages, whether they're on the site and who has them open.",
+    click: '[data-testid="content-tree"] [role="row"][aria-label="News"] .tree-chevron',
+    pins: { types: '[data-testid="also-on-site"]', newPage: '[data-testid="new-page"]', drag: '[data-testid="content-tree"] [aria-label="Drag Home"]', actions: '[data-testid="content-tree"] [aria-label="Actions for Home"]' },
   },
   editor: {
     scene: "editor",

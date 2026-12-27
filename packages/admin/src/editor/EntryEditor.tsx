@@ -9,7 +9,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
-import { BarSlot, useBreadcrumbs } from "../components/frame.js";
+import { BarSlot, useBreadcrumbs, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { SelectField } from "../components/ui.js";
@@ -419,6 +419,7 @@ function Editor({
   });
 
   useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
+  useOnStage({ id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled"));
   // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
   // focus; one the drawer hasn't drawn yet is looked for again).
   const formOnStage = ownStage === "document" || ownStage === "form";

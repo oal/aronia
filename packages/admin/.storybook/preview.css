@@ -107,8 +107,11 @@ body {
   justify-content: flex-end;
   min-height: 360px;
 }
-.story-index {
-  max-width: 260px;
+.story-site-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 340px;
 }
 /* The entry editor's pieces on their own: the inspector's column (a container, as in the editor), a wide form. */
 .story-inspector {

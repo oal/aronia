@@ -7,7 +7,7 @@ import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
 import { Bar } from "./Bar.js";
 import { CommandPalette } from "./CommandPalette.js";
-import { NO_SLOTS, ShellContext, type BarPlace, type Crumb, type PanelPlace, type Slots } from "./frame.js";
+import { NO_SLOTS, ShellContext, StagedContext, StagedTitleContext, type BarPlace, type Crumb, type PanelPlace, type Slots, type Staged } from "./frame.js";
 import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
 import { Icon } from "./icons.js";
 import { SignOutProblem, useSignOut } from "./PersonMenu.js";
@@ -48,6 +48,8 @@ export function Frame({ children }: { children: ReactNode }) {
   const { writable } = useWorkingState();
   const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
+  const [staged, setStaged] = useState<Staged | null>(null);
+  const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   const { slots, slotRef } = useSlots();
   const waits = useAssistantIfAny()?.waits ?? null;
   const waitsWords = useWaitsWords(waits);
@@ -64,7 +66,7 @@ export function Frame({ children }: { children: ReactNode }) {
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
   usePartKeys(panelRef, mainRef, barRef);
   useNarrowedPanel(panel, panelRef, toggleRef);
-  const controls = useMemo(() => ({ setCrumbs, slots }), [slots]);
+  const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots }), [slots]);
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
@@ -86,14 +88,17 @@ export function Frame({ children }: { children: ReactNode }) {
     if (!panel.beside && panel.tab !== "assistant") requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(':scope:not([hidden]) [role="tab"][aria-selected="true"]')?.focus());
   };
   useClosingPanel(covers, pathname, setOpen, close);
-  const picked = () => {
-    if (!covers) return;
-    setOpen(false);
+  // One function for the panel's life: the tree in it isn't drawn again with every keystroke in a form.
+  const latestCover = useRef({ covers, setOpen });
+  latestCover.current = { covers, setOpen };
+  const picked = useCallback(() => {
+    if (!latestCover.current.covers) return;
+    latestCover.current.setOpen(false);
     // To another page the focus goes to its heading; picking the page already there leaves it nowhere.
     requestAnimationFrame(() => {
       if (document.activeElement === null || document.activeElement === document.body) mainRef.current?.focus();
     });
-  };
+  }, []);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"}>
@@ -101,7 +106,11 @@ export function Frame({ children }: { children: ReactNode }) {
           {t("shell.skip")}
         </a>
         <div className="app-body">
-          <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} slotRef={slotRef} />
+          <StagedContext.Provider value={staged}>
+            <StagedTitleContext.Provider value={stagedTitle}>
+              <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} slotRef={slotRef} />
+            </StagedTitleContext.Provider>
+          </StagedContext.Provider>
           {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
           <Stage mainRef={mainRef} inert={covers}>
             {children}

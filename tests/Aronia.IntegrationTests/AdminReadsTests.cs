@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Aronia.AspNetCore;
 using Aronia.Identity;
 using Aronia.Media.NetVips;
+using Aronia.Postgres;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
@@ -125,12 +128,69 @@ public sealed partial class AdminReadsTests : IDisposable
         // The shared drafts don't see the changeset's structure.
         Assert.Equal(all.Nodes, (await WalkAsync(host, "limit=3")).Nodes);
 
+        // The children counted, in either view: what the walk lists, a page moved away left out and those put there counted.
+        async Task<int> CountAsync(string query)
+        {
+            var answer = (await host.Authoring.GetJson($"sites/main/tree?limit=1&count=true&{query}")).Expect(HttpStatusCode.OK).Json["childCount"]!;
+            Assert.False((bool)answer["more"]!);
+            return (int)answer["count"]!;
+        }
+        Assert.Equal(1, await CountAsync("depth=0"));
+        Assert.Equal(4, await CountAsync($"root={home}&depth=1"));
+        Assert.Equal(1, await CountAsync($"root={c}"));
+        Assert.Equal(0, await CountAsync($"root={b}"));
+        Assert.Equal(3, await CountAsync($"root={home}&depth=1&changeset={view}"));
+        Assert.Equal(2, await CountAsync($"root={a}&changeset={view}"));
+        Assert.Equal(2, await CountAsync($"root={c}&changeset={view}"));
+        Assert.Equal(1, await CountAsync($"depth=0&changeset={view}"));
+        Assert.Null((await host.Authoring.GetJson("sites/main/tree?limit=1")).Expect(HttpStatusCode.OK).Json["childCount"]);
+
         // A cursor belongs to its walk.
         var first = (await host.Authoring.GetJson("sites/main/tree?limit=1")).Expect(HttpStatusCode.OK).Json;
         (await host.Authoring.GetJson($"sites/main/tree?limit=1&depth=1&cursor={first["next"]}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
         (await host.Authoring.GetJson("sites/main/tree?cursor=bm9wZQ")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
         (await host.Authoring.GetJson("sites/nowhere/tree")).Problem(HttpStatusCode.NotFound, "not_found", "site");
         (await host.Authoring.GetJson($"sites/docs/tree?root={a}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
+    /// <summary>
+    /// A count stops at 5 000 and says there are more, and reads no more than that of the indexes whatever else there is.
+    /// SQLite's steps are counted in <c>ManyPagesTests</c> (Aronia.Sqlite.Tests).
+    /// </summary>
+    [Fact]
+    public async Task Sites_tree_counts_a_long_sections_children_to_a_bound()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' own blocks; SQLite's counterpart is in ManyPagesTests.");
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        await LatencyBenchmark.SeedAsync(host, Guid.Parse(home), 12_000, 2, Ct);
+        await LatencyBenchmark.ExecuteAsync(host, "ANALYZE aronia.placements", Ct);
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        Guid section;
+        await using (var find = new NpgsqlCommand("SET search_path = aronia; SELECT parent_id FROM placements WHERE parent_id IS NOT NULL GROUP BY parent_id ORDER BY count(*) DESC LIMIT 1", connection))
+        {
+            section = (Guid)(await find.ExecuteScalarAsync(Ct))!;
+        }
+        var counted = (await host.Authoring.GetJson($"sites/main/tree?root={section}&depth=1&limit=1&count=true")).Expect(HttpStatusCode.OK).Json["childCount"]!;
+        Assert.Equal(5000, (int)counted["count"]!);
+        Assert.True((bool)counted["more"]!);
+
+        // Through the index, never the table from its start; what a changeset moves is looked at in the rows, still bounded.
+        foreach (var (excluding, bound) in new[] { (false, 1000L), (true, 6000L) })
+        {
+            await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) " + PostgresContentStore.TreeChildCountSql(top: false, excluding), connection);
+            explain.Parameters.Add(new NpgsqlParameter { Value = "main" });
+            explain.Parameters.Add(new NpgsqlParameter { Value = section });
+            explain.Parameters.Add(new NpgsqlParameter { Value = new[] { Guid.Parse(home) } });
+            explain.Parameters.Add(new NpgsqlParameter { Value = 5001 });
+            var plan = (string)(await explain.ExecuteScalarAsync(Ct))!;
+            var root = JsonNode.Parse(plan)![0]!["Plan"]!;
+            var blocks = (long)root["Shared Hit Blocks"]! + (long)root["Shared Read Blocks"]!;
+            TestContext.Current.TestOutputHelper?.WriteLine($"excluding {excluding}: {blocks} blocks");
+            Assert.DoesNotContain("Seq Scan", plan, StringComparison.Ordinal);
+            Assert.True(blocks <= bound, $"{blocks} blocks: {plan}");
+        }
     }
 
     // entries.search

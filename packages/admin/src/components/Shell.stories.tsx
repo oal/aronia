@@ -6,6 +6,7 @@ import { SitesOverview } from "../pages/content/SitesOverview.js";
 import { ChangesetList } from "../pages/ChangesetList.js";
 import { Home } from "../pages/Home.js";
 import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin, settingsHost } from "../../testing/fixtures.js";
+import { bigSite, bigSiteHost } from "../../testing/bigSite.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { BarSlot, PanelSlot, useBreadcrumbs } from "./frame.js";
 import { Icon } from "./icons.js";
@@ -20,7 +21,7 @@ function TreePage() {
   if (!model || site === null) return null;
   return (
     <ContentLayout>
-      {allSites ? <SitesOverview /> : <ContentTree model={model} site={site} locale={locale} search={{}} initialExpanded={[ids.home, ids.news]} />}
+      {allSites ? <SitesOverview /> : <ContentTree model={model} site={site} locale={locale} search={{}} initialExpanded={[ids.home, ids.news, ...["Home", "Visit us", "Branches", "News"].map((title) => bigSite.ids[title] ?? title)]} />}
     </ContentLayout>
   );
 }
@@ -34,7 +35,7 @@ function ShellAt({ path, page }: { path: string; page: "home" | "tree" | "change
 }
 
 /**
- * The frame of every page: the panel (the site and its sections, today, the assistant, the person at its foot), the stage
+ * The frame of every page: the panel (the site and its pages, today, the assistant, the person at its foot), the stage
  * with the page, and the bar (the address, where edits go). Working in a changeset colours the bar.
  */
 const meta = {
@@ -71,13 +72,13 @@ export const TwoSitesOneChosen: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true }), site: "main" },
 };
 
-/** Content under All sites: no site's tree but the sites to open, and an index of what belongs to no site. */
+/** Content under All sites: no site's tree but the sites to open, and in the panel what belongs to no site. */
 export const TwoSitesContent: Story = {
   args: { path: "/content", page: "tree" },
   parameters: { fakeHost: libraryHost({ twoSites: true }) },
 };
 
-/** Content under All sites at phone width: the cards one above the other, the index folded above them. */
+/** Content under All sites at phone width: the cards one above the other, the panel closed. */
 export const TwoSitesContentPhone: Story = {
   args: { path: "/content", page: "tree" },
   globals: { viewport: { value: "mobile2", isRotated: false } },
@@ -158,6 +159,12 @@ export const FilledPhone: Story = { ...Filled, globals: { viewport: { value: "mo
 
 /** The same at 320 px, the narrowest the admin is drawn for. */
 export const FilledSmallPhone: Story = { ...Filled, globals: { viewport: { value: "mobile1", isRotated: false } } };
+
+/** The page tree of a large site on the stage, and in the panel beside it. */
+export const LargeSite: Story = { args: { path: "/content", page: "tree" }, parameters: { fakeHost: bigSiteHost({ twoSites: true }), site: "main" } };
+
+/** An entry's address: the panel's tree marks the page and has opened those above it. */
+export const LargeSiteAPageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbour branch"]}` }, parameters: { fakeHost: bigSiteHost({ twoSites: true }), site: "main" } };
 
 /** At phone width: the page first, the panel closed, the bar small. */
 export const Phone: Story = {

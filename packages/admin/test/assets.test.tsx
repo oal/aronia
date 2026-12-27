@@ -154,8 +154,8 @@ describe("the media library", () => {
   it("is a section of its own, a grid of the asset types' entries in the tab's layer with thumbnails, status and facts", async () => {
     const h = host();
     const grid = await openLibrary(h);
-    const nav = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(nav).getByRole("link", { name: "Assets" }).getAttribute("aria-current")).toBe("page");
+    const nav = await screen.findByTestId("also-on-site");
+    expect(within(nav).getByRole("link", { name: "Media" }).getAttribute("aria-current")).toBe("page");
     const find = url(finds(h)[0]!).searchParams;
     expect(find.getAll("type")).toEqual(["image", "document"]);
     expect(find.get("sort")).toBe("-updatedAt");
@@ -230,7 +230,7 @@ describe("the media library", () => {
     const h = host();
     await openLibrary(h, "/admin/assets", ["nb-NO"]);
     expect(screen.getByRole("heading", { level: 1, name: "Filer" })).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: "Seksjoner" })).getByRole("link", { name: "Filer" })).toBeTruthy();
+    expect(within(await screen.findByTestId("also-on-site")).getByRole("link", { name: "Medier" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -325,14 +325,14 @@ describe("uploads", () => {
     fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["x"], "slow.jpg", { type: "image/jpeg" })] } });
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads`)).toBe(true));
     const nav = screen.getByRole("navigation", { name: "Sections" });
-    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    fireEvent.click(within(nav).getByRole("link", { name: "Changesets" }));
     const dialog = await screen.findByTestId("upload-leave-dialog");
     expect(within(dialog).getByText("Files are still uploading")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("upload-leave-stay"));
     await waitFor(() => expect(screen.queryByTestId("upload-leave-dialog")).toBeNull());
     expect(screen.getByTestId("asset-library")).toBeTruthy();
-    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    fireEvent.click(within(nav).getByRole("link", { name: "Changesets" }));
     fireEvent.click(within(await screen.findByTestId("upload-leave-dialog")).getByTestId("upload-leave-go"));
     await waitFor(() => expect(screen.queryByTestId("asset-library")).toBeNull());
     await act(async () => release());

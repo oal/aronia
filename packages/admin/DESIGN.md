@@ -318,8 +318,9 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   "Edits go to" is hidden visually. The working-in switch is 24 px high under the name, with 34 px to press, and a save state is its icon.
   `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the panel, the stage, the full screen and the compare page
   keep clear of the safe areas.
-- **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
-  On the site, Open by) in one hairline panel.
+- **The Site tab** (`pages/content/SiteTab.tsx`): the switcher and New page on one 40 px line, a small heading with **Organise** at its
+  end, the page tree, a hairline, then **Also on the site** as 36 px links. On the stage the same tree has column headers (Page, Locales,
+  On the site, Edited by) in one hairline panel.
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
@@ -383,8 +384,6 @@ by the text, `spark` among them.
   visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
   room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility
   change in a review is amber like a move (`.badge-visibility`); a widening sits in a warning notice.
-- **Read-only** (M21-B, `.chip-readonly`): `--surface-3` with `--text-2`, on a tree row outside the actor's grant
-  limits; quieter than every tone, as it says what isn't there rather than a state.
 - **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
   `--text-2`; the roles dialog lists limited grants as `.grant-item` rows (role, limits, Remove) above `.grant-form`, a
   fieldset with the role, site and page selects in one wrapping row and the type and language checkboxes in columns.
@@ -403,8 +402,26 @@ by the text, `spark` among them.
   panel with 20 px padding; the site's 44 px mark before the name (18 px bold) and host
   (`--text-2`), the locales as `.locale-status` tokens on the right; the root page in a `--surface-2` well with a 30 px
   icon tile; a badge for what waits for review (accent with the review icon, else neutral); the primary Open in a footer
-  under a hairline, pinned to the card's foot so cards in a row line up. The index's hint where the site's items were is
-  `.content-index-hint` (small, `--text-2`).
+  under a hairline, pinned to the card's foot so cards in a row line up. In the panel, a `.side-panel-note` says
+  where the site's own items went.
+
+### The page tree
+`PageTree.tsx`, `.content-tree-panel` in the panel and `.content-tree-stage` on the stage.
+- **A row** is 36 px in the panel, 40 px on the stage and 46 px at 820 px and below or with a coarse pointer. It never wraps in the panel. A
+  level steps in 20 px (24 px on the stage).
+- **Telling rows apart:** a 1 px line in `--control-border` (3:1) runs down from each page to those under it. A page that holds others has a
+  folder icon in `--accent` and a 600 title; a page that holds none has a page icon and a 400 title. A page that isn't on the site is
+  in italics with a crossed ring. No row is told by colour alone.
+- **The open page** is filled with `--accent-solid`, its text, marks and actions in the ink on it. Only one row is filled.
+- **Marks** (`.tree-mark`) are 22 px squares at the row's end: a pencil on the amber of a shared draft, layers on the changeset's teal, and
+  plain locks and rings. Their words are visually hidden and in the title.
+- **Actions** (`.tree-act`, 28 px, 34 × 44 px on touch) take their room when the row is hovered, focused or open. With no hover only the
+  "…" menu shows, always.
+- **A folded page with the open one under it** has the `--accent-soft` fill and a 1 px `--accent` line around it, weaker than the open page's own.
+- **The rest of a level** is one line in `--accent` with the list icon ("All 2,140"), and under it a 12 px line in `--text-2` while part of
+  the level isn't read.
+- **The foot** (`.tree-foot`) sticks to the lower edge of what scrolls. It holds a notice (a refused move, a move recorded in a new
+  changeset) with Close, at most 40 % of the window high, and the line of help (`.tree-help`) while a page is cut or dragged.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,

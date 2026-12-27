@@ -232,6 +232,9 @@ describe("the demonstration's scenes", () => {
     expect((moved["entry"] as Body)["id"]).toBe(ids.contact);
     const children = await ask(host, "GET", `/sites/main/tree?root=${ids.gardenTalk}`);
     expect((children["items"] as Body[]).map((i) => i["id"])).toContain(ids.contact);
+    // The page by itself, which the panel's tree asks for to find where the page on the stage is.
+    const itself = await ask(host, "GET", `/sites/main/tree?root=${ids.contact}&depth=0&limit=1`);
+    expect((itself["items"] as Body[]).map((i) => [i["id"], i["parent"]])).toEqual([[ids.contact, ids.gardenTalk]]);
 
     const upload = await host({ method: "POST", path: `${BASE}/uploads`, body: null, authorization: null, idempotencyKey: null, file: "harbour.png", confirmToken: null });
     expect(upload?.status).toBe(201);
