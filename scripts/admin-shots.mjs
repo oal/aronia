@@ -6392,7 +6392,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
         const out = list.filter(([, r]) => r.left < 0 || r.right > innerWidth || r.top < whole.top - 1 || r.bottom > whole.bottom + 1).map(([k]) => k);
         return { over, out, name: Math.round(parts.name.width), layer: Math.round(parts.layer.width), height: Math.round(whole.height), told: getComputedStyle(document.documentElement).getPropertyValue("--bar-height"), sideways: document.documentElement.scrollWidth - innerWidth };
       });
-      if (bar.over.length > 0 || bar.out.length > 0 || bar.name < 30 || bar.layer < 40 || bar.sideways > 0 || bar.told !== `${bar.height}px`) fail(`the bar doesn't hold a page's parts at ${width} px: ${JSON.stringify(bar)}`);
+      if (bar.over.length > 0 || bar.out.length > 0 || bar.name < 30 || bar.layer < (width > 820 ? 120 : 40) || bar.sideways > 0 || bar.told !== `${bar.height}px`) fail(`the bar doesn't hold a page's parts at ${width} px: ${JSON.stringify(bar)}`);
     }
     await low.context.close();
     ok("in a low window (640x400, 683x384, 844x390, 320x256) the assistant's tab scrolls as one: the conversation whole, the box in reach");

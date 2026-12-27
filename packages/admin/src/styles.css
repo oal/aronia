@@ -974,9 +974,23 @@ html:has(.bar) {
   flex: 0 1 auto;
   min-width: 0;
 }
-/* Beside a page's modes the steps keep room for the page's name. */
-.bar-modes:not(:empty) + .bar-end {
-  flex-shrink: 4;
+/* Beside a page's modes there is less room: the switch keeps the layer's name, and "Edits go to" for assistive technology. */
+@media (max-width: 1179px) {
+  .bar-modes:not(:empty) + .bar-end .working-goes {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .bar-modes:not(:empty) + .bar-end .working-button {
+    max-width: 240px;
+  }
+}
+/* The page's name gives way before the layer's. */
+.crumbs:has(+ .bar-modes:not(:empty)) {
+  flex-shrink: 20;
 }
 .crumbs-list {
   display: flex;

@@ -302,7 +302,9 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **A page that fills the window** ends at the bar: `100vh` less `--bar-height`. What floats over a page (a menu that opens
   downwards, a popover) asks `stageBottom()` in `frame.tsx` where the page ends.
 - **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
-  `<BarSlot place="action">`, at most one main action. Up to 1023 px the modes are a row over the rest.
+  `<BarSlot place="action">`, at most one main action. Up to 1023 px the modes are a row over the rest. Up to 1179 px a page with modes
+  has the layer's name alone in the working-in switch, at most 240 px wide, and the page's name
+  gives way before it.
 - **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
