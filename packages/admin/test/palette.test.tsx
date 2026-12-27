@@ -692,7 +692,11 @@ describe("global search", () => {
     fireEvent.click(await within(palette).findByRole("option", { name: "New page “Zebra”" }));
     const dialog = await screen.findByTestId("new-entry-dialog");
     // A cancelled press doesn't move the focus.
-    expect(fireEvent.mouseDown(within(dialog).getAllByRole("radio")[1]!)).toBe(true);
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^Event/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const fields = await within(dialog).findAllByRole("textbox");
+    expect(fields.length).toBeGreaterThan(1);
+    for (const field of fields) expect(fireEvent.mouseDown(field)).toBe(true);
     expect(fireEvent.mouseDown(within(palette).getAllByRole("option", { hidden: true })[0]!)).toBe(false);
   });
 
