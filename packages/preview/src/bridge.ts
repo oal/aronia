@@ -578,7 +578,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   exit.href = exitHref();
   exit.textContent = "Exit";
   badge.append(label, exit);
-  // In the admin's frame (the pane, the full-screen preview) the admin shows the layer and its own way out, so the
+  // In the admin's frame (the stage) the admin shows the layer and its own way out, so the
   // badge, whose Exit would leave the frame's preview rather than the admin's view, is left out.
   const inFrame = win.parent !== win;
   const adminOrigin = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
