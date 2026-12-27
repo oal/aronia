@@ -153,7 +153,7 @@ internal sealed class PlanWriters
             {
                 if (fallback(field, fieldLocale, hostValue) is { } target)
                 {
-                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}");
+                    target.Target[field.Key] = mapper.MapField(hostValue, null, false, field, $"{owner}.{target.Name}.{field.Key}", LocaleOf(target.StepLocale));
                     changed = true;
                 }
                 continue;
@@ -180,7 +180,7 @@ internal sealed class PlanWriters
             var last = writes[^1];
             if (last.Key.Whole)
             {
-                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}");
+                var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}", LocaleOf(last.Writer.StepLocale));
                 // A path that can't be followed may be one the core refuses; the whole value after it says everything.
                 foreach (var writer in valid ? [last.Writer] : writers)
                 {
@@ -192,7 +192,7 @@ internal sealed class PlanWriters
             else
             {
                 var lastWhole = writes.LastOrDefault(w => w.Key.Whole);
-                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{last.Key.Head}");
+                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{last.Key.Head}", LocaleOf(last.Writer.StepLocale));
                 foreach (var writer in writers)
                 {
                     RemovePaths(writer, field, fieldLocale);
@@ -203,6 +203,51 @@ internal sealed class PlanWriters
             changed = true;
         }
         return changed || _renamedInPath;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="writer"/> writes <paramref name="field"/> to a value other than what <paramref name="isDefault"/>
+    /// says its default is, after its whole value and paths are applied in applying's order. Keys <paramref name="applies"/>
+    /// refuses are ones applying skips.
+    /// </summary>
+    public bool WritesNonDefault(Writer writer, ManifestField field, Func<JsonNode?, bool> isDefault, Func<Key, bool> applies)
+    {
+        var fieldLocale = Locale(field, writer.StepLocale);
+        var raw = new List<Write>();
+        var order = 0;
+        foreach (var (name, value) in writer.Target)
+        {
+            if (writer.Directives && name is "$asset" or "type")
+            {
+                order++;
+                continue;
+            }
+            if (ReadKey(name) is { } key && key.Field.Key == field.Key && Locale(key, writer.StepLocale) == fieldLocale && applies(key))
+            {
+                raw.Add(new Write(writer, key, value, Depth(key.Path), order));
+            }
+            order++;
+        }
+        if (raw.Count == 0)
+        {
+            return false;
+        }
+        var groups = raw.Select(w => w.Key.Head).Distinct(StringComparer.Ordinal)
+            .Select((head, i) => (head, i)).ToDictionary(p => p.head, p => p.i, StringComparer.Ordinal);
+        var combined = PlanValues.Fill(field)?.DeepClone();
+        foreach (var write in raw.OrderBy(w => groups[w.Key.Head]).ThenBy(w => w.Depth).ThenBy(w => w.Order))
+        {
+            if (write.Key.Whole)
+            {
+                combined = write.Value?.DeepClone();
+                continue;
+            }
+            if (!ApplyPath(combined, field, write.Key.Path!, write.Value, out combined))
+            {
+                return !PlanValues.IsEmpty(write.Value);
+            }
+        }
+        return !isDefault(combined);
     }
 
     /// <summary>Gives nested fields and path keys their current keys, since the core takes an earlier one only as a key's first segment. A value a path writes is renamed where the path ends (<see cref="SetAt"/>), since only there its field is known.</summary>
@@ -411,6 +456,10 @@ internal sealed class PlanWriters
             _renamedInPath |= RenameIn(field, value);
             updated = value?.DeepClone();
             return true;
+        }
+        if (node is null && field.Kind == "object" && PlanValues.Fill(field) is { } filled)
+        {
+            node = filled.DeepClone();
         }
         var segment = segments[index];
         if (segment.Key is { } itemKey)

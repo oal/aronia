@@ -57,6 +57,41 @@ public sealed class PlanInputTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task A_set_step_before_its_create_step_applies_to_the_entry_made_first(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks);
+        var plan = Plan([
+            new JsonObject { ["set"] = new JsonObject { ["$key"] = "kari" }, ["fields"] = new JsonObject { ["name"] = "Named", ["bio"] = "One" } },
+            new JsonObject { ["set"] = new JsonObject { ["$key"] = "ola" }, ["fields"] = new JsonObject { ["name"] = "Set" } },
+            new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = "Kari", ["bio"] = "Two" } },
+            new JsonObject { ["create"] = "author", ["key"] = "ola", ["fields"] = new JsonObject { ["name"] = "Ola" } },
+        ]);
+        plan["plan"]!["publish"] = true;
+
+        var reply = await host.Authoring.PostJson("plans/apply", plan);
+        if (inChunks)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, reply.Status);
+            await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+            var run = (await host.Authoring.GetJson($"runs/{reply.Json["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("succeeded", (string?)run["state"]);
+        }
+        else
+        {
+            reply.Expect(HttpStatusCode.OK);
+        }
+
+        var kari = DeterministicId.Create(Guid.Parse("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"), "kari");
+        var ola = DeterministicId.Create(Guid.Parse("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"), "ola");
+        var kariFields = (await host.Authoring.GetJson($"entries/{kari}")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("Kari", (string?)kariFields["name"]);
+        Assert.Equal("Two", (string?)kariFields["bio"]);
+        Assert.Equal("Ola", (string?)(await host.Authoring.GetJson($"entries/{ola}")).Expect(HttpStatusCode.OK).Json["fields"]!["name"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task A_value_of_the_wrong_type_in_a_step_is_refused_with_a_pointer_to_it(bool inChunks)
     {
         await using var host = await StartAsync(inChunks);
