@@ -361,6 +361,12 @@ async function axeCheck(page, label, { strict = false, frames = false } = {}) {
   }
 }
 
+/**
+ * A review shows the site's page, and moves its frame to another page when the entry or the changeset changes. A call the site
+ * had in flight is cut off then, and the site's own error boundary logs it (issue #30). That says nothing about the admin.
+ */
+const siteCutOff = (message, host) => message.text().startsWith("TypeError: Failed to fetch") && !message.location().url.startsWith(`${new URL(host).origin}/`);
+
 async function cspCheck(page, label, errors) {
   // The preview's frames too: the site's pages have a policy of their own. One that navigates meanwhile is asked the next time.
   const violations = (await Promise.all(page.frames().map((frame) => frame.evaluate(() => window.__cspViolations ?? []).catch(() => [])))).flat();
@@ -420,7 +426,6 @@ export async function tour({ browser, host, storageState, out, review, open }) {
     home: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
     changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
     filters: { en: "Team page update", nb: "Team page update" },
-    review: { en: "Ready to publish — no errors found.", nb: "Klart til publisering – ingen feil funnet." },
     settings: { en: "Browser default", nb: "Nettleserens språk" },
     passkeys: { en: "Add a passkey", nb: "Legg til en passnøkkel" },
     menu: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
@@ -448,13 +453,18 @@ export async function tour({ browser, host, storageState, out, review, open }) {
       const label = `${name} (${variant.lang}, ${variant.theme}, ${variant.device})`;
       if (name === "treecs") await page.evaluate((id) => sessionStorage.setItem("aronia:working-in", id), open);
       await page.goto(`${host}${paths[name]}`);
-      await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      if (name === "review") await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+      else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
         await root.waitFor({ timeout: 15_000 });
-        if ((await root.getAttribute("aria-expanded")) === "false") await root.locator(".tree-chevron").click();
-        await stageTree(page).locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
+        // The tree opens its root itself, maybe a moment later: a press on the chevron then would close it.
+        const second = stageTree(page).locator('[role="row"]').nth(1);
+        await second.waitFor({ timeout: 5_000 }).catch(async () => {
+          if ((await root.getAttribute("aria-expanded")) === "false") await root.locator(".tree-chevron").click();
+        });
+        await second.waitFor({ timeout: 15_000 });
       }
       if (name === "treecs") {
         // The frame: the switch filled in the changeset colour, naming where edits go; the bar edged.
@@ -4136,7 +4146,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
       };
     }
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && !siteCutOff(m, host) && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     return { context, page, errors };
   };
@@ -4227,7 +4237,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await shoot(a.page, "add-entry-picker-en-light-desktop");
   await add.getByTestId("add-entry-confirm").click();
   await until("the walk isn't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === walk));
-  await a.page.getByTestId("compare-rail").getByText("A walk through the orchard", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("compare-entry-pick").filter({ hasText: "A walk through the orchard" }).first().waitFor({ timeout: 15_000 });
   // The changed page, from its shared draft (the picker's second step offers all three ways).
   await reviewAct(a.page, "add-entry");
   await add.getByTestId("add-entry-search").fill("spring opening hours");
@@ -4577,7 +4587,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // 8. The changeset's page in Norwegian (dark) and at phone width.
   const nb = await open({ lang: "nb", theme: "dark" });
   await nb.page.goto(`${host}/admin/changesets/${picks}`);
-  await nb.page.getByTestId("compare-rail").getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await nb.page.getByTestId("compare-entry-pick").filter({ hasText: "Garden tours" }).first().waitFor({ timeout: 15_000 });
   await nb.page.locator(".bar").getByText("Publiser …").waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "changeset page (nb, dark, desktop)");
   await shoot(nb.page, "changeset-page-nb-dark-desktop", { fullPage: true });
@@ -4587,7 +4597,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await phone.page.getByTestId("review-open-panel").waitFor({ timeout: 15_000 });
   await check(phone.page, phone.errors, "changeset page (en, light, phone)");
   await shoot(phone.page, "changeset-page-en-light-phone", { fullPage: true });
-  await (await reviewPanel(phone.page)).getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await (await reviewPanel(phone.page)).getByTestId("compare-entry-pick").filter({ hasText: "Garden tours" }).first().waitFor({ timeout: 15_000 });
   await check(phone.page, phone.errors, "changeset page with its panel (en, light, phone)");
   await shoot(phone.page, "changeset-panel-en-light-phone");
   const overflow = await phone.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -4668,7 +4678,7 @@ function flowKit({ browser, host, out, asDev, written }) {
     const page = await context.newPage();
     const keys = passkeys ? await authenticate(context, page, passkeys) : null;
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && !siteCutOff(m, host) && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     return { context, page, errors, keys };
   };
@@ -5060,7 +5070,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   // with a step-up and publishes.
   const o = await open({ storageState, passkeys });
   await o.page.goto(`${host}/admin/changesets/${talk}`);
-  await o.page.getByTestId("compare-rail").getByText("Hageprat i april").first().waitFor({ timeout: 15_000 });
+  await o.page.getByTestId("compare-entry-pick").filter({ hasText: "Hageprat i april" }).first().waitFor({ timeout: 15_000 });
   await check(o.page, o.errors, "changeset page after the clean-ups (en)", { strict: true });
   await shoot(o.page, "changeset-page-en-light-desktop", { fullPage: true });
   await o.page.getByTestId("content-hash").locator("summary").click();

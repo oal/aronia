@@ -6572,8 +6572,15 @@ img.ProseMirror-separator {
 }
 .review-side-choice {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   gap: 2px;
+}
+@media (max-width: 359px) {
+  .review-side {
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
 }
 .review-side-button {
   min-height: 34px;
