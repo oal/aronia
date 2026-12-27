@@ -125,7 +125,7 @@ describe("the site switcher and what follows it", () => {
     sessionStorage.setItem("aronia:site", "events");
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/", fake);
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     fireEvent.change(await screen.findByTestId("palette-input"), { target: { value: "garden" } });
     await screen.findByText("Garden party in June");
     const search = fake.calls.find((c) => url(c).pathname.endsWith("/entries/search"))!;
@@ -138,24 +138,13 @@ describe("the site switcher and what follows it", () => {
   it("names each result's site under All sites", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/", fake);
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     fireEvent.change(await screen.findByTestId("palette-input"), { target: { value: "garden" } });
     const party = (await within(await screen.findByTestId("palette")).findByText("Garden party in June")).closest("li")!;
     expect((within(party).getByTestId("palette-site"))?.textContent).toContain("Events");
     expect(within(within(screen.getByTestId("palette")).getByText("Garden talk in April").closest("li")!).getByTestId("palette-site").textContent).toContain("Library");
     const search = fake.calls.find((c) => url(c).pathname.endsWith("/entries/search"))!;
     expect(url(search).searchParams.get("site")).toBeNull();
-  });
-
-  it("follows the chosen site on Home, keeping shared entries in Recently edited", async () => {
-    sessionStorage.setItem("aronia:site", "main");
-    const fake = fakeHost(libraryHost({ twoSites: true }));
-    renderAt("/admin/", fake);
-    await screen.findByText("Pending reviews, active changesets, and recent edits in Library.");
-    const author = (await screen.findByText("Ingrid Berg")).closest("li")!;
-    expect((author)?.textContent).toContain("Shared");
-    expect(listCalls(fake.calls).length).toBeGreaterThan(0);
-    expect(listCalls(fake.calls).every((c) => url(c).searchParams.get("site") === "main")).toBe(true);
   });
 });
 

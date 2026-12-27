@@ -12,19 +12,19 @@ export interface PanelChoice {
 const TABS: readonly PanelTab[] = ["site", "today", "assistant"];
 
 /** Before the person has chosen anything: open, on the site. */
-const FIRST: PanelChoice = { open: true, tab: "site" };
+export const FIRST_PANEL: PanelChoice = { open: true, tab: "site" };
 
 const keyOf = (user: string | null) => `aronia:panel:${user ?? "-"}`;
 
-/** The panel as the person left it (the first time, or without storage: open on Site). */
-export function readPanel(user: string | null): PanelChoice {
+/** The panel as the person left it, or null the first time (and without storage). */
+export function readPanel(user: string | null): PanelChoice | null {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(keyOf(user)) ?? "null");
-    if (typeof kept !== "object" || kept === null) return FIRST;
+    if (typeof kept !== "object" || kept === null) return null;
     const { open, tab } = kept as { open?: unknown; tab?: unknown };
-    return { open: open !== false, tab: TABS.find((known) => known === tab) ?? FIRST.tab };
+    return { open: open !== false, tab: TABS.find((known) => known === tab) ?? FIRST_PANEL.tab };
   } catch {
-    return FIRST;
+    return null;
   }
 }
 

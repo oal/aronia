@@ -290,7 +290,9 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
           return (
             (state === null || cs["state"] === state) &&
             (kind === null || cs["kind"] === kind) &&
-            (owner !== "me" || (cs["owner"] as Body)["id"] === people.ola.id)
+            (owner !== "me" || (cs["owner"] as Body)["id"] === people.ola.id) &&
+            (url.searchParams.get("author") !== "me" || ((cs["authors"] ?? []) as Body[]).some((a) => a["id"] === people.ola.id)) &&
+            (url.searchParams.get("finished") !== "false" || (cs["state"] !== "published" && cs["state"] !== "abandoned"))
           );
         })
         .sort((a, b) => String((b as Body)["updatedAt"] ?? "").localeCompare(String((a as Body)["updatedAt"] ?? "")));

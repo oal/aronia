@@ -835,11 +835,12 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const segments = path.split("/").filter((s) => s.length > 0);
     if (segments[0] !== "changesets") return undefined;
     if (segments.length === 1 && call.method === "GET") {
-      const all = [...changesets.values()];
+      const all = [...changesets.values()].filter((c) => q.get("finished") !== "false" || (c.state !== "published" && c.state !== "abandoned"));
       const pick = (keep: (c: ChangesetState) => boolean) => ok({ items: all.filter(keep).map(changesetView), next: null });
       if (q.get("awaitingMyReview")) return pick((c) => c.state === "in_review");
       if (q.get("kind")) return pick((c) => c.kind === q.get("kind") && (q.get("state") === null || c.state === q.get("state")));
-      if (q.get("owner") === "me") return pick((c) => c.owner.id === ingrid.id && (q.get("state") === null || c.state === q.get("state")));
+      // The visitor's own are the ones they wrote.
+      if (q.get("owner") === "me" || q.get("author") === "me") return pick((c) => c.owner.id === ingrid.id && (q.get("state") === null || c.state === q.get("state")));
       if (q.get("state")) return pick((c) => c.state === q.get("state"));
       return pick(() => true);
     }

@@ -1,15 +1,15 @@
-// The admin's sections, for the panel and the command palette.
+// The admin's sections, for the panel and Find.
 import { showsPeople, showsStatistics, showsSystem, type Access } from "../app.js";
 import type { PlainKey } from "../i18n/types.js";
 import type { IconName } from "./icons.js";
 
-export type SectionPath = "/" | "/content" | "/assets" | "/changesets" | "/statistics" | "/people" | "/system" | "/settings";
+export type SectionPath = "/content" | "/assets" | "/changesets" | "/statistics" | "/people" | "/system" | "/settings";
 
 /**
- * Where the panel has a section: a link in its Site tab, its Today tab, its foot, or the person's menu in the foot. Those of
- * the `site` itself (content and media) have places of their own in the Site tab (SiteTab.tsx).
+ * Where the panel has a section: its foot, or the person's menu in the foot. Those of the `site` itself (content
+ * and media) have places of their own in the Site tab (SiteTab.tsx), and changesets in Today (Today.tsx).
  */
-export type SectionPlace = "site" | "siteLink" | "today" | "foot" | "person";
+export type SectionPlace = "site" | "today" | "foot" | "person";
 
 export interface Section {
   to: SectionPath;
@@ -25,10 +25,9 @@ export interface Section {
  * handlers.manage, Statistics on a host with the module (`shows`, a hint from access.mine).
  */
 export const SECTIONS: readonly Section[] = [
-  { to: "/", label: "nav.home", icon: "home", exact: true, place: "today" },
   { to: "/content", label: "nav.content", icon: "content", exact: false, place: "site" },
   { to: "/assets", label: "nav.assets", icon: "image", exact: false, place: "site" },
-  { to: "/changesets", label: "nav.changesets", icon: "changesets", exact: false, place: "siteLink" },
+  { to: "/changesets", label: "nav.changesets", icon: "changesets", exact: false, place: "today" },
   { to: "/statistics", label: "nav.statistics", icon: "chart", exact: false, place: "foot", shows: showsStatistics },
   { to: "/people", label: "nav.people", icon: "people", exact: false, place: "foot", shows: showsPeople },
   { to: "/system", label: "nav.system", icon: "system", exact: false, place: "foot", shows: showsSystem },

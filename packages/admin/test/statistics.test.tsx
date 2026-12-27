@@ -85,7 +85,7 @@ describe("whether it is there", () => {
   it("isn't on a host without the module, and nothing is asked", async () => {
     const host = fakeHost(libraryHost());
     renderAt("/", host);
-    await screen.findByText("April programme");
+    await screen.findByRole("link", { name: /April programme/ });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(calls(host, "/statistics")).toEqual([]);
     cleanup();
@@ -99,7 +99,7 @@ describe("whether it is there", () => {
     const inner = statisticsHost();
     const host = fakeHost((call) => (call.path === `${BASE}/access` ? new Promise<Answer>((resolve) => (answer = resolve)) : inner(call)));
     renderAt("/statistics", host);
-    await screen.findByRole("link", { name: "Changesets" });
+    await screen.findByRole("tab", { name: "Today" });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
     answer((await inner({ method: "GET", path: `${BASE}/access`, body: null, authorization: null, idempotencyKey: null, file: null, confirmToken: null })) as Answer);
@@ -587,23 +587,24 @@ describe("a chart", () => {
 });
 
 describe("elsewhere in the admin", () => {
-  it("shows the first four findings on Home, and nothing when the host doesn't count", async () => {
+  it("shows the first four findings in Today, and nothing when the host doesn't count", async () => {
     open("/");
-    const list = await screen.findByTestId("home-findings");
+    const list = await screen.findByTestId("today-findings");
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
-    expect(within(list).queryByRole("button")).toBeNull();
+    // Each leads to where it is answered: a search to Searches, an address to Missing pages, a page to itself.
+    for (const link of within(list).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/\/admin\/(statistics\/(searches|missing)|entries\/)/);
     cleanup();
     const { host } = open("/", { off: "disabled" });
-    await screen.findByText("April programme");
+    await screen.findByRole("link", { name: /April programme/ });
     await waitFor(() => expect(calls(host, "/statistics/findings")).toHaveLength(1));
-    expect(screen.queryByTestId("home-findings")).toBeNull();
+    expect(screen.queryByTestId("today-findings")).toBeNull();
   });
 
-  it("asks each site the person reads for Home under All sites, and says whose a finding is", async () => {
+  it("asks each site the person reads for Today under All sites, and says whose a finding is", async () => {
     const { host } = open("/", { twoSites: true });
-    const list = await screen.findByTestId("home-findings");
+    const list = await screen.findByTestId("today-findings");
     await waitFor(() => expect(calls(host, "/statistics/findings").map((c) => /site=(\w+)/.exec(c.path)?.[1])).toEqual(["main", "events"]));
-    await waitFor(() => expect(within(list).getAllByRole("button", { name: "Events" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(list).getAllByText("Events").length).toBeGreaterThan(0));
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
   });
 

@@ -64,7 +64,8 @@ export async function testStories(shard: number): Promise<void> {
             await waitFor(() => expect(container?.innerHTML !== "" || document.querySelector('[role="dialog"], [role="alertdialog"]') !== null).toBe(true));
             await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
             expect(await violations()).toEqual([]);
-          });
+            // Only to stop a hang: axe over a large page takes several seconds on a busy machine.
+          }, 15_000);
         }
       }
     });

@@ -36,8 +36,8 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin's home page: the site's pages and the rest of it in the panel, what waits for your review, your changesets and what you edited recently.",
-    pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
+    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the changesets in progress, beside the site's first page.",
+    pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: '[data-testid="panel-tab-site"]' },
   },
   tree: {
     scene: "tree",
@@ -167,8 +167,9 @@ process.on("exit", () => rmSync(out, { recursive: true, force: true }));
 const browser = await chromium.launch();
 const manifest = { version: 1, shots: {} };
 try {
-  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
   for (const [name, shot] of Object.entries(shots)) {
+    // A context each: the panel remembers its tab, and a scene shows what a first visit does.
+    const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -205,7 +206,7 @@ try {
     }
     manifest.shots[name] = { src, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, sources, pins };
     console.log(`  ${name}: ${Object.keys(pins).join(", ")}`);
-    await page.close();
+    await context.close();
   }
 } finally {
   await browser.close();
