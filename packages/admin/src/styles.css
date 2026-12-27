@@ -9169,6 +9169,7 @@ select.input.native-select {
   color: var(--success);
 }
 .publish-problems li {
+  min-height: 24px;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);

@@ -8,6 +8,7 @@ import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
 import { ids as journal, SITE as journalSite } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
+import { publishingTogether } from "../testing/publishTogether.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
 
 type Body = { [key: string]: Json };
@@ -247,6 +248,19 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+
+  it("publishes several edits together, as the publish dialog asks", async () => {
+    const host = publishingTogether(libraryWorld());
+    await ask(host, "PATCH", `/entries/${ids.about}`, { locale: "en", set: { title: "About the library" } });
+    const input = { with: [ids.contact] };
+    const dry = await ask(host, "POST", `/entries/${ids.about}/publish?dryRun=true`, input);
+    expect(dry["published"]).not.toBeNull();
+    expect((dry["with"] as Body[]).map((w) => w["entry"])).toEqual([ids.contact]);
+    const done = await ask(host, "POST", `/entries/${ids.about}/publish`, input);
+    expect(done["dryRun"]).toBe(false);
+    expect(done["published"]).not.toBeNull();
+    expect((await ask(host, "GET", `/entries/${ids.about}?locale=en`))["sys"]).toMatchObject({ status: "published" });
   });
 
   it("shows the seeded media as the starter blog's real photos", async () => {

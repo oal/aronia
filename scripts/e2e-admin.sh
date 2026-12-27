@@ -52,7 +52,8 @@
 #      unscheduled, published after a dry run with its confirm token; an agent's changeset reviewed, worked in and edited,
 #      approved with a step-up, its approval dropped live by the agent's next edit, approved again and published; approval
 #      asked for from the shared draft of a tag (the host needs approval for tags: Aronia:Approvals:Types), given, and the
-#      tag published; two pages published together from the publish dialog, past one with a problem, and one scheduled; shared-draft-only entries marked in the library and the tree in a changeset and added there; the
+#      tag published; several pages published together from the publish dialog in one publish (one with a problem unticked first, new pages with
+#      the sections above them, the settings with the journal they require), and one scheduled; shared-draft-only entries marked in the library and the tree in a changeset and added there; the
 #      changeset page in Norwegian (dark) and at phone width; axe and CSP on each, screenshots in
 #      artifacts/admin-shots/m15-a/. E2E_ONLY=m15a skips the other milestones' flows.
 #  12. Since M15-B (m15bFlow): People (the list in English and Norwegian, light and dark, and at phone width; Nora

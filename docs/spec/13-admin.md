@@ -866,14 +866,14 @@ publishing does.
 ### Publishing
 
 - **From the shared draft**, Publish opens a dialog about the entry it was opened from, which is ticked. The person's other
-  unpublished edits and then others', with their names, are listed under it, unticked. Each ticked entry's dry run of
-  `entries.publish` says what it would publish (the languages with drafts, the changed fields, the address) or its
-  problems, each linked to its field. An entry with a problem can't be ticked and doesn't hold the others back.
-- **One entry** publishes with `entries.publish` and its dry run's confirm token. **Several** go out together through a
-  changeset made for them (`changesets.create`, `changesets.addEntry` with `move` for each, `changesets.publish`), so they
-  go live in one transaction or not at all.
-- **Schedule…** and **Ask for approval…** are in the same dialog and take what is ticked the same way: into a changeset of
-  its own, then scheduled or sent for review.
+  unpublished edits and then others', with their names, are listed under it, unticked. One dry run of `entries.publish` for
+  everything ticked says what each entry would publish (the languages with drafts, the changed fields, the address) or its
+  problems, each linked to its field. A ticked entry with a problem stops the publish until the person unticks it: the dialog
+  never leaves one out by itself.
+- **What is ticked** goes out with one `entries.publish`, the other entries in `with`
+  ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token. It goes live in one transaction or not at all.
+- **Schedule…** and **Ask for approval…** are in the same dialog and move what is ticked into a changeset of
+  its own (`changesets.create`, `changesets.addEntry` with `move` for each), then schedule it or send it for review.
 - **Where the policy needs approval** for direct publishes (a dry run is refused with `approvalRequired`), asking for it is
   the dialog's main action and the header's button says so. The person stays on the entry, now shown in the changeset it
   moved to.
@@ -893,28 +893,33 @@ changeset…**, the changeset's publish dialog.
   [06](06-api.md#finding-entries)) is left out: its edits moved into a changeset, or it was unpublished as it was. The lists
   hold the entry's own site and the entries of no site (authors, files), whose types `access.mine` lists (`unsited`).
   Without the right to make a changeset the dialog is about the opened entry alone.
-- **The dry runs** (`editor/publish/checks.ts`) run for the opened entry, once what the form holds is written, and for an
-  entry when it is ticked, three at a time. An entry that is the same as on the site says so, and that there is nothing to
-  publish. One that gets no answer is tried again from its row. `approvalRequired`, or `missingPermission` for an
-  entry the core's rights say the person may write, makes asking for approval the main action for all that is ticked.
-- **An entry that needs another.** When a dry run's only problems are that another entry isn't live (`requiredRefNotLive`,
-  `parentNotLive`), its row names and links that entry (the error's `target`, or the one the problem's `fix` publishes) and offers
-  **Tick both**. With both ticked they go along together, to publish, schedule or ask for approval, and the changeset's
-  publish judges them. Unticking the one unticks the other.
+- **The dry run** (`editor/publish/checks.ts`) runs once what the form holds is written, and again when a tick changes, one at a
+  time and always for the newest ticks. The core judges the entries together. The dialog only shows its answer, by entry. An
+  entry that is the same as on the site says so, and that there is nothing to publish. A dry run without an answer has **Try
+  again**. `approvalRequired`, or `missingPermission` for an entry the core's rights say the person may write, makes asking for
+  approval the main action for all that is ticked.
+- **A row that can't go out** stays ticked, is marked as such and says "Untick it to publish the rest". The main action is off
+  until it is unticked or right. The other rows say nothing of what they would publish meanwhile, since a refused dry run
+  doesn't tell.
+- **An entry that needs another.** When an error is that another entry isn't live (`requiredRefNotLive`, `parentNotLive`), the row
+  names and links that entry (the error's `target`) and the languages it lacks. **Tick both** is there only when a second dry
+  run, with that entry in it, no longer has the error and has none that stops that entry. Otherwise the row says why: its
+  edits are in a changeset, which is linked, they can't go out as they are, or it has none that would put it there. An entry
+  ticked this way may need another in turn, and its own row says so.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't (a failed save, a refused
-  or conflicting value), with **Try again**. Then each ticked entry's dry run is asked again. If one isn't what was shown,
-  or is gone, nothing moves: the dialog names it and shows it as it is now. Where there is no dry run to show (an approval is
-  needed, or another entry is), the draft's revision says whether it changed.
+  or conflicting value), with **Try again**. Then the dry run is asked again. If an entry isn't what was shown, was edited
+  since (`drafts.list`'s revisions) or is gone, nothing goes out: the dialog names it and shows it as it is now.
+  A page that was never live and whose draft moved into a changeset meanwhile says so, with a link to the changeset.
 - **A link in the dialog**, to a problem's field for one, closes it, and the field gets the focus.
-- **The steps** (`editor/publish/sharedMove.ts`): make the changeset, look for others' edit leases with a dry run of each
-  move, move each entry with a dry run right before it, then publish, schedule or request the review. Every write carries an
-  idempotency key, kept while the same call is tried again. Leases are shown once, with **Move it and publish** (or
-  schedule, or ask for approval). Going no further abandons the empty changeset.
+- **The steps of scheduling and asking** (`editor/publish/sharedMove.ts`): make the changeset, look for others' edit leases with a
+  dry run of every move, move each entry with a dry run right before it, then schedule or request the review. Each move names
+  the shared draft's revision that was checked (`baseRevision`), so an edit saved since stops it. Every write carries an
+  idempotency key, kept while the same call is tried again. Leases are shown once, with **Move it and schedule** (or ask for
+  approval). Going no further abandons the empty changeset.
 - **A step that fails** keeps what was made. The dialog names the entry it stopped at, links the changeset and says what is
-  in it, and **Try again** goes on from that step. If publishing the changeset needs an approval that the single publishes
-  didn't, the dialog asks for it there. Closed after something moved, the editor opens the entry in the changeset, and a
-  toast says that it isn't published or waiting for approval yet. When the answer to the last step is lost, the changeset is
-  read before anything is said about it. If it can't be read either, the dialog says that the step may have gone through.
+  in it, and **Try again** goes on from that step. Closed after something moved, the editor opens the entry in the changeset,
+  and a toast says that it isn't scheduled or waiting for approval yet. When the answer to the last step is lost, the changeset
+  is read before anything is said about it. If it can't be read either, the dialog says that the step may have gone through.
 - **Asking** takes a title ("Publish {title}", or "Publish {title} and 2 more", editable) and a message for the reviewer.
   **Scheduling** has the changeset's fields ([Changesets](#changesets)), and a time that has passed is refused before
   anything moves.

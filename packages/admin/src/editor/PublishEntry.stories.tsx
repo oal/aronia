@@ -23,13 +23,13 @@ const rows: Row[] = [
 ];
 const changed: { [entry: string]: string[] } = { [ids.gardenTalk]: ["summary", "starts"], [ids.hours]: ["title"], [INGRID]: ["name"], [ids.about]: ["title"], [ids.volunteer]: ["title"] };
 
-const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"];
+const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"];
 
 const refusal = (reason: string, title: string, detail: string, errors: Json = []): Answer => ({ status: reason === "approvalRequired" ? 403 : 422, body: { type: "about:blank", title, status: 422, code: "refused", reason, detail, hint: null, errors } });
 
 interface Options {
   /** The opened entry's dry run. */
-  opened?: "approval" | "nothing" | "refused" | "needs";
+  opened?: "approval" | "nothing" | "refused" | "needs" | "section";
   /** Someone holds an edit lease on it. */
   leased?: boolean;
   /** Moving the second entry fails. */
@@ -59,7 +59,10 @@ function publishHost({ opened, leased, fails }: Options = {}): Handler {
       if (first && opened === "refused")
         return refusal("validationFailed", "The entry can't be published", "One field needs a value.", [{ pointer: "/fields/place", code: "required", message: "Place is required.", entry, locale: "en" }]);
       if (first && opened === "needs")
-        return refusal("requiredRefNotLive", "The entry can't be published", "Its speaker isn't live.", [{ pointer: "/fields/speaker", code: "requiredRefNotLive", message: "The speaker isn't live in 'en'.", target: INGRID }]);
+        return refusal("requiredRefNotLive", "The entry can't be published", "Its speaker isn't live.", [{ pointer: "/fields/speaker", code: "requiredRefNotLive", message: "The speaker isn't live in 'en'.", target: INGRID, locale: "en" }]);
+      if (first && opened === "section")
+        return refusal("parentNotLive", "The entry can't be published", "Its parent isn't live.", [{ pointer: "/sys/parent", code: "parentNotLive", message: "The parent isn't live in 'nb'.", target: ids.news, locale: "nb" }]);
+      if (entry === ids.volunteer) return refusal("requiredMissing", "The entry can't be published", "One field needs a value.", [{ pointer: "/fields/title", code: "requiredMissing", message: "Title is required to publish.", entry, locale: "en" }]);
       const nothing = first && opened === "nothing";
       return {
         status: 200,
@@ -72,6 +75,8 @@ function publishHost({ opened, leased, fails }: Options = {}): Handler {
         },
       };
     }
+    if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }] } };
+    if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }] } };
     const read = rows.find((r) => path === `/entries/${r.id}`);
     if (read && call.method === "GET")
       return { status: 200, body: { id: read.id, type: read.type, locale: "en", sys: { site: "main", version: null, revision: 1, status: read.status, title: read.title, url: null, locales: ["en"], createdAt: ago(9000), updatedAt: ago(read.minutes), publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { title: read.title } } };
@@ -107,20 +112,20 @@ async function press(testId: string) {
   await waitFor(() => expect(button.disabled).toBe(false));
   await userEvent.click(button);
 }
-async function tick(entry: string) {
+async function tick(entry: string, state = "ready") {
   const row = await waitFor(() => {
     const found = dialog().getAllByTestId("publish-row").find((r) => r.dataset["entry"] === entry);
     if (!found) throw new Error("It isn't listed yet.");
     return found;
   });
   await userEvent.click(within(row).getByRole("checkbox"));
-  await waitFor(() => expect(row.dataset["state"]).toBe("ready"));
+  await waitFor(() => expect(row.dataset["state"]).toBe(state));
 }
 
 /**
  * Publishing from the entry editor: the opened entry ticked, the person's other unpublished edits and others' under it,
- * and for each ticked one what publishing it does or why it can't. Several go out together through a changeset, which is
- * also how they are scheduled and sent for approval.
+ * and for each ticked one what publishing them together does or why it can't go. They are scheduled and sent for approval
+ * through a changeset.
  */
 const meta = {
   title: "Editor/Publish",
@@ -142,8 +147,19 @@ export const Several: Story = {
 
 export const NothingToPublish: Story = { parameters: { fakeHost: publishHost({ opened: "nothing" }) } };
 
-/** A problem, linked to its field: the entry comes unticked, and the others can still go. */
+/** A problem, linked to its field. */
 export const Refused: Story = { parameters: { fakeHost: publishHost({ opened: "refused" }) } };
+
+/** One of several has a problem: it stops the rest until it is unticked. */
+export const OneStopsTheRest: Story = {
+  play: async () => {
+    await tick(ids.hours);
+    await tick(ids.volunteer, "stopped");
+  },
+};
+
+/** Its section isn't live in one language, and what would put it there is in a changeset: nothing to tick. */
+export const NeedsWhatIsInAChangeset: Story = { parameters: { fakeHost: publishHost({ opened: "section" }) } };
 
 /** It needs an author who isn't on the site: offered by name. */
 export const NeedsAnother: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) } };
@@ -168,7 +184,8 @@ export const Leased: Story = {
   parameters: { fakeHost: publishHost({ leased: true }) },
   play: async () => {
     await tick(ids.hours);
-    await press("publish-confirm");
+    await press("publish-ask");
+    await press("publish-request-confirm");
   },
 };
 
@@ -177,6 +194,7 @@ export const StoppedHalfway: Story = {
   parameters: { fakeHost: publishHost({ fails: true }) },
   play: async () => {
     await tick(ids.hours);
-    await press("publish-confirm");
+    await press("publish-ask");
+    await press("publish-request-confirm");
   },
 };

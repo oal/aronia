@@ -69,6 +69,11 @@ public sealed class PublishTogetherTests
         var byPath = (await PublishAsync(host.Authoring, author, "docs:/en")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(article, (string?)byPath["with"]![0]!["entry"]);
         Assert.Contains("badRef", (await PublishAsync(host.Authoring, author, "not a ref")).Body!.ToJsonString(), StringComparison.Ordinal);
+        // An empty list is the entry alone, answered in the same way.
+        var draft = await Entries.CreateAsync(host, Entries.Article("other", "Other", await Entries.CreateAsync(host, Entries.Author("Ola"))));
+        var refused = (await PublishAsync(host.Authoring, draft)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+        Assert.Equal(draft, Assert.Single(Errors(refused)).Entry);
+        Assert.Empty((await PublishAsync(host.Authoring, article)).Expect(HttpStatusCode.OK).Json["with"]!.AsArray());
         // A result without 'with' is as it was.
         Assert.False((await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK).Json.AsObject().ContainsKey("with"));
     }

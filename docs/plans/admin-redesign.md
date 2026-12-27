@@ -85,11 +85,12 @@ Today's code holds nearly all of it. The work is mostly to put it in one place a
 
 ### Operations it uses
 
-No new operation is needed for the steps below.
+No new operation is needed for the steps below. `entries.publish` got one field, `with`.
 
-- **Several ticked pages** publish together through a changeset: `changesets.create`, `changesets.addEntry` with `move` for each,
-  `changesets.publish`. They go live in one transaction, and the review request already works this way. One page uses
-  `entries.publish`. A step that fails leaves the changeset, and the dialog links to it.
+- **Several ticked pages** publish together with `entries.publish` and `with`
+  ([06](../spec/06-api.md#publishing-entries-together)), judged by one dry run and live in one transaction. Scheduling them and
+  asking for approval go through a changeset: `changesets.create`, `changesets.addEntry` with `move` for each, then
+  `changesets.schedule` or `changesets.requestReview`. A step that fails leaves the changeset, and the dialog links to it.
 - **Carry on writing** is `entries.find` with `editedBy=me` and the statuses of unpublished edits, newest first.
 - **One entry out of a scheduled changeset** is `changesets.unschedule`, `changesets.removeEntry`, `changesets.schedule` with the same
   time. A scheduled changeset takes no writes ([03](../spec/03-content-model.md)), so an approval may be needed again. The dialog

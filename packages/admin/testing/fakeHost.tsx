@@ -8,6 +8,7 @@ import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
+import { publishingTogether } from "./publishTogether.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -88,7 +89,8 @@ export interface SignedIn {
 }
 
 /** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
-export function fakeHost(handle: Handler, { user = OLA, signedIn }: SignedIn = {}) {
+export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = {}) {
+  const handle = publishingTogether(answers);
   const calls: Call[] = [];
   const navigated: string[] = [];
   let tokens = 0;

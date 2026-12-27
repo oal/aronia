@@ -126,7 +126,9 @@ function editable(host: Handler, id: string, onChange?: (what: "saved" | "publis
     const body = (call.body ?? {}) as Body;
     const locale = (reads ? url.searchParams.get("locale") : body["locale"]) ?? null;
     const changeset = (reads ? url.searchParams.get("changeset") : body["changeset"]) ?? null;
-    const key = `${String(changeset)}|${String(locale)}`;
+    // A publish names no language: it publishes the one that was written.
+    const written = rest === "/publish" && changeset === null && locale === null ? [...parts.keys()].find((k) => k.startsWith("null|") && parts.get(k)?.status === "changed") : undefined;
+    const key = written ?? `${String(changeset)}|${String(locale)}`;
     const part = parts.get(key);
     if (!(rest === "" && (reads || call.method === "PATCH")) && rest !== "/publish" && !(rest === "/diff" && part)) return host(call);
 

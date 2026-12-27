@@ -19,10 +19,9 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     {
         // ADR 0019: changes to published state are serialised, and the lock is taken before validating.
         await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
-        List<Guid> with = [.. (op.With ?? []).Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()];
-        if (with.Count > 0)
+        if (op.With is { } others)
         {
-            return await TogetherAsync(op, with, ctx, ct).ConfigureAwait(false);
+            return await TogetherAsync(op, [.. others.Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()], ctx, ct).ConfigureAwait(false);
         }
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 

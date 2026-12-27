@@ -436,8 +436,9 @@ by the text, `spark` among them.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
-  lists under it have a 600 heading. An entry that needs another one
-  says which, linked, with a small **Tick both** in its notice, as wide as its words. What stopped a step is at the top. The primary button is last and counts what is
+  lists under it have a 600 heading. A row that stops the publish stays
+  ticked, with "Untick it to publish the rest" last in its notice. An entry that needs another one says which, linked, with a
+  small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
   ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
   Cancel's place.
 - **A date to schedule for** (`.schedule-date`) has its weekday in `--text-2` beside it.

@@ -1,7 +1,7 @@
-// Shared drafts that go live, are scheduled or wait for approval together, through a changeset of their own
+// Shared drafts that are scheduled or wait for approval together, through a changeset of their own
 // (docs/spec/13-admin.md#publishing): the changeset is made, each entry's shared draft moves into it
-// (changesets.addEntry with move, after a dry run whose leasedBy warnings are shown first), and then it is published,
-// scheduled or sent for review. Every write carries an idempotency key, the same one when the same call is tried again.
+// (changesets.addEntry with move, and the revision that was checked; after a dry run whose leasedBy warnings are shown first),
+// and then it is scheduled or sent for review. Every write carries an idempotency key, the same one when the same call is tried again.
 // A step that fails keeps what the earlier ones made, so running it again goes on from there. It holds no rule: each
 // step is the core's to refuse.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
@@ -9,7 +9,13 @@ import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
 
 /** What happens to the changeset once every entry is in it. */
-export type Goal = { kind: "publish" } | { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean };
+export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean };
+
+/** An entry with the revision its shared draft had when it was checked. */
+export interface EntryToMove {
+  entry: string;
+  revision: number | null;
+}
 
 export type StepName = "create" | "move" | Goal["kind"];
 
@@ -87,32 +93,35 @@ export class SharedMove {
   readonly moved = new Set<string>();
   /** The step that failed last, and the entry it was about. */
   failed: { step: StepName; entry: string | null } | null = null;
-  /** The entries that went live, as the publish answered. */
-  live: readonly string[] = [];
   /** The last step got no answer, and the changeset couldn't be read either: it may have gone through. */
   unsure = false;
   #goal: Goal | null = null;
   #version = 0;
-  #stoppedAtLeases = false;
+  /** It stopped before anything moved, for a reason that isn't the changeset's: closing drops the empty changeset. */
+  #stoppedEmpty = false;
 
   constructor(api: AuthoringClient) {
     this.#api = api;
   }
 
   /** Goes through the steps that aren't done, throwing what the core refuses (`failed` says which step). */
-  async run(entries: readonly string[], title: string, goal: Goal, moveAnyway = false): Promise<MoveOutcome> {
+  async run(entries: readonly EntryToMove[], title: string, goal: Goal, moveAnyway = false): Promise<MoveOutcome> {
     this.failed = null;
+    this.#stoppedEmpty = false;
     const changeset = await this.#step("create", null, () => this.#create(title));
-    const waiting = entries.filter((e) => !this.moved.has(e));
-    if (!moveAnyway && waiting.length > 0) {
-      const warnings = (await fewAtATime(waiting, (entry) => this.#step("move", entry, () => this.#leases(changeset, entry)))).flat();
-      if (warnings.length > 0) {
-        this.#stoppedAtLeases = true;
+    const waiting = entries.filter((e) => !this.moved.has(e.entry));
+    // Each move's dry run comes before the first move, so an entry saved since it was checked stops it with nothing moved.
+    try {
+      const warnings = (await fewAtATime(waiting, (e) => this.#step("move", e.entry, () => this.#leases(changeset, e)))).flat();
+      if (!moveAnyway && warnings.length > 0) {
+        this.#stoppedEmpty = this.moved.size === 0;
         return { kind: "leased", warnings };
       }
+    } catch (error) {
+      this.#stoppedEmpty = this.moved.size === 0 && savedSince(error);
+      throw error;
     }
-    this.#stoppedAtLeases = false;
-    for (const entry of waiting) await this.#step("move", entry, () => this.#move(changeset, entry));
+    for (const e of waiting) await this.#step("move", e.entry, () => this.#move(changeset, e));
     this.#goal = goal;
     return this.#step(goal.kind, null, async () => {
       try {
@@ -145,11 +154,11 @@ export class SharedMove {
     return this.#goal;
   }
 
-  /** The changeset made for people who then stopped at the lease warning is empty, so it goes again. */
+  /** A changeset that nothing moved into, because of a lease warning or an entry saved since, goes again. */
   async dropIfEmpty(): Promise<string | null> {
     const made = this.changeset;
-    if (made === null || !this.#stoppedAtLeases || this.moved.size > 0) return null;
-    this.#stoppedAtLeases = false;
+    if (made === null || !this.#stoppedEmpty || this.moved.size > 0) return null;
+    this.#stoppedEmpty = false;
     this.changeset = null;
     try {
       const input = { changeset: made.id, version: this.#version };
@@ -170,14 +179,14 @@ export class SharedMove {
     return this.changeset.id;
   }
 
-  async #leases(changeset: string, entry: string): Promise<LeaseWarning[]> {
-    const { result } = await dryRun((options) => this.#api.call("changesets.addEntry", { changeset, entry, move: true }, options));
+  async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<LeaseWarning[]> {
+    const { result } = await dryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
     return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map((w) => ({ entry, message: w.message }));
   }
 
   // Its own dry run, right before: the entry moved before this one changed the changeset that a token names.
-  async #move(changeset: string, entry: string): Promise<void> {
-    const input = { changeset, entry, move: true };
+  async #move(changeset: string, { entry, revision }: EntryToMove): Promise<void> {
+    const input = moveInput(changeset, entry, revision);
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.addEntry", input, options);
     await this.#write("changesets.addEntry", input, (await dryRun(send)).token, send);
     this.moved.add(entry);
@@ -192,14 +201,6 @@ export class SharedMove {
     // Read as it is now. Done already, when the answer to the last try is what got lost.
     const view = await this.#api.call("changesets.get", { changeset });
     if (reached(view, goal)) return { kind: "done" };
-    if (goal.kind === "publish") {
-      const input = { changeset, contentHash: view.contentHash };
-      const send = (options: AuthoringCallOptions) => this.#api.call("changesets.publish", input, options);
-      const { result, token } = await dryRun(send);
-      this.live = liveIn(result);
-      this.live = liveIn(await this.#write("changesets.publish", input, token, send));
-      return { kind: "done" };
-    }
     const input = { changeset, publishAt: goal.at, contentHash: view.contentHash };
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.schedule", input, options);
     const { result, token } = await dryRun(send);
@@ -230,14 +231,16 @@ export class SharedMove {
 
 /** Whether a changeset is where a goal brings it. */
 function reached(view: AuthoringResult<"changesets.get">, goal: Goal): boolean {
-  if (goal.kind === "publish") return view.state === "published";
   if (goal.kind === "review") return view.state === "in_review";
   return view.state === "scheduled" && view.publishAt !== null && Date.parse(view.publishAt) === Date.parse(goal.at);
 }
 
-/** The entries a changeset's publish gives a new version on the site. */
-function liveIn(result: AuthoringResult<"changesets.publish">): string[] {
-  return result.entries.filter((e) => e.published.length > 0).map((e) => e.entry);
+/** An entry's shared draft is as it was checked until this says otherwise (null: its revision isn't known). */
+const moveInput = (changeset: string, entry: string, revision: number | null) => ({ changeset, entry, move: true, ...(revision === null ? {} : { baseRevision: revision }) });
+
+/** The shared draft was written after the revision that was checked. */
+export function savedSince(error: unknown): boolean {
+  return isAroniaError(error) && error.reason === "revisionMismatch";
 }
 
 /** A call's dry run: what it answers, and the confirm token for the real one. */

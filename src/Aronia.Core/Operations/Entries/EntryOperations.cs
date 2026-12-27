@@ -231,7 +231,8 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOp
     /// More entries to publish from the shared draft in the same transaction: all of them go live, or none does. They are judged
     /// together, so a page can go live with its new parent, or an entry with one it requires. Each publishes everything its shared
     /// draft changes (<c>locales</c> and <c>invariant</c> are about <c>entry</c> alone). One with nothing to publish doesn't stop the
-    /// others, and a refusal lists every entry's problems, each error naming its <c>entry</c>.
+    /// others, and a refusal lists every entry's problems, each error naming its <c>entry</c>. An empty
+    /// list publishes the entry alone and answers in the same way.
     /// </summary>
     [MaxItems(MaxWith)]
     public IReadOnlyList<EntryRef>? With { get; init; }
