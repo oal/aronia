@@ -1,6 +1,11 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.IntegrationTests.Reading;
+using Aronia.Operations;
+using Aronia.Operations.Tokens;
+using Aronia.Sync;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -40,8 +45,10 @@ public sealed class RenamedFieldOperationsTests
             ["locale"] = "nb",
             ["fields"] = new JsonObject { ["date"] = "2027-04-01" },
         })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
-        Assert.Equal("/fields/date", (string?)earlier["errors"]![0]!["pointer"]);
+        Assert.Equal("/fields/publishedOn", (string?)earlier["errors"]![0]!["pointer"]);
         Assert.Equal("Not a localized field", (string?)earlier["errors"]![0]!["message"]);
+        Assert.Equal((string?)current["detail"], (string?)earlier["detail"]);
+        Assert.Equal((string?)current["title"], (string?)earlier["title"]);
     }
 
     [Fact]
@@ -61,5 +68,119 @@ public sealed class RenamedFieldOperationsTests
             ["fields"] = new JsonObject { ["blurb"] = "Dekk" },
         })).Expect(HttpStatusCode.Created).Json;
         Assert.Equal("Dekk", (string?)added["entry"]!["fields"]!["deck"]);
+    }
+
+    [Fact]
+    public async Task Both_names_in_a_sync_item_let_the_last_win_when_the_losing_value_points_to_a_missing_entry()
+    {
+        await using var source = await StartAsync();
+        await using var target = await StartAsync();
+        var author = (string)(await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "person",
+            ["fields"] = new JsonObject { ["name"] = "Kari" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        var essay = (string)(await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "essay",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["author"] = author },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{essay}/publish")).Expect(HttpStatusCode.OK);
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
+
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(essay));
+        var values = item.Invariant!.DeepClone().AsObject();
+        var valid = values["author"]!.DeepClone();
+        values["author"] = new JsonObject { ["id"] = Guid.NewGuid().ToString() };
+        values["writer"] = valid;
+        page = page with { Items = [.. page.Items.Select(i => i.Entry == Guid.Parse(essay) ? i with { Invariant = values } : i)] };
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page }) };
+        while (results[^1].More)
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        Assert.Empty(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("published", results[^1].Step);
+        var read = (await target.Query.GetJson($"entries/{essay}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json;
+        var fields = read["entry"]?["fields"] ?? read["fields"];
+        Assert.Equal(author, (string?)fields!["author"]!["id"]);
+    }
+
+    [Fact]
+    public async Task Scrubbing_covers_personal_data_given_under_its_earlier_name()
+    {
+        await using var source = await AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<ReadingSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:EnvironmentName"] = "prod" }, listen: true);
+        var person = (string)(await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "person",
+            ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = "kari@example.com" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{person}/publish")).Expect(HttpStatusCode.OK);
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(person));
+        var cases = new (string Name, JsonObject Values)[]
+        {
+            ("earlier name alone", WithEmail(new JsonObject { ["oldEmail"] = "old@example.com" })),
+            ("earlier then current name", WithEmail(new JsonObject { ["oldEmail"] = "old@example.com", ["email"] = "current@example.com" })),
+            ("current then earlier name", WithEmail(new JsonObject { ["email"] = "current@example.com", ["oldEmail"] = "old@example.com" })),
+        };
+        foreach (var (name, values) in cases)
+        {
+            var flaky = new SyncTests.FlakySource
+            {
+                Answer = page with { Items = [.. page.Items.Select(i => i.Entry == Guid.Parse(person) ? i with { Invariant = values } : i)] },
+            };
+            await using var target = await SyncTargetAsync(source, flaky);
+            var steps = await PullAsync(target);
+            Assert.True((string?)steps[^1]["step"] == "published", $"{name}: {string.Join("\n", steps.Select(s => s.ToJsonString()))}");
+            Assert.Empty(steps.SelectMany(s => s["conflicts"]!.AsArray()));
+            Assert.Null(await Database.ScalarTextAsync(target, "SELECT data->>'email' FROM aronia.versions WHERE entry_id = $1 AND locale = ''", Guid.Parse(person)));
+        }
+
+        JsonObject WithEmail(JsonObject emailKeys)
+        {
+            var copy = item.Invariant!.DeepClone().AsObject();
+            copy.Remove("email");
+            foreach (var (key, value) in emailKeys)
+            {
+                copy[key] = value?.DeepClone();
+            }
+            return copy;
+        }
+    }
+
+    private static async Task<AroniaTestHost> SyncTargetAsync(AroniaTestHost source, SyncTests.FlakySource flaky)
+    {
+        var token = (await source.ExecuteAsync(new CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret;
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
+            ["Aronia:Sync:Sources:prod:Token"] = token,
+        };
+        return await AroniaTestHost.StartAsync<ReadingModel>(cms =>
+        {
+            cms.AddSite<ReadingSite>();
+            cms.Services.AddSingleton<ISyncSourceClient>(sp => flaky.Wrap(new HttpSyncSourceClient(sp.GetRequiredService<SyncOptions>(), sp.GetService<Aronia.Operations.HostInfo>())));
+        }, configuration: configuration);
+    }
+
+    private static async Task<List<JsonObject>> PullAsync(AroniaTestHost target)
+    {
+        var steps = new List<JsonObject>();
+        for (var i = 0; i < 50; i++)
+        {
+            var step = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod", ["scrub"] = true })).Expect(HttpStatusCode.OK).Json;
+            steps.Add(step);
+            if ((bool?)step["more"] != true)
+            {
+                return steps;
+            }
+        }
+        throw new InvalidOperationException("sync.pull didn't finish");
     }
 }

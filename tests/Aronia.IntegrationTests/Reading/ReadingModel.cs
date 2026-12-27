@@ -66,6 +66,10 @@ public sealed partial record Person : IEntry
     [Computed]
     public string NameUpper => Name.ToUpperInvariant();
 
+    /// <summary>Personal data, for authoring only: sync with --scrub replaces it. Renamed from <c>oldEmail</c>.</summary>
+    [PersonalData, Visibility(Visibility.Nobody), RenamedFrom("oldEmail")]
+    public string? Email { get; init; }
+
     /// <summary>For signed-in readers only, read by a computed property too.</summary>
     [Visibility(Visibility.SignedIn), RenamedFrom("oldSecret")]
     public string? Secret { get; init; }
