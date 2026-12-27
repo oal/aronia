@@ -183,6 +183,15 @@ internal static class Diagnostics
         "ARN0047", "An invariant item field is outside a matched list", "[Invariant] on '{0}' does nothing outside a matched list: {1}",
         Model, DiagnosticSeverity.Warning, true);
 
+    public static readonly DiagnosticDescriptor InvalidContentPackageSetting = new(
+        "ARN0048", "Invalid content package setting", "{0} doesn't apply: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor LabelsNotPacked = new(
+        "ARN0049", "Content package labels aren't packed",
+        "Content package '{0}' ships label files, but the project doesn't set AroniaContentPackage=true, so they won't be packed: add <AroniaContentPackage>true</AroniaContentPackage> to the package's project",
+        Model, DiagnosticSeverity.Warning, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

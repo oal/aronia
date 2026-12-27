@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="surveyForm">
+    <value>Survey</value>
+  </data>
+  <data name="surveyForm.name">
+    <value>Name</value>
+  </data>
+  <data name="surveyForm.inputs">
+    <value>Inputs</value>
+  </data>
+  <data name="surveyText">
+    <value>Text input</value>
+  </data>
+  <data name="surveyText.prompt">
+    <value>Prompt</value>
+  </data>
+</root>

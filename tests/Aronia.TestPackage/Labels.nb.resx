@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="surveyForm">
+    <value>Skjema</value>
+  </data>
+  <data name="surveyForm.name">
+    <value>Navn</value>
+  </data>
+  <data name="surveyForm.inputs">
+    <value>Inndata</value>
+  </data>
+  <data name="surveyText">
+    <value>Tekstfelt</value>
+  </data>
+  <data name="surveyText.prompt">
+    <value>Spørsmål</value>
+  </data>
+</root>
