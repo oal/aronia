@@ -1231,17 +1231,25 @@ test("other E2E scripts refuse a busy port before setting their cleanup trap", a
   ];
   for (const { script, variable } of cases) {
     const aux = tempDir(t), { bin, log } = fakePodman(aux, "exit 0");
+    const stop = { stopped: false, onStop: () => () => {} };
+    const portEnvs = [...new Set(STEPS.filter((s) => s.script === script).flatMap((s) => (s.ports || []).map((p) => p.env)))];
     const server = net.createServer();
     await new Promise((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve); });
     const port = server.address().port;
-    const r = spawnSync("bash", [path.join(repoRoot, script)], {
-      cwd: repoRoot, encoding: "utf8", timeout: 15000,
-      env: {
-        ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, [variable]: String(port),
-        ARONIA_E2E_SQLITE_MOVE: "1", HOME: path.join(aux, "home"),
-      },
-    });
-    await new Promise((resolve) => server.close(resolve));
+    let reserved = null, r;
+    try {
+      reserved = await reservePorts(path.join(aux, "shared"), portEnvs.map((env) => ({ env })), stop);
+      r = spawnSync("bash", [path.join(repoRoot, script)], {
+        cwd: repoRoot, encoding: "utf8", timeout: 15000,
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, ...reserved.env, [variable]: String(port),
+          ARONIA_E2E_SQLITE_MOVE: "1", HOME: path.join(aux, "home"),
+        },
+      });
+    } finally {
+      reserved?.release();
+      await new Promise((resolve) => server.close(resolve));
+    }
     assert.notEqual(r.status, 0, `${script}: ${r.stdout}`);
     assert.ok(r.stderr.includes(`port ${port} is in use`), `${script}: ${r.stderr}`);
     const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
