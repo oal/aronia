@@ -48,22 +48,19 @@ const schema: Answer = {
 };
 
 describe("the shell", () => {
-  it("lands on Home, with the site's sections in the panel, Home under Today, and the other sections and the person at its foot", async () => {
+  it("lands on Today with a welcome where the site has no page to open, and has the other sections and the person at the panel's foot", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
-    const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Changesets"]);
     const more = await screen.findByRole("navigation", { name: "More sections" });
     expect(within(more).getAllByRole("link").map((a) => a.textContent)).toEqual(["People"]);
     fireEvent.click(await screen.findByRole("button", { name: /Ola Nordmann/ }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Settings", "Sign out"]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull());
-    fireEvent.click(screen.getByRole("tab", { name: "Today" }));
-    expect(screen.getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("tab", { name: "Today" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main");
     expect(screen.getByRole("main")).toBeTruthy();
     expect(await screen.findByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
-    expect(document.title).toBe("Home · Aronia");
+    expect(document.title).toBe("Your site · Aronia");
   });
 
   it("signs out from the person's menu, forgetting the changeset the tab works in", async () => {
@@ -98,6 +95,7 @@ describe("the shell", () => {
         : undefined,
     );
     renderAt("/admin/", two);
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     const switcher = await screen.findByRole("button", { name: /www\.example\.com/ });
     fireEvent.click(switcher);
     fireEvent.click(await screen.findByRole("option", { name: "docs.example.org" }));
@@ -131,13 +129,13 @@ describe("the UI language", () => {
   it("is the person's preference, set on <html lang>, whatever the browser asks for", async () => {
     renderAt("/admin/", fakeHost((call) => (pathOf(call) === `${BASE}/access` ? { status: 200, body: accessOf({ preferences: { language: "nb" } }) } : undefined)));
     expect(await screen.findByRole("heading", { level: 1, name: "Hei, Ola" })).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: "Seksjoner" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "I dag" })).toBeTruthy();
     expect(document.documentElement.lang).toBe("nb");
   });
 
   it("follows the browser's languages without a preference", async () => {
     renderAt("/admin/", fakeHost(() => undefined), { browserLanguages: ["nb-NO", "en"] });
-    expect(await screen.findByRole("link", { name: "Endringssett" })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "I dag" })).toBeTruthy();
     await waitFor(() => expect(document.documentElement.lang).toBe("nb"));
   });
 
@@ -178,72 +176,6 @@ describe("the UI language", () => {
   });
 });
 
-describe("Home", () => {
-  function host(options: { approve?: boolean } = {}) {
-    return fakeHost((call) => {
-      const path = pathOf(call);
-      const q = queryOf(call);
-      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ approve: options.approve ?? true }) };
-      if (path === `${BASE}/schema`) return schema;
-      if (path === `${BASE}/changesets`) {
-        if (q["awaitingMyReview"] === "true") return { status: 200, body: { items: [changeset(1, { state: "in_review", title: "Autumn newsletter", reviewRequestedAt: "2026-11-29T09:30:00Z" })], next: null } };
-        if (q["owner"] === "me" && q["state"] === "open") return { status: 200, body: { items: [changeset(2, { title: "Holiday hours", owner: { kind: "user", id: "ola@example.com", client: null } })], next: null } };
-        if (q["state"] === "scheduled") return { status: 200, body: { items: [changeset(3, { state: "scheduled", title: "Winter campaign", publishAt: "2026-12-08T09:00:00Z" })], next: null } };
-        if (q["kind"] === "agent")
-          return { status: 200, body: { items: [changeset(4, { kind: "agent", title: "Writing assistant", authors: [{ kind: "service", id: "assistant", agent: true, firstAt: "2026-11-29T09:00:00Z" }] })], next: null } };
-        return { status: 200, body: { items: [], next: null } };
-      }
-      if (path === `${BASE}/entries`)
-        return {
-          status: 200,
-          body: {
-            items: [{ id: "e1", type: "article", locale: "en", title: "Planning a spring garden", status: "changed", site: "main", url: "/garden", locales: ["en"], parent: null, updatedAt: "2026-11-29T09:58:00Z" }],
-            next: null,
-          },
-        };
-      return undefined;
-    });
-  }
-
-  it("shows what waits for the person: review, their changesets, scheduled, recent entries and agents' changesets", async () => {
-    const fake = host();
-    renderAt("/admin/", fake);
-    const review = await screen.findByRole("region", { name: "Waiting for your review" });
-    expect(await within(review).findByRole("link", { name: "Autumn newsletter" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Holiday hours" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Winter campaign" })).toBeTruthy();
-    expect(await screen.findByText("Planning a spring garden")).toBeTruthy();
-    expect(screen.getByText("Changed")).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Writing assistant" })).toBeTruthy();
-    const calls = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries`).map(queryOf);
-    expect(calls).toEqual([{ editedBy: "me", sort: "-updatedAt", limit: "6" }]);
-    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets` && queryOf(c)["awaitingMyReview"] === "true")).toBe(true);
-    expect(within(review).getByRole("link", { name: /View all/ }).getAttribute("href")).toBe("/admin/changesets?show=review");
-  });
-
-  it("labels entry types from the manifest in the UI language", async () => {
-    renderAt("/admin/", host(), { browserLanguages: ["nb"] });
-    expect(await screen.findByText("Artikkel")).toBeTruthy();
-  });
-
-  it("leaves out the review panel for someone who can't approve", async () => {
-    const fake = host({ approve: false });
-    renderAt("/admin/", fake);
-    expect(await screen.findByRole("region", { name: "Your changesets" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Waiting for your review" })).toBeNull();
-    expect(fake.calls.some((c) => queryOf(c)["awaitingMyReview"] === "true")).toBe(false);
-  });
-
-  it("says so when there is nothing", async () => {
-    renderAt("/admin/", fakeHost(() => undefined));
-    expect(await screen.findByText("Nothing is waiting for your review.")).toBeTruthy();
-    expect(await screen.findByText("You have no open changesets.")).toBeTruthy();
-    expect(await screen.findByText("Nothing is scheduled.")).toBeTruthy();
-    expect(await screen.findByText("Entries you edit show up here.")).toBeTruthy();
-    expect(await screen.findByText("No agent has an open changeset.")).toBeTruthy();
-  });
-});
-
 describe("the changeset list", () => {
   it("lists every changeset by default, and filters by whose, state and kind through changesets.list", async () => {
     const fake = fakeHost((call) => {
@@ -276,7 +208,7 @@ describe("focus", () => {
     renderAt("/admin/", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
     expect(document.activeElement).toBe(document.body);
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Changesets" }));
+    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
     const heading = await screen.findByRole("heading", { level: 1, name: "Changesets" });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(heading.getAttribute("tabindex")).toBe("-1");
@@ -310,6 +242,7 @@ describe("the panel", () => {
   it("moves along its tabs with the arrow keys, and passes axe", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
     const site = await screen.findByRole("tab", { name: "Site" });
+    fireEvent.click(site);
     // No assistant on this host: no tab for it.
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Site", "Today"]);
     expect(await axeViolations()).toEqual([]);
@@ -341,7 +274,7 @@ describe("the panel", () => {
     cleanup();
 
     // Someone else in the same browser has their own.
-    renderAt("/admin/", fakeHost(() => undefined, { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } }));
+    renderAt("/admin/changesets", fakeHost(() => undefined, { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } }));
     expect((await screen.findByRole("tab", { name: "Site" })).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -372,7 +305,7 @@ describe("the panel", () => {
     const toggle = screen.getByTestId("panel-toggle");
     const stage = document.querySelector(".stage")!;
     fireEvent.click(toggle);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Site" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Today" })));
     expect(stage.hasAttribute("inert")).toBe(true);
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -385,30 +318,29 @@ describe("the panel", () => {
     expect(open()).toBe(false);
 
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole("link", { name: "Changesets" }));
+    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
     const heading = await screen.findByRole("heading", { level: 1, name: "Changesets" });
     expect(open()).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(heading));
 
     // The page already there: nothing to go to, so the focus goes to the page.
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole("link", { name: "Changesets" }));
+    fireEvent.click(await screen.findByRole("link", { name: "All changesets" }));
     await waitFor(() => expect(open()).toBe(false));
     expect(stage.contains(document.activeElement) || document.activeElement === toggle).toBe(true);
-    // Open over the page isn't remembered.
-    expect(localStorage.length).toBe(0);
+    // Open over the page isn't remembered: only the tab is.
+    expect(JSON.parse(localStorage.getItem("aronia:panel:ola@example.com")!)).toEqual({ open: true, tab: "today" });
   });
 });
 
 describe("what the panel keeps", () => {
   it("draws a tab when it is first shown and keeps it from then on, hidden, also while the panel is closed", async () => {
-    renderAt("/admin/", fakeHost(() => undefined));
-    const search = await screen.findByTestId("search-button");
+    renderAt("/admin/changesets", fakeHost(() => undefined));
+    const search = await screen.findByTestId("palette-input");
     const body = (id: string) => document.getElementById(`panel-panel-${id}`)!;
     expect(body("today").childElementCount).toBe(1);
-    expect(within(body("today")).queryByRole("navigation", { hidden: true })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Today" }));
-    expect(within(body("today")).getByRole("navigation", { name: "Today" })).toBeTruthy();
+    expect(within(body("today")).getByTestId("today")).toBeTruthy();
     expect(body("site").hidden).toBe(true);
     expect(body("site").contains(search)).toBe(true);
     fireEvent.click(screen.getByTestId("panel-toggle"));
@@ -418,8 +350,8 @@ describe("what the panel keeps", () => {
   });
 
   it("gives each tab its scroll position back, after another tab and after the panel was closed", async () => {
-    renderAt("/admin/", fakeHost(() => undefined));
-    await screen.findByTestId("search-button");
+    renderAt("/admin/changesets", fakeHost(() => undefined));
+    await screen.findByTestId("palette-input");
     const site = document.getElementById("panel-panel-site")!;
     site.scrollTop = 120;
     fireEvent.scroll(site);
@@ -436,7 +368,7 @@ describe("what the panel keeps", () => {
 
   it("gives the focus to the bar's button when a narrower window closes the panel around it", async () => {
     renderAt("/admin/", fakeHost(() => undefined));
-    const link = await screen.findByRole("link", { name: "Changesets" });
+    const link = await screen.findByRole("link", { name: "All changesets" });
     act(() => link.focus());
     // happy-dom tells a media query's listeners of a change only after a resize it matched at.
     act(() => void window.dispatchEvent(new Event("resize")));
@@ -484,7 +416,7 @@ describe("a page's places in the frame", () => {
     }
     render(
       <FakeAdmin services={servicesFor(fakeHost(libraryHost()))} queries={testQueryClient()}>
-        <StoryRouter>
+        <StoryRouter path="/content">
           <Framed />
         </StoryRouter>
       </FakeAdmin>,
@@ -528,67 +460,6 @@ describe("names and agents' changesets", () => {
     renderAt("/admin/changesets", host(), { browserLanguages: ["nb"] });
     expect(await screen.findByRole("link", { name: "Endringer fra Claude for Kari Nordmann" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Endringer fra Importer" })).toBeTruthy();
-  });
-
-  it("lists scheduled changesets on Home in the order changesets.list sort=publishAt gives", async () => {
-    const fake = fakeHost((call) => {
-      const q = queryOf(call);
-      if (pathOf(call) !== `${BASE}/changesets` || q["state"] !== "scheduled") return undefined;
-      return {
-        status: 200,
-        body: {
-          items: [
-            changeset(8, { state: "scheduled", title: "Sooner", publishAt: "2026-12-06T09:00:00Z", updatedAt: "2026-11-20T09:00:00Z" }),
-            changeset(9, { state: "scheduled", title: "Later", publishAt: "2026-12-09T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z" }),
-          ],
-          next: null,
-        },
-      };
-    });
-    renderAt("/admin/", fake);
-    const panel = await screen.findByRole("region", { name: "Scheduled publishes" });
-    await within(panel).findByRole("link", { name: "Sooner" });
-    expect(within(panel).getAllByRole("link").filter((a) => a.textContent === "Sooner" || a.textContent === "Later").map((a) => a.textContent)).toEqual(["Sooner", "Later"]);
-    const scheduled = fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets` && queryOf(c)["state"] === "scheduled").map(queryOf);
-    expect(scheduled[0]).toMatchObject({ state: "scheduled", sort: "publishAt" });
-  });
-});
-
-describe("Home's Recently published (M24-C)", () => {
-  const host = (operations: string[]) =>
-    fakeHost((call) => {
-      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...(accessOf()["operations"] as string[]), ...operations] }) };
-      if (pathOf(call) !== `${BASE}/changesets` || queryOf(call)["state"] !== "published") return undefined;
-      return {
-        status: 200,
-        body: {
-          items: [
-            changeset(3, { state: "published", title: "Older", publishedAt: "2026-11-20T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z" }),
-            changeset(4, { state: "published", title: "Plan: spring seed", publishedAt: "2026-11-28T09:00:00Z", updatedAt: "2026-11-28T09:00:00Z" }),
-          ],
-          next: null,
-        },
-      };
-    });
-
-  it("lists the changesets published last, newest first, each with Compare, and links to the published ones", async () => {
-    renderAt("/admin/", host(["preview.createToken"]), { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
-    const panel = await screen.findByRole("region", { name: "Recently published" });
-    await within(panel).findByRole("link", { name: "Plan: spring seed" });
-    expect(within(panel).getAllByRole("link").filter((a) => a.textContent === "Older" || a.textContent === "Plan: spring seed").map((a) => a.textContent)).toEqual(["Plan: spring seed", "Older"]);
-    const compare = within(panel).getByRole("link", { name: "Compare Plan: spring seed on its pages" });
-    expect(compare.getAttribute("href")).toMatch(/\/admin\/changesets\/[0-9a-f-]+\/compare$/);
-    expect(within(panel).getByRole("link", { name: /View all/ }).getAttribute("href")).toBe("/admin/changesets?state=published");
-  });
-
-  it("is hidden without a preview site or the right to make preview tokens", async () => {
-    renderAt("/admin/", host([]), { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
-    await screen.findByRole("region", { name: "Scheduled publishes" });
-    expect(screen.queryByRole("region", { name: "Recently published" })).toBeNull();
-    cleanup();
-    renderAt("/admin/", host(["preview.createToken"]));
-    await screen.findByRole("region", { name: "Scheduled publishes" });
-    expect(screen.queryByRole("region", { name: "Recently published" })).toBeNull();
   });
 });
 

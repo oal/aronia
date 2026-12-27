@@ -169,6 +169,12 @@ if (phase === "cross-site") {
 }
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  /** The signed-in session for the flows' own contexts, without the panel's tab: each begins as on a first visit. */
+  const saveState = async (path) => {
+    const kept = await context.storageState();
+    for (const origin of kept.origins) origin.localStorage = origin.localStorage.filter((item) => !item.name.startsWith("aronia:panel:"));
+    writeFileSync(path, JSON.stringify(kept));
+  };
   await context.addInitScript(() => {
     window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`));
@@ -230,7 +236,7 @@ try {
 
   // 1b. Realistic work for the shell's pages, written as Ola (her session's token), Kari, and a writing assistant.
   await page.goto(`${host}/admin/`);
-  await page.getByRole("heading", { level: 1, name: /Hello, Ola/ }).waitFor({ timeout: 15_000 });
+  await page.getByTestId("today").waitFor({ timeout: 15_000 });
   if ((await page.evaluate(() => document.documentElement.lang)) !== "en") fail("<html lang> isn't en for an English browser");
   const seeded = await seed({ host, ola: await sessionToken(page), kari: kariToken, dev: devToken });
   // A part without the story only needs what the flows after it see: the sign-in and the seed, and Claude's edit published.
@@ -240,10 +246,10 @@ try {
   let second;
   if (story) {
     await page.reload();
-    await expectText('[aria-labelledby="home-review"]', "Autumn newsletter");
-    await expectText('[aria-labelledby="home-recent"]', "Planning a spring garden");
-    await expectText('[aria-labelledby="home-agents"]', "Writing assistant");
-    ok("signing in lands on Home: waiting for review, recent entries and the agent's changeset show");
+    await expectText('[data-testid="today-section-waiting"]', "Autumn newsletter");
+    await expectText('[data-testid="today-section-writing"]', "Planning a spring garden");
+    await expectText('[data-testid="today-section-progress"]', "Writing assistant");
+    ok("signing in lands on the site's first page with Today beside it: the review, the person's edits and the agent's changeset show");
 
     // 2. The approval URL Claude got: the review page with the rendered diff.
     const title = (await api("GET", `changesets/${changeset}`, devToken)).json.title;
@@ -345,7 +351,9 @@ try {
     const { user } = await res.json();
     localStorage.setItem(`aronia:drawer:${user.id}`, JSON.stringify({ open: true, tab: "fields" }));
   });
-  await context.storageState({ path: state });
+  await saveState(state);
+  // Out of the way of the flows: the front page's preview would follow every draft they make.
+  await page.goto(`${host}/admin/settings`);
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open }));
   // The tour runs in a full pass and with E2E_ONLY=m16 (M16-B: the frame, Home and the Content section).
   const m16 = runs("m16");
@@ -484,13 +492,13 @@ try {
       fail(`signing in again stayed at ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 400)}`);
     });
     await page.getByRole("button", { name: /Ola Nordmann/ }).waitFor({ timeout: 15_000 });
-    await context.storageState({ path: join(work, "state-cross-site.json") });
+    await saveState(join(work, "state-cross-site.json"));
     // Ola's passkey as this browser counted it, for the four-eyes pass's step-ups (after the host's restart).
     writeFileSync(join(work, "ola-passkeys.json"), JSON.stringify((await cdp.send("WebAuthn.getCredentials", { authenticatorId: third })).credentials));
     ok("signed in again with the passkey");
   } else {
     // The session the later phases start from, and Ola's passkeys as the flows' browsers counted them.
-    await context.storageState({ path: join(work, "state-cross-site.json") });
+    await saveState(join(work, "state-cross-site.json"));
     writeFileSync(join(work, "ola-passkeys.json"), JSON.stringify(olaPasskeys));
   }
   ranAll("main");

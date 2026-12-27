@@ -80,7 +80,7 @@ function SiteCard({ site, onOpen }: { site: Site; onOpen?: () => void }) {
     enabled: !checking,
     queryFn: () => api.call("sites.tree", { site: site.id, depth: 0, limit: 1, ...(site.defaultLocale ? { locale: site.defaultLocale } : {}), ...(changeset ? { changeset } : {}) }),
   });
-  // Waiting for review: the changesets in review that touch the site (as Home's and the Changesets list's `site`).
+  // Waiting for review: the changesets in review that touch the site (as the Today tab's and the Changesets list's `site`).
   const review = useQuery({
     queryKey: ["changesets", "sites-overview", site.id],
     // One more than it counts: the core gives a cursor whenever a page is full, so only a 21st says there are more.

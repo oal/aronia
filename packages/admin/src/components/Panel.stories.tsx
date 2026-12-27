@@ -55,12 +55,11 @@ export const WithAction: Story = {
       <Panel
         {...args}
         id="panel-review"
-        title={t("home.review.title")}
+        title={t("today.waiting")}
         icon="review"
-        className="panel-review"
         action={
           <a className="panel-link" href="#all">
-            {t("home.viewAll")}
+            {t("stats.home.all")}
           </a>
         }
       />
@@ -72,8 +71,8 @@ export const Empty: Story = {
   render: function Empty(args) {
     const { t } = useI18n();
     return (
-      <Panel {...args} id="panel-scheduled" title={t("home.scheduled.title")} icon="clock" count={null}>
-        <EmptyState icon="clock" title={t("home.scheduled.empty")} />
+      <Panel {...args} id="panel-scheduled" title={t("state.scheduled")} icon="clock" count={null}>
+        <EmptyState icon="clock" title={t("changesets.empty")} />
       </Panel>
     );
   },

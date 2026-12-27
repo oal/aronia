@@ -30,7 +30,7 @@ const USER = "ola@example.com";
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 const turns = (host: { calls: Call[] }) => host.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
 
-function setup(options: AssistantHostOptions = {}, path = "/", assistant: typeof assistantConfig | null = assistantConfig) {
+function setup(options: AssistantHostOptions = {}, path = "/settings", assistant: typeof assistantConfig | null = assistantConfig) {
   const host = fakeHost(assistantHost(options));
   const rendered = renderAt(path, host, { assistant });
   return { host, ...rendered };
@@ -54,13 +54,13 @@ describe("whether the assistant shows", () => {
   it("shows its tab only when the host has it on and the person may use it", async () => {
     // Without aronia-config's assistant: no tab, even with the permission.
     setup({}, "/", null);
-    await screen.findByTestId("search-button");
+    await screen.findByRole("tab", { name: "Today" });
     expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
     // On, but without assistant.use: none either.
     const host = fakeHost(() => undefined);
     renderAt("/", host, { assistant: assistantConfig });
-    await screen.findByTestId("search-button");
+    await screen.findByRole("tab", { name: "Today" });
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.queryByTestId("panel-tab-assistant")).toBeNull();
     cleanup();
@@ -91,7 +91,8 @@ describe("whether the assistant shows", () => {
 
   it("opens from the palette's Ask the assistant", async () => {
     setup();
-    fireEvent.click(await screen.findByTestId("search-button"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
+    fireEvent.click(screen.getByTestId("palette-input"));
     const option = await screen.findByRole("option", { name: "Ask the assistant" });
     fireEvent.click(option);
     await screen.findByTestId("assistant-panel");
@@ -166,14 +167,22 @@ describe("a turn that ends out of sight", () => {
     expect(screen.getByTestId("assistant-status").textContent).toBe("");
     expect(screen.getByTestId("assistant-panel").contains(document.activeElement)).toBe(false);
     expect(await axeViolations()).toEqual([]);
-    // Seen: the mark and the message go, and the focus is at what waits.
+    // Seen: the message goes, and the focus is at what waits. A question keeps its mark until it is answered.
+    const marked = kind === "question" ? `Assistant? ${ends[kind].says}` : "Assistant";
     fireEvent.click(tab());
-    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
+    await waitFor(() => expect(tab().textContent).toBe(marked));
     expect(said()).toBe("");
     const at = kind === "question" ? within(screen.getByTestId("assistant-confirm")).getByRole("heading") : screen.getByTestId("assistant-box");
     await waitFor(() => expect(document.activeElement).toBe(at));
     fireEvent.click(screen.getByRole("tab", { name: "Site" }));
-    expect(tab().textContent).toBe("Assistant");
+    expect(tab().textContent).toBe(marked);
+    // Not said again.
+    expect(said()).toBe("");
+    if (kind !== "question") return;
+    fireEvent.click(tab());
+    fireEvent.click(screen.getByTestId("assistant-decline"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-confirm")).toBeNull());
+    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
   });
 
   it.each([1440, 390])("marks the panel's button while the panel is closed, at %s px", async (width) => {
@@ -183,14 +192,17 @@ describe("a turn that ends out of sight", () => {
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel"));
     await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("assistant-confirm")).getByRole("heading")));
+    // Looked at, not answered: the button says so again once the panel is closed.
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. The assistant is waiting for your answer.");
   });
 
   it("takes no focus when its tab is passed with the arrow keys", async () => {
-    await endsAway("question", () => fireEvent.click(screen.getByRole("tab", { name: "Today" })));
-    const today = screen.getByRole("tab", { name: "Today" });
+    await endsAway("question", () => fireEvent.click(screen.getByRole("tab", { name: /^Today/ })));
+    const today = screen.getByRole("tab", { name: /^Today/ });
     act(() => today.focus());
     fireEvent.keyDown(today, { key: "ArrowRight" });
-    await waitFor(() => expect(tab().textContent).toBe("Assistant"));
+    await waitFor(() => expect(tab().getAttribute("aria-selected")).toBe("true"));
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(document.activeElement).toBe(tab());
   });
@@ -242,7 +254,7 @@ describe("a turn", () => {
     expect(sent["changeset"]).toBeNull();
     expect(sent["messages"]).toEqual([]);
     const context = sent["context"] as { [key: string]: Json };
-    expect(context["route"]).toBe("/admin/");
+    expect(context["route"]).toBe("/admin/settings");
     expect(context["language"]).toBe("en");
     expect(context["layer"]).toBe("shared");
     expect(context["person"]).toBe("Ola Nordmann");

@@ -19,16 +19,16 @@ import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
 import { useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
-import { Home } from "./pages/Home.js";
 import { Passkeys } from "./pages/Passkeys.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
 import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
 import { SiteSettings } from "./pages/SiteSettings.js";
+import { Start } from "./pages/Start.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 
-/** Home: where signing in lands. */
-const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
+/** Where signing in lands: the site's first page. */
+const home = createRoute({ getParentRoute: () => root, path: "/", component: Start });
 
 /** The list, its filters in the URL (`?show=review&state=…&kind=…`). */
 const changesets = createRoute({

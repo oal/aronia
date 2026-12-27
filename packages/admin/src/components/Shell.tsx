@@ -7,7 +7,7 @@ import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PanelTab } from "../model/panel.js";
 import { Bar } from "./Bar.js";
-import { CommandPalette } from "./CommandPalette.js";
+import { useFindKey } from "./CommandPalette.js";
 import { NO_SLOTS, ShellContext, StagedContext, StagedTitleContext, type BarPlace, type Crumb, type PanelPlace, type Slots, type Staged } from "./frame.js";
 import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
 import { Icon } from "./icons.js";
@@ -19,8 +19,11 @@ import { WorkingInClosed, WorkingInLeft, useWorkingState } from "./WorkingIn.js"
 /** The section a path is in (the longest match), for the default breadcrumb. */
 function sectionOf(pathname: string) {
   const path = pathname.replace(/^\/admin/, "") || "/";
-  return [...SECTIONS].sort((a, b) => b.to.length - a.to.length).find((s) => (s.to === "/" ? path === "/" : path === s.to || path.startsWith(`${s.to}/`)));
+  return [...SECTIONS].sort((a, b) => b.to.length - a.to.length).find((s) => path === s.to || path.startsWith(`${s.to}/`));
 }
+
+/** Whether a path is `/admin` itself. */
+const isStart = (pathname: string) => /^(?:\/admin)?\/?$/.test(pathname);
 
 /** The routes drawn without the admin's frame. */
 const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview"]);
@@ -52,9 +55,10 @@ export function Frame({ children }: { children: ReactNode }) {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   const { slots, slotRef } = useSlots();
-  const waits = useAssistantIfAny()?.waits ?? null;
-  const waitsWords = useWaitsWords(waits);
-  const [searching, setSearching] = useState(false);
+  const find = useFindKey(panel);
+  const assistant = useAssistantIfAny();
+  const waits = assistant?.waits ?? null;
+  const waitsWords = useWaitsWords(assistant?.waitsUnseen ? waits : null);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   // An entry opened at a field (`?field=`, a click in the preview) focuses that field itself.
   const namesField = useRouterState({ select: (s) => typeof (s.location.search as { field?: unknown }).field === "string" });
@@ -117,7 +121,7 @@ export function Frame({ children }: { children: ReactNode }) {
         <div className="app-body">
           <StagedContext.Provider value={staged}>
             <StagedTitleContext.Provider value={stagedTitle}>
-              <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} slotRef={slotRef} />
+              <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} find={find} slotRef={slotRef} />
             </StagedTitleContext.Provider>
           </StagedContext.Provider>
           {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
@@ -130,7 +134,6 @@ export function Frame({ children }: { children: ReactNode }) {
         <div className="visually-hidden" role="status" data-testid="assistant-waits">
           {waitsWords}
         </div>
-        <CommandPalette isOpen={searching} onOpenChange={setSearching} />
       </div>
     </ShellContext.Provider>
   );
@@ -210,6 +213,8 @@ function useMainHeadingFocus(pathname: string | null, firstPath: { current: stri
     if (pageFocuses) return;
     // The person is in a frame (the editor following a page they went to in its preview): focus stays there.
     if (document.activeElement instanceof HTMLIFrameElement) return;
+    // Nor from Find, opened again while the page was on its way.
+    if (document.activeElement?.closest(".find-box")) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const focus = () => {
@@ -230,7 +235,7 @@ function useMainHeadingFocus(pathname: string | null, firstPath: { current: stri
 }
 
 /**
- * While the panel lies over the page: Escape closes it, and so does another page showing (the person's menu and the palette
+ * While the panel lies over the page: Escape closes it, and so does another page showing (the person's menu and Find
  * go to pages without a link in the panel).
  */
 function useClosingPanel(covers: boolean, pathname: string, setOpen: (open: boolean) => void, close: () => void) {
@@ -239,8 +244,10 @@ function useClosingPanel(covers: boolean, pathname: string, setOpen: (open: bool
   const shownAt = useRef(pathname);
   useEffect(() => {
     if (shownAt.current === pathname) return;
+    const from = shownAt.current;
     shownAt.current = pathname;
-    if (latest.current.covers) latest.current.setOpen(false);
+    // `/admin` goes on to the site's first page by itself: a panel opened meanwhile stays.
+    if (!isStart(from) && latest.current.covers) latest.current.setOpen(false);
   }, [pathname]);
   useEffect(() => {
     if (!covers) return;
