@@ -67,7 +67,7 @@ forms don't wait for. Changes in the core go to `main` one by one. The forms pac
 ## Drawing and sending
 
 - The CMS sends no HTML. JavaScript front ends read the form as typed JSON and draw it with components from an npm package, for React and for Astro. Razor sites get
-  Razor components.
+  Razor components from a package of their own.
 - The components are unstyled and accessible, work without JavaScript, and send without loading the page again where they can. A site can replace the markup of one
   input or of the whole form.
 - A site's own input is a record that implements `IFormInput`, a check in C# and a view.
@@ -100,5 +100,9 @@ forms don't wait for. Changes in the core go to `main` one by one. The forms pac
 
 ## The package
 
-`Aronia.Forms`, added with `cms.AddForms()`, on Postgres and SQLite. Components for React and Astro are in `@aronia-cms/forms`. The sample site gets a contact form. The starters don't, and the website's docs show how to add
-one.
+- `Aronia.Forms`, added with `cms.AddForms()`, on Postgres and SQLite: the content types, submissions, the inbox and email. It doesn't reference `Aronia.Razor`, so a
+  site with another front end installs nothing of Razor's, and a host published as native AOT can use it.
+- `Aronia.Forms.Razor`, added with `cms.AddRazorForms()`, for Razor sites only: the component views and the address a form is sent to.
+- `@aronia-cms/forms` on npm has the components for React and Astro.
+
+The sample site gets a contact form. The starters don't, and the website's docs show how to add one.

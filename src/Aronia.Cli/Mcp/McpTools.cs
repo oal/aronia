@@ -83,7 +83,7 @@ internal sealed class McpTools
             });
         // The curated tools and modules' own: every operation the host's catalog marks with [McpTool] (one definition, shared
         // with the remote MCP server). get_entry and get_changeset take client-side extras.
-        foreach (var operation in _catalog.Operations.Where(o => o.McpTool is not null))
+        foreach (var operation in _catalog.Operations.Where(o => o.McpTool is not null && !o.NoAgents))
         {
             var tool = operation.McpTool!;
             JsonObject? extra = tool.Name switch

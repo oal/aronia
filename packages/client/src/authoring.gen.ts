@@ -1742,6 +1742,7 @@ export interface ClientsCreateResult {
     redirectUris: string[];
     roles: string[];
     scopes: string[];
+    agent: boolean;
     secret: string | null;
     createdAt: string;
     lastUsedAt: string | null;
@@ -1762,6 +1763,7 @@ export interface ClientsDeleteResult {
   redirectUris: string[];
   roles: string[];
   scopes: string[];
+  agent: boolean;
   secret: string | null;
   createdAt: string;
   lastUsedAt: string | null;
@@ -1783,6 +1785,7 @@ export interface ClientsListResult {
     redirectUris: string[];
     roles: string[];
     scopes: string[];
+    agent: boolean;
     secret: string | null;
     createdAt: string;
     lastUsedAt: string | null;
@@ -1804,6 +1807,7 @@ export interface ClientsRotateSecretResult {
     redirectUris: string[];
     roles: string[];
     scopes: string[];
+    agent: boolean;
     secret: string | null;
     createdAt: string;
     lastUsedAt: string | null;
@@ -7524,13 +7528,13 @@ export interface AuthoringOperations {
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
-  /** Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. */
+  /** Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. A client an agent or the assistant registers is an agent too: its tokens are agents' tokens and are refused operations marked NoAgents. */
   "clients.create": { input: ClientsCreateInput; result: ClientsCreateResult };
   /** Remove a registered client: a service client's tokens stop working; a dynamically registered client's connections are revoked (it can register again). A service client's roles must grant only permissions you have. */
   "clients.delete": { input: ClientsDeleteInput; result: ClientsDeleteResult };
   /** List the registered OAuth clients: MCP hosts that registered themselves (dynamic) and service clients for CI and services (with their roles and scopes). Secrets are never returned. */
   "clients.list": { input: ClientsListInput; result: ClientsListResult };
-  /** Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have. */
+  /** Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have. An agent or the assistant may rotate only a client an agent registered. */
   "clients.rotateSecret": { input: ClientsRotateSecretInput; result: ClientsRotateSecretResult };
   /** Turn an embedded component into a shared component (an entry of its type, which must be standalone) and put a reference to it in its place, keeping its key. Written like an update: to the shared draft, a changeset, or an agent's changeset. */
   "components.extract": { input: ComponentsExtractInput; result: ComponentsExtractResult };

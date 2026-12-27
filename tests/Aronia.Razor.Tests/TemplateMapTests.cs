@@ -24,7 +24,7 @@ public sealed class TemplateMapTests
         Assert.Equal((typeof(NotFoundPage), typeof(ErrorPage)), (found.NotFound, found.Error));
         Assert.False(found.Templates.ContainsKey(typeof(Orphan)));
 
-        var map = new TemplateMap(options, registry, NullLogger<TemplateMap>.Instance);
+        var map = new TemplateMap(options, registry, [], NullLogger<TemplateMap>.Instance);
         var before = map.Current;
         Assert.Same(before, map.Current);
         TemplateReload.UpdateApplication([typeof(HomePage)]);

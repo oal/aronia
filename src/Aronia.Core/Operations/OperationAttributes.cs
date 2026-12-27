@@ -58,6 +58,12 @@ public sealed class OperationAttribute(string name) : Attribute
 
     /// <summary>The configuration key a host can change <see cref="MaxInputBytes"/> with, where some sites need more (<c>Aronia:Plans:MaxRequestBytes</c>).</summary>
     public string? MaxInputBytesSetting { get; set; }
+
+    /// <summary>
+    /// Only people and the site's own code may run it: an agent or the admin assistant is refused (<c>agentNotAllowed</c>),
+    /// and neither MCP server nor the assistant offers it as a tool.
+    /// </summary>
+    public bool NoAgents { get; set; }
 }
 
 /// <summary>
@@ -184,9 +190,19 @@ public static class Scopes
     /// </summary>
     public const string StatisticsCollect = "statistics:collect";
 
-    /// <summary>Every scope a token can be given by name.</summary>
-    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin, StatisticsCollect];
+    /// <summary>
+    /// Sends a form submission to the forms package's endpoint, and nothing else: a service token has it only by name, it
+    /// is left out of <see cref="Default"/>, and a token with it alone (or with <see cref="StatisticsCollect"/> alone) is
+    /// refused every operation.
+    /// </summary>
+    public const string FormsSubmit = "forms:submit";
 
-    /// <summary>What a token gets when nobody names its scopes: all of them but <see cref="StatisticsCollect"/>.</summary>
-    public static IReadOnlyList<string> Default { get; } = [.. All.Where(s => s != StatisticsCollect)];
+    /// <summary>Covers <c>forms.readSubmissions</c>: reading a form's submissions. A service or personal token has it by name, and it is left out of <see cref="Default"/>.</summary>
+    public const string FormsRead = "forms:read";
+
+    /// <summary>Every scope a token can be given by name.</summary>
+    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin, StatisticsCollect, FormsSubmit, FormsRead];
+
+    /// <summary>What a token gets when nobody names its scopes: all of them but the send-only and forms scopes.</summary>
+    public static IReadOnlyList<string> Default { get; } = [.. All.Where(s => s is not (StatisticsCollect or FormsSubmit or FormsRead))];
 }

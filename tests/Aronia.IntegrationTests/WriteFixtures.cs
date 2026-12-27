@@ -333,6 +333,7 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         ("testModule.echo", () => Task.FromResult(("test-module/echo", (JsonObject?)new JsonObject { ["message"] = "Hello" }))),
         ("testModule.remember", () => Task.FromResult(("test-module/remember", (JsonObject?)new JsonObject { ["word"] = "hello" }))),
         ("testModule.announce", () => Task.FromResult(("test-module/announce", (JsonObject?)new JsonObject { ["word"] = "hello" }))),
+        ("testModule.onlyPeople", () => Task.FromResult(("test-module/only-people", (JsonObject?)new JsonObject { ["word"] = "hello" }))),
         // Last: it deletes the content the cases above made (and the fixtures they share).
         ("system.reset", () => Task.FromResult(("system/reset", (JsonObject?)null))),
         ("environment.adopt", () => Task.FromResult(("environment/adopt", (JsonObject?)null))),

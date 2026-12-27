@@ -1052,16 +1052,22 @@ v1 completes it as described here:
     interval; the interval grows by 5 seconds), `access_denied`, `expired_token`, or once approved the tokens, once: the
     same shape as the browser sign-in (a first-party CLI connection, the Authoring API only, the person's own tokens that
     may mint the agent token). A device code presented again after that revokes its connection.
-  - **Service clients** for CI and services: confidential clients an administrator registers with `clients.create`
-    (`tokens.manage`, the `admin` scope; ids `svc_…`, a `arcs_` secret shown once and stored as its SHA-256), with roles
-    (each may grant only permissions the registrar has, like a service token's) and scopes (default `content:read
-    content:write`). The client credentials grant at the token endpoint (`client_secret_basic`, or `client_secret_post`;
-    one, not both) issues an hour-long `aro_` access token for the Authoring API only, with no refresh token, acting as
-    a service (`service:{client id}`, named after the client) with the client's roles narrowed by the scopes asked for
-    within the client's. `clients.rotateSecret` replaces the secret and revokes the tokens issued with the old one;
-    `clients.delete` removes a client (a service client's tokens, a registered MCP host's connections); `clients.list`
-    lists both kinds. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's
-    `aronia clients` verbs call them. How they relate to service tokens: [09](09-security.md#identity).
+  - **Service clients** for CI and services: confidential clients a person, an agent or the assistant registers with
+    `clients.create` (`tokens.manage`, the `admin` scope; ids `svc_…`, a `arcs_` secret shown once and stored as its
+    SHA-256), with roles (each may grant only permissions the registrar has, like a service token's) and scopes (default
+    `content:read content:write`). The client credentials grant at the token endpoint (`client_secret_basic`, or
+    `client_secret_post`; one, not both) issues an hour-long `aro_` access token for the Authoring API only, with no
+    refresh token, acting as a service (`service:{client id}`, named after the client) with the client's roles narrowed
+    by the scopes asked for within the client's. `clients.rotateSecret` replaces the secret and revokes the tokens issued
+    with the old one; `clients.delete` removes a client (a service client's tokens, a registered MCP host's connections);
+    `clients.list` lists both kinds. A service client an agent or the assistant registers is an agent's too: its
+    metadata carries the `agent` mark, shown as `agent` on `ClientView` where clients are read, and every access token
+    its client credentials grant issues is an agent's token, refused for `NoAgents` operations whatever the client's
+    roles and scopes. A person's client isn't an agent's. An agent or the assistant may call `clients.rotateSecret`
+    only for a client with the mark; for any other client it refuses `refused`/`agentNotAllowed` before anything
+    changes, and says a person must rotate it. A person may rotate any client, and rotating an agent's client leaves it
+    an agent's. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's `aronia
+    clients` verbs call them. How they relate to service tokens: [09](09-security.md#identity).
   - The authorization server metadata now lists `device_authorization_endpoint`, `registration_endpoint`, the grant
     types `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code` and
     `client_credentials`, and the token endpoint auth methods `none`, `client_secret_basic` and `client_secret_post`.
@@ -1079,8 +1085,16 @@ metadata.
 | Write (drafts) | `create_entry`, `update_entry` (set, unset, component ops, Markdown for rich text), `add_locale`, `move_entry`, `delete_entry`, `upload_asset` (from a URL, or an upload URL for large files) |
 | Changesets | `list_changesets`, `get_changeset` (with diff, a page of entries at a time: `diffCursor`), `create_changeset`, `validate_changeset`, `request_review`, `publish_changeset`, `preview_link` |
 
+**What agents can't run (issue 833).** An operation marked `NoAgents` (`[Operation(NoAgents = true)]`, shown as
+`noAgents` in `GET /operations`) is for people and the site's own code only. The executor refuses an actor with
+`Actor.Agent` or `Actor.IsAssistant` with `refused`/`agentNotAllowed`, before the policy (so a site's policy can't relax
+it), and for dry runs and stored results alike. Neither MCP server nor the admin assistant offers such an operation as a
+tool. A module marks its forms operations this way; an operation agents may run stays unmarked. Stored runs fail closed
+for them: `runs.get` and `runs.cancel` refuse a run of a `NoAgents` operation or one whose operation the catalog no
+longer knows, and `runs.list` leaves both out in SQL before the limit; people see them as before.
+
 - **As built (M7):** `/mcp` (Streamable HTTP, `ModelContextProtocol.AspNetCore`, stateful sessions bound to the
-  user and client that started them) lists every operation the catalog marks with `[McpTool]` (the curated tools
+  user and client that started them) lists every operation the catalog marks with `[McpTool]` and no `NoAgents` (the curated tools
   `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry`, `add_locale`,
   `move_entry`, `delete_entry`, `list_changesets`, `get_changeset` (`diff`, `diffCursor`), `create_changeset`, `validate_changeset`,
   `publish_changeset`, since the v0 gap phase `get_history`, `get_version` and `restore_version`, and modules' own) with the name, title, description and annotations the catalog declares, plus
@@ -1451,7 +1465,8 @@ aren't needed: the schema is in the system text and the person in the turn's con
 
 *As built (M22-B, the core):* `McpToolAttribute.Assistant` is carried in the catalog (`McpToolMetadata.Assistant`) and in
 `GET /operations`' `mcpTool.assistant`, so a protocol-only client can read the set; it is set on exactly the 19 tools above.
-`list_tree` ("List the page tree") is `sites.tree`'s tool in both MCP servers.
+`list_tree` ("List the page tree") is `sites.tree`'s tool in both MCP servers. Since issue 833 an operation marked
+`NoAgents` is offered by neither MCP server nor the assistant, whichever of these flags it carries.
 
 Not in the first cut: visibility (`entries.setVisibility`), images (`view_media` and uploads, which need operations of
 their own and image input), and creating or choosing changesets (the loop does that). Never offered: publishing,

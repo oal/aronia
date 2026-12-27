@@ -23,7 +23,7 @@ public sealed class OperationPermissionAnalyzer : DiagnosticAnalyzer
     /// <summary>The scopes the policy asks the permission of the same name for: <c>AccessRules.PermissionOf</c>, which a test compares.</summary>
     private static readonly HashSet<string> ScopesWithPermission = new(StringComparer.Ordinal)
     {
-        "content:read", "content:write", "content:publish", "content:delete", "schema:apply",
+        "content:read", "content:write", "content:publish", "content:delete", "schema:apply", "forms:read",
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(NoPermission);

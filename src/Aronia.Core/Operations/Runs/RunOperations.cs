@@ -85,14 +85,41 @@ internal static class Runs
 {
     private static readonly HashSet<Guid> NoUnseen = [];
 
-    /// <summary>The view of a stored run for this actor, reading no changesets beyond the ones it names.</summary>
-    public static async ValueTask<RunView> ViewAsync(OperationContext ctx, RunRow row, CancellationToken ct)
+    /// <summary>
+    /// Refuses a run of an operation marked NoAgents to an agent or the assistant, as the executor does for the operation
+    /// itself. A run of an operation the catalog no longer knows is refused to them too: removing a module doesn't expose
+    /// its stored results.
+    /// </summary>
+    public static Problem? AgentRefusal(Actor actor, RunRow row, OperationCatalog catalog)
     {
+        if (catalog.Find(row.Operation) is { } operation)
+        {
+            return OperationExecutor.AgentRefusal(actor, operation);
+        }
+        return actor.Agent || actor.IsAssistant
+            ? Fail.Refused(RefusedReason.AgentNotAllowed,
+                $"Only people and the site's own code can reach a run of '{row.Operation}', which the catalog no longer has: an agent or the assistant can't.",
+                "Ask a person who administers the host to read or cancel it.").Problem
+            : null;
+    }
+
+    private static void EnsureAgentAllowed(OperationContext ctx, RunRow row, OperationCatalog catalog)
+    {
+        if (AgentRefusal(ctx.Actor, row, catalog) is { } refused)
+        {
+            throw new ProblemException(refused);
+        }
+    }
+
+    /// <summary>The view of a stored run for this actor, reading no changesets beyond the ones it names.</summary>
+    public static async ValueTask<RunView> ViewAsync(OperationContext ctx, RunRow row, OperationCatalog catalog, CancellationToken ct)
+    {
+        EnsureAgentAllowed(ctx, row, catalog);
         if (ctx.Actor.ReadableSites is null)
         {
             return RunView.From(ctx.Actor, row, NoUnseen);
         }
-        return (await ViewsAsync(ctx, [row], ct).ConfigureAwait(false))[0];
+        return (await ViewsAsync(ctx, [row], catalog, ct).ConfigureAwait(false))[0];
     }
 
     /// <summary>
@@ -100,8 +127,12 @@ internal static class Runs
     /// changeset of their own run that is deleted since (<see cref="Plans.PlanRuns"/>) hides nothing from them; whoever reads the
     /// run with <c>audit.read</c> can't be told whose sites it was about, so for them it stays one they don't see.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<RunView>> ViewsAsync(OperationContext ctx, IReadOnlyList<RunRow> rows, CancellationToken ct)
+    public static async ValueTask<IReadOnlyList<RunView>> ViewsAsync(OperationContext ctx, IReadOnlyList<RunRow> rows, OperationCatalog catalog, CancellationToken ct)
     {
+        foreach (var row in rows)
+        {
+            EnsureAgentAllowed(ctx, row, catalog);
+        }
         if (ctx.Actor.ReadableSites is null)
         {
             return [.. rows.Select(row => RunView.From(ctx.Actor, row, NoUnseen))];
@@ -120,14 +151,27 @@ internal static class Runs
                 : unseen))];
     }
 
-    /// <summary>A run to read: the actor's own, or anyone's with <c>audit.read</c>.</summary>
-    public static async ValueTask<RunRow> ReadAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
-        await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false) is { } row && (IsOwn(ctx, row) || ctx.Actor.HasPermission(Permissions.AuditRead))
-            ? row : throw NotFound(id);
+    /// <summary>A run to read: the actor's own, or anyone's with <c>audit.read</c>; one of a NoAgents operation is refused to an agent or the assistant.</summary>
+    public static async ValueTask<RunRow> ReadAsync(OperationContext ctx, Guid id, OperationCatalog catalog, CancellationToken ct)
+    {
+        if (await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false) is { } row && (IsOwn(ctx, row) || ctx.Actor.HasPermission(Permissions.AuditRead)))
+        {
+            EnsureAgentAllowed(ctx, row, catalog);
+            return row;
+        }
+        throw NotFound(id);
+    }
 
-    /// <summary>The actor's own run, locked to be changed: <c>audit.read</c> only reads.</summary>
-    public static async ValueTask<RunRow> LockOwnAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
-        await ctx.Session.Operations.LockRunAsync(id, ct).ConfigureAwait(false) is { } row && IsOwn(ctx, row) ? row : throw NotFound(id);
+    /// <summary>The actor's own run, locked to be changed: <c>audit.read</c> only reads, and a NoAgents operation's run is refused to an agent or the assistant.</summary>
+    public static async ValueTask<RunRow> LockOwnAsync(OperationContext ctx, Guid id, OperationCatalog catalog, CancellationToken ct)
+    {
+        if (await ctx.Session.Operations.LockRunAsync(id, ct).ConfigureAwait(false) is { } row && IsOwn(ctx, row))
+        {
+            EnsureAgentAllowed(ctx, row, catalog);
+            return row;
+        }
+        throw NotFound(id);
+    }
 
     private static bool IsOwn(OperationContext ctx, RunRow row) => row.Actor.Id == ctx.Actor.Id;
 
@@ -135,13 +179,13 @@ internal static class Runs
         Fail.NotFound(NotFoundReason.Run, $"There is no run '{id}' of yours.", "Use the run id the long-running operation returned (runs.list).");
 }
 
-internal sealed class GetRunHandler : IOperationHandler<GetRun, RunView>
+internal sealed class GetRunHandler(OperationCatalog catalog) : IOperationHandler<GetRun, RunView>
 {
     public async ValueTask<RunView> Handle(GetRun op, OperationContext ctx, CancellationToken ct) =>
-        await Runs.ViewAsync(ctx, await Runs.ReadAsync(ctx, op.Run, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await Runs.ViewAsync(ctx, await Runs.ReadAsync(ctx, op.Run, catalog, ct).ConfigureAwait(false), catalog, ct).ConfigureAwait(false);
 }
 
-internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
+internal sealed class ListRunsHandler(OperationCatalog catalog) : IOperationHandler<ListRuns, RunList>
 {
     public async ValueTask<RunList> Handle(ListRuns op, OperationContext ctx, CancellationToken ct)
     {
@@ -149,21 +193,27 @@ internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
         {
             throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
         }
-        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
-        return new RunList(await Runs.ViewsAsync(ctx, rows, ct).ConfigureAwait(false), null);
+        // A run of a NoAgents operation, or of one the catalog no longer knows, is not a stored result an agent or the
+        // assistant may read: the query keeps only what they may see, before the limit, so their older runs still fill
+        // their page.
+        var allowed = ctx.Actor.Agent || ctx.Actor.IsAssistant
+            ? catalog.Operations.Where(o => !o.Metadata.NoAgents).Select(o => o.Name).ToList()
+            : null;
+        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), allowed, ct).ConfigureAwait(false);
+        return new RunList(await Runs.ViewsAsync(ctx, rows, catalog, ct).ConfigureAwait(false), null);
     }
 }
 
-internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
+internal sealed class CancelRunHandler(OperationCatalog catalog) : IOperationHandler<CancelRun, RunView>
 {
     public async ValueTask<RunView> Handle(CancelRun op, OperationContext ctx, CancellationToken ct)
     {
-        var row = await Runs.LockOwnAsync(ctx, op.Run, ct).ConfigureAwait(false);
+        var row = await Runs.LockOwnAsync(ctx, op.Run, catalog, ct).ConfigureAwait(false);
         if (RunStates.IsFinished(row.State))
         {
             if (row.State == RunStates.Cancelled)
             {
-                return await Runs.ViewAsync(ctx, row, ct).ConfigureAwait(false);
+                return await Runs.ViewAsync(ctx, row, catalog, ct).ConfigureAwait(false);
             }
             throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be cancelled.", "Read its result with runs.get.");
         }
@@ -171,6 +221,6 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
             ? row with { State = RunStates.Cancelled, CancelRequested = true, UpdatedAt = ctx.Now, FinishedAt = ctx.Now }
             : row with { CancelRequested = true, UpdatedAt = ctx.Now };
         await ctx.Session.Operations.UpdateRunAsync(row, ct).ConfigureAwait(false);
-        return await Runs.ViewAsync(ctx, row, ct).ConfigureAwait(false);
+        return await Runs.ViewAsync(ctx, row, catalog, ct).ConfigureAwait(false);
     }
 }

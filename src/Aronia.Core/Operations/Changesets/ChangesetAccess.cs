@@ -411,7 +411,9 @@ internal static class ChangesetAccess
         var actor = ctx.Actor;
         // Asking the executor's policy for the operation itself covers its scope and permission, and anything a host
         // policy adds: a person who can't call changesets.update isn't shown as able to rename.
-        if (await ctx.Policy.AuthorizeAsync(actor, OperationContext.DescriptorOf(typeof(UpdateChangeset)), IOperationPolicy.NoInput, ct).ConfigureAwait(false) is not null)
+        var operation = OperationContext.DescriptorOf(typeof(UpdateChangeset));
+        if (OperationExecutor.AgentRefusal(actor, operation) is not null ||
+            await ctx.Policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, ct).ConfigureAwait(false) is not null)
         {
             return false;
         }

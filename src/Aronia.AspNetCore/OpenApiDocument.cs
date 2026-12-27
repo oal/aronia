@@ -238,6 +238,7 @@ public static partial class OpenApiDocument
         result["x-aronia-dry-run"] = m.DryRunnable;
         result["x-aronia-destructive"] = m.Destructive;
         result["x-aronia-long-running"] = m.LongRunning;
+        result["x-aronia-no-agents"] = m.NoAgents;
         if (hasBody && m.MaxInputBytes != InputSizes.Default)
         {
             // Unless a host sets another; what every other operation takes is said in the document's description.

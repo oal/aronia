@@ -212,7 +212,11 @@ public interface IOperationStore
     /// <summary>Removes runs (their input, a plan's content, included) that finished before <paramref name="before"/>; one that waits or runs stays. Returns how many went.</summary>
     ValueTask<int> PruneRunsAsync(DateTimeOffset before, CancellationToken cancellationToken);
 
-    ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken cancellationToken);
+    /// <summary>
+    /// Runs newest first, for <paramref name="actorId"/> when given. When <paramref name="allowedOperations"/> is given,
+    /// only runs of those operation names are read: others are left out before <paramref name="limit"/>.
+    /// </summary>
+    ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, IReadOnlyCollection<string>? allowedOperations, CancellationToken cancellationToken);
 
     /// <summary>
     /// Cancels the runs a user started that haven't ended (a user deleted or disabled): queued ones end as cancelled at

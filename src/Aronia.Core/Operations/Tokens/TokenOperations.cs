@@ -325,7 +325,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
                     "Sign in to create a personal access token (in development: POST /api/authoring/v1/auth/local), or ask an administrator.");
             }
         }
-        var scopes = kind == TokenKinds.Read ? [] : (op.Scopes ?? (actor.Scopes.Contains("*") ? Operations.Scopes.Default : actor.Scopes.Where(s => s != Operations.Scopes.StatisticsCollect))).Distinct(StringComparer.Ordinal).ToList();
+        var scopes = kind == TokenKinds.Read ? [] : (op.Scopes ?? (actor.Scopes.Contains("*") ? Operations.Scopes.Default : actor.Scopes.Where(Operations.Scopes.Default.Contains))).Distinct(StringComparer.Ordinal).ToList();
         if (scopes.FirstOrDefault(s => !actor.HasScope(s)) is { } wider)
         {
             throw Fail.Refused(RefusedReason.MissingScope, $"A token can't have the scope '{wider}', which the token creating it doesn't carry.",
@@ -623,7 +623,7 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
             }
         }
         var row = new TokenRow(ctx.NewId(), TokenKinds.Preview, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), "Preview",
-            ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, now, ctx.Actor.ToRef(), expires, null, null);
+            ctx.Actor.Id, ctx.Actor.Client, ctx.Actor.Agent, [], [], op.Site, details, now, ctx.Actor.ToRef(), expires, null, null);
         await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
         TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
         return new CreatedToken(TokenView.From(row), secret)
