@@ -387,8 +387,7 @@ public static class SchemaPlanner
         PlanGroups(applied, code, steps);
         // The key history once the plan is applied.
         var history = applied is null ? SchemaHistory.Empty : new SchemaHistory(SchemaHistory.Fold(applied.History.Data, applied, code, Next), new Dictionary<string, int>());
-        var appliedMatched = MatchedReach.Of(applied);
-        var codeMatched = MatchedReach.Of(code);
+        var (appliedMatched, codeMatched) = MatchedReach.Pair(applied, code);
         var renames = PlanTypes(applied, code, history, steps, appliedMatched, codeMatched);
         PlanObjects(applied, code, history, renames, steps, appliedMatched, codeMatched);
         return new SchemaPlan { FromHash = applied?.Hash, ToHash = code.Hash, Steps = steps };
@@ -1165,7 +1164,8 @@ public static class SchemaPlanner
                 });
             }
             var path = $"{obj.Name}.{field.Key}";
-            PlanMatched(path, old, field, null, obj.Name, steps, appliedMatched.Contains(previous, old) && codeMatched.Contains(obj, field));
+            PlanMatched(path, old, field, null, obj.Name, steps,
+                carriesValues && appliedMatched.Contains(previous, old) && codeMatched.Contains(obj, field), code.PackageObjectNames.Contains(obj.Name), localizedAndMatchedAtOnce: false);
             if (KindChange(path, old, field) is { } kindChange)
             {
                 if (!carriesValues)
@@ -1539,7 +1539,9 @@ public static class SchemaPlanner
     {
         var type = owner.Key;
         var path = $"{type}.{field.Key}";
-        PlanMatched(path, old, field, type, null, steps, appliedMatched.Contains(previous, old) && codeMatched.Contains(owner, field));
+        var localizedAndMatchedAtOnce = !old.Manifest.Localized && field.Manifest.Localized && !old.Manifest.Matched && field.Manifest.Matched;
+        PlanMatched(path, old, field, type, null, steps,
+            appliedMatched.Contains(previous, old) && codeMatched.Contains(owner, field), code.PackageTypes.Contains(owner.Key), localizedAndMatchedAtOnce);
         if (KindChange(path, old, field) is { } kindChange)
         {
             steps.Add(Unsupported(type, field.Key, kindChange));
@@ -1646,10 +1648,43 @@ public static class SchemaPlanner
 
         private static string FieldId(ObjectSchema obj, FieldSchema field) => $"o:{obj.Name}:{field.Key}";
 
-        public static MatchedReach Of(ContentSchema? schema)
+        /// <summary>
+        /// The fields reached from matched lists that exist in both models, paired through each field's
+        /// <see cref="IFieldSet.EarlierField"/>: a removed list and a newly added one do not seed either side.
+        /// </summary>
+        public static (MatchedReach Applied, MatchedReach Code) Pair(ContentSchema? applied, ContentSchema code)
+        {
+            var oldRoots = new List<(ContentTypeSchema Type, FieldSchema Field)>();
+            var newRoots = new List<(ContentTypeSchema Type, FieldSchema Field)>();
+            if (applied is not null)
+            {
+                foreach (var type in code.Types)
+                {
+                    if (code.EarlierType(type, applied) is not { } previous)
+                    {
+                        continue;
+                    }
+                    foreach (var field in type.Fields)
+                    {
+                        if (!field.IsMatchedList(MatchedContext.Entry))
+                        {
+                            continue;
+                        }
+                        if (type.EarlierField(field, previous) is { } oldField && oldField.IsMatchedList(MatchedContext.Entry))
+                        {
+                            oldRoots.Add((previous, oldField));
+                            newRoots.Add((type, field));
+                        }
+                    }
+                }
+            }
+            return (Of(applied, oldRoots), Of(code, newRoots));
+        }
+
+        public static MatchedReach Of(ContentSchema? schema, IReadOnlyList<(ContentTypeSchema Type, FieldSchema Field)> roots)
         {
             var fields = new HashSet<string>(StringComparer.Ordinal);
-            if (schema is null)
+            if (schema is null || roots.Count == 0)
             {
                 return new MatchedReach(fields);
             }
@@ -1657,24 +1692,10 @@ public static class SchemaPlanner
             var objects = schema.Objects.ToDictionary(o => o.Name, StringComparer.Ordinal);
             var seenTypes = new HashSet<string>(StringComparer.Ordinal);
             var seenObjects = new HashSet<string>(StringComparer.Ordinal);
-            var open = new Queue<(bool Type, string Key)>();
-            void Enqueue(string? component)
+
+            void Descend(FieldSchema field, MatchedContext child)
             {
-                if (component is not null && types.ContainsKey(component) && seenTypes.Add(component))
-                {
-                    open.Enqueue((true, component));
-                }
-            }
-            void EnqueueObject(ObjectSchema? obj)
-            {
-                if (obj is not null && seenObjects.Add(obj.Name))
-                {
-                    open.Enqueue((false, obj.Name));
-                }
-            }
-            void Items(FieldSchema field)
-            {
-                if (field.Kind == FieldKind.RichText)
+                if (child != MatchedContext.MatchedItem)
                 {
                     return;
                 }
@@ -1682,59 +1703,39 @@ public static class SchemaPlanner
                 {
                     foreach (var key in field.Components)
                     {
-                        Enqueue(key);
+                        if (types.TryGetValue(key, out var type) && seenTypes.Add(key))
+                        {
+                            WalkType(type);
+                        }
                     }
                 }
-                else if (field.Kind is FieldKind.Object or FieldKind.Objects)
+                else if (field.Kind is FieldKind.Object or FieldKind.Objects && field.Object is { } obj && seenObjects.Add(obj.Name))
                 {
-                    EnqueueObject(field.Object);
+                    WalkObject(obj);
                 }
             }
-            foreach (var type in schema.Types)
+
+            void WalkType(ContentTypeSchema type)
             {
                 foreach (var field in type.Fields)
                 {
-                    if (field.Manifest.Matched)
-                    {
-                        fields.Add(FieldId(type, field));
-                        Items(field);
-                    }
+                    fields.Add(FieldId(type, field));
+                    Descend(field, field.ChildContext(MatchedContext.MatchedItem));
                 }
             }
-            foreach (var obj in schema.Objects)
+
+            void WalkObject(ObjectSchema obj)
             {
                 foreach (var field in obj.Fields)
                 {
-                    if (field.Manifest.Matched)
-                    {
-                        fields.Add(FieldId(obj, field));
-                        Items(field);
-                    }
+                    fields.Add(FieldId(obj, field));
+                    Descend(field, field.ChildContext(MatchedContext.MatchedItem));
                 }
             }
-            while (open.Count > 0)
+
+            foreach (var root in roots)
             {
-                var (isType, key) = open.Dequeue();
-                if (isType)
-                {
-                    if (!types.TryGetValue(key, out var type))
-                    {
-                        continue;
-                    }
-                    foreach (var field in type.Fields)
-                    {
-                        fields.Add(FieldId(type, field));
-                        Items(field);
-                    }
-                }
-                else if (objects.TryGetValue(key, out var obj))
-                {
-                    foreach (var field in obj.Fields)
-                    {
-                        fields.Add(FieldId(obj, field));
-                        Items(field);
-                    }
-                }
+                Descend(root.Field, root.Field.ChildContext(MatchedContext.Entry));
             }
             return new MatchedReach(fields);
         }
@@ -1748,43 +1749,65 @@ public static class SchemaPlanner
     /// held the field (directly or through nested lists): only then may its languages already differ. Otherwise the new
     /// matched list or the newly allowed component has no stored items, so the change is safe.
     /// </summary>
-    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps, bool matchedInBoth)
+    private static void PlanMatched(string path, FieldSchema old, FieldSchema field, string? type, string? obj, List<SchemaStep> steps, bool matchedInBoth, bool fromPackage, bool localizedAndMatchedAtOnce)
     {
         if (old.Manifest.Matched != field.Manifest.Matched)
         {
-            steps.Add(field.Manifest.Matched
-                ? new SchemaStep
+            if (field.Manifest.Matched)
+            {
+                var description = localizedAndMatchedAtOnce
+                    ? $"Turn on [Matched] for '{path}': the field becomes localized and matched in one deploy, which isn't possible in one step yet (make it localized in one deploy, then put [Matched] on it in another, or put [Matched] on a new field and move the content there)"
+                    : $"Turn on [Matched] for '{path}': existing entries may have different items in each language, and aligning them needs entries.alignList (not built yet)";
+                var hint = localizedAndMatchedAtOnce
+                    ? fromPackage
+                        ? "Go back to the package's earlier version, or put [Matched] on a new site field and move the content there: the field can't become localized and matched in one step yet."
+                        : "Make the field localized in one deploy and put [Matched] on it in the next, or take [Matched] on a new field and move the content there: the field can't become localized and matched in one step yet."
+                    : fromPackage
+                        ? "Go back to the package's earlier version, or put [Matched] on a new site field and move the content there, since turning it on for a list with content isn't possible yet."
+                        : "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.";
+                steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
-                    Description = $"Turn on [Matched] for '{path}': existing entries may have different items in each language, and aligning them needs entries.alignList (not built yet)",
-                    UnsupportedHint = "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
-                }
-                : new SchemaStep
+                    Description = description,
+                    UnsupportedHint = hint,
+                });
+            }
+            else
+            {
+                steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Stop keeping the items of '{path}' matched across languages (each language's list is independent from now on; stored lists stay as they are)",
                 });
+            }
         }
         if (old.Manifest.MatchedInvariant != field.Manifest.MatchedInvariant)
         {
-            steps.Add(field.Manifest.MatchedInvariant
-                ? matchedInBoth
+            if (field.Manifest.MatchedInvariant)
+            {
+                steps.Add(matchedInBoth
                     ? new SchemaStep
                     {
                         Kind = SchemaStepKind.Unsupported, Type = type, Object = obj, Field = field.Key, ConsumerSafe = false, Supported = false,
                         Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages may differ, and aligning them needs entries.alignList (not built yet)",
-                        UnsupportedHint = "Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
+                        UnsupportedHint = fromPackage
+                            ? "Go back to the package's earlier version, or put [Invariant] on a new site field and move the content there, since turning it on for a list with content isn't possible yet."
+                            : "Take [Invariant] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.",
                     }
                     : new SchemaStep
                     {
                         Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                         Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): no matched list in the applied model held it, so stored values stay as they are",
-                    }
-                : new SchemaStep
+                    });
+            }
+            else
+            {
+                steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterField, Type = type, Object = obj, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Stop keeping '{path}' the same in every language of its matched list ([Invariant] removed; each language's value is its own from now on, and stored values stay as they are)",
                 });
+            }
         }
     }
 

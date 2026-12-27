@@ -92,6 +92,24 @@ public sealed class MatchedListTests
     }
 
     [Fact]
+    public void Matched_on_an_objects_field_uses_the_right_article()
+    {
+        var run = Run("""
+            [Entry("form"), Localized]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Matched] public IReadOnlyList<Choice> Choices { get; init; } = [];
+            }
+            public sealed record Choice { public string? Label { get; init; } }
+            """);
+
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0046", diagnostic.Id);
+        Assert.Equal("[Matched] on 'Form.Choices' doesn't apply: it is an objects field; [Matched] is for a localized Components<T> field", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
     public void Matched_on_a_field_that_is_not_localized_says_so()
     {
         var run = Run("""
@@ -261,7 +279,120 @@ public sealed class MatchedListTests
         var diagnostic = Assert.Single(run.GeneratorDiagnostics);
         Assert.Equal("ARN0021", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        Assert.Equal("[Localized]/[Invariant] on 'Choice.Code' doesn't apply: fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list, and 'Choice' is not used in a list", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("[Localized]/[Invariant] on 'Choice.Code' doesn't apply: fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list or a component, and 'Choice' is held only directly by an entry, page or asset", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Localization_on_a_list_of_objects_is_checked_in_an_embedded_component_and_on_an_entry()
+    {
+        var embedded = Run("""
+            [Entry("form"), Localized]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public Components<Input> Inputs { get; init; } = [];
+            }
+            [Component("input")] public sealed partial record Input : IComponent
+            {
+                [Localized] public IReadOnlyList<Choice> Choices { get; init; } = [];
+            }
+            public sealed record Choice { public string? Label { get; init; } }
+            """);
+        var either = Run("""
+            [Entry("form"), Localized]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Localized, Invariant] public IReadOnlyList<Choice> Choices { get; init; } = [];
+            }
+            public sealed record Choice { public string? Label { get; init; } }
+            """);
+
+        Assert.Contains(embedded.GeneratorDiagnostics, d => d.Id == "ARN0021" &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("fields of embedded component types and plain objects belong to the part of the field that holds them", StringComparison.Ordinal));
+        Assert.Contains(either.GeneratorDiagnostics, d => d.Id == "ARN0021" &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("a field can't be both [Localized] and [Invariant]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_plain_object_held_by_a_single_component_is_an_item_where_component_types_are_used()
+    {
+        const string Package = """
+            using System.Collections.Generic;
+            using Aronia;
+            [assembly: ContentPackage("form")]
+            namespace Sample.Package;
+            [Entry("formEntry")] public sealed record FormEntry : IEntry
+            {
+                [Title] public required string Name { get; init; }
+            }
+            [Component("formInput")] public sealed record FormInput : IComponent
+            {
+                public FormLimits Limits { get; init; } = new();
+            }
+            public sealed record FormLimits
+            {
+                [Invariant] public string? Max { get; init; }
+            }
+            """;
+        const string Own = """
+            [Entry("form"), Localized]
+            public sealed partial record Form : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Matched] public Components<OwnInput> Inputs { get; init; } = [];
+            }
+            [Component("ownInput")] public sealed partial record OwnInput : IComponent
+            {
+                public OwnLimits Limits { get; init; } = new();
+            }
+            public sealed record OwnLimits
+            {
+                [Invariant] public string? Max { get; init; }
+            }
+            """;
+        string Site(string packageList) => $$"""
+            using System.Collections.Generic;
+            using Aronia;
+            using Sample.Package;
+            namespace Sample.Model;
+            [ContentModel(Include = typeof(FormEntry))]
+            public sealed partial class PackageModel : IContentModel;
+            [Site("main", "en", "nb")] public sealed partial class MainSite : ISite;
+            [Entry("siteForm"), Localized] public sealed partial record SiteForm : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                {{packageList}}
+            }
+            """;
+
+        var packageBuilt = GeneratorHarness.RunGeneratorInAssembly("Sample.Package", new ModelGenerator(), Package);
+        Assert.Empty(packageBuilt.GeneratorDiagnostics);
+        Assert.Empty(packageBuilt.CompileErrors);
+
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Package", Package);
+        foreach (var (kind, reference) in compiled.AllReferences())
+        {
+            var matched = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference],
+                Site("[Matched] public Components<FormInput> Inputs { get; init; } = [];").Replace("SiteForm : IEntry", "SiteForm : IEntry", StringComparison.Ordinal));
+            Assert.Empty(matched.GeneratorDiagnostics);
+            Assert.Empty(matched.CompileErrors);
+            var ordinary = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference],
+                Site("public Components<FormInput> Inputs { get; init; } = [];"));
+            Assert.Empty(ordinary.GeneratorDiagnostics);
+            Assert.Empty(ordinary.CompileErrors);
+            _ = kind;
+        }
+
+        var ownMatched = Run(Own);
+        Assert.Empty(ownMatched.GeneratorDiagnostics);
+        Assert.Empty(ownMatched.CompileErrors);
+        var ownOrdinary = Run(Own
+            .Replace("[Matched] public Components<OwnInput> Inputs { get; init; } = [];", "public Components<OwnInput> Inputs { get; init; } = [];", StringComparison.Ordinal));
+        var warning = Assert.Single(ownOrdinary.GeneratorDiagnostics);
+        Assert.Equal("ARN0047", warning.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+        Assert.Equal("[Invariant] on 'OwnLimits.Max' does nothing outside a matched list: the plain object type 'OwnLimits' is not an item of any matched list in the model", warning.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Fact]

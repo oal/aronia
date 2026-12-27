@@ -11,7 +11,8 @@ public sealed class ContentModel(
     string manifestHash,
     IReadOnlyList<IContentTypeInfo> types,
     IReadOnlyList<SiteDefinition> sites,
-    IReadOnlyList<IObjectTypeInfo>? objects = null)
+    IReadOnlyList<IObjectTypeInfo>? objects = null,
+    IReadOnlyList<string>? packageTypeKeys = null)
 {
     /// <summary>The schema manifest (<c>aronia.schema.json</c>) exactly as the build writes it.</summary>
     public string ManifestJson { get; } = manifestJson;
@@ -25,6 +26,9 @@ public sealed class ContentModel(
 
     /// <summary>The serializers of the plain objects that come from packages, by CLR type.</summary>
     public IReadOnlyList<IObjectTypeInfo> PackageObjects { get; } = objects ?? [];
+
+    /// <summary>The keys of the content types that come from packages, by manifest key.</summary>
+    public IReadOnlyList<string> PackageTypeKeys { get; } = packageTypeKeys ?? [];
 
     /// <summary>Finds the generated type info for a content type's CLR type.</summary>
     public ContentTypeInfo<T>? Find<T>() where T : class

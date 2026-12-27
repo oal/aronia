@@ -147,6 +147,8 @@ internal static class ModelResolver
             "object" or "objects" => ObjectsOf(field),
             _ => [],
         };
+        List<string> ItemsIncludingRichText(FieldModel field) =>
+            field.Kind == "richText" ? ComponentsOf(field) : ItemsOf(field);
 
         // Types and plain objects that are part of a matched item (components inside rich text are not matched).
         var matchedUsed = new HashSet<string>(StringComparer.Ordinal);
@@ -223,12 +225,47 @@ internal static class ModelResolver
             }
         }
 
+        // Plain object types reachable from any component type may be inside an item, even when held by a single component.
+        var fromComponent = new HashSet<string>(StringComparer.Ordinal);
+        var componentQueue = new Queue<string>();
+        var seenOwners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in types.Where(t => t.Kind == "component"))
+        {
+            if (seenOwners.Add("t:" + type.Key))
+            {
+                componentQueue.Enqueue("t:" + type.Key);
+            }
+        }
+        while (componentQueue.Count > 0)
+        {
+            var id = componentQueue.Dequeue();
+            if (!owners.TryGetValue(id, out var fields))
+            {
+                continue;
+            }
+            foreach (var field in fields)
+            {
+                foreach (var inner in ItemsIncludingRichText(field))
+                {
+                    if (inner.StartsWith("o:", StringComparison.Ordinal))
+                    {
+                        fromComponent.Add(inner);
+                    }
+                    if (seenOwners.Add(inner))
+                    {
+                        componentQueue.Enqueue(inner);
+                    }
+                }
+            }
+        }
+
         string? PackageOf(string? own) => own ?? packageAssembly;
         void Report(string? package, string owner, Location? location, DiagnosticDescriptor descriptor, params string[] args) =>
             diagnostics.Add(Error(package, owner, location, descriptor, args));
         // ARN0047 depends on the whole model, which a package alone and a site reading a package's types cannot know.
         bool ReportsOutsideList(string? ownerPackage) => !packageBuild && ownerPackage is null;
         const string OnlyEmbedded = "which is only ever embedded: a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair";
+        static string WithArticle(string kind) => kind.Length > 0 && "aeiou".Contains(char.ToLowerInvariant(kind[0])) ? $"an {kind}" : $"a {kind}";
 
         foreach (var type in types)
         {
@@ -244,7 +281,7 @@ internal static class ModelResolver
                     if (field.Kind != "components")
                     {
                         Report(package, owner, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
-                            $"it is a {field.Kind} field; [Matched] is for a localized Components<T> field");
+                            $"it is {WithArticle(field.Kind)} field; [Matched] is for a localized Components<T> field");
                     }
                     else if (isEntryLike)
                     {
@@ -283,7 +320,7 @@ internal static class ModelResolver
                     if (field.Kind != "components")
                     {
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.MatchedMisuse, path,
-                            $"it is a {field.Kind} field; [Matched] is for a localized Components<T> field");
+                            $"it is {WithArticle(field.Kind)} field; [Matched] is for a localized Components<T> field");
                     }
                     else
                     {
@@ -293,10 +330,10 @@ internal static class ModelResolver
                 }
                 if (field.MatchedInvariant)
                 {
-                    if (!inList.Contains("o:" + obj.FullName) && !matchedUsed.Contains("o:" + obj.FullName))
+                    if (!inList.Contains("o:" + obj.FullName) && !fromComponent.Contains("o:" + obj.FullName))
                     {
                         Report(package, obj.Name, field.Location?.ToLocation(), Diagnostics.LocalizationMisuse, path,
-                            $"fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list, and '{obj.Name}' is not used in a list");
+                            $"fields of plain objects belong to the field that holds them; [Invariant] on one only applies to an item of a list or a component, and '{obj.Name}' is held only directly by an entry, page or asset");
                     }
                     else if (!matchedUsed.Contains("o:" + obj.FullName) && ReportsOutsideList(obj.PackageAssembly))
                     {

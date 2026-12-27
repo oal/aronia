@@ -50,6 +50,22 @@ public enum ContentTypeKind
     Asset,
 }
 
+/// <summary>Where a field's values sit on the walk through an entry, for matched lists and invariant item fields.</summary>
+public enum MatchedContext
+{
+    /// <summary>The entry's own fields: a <c>[Matched]</c> components list here is a matched list of its own.</summary>
+    Entry,
+
+    /// <summary>Embedded in an ordinary list, a single component or rich text: <c>[Matched]</c> does not count, and item fields are per language.</summary>
+    Embedded,
+
+    /// <summary>Inside a matched item: nested component lists and plain-object lists are matched too, and an item field's <c>[Invariant]</c> is the same in every language.</summary>
+    MatchedItem,
+
+    /// <summary>Inside an invariant value: everything in it is the same in every language, and <c>[Matched]</c> or <c>[Invariant]</c> further in adds nothing.</summary>
+    Invariant,
+}
+
 /// <summary>A field as the domain core uses it, parsed from the manifest.</summary>
 public sealed class FieldSchema
 {
@@ -524,26 +540,44 @@ public sealed class FieldSchema
     public bool MatchedInvariant { get; private set; }
 
     /// <summary>
-    /// Whether this field is a matched list where its values sit: a <c>[Matched]</c> components list, or any component
-    /// list or list of plain objects inside a matched item (docs/spec/03-content-model.md#components). Components inside
-    /// rich text are not matched: reset the context with <see cref="InsideMatchedItem"/> when crossing rich text.
+    /// Whether this field is a matched list where its values sit: a localized <c>[Matched]</c> components list on an
+    /// entry's own fields, or any component list or list of plain objects inside a matched item
+    /// (docs/spec/03-content-model.md#components). A standalone component's <c>[Matched]</c> does not count when it is
+    /// embedded; an invariant value has no matched list of its own.
     /// </summary>
-    public bool IsMatchedList(bool insideMatchedItem) =>
-        (Kind == FieldKind.Components && Matched) || (insideMatchedItem && Kind is FieldKind.Components or FieldKind.Objects);
-
-    /// <summary>Whether this field is the same in every language of the matched item it sits in (its item's <c>[Invariant]</c>).</summary>
-    public bool IsItemInvariant(bool insideMatchedItem) => insideMatchedItem && MatchedInvariant;
+    public bool IsMatchedList(MatchedContext context) => context switch
+    {
+        MatchedContext.Entry => Kind == FieldKind.Components && Matched && Localized,
+        MatchedContext.MatchedItem => Kind is FieldKind.Components or FieldKind.Objects,
+        _ => false,
+    };
 
     /// <summary>
-    /// The matched context of values inside this field, given the context of the field's own values: a
-    /// <c>[Matched]</c> list and a nested component or plain-object list start matched items, single components and
-    /// plain objects stay in their item, and components inside rich text are not matched.
+    /// Whether this field is the same in every language where it sits: its own <c>[Invariant]</c> inside a matched item, or
+    /// every field inside an invariant value.
     /// </summary>
-    public bool InsideMatchedItem(bool insideMatchedItem) => Kind switch
+    public bool IsItemInvariant(MatchedContext context) => context switch
     {
-        FieldKind.RichText => false,
-        FieldKind.Components or FieldKind.Objects => insideMatchedItem || IsMatchedList(insideMatchedItem),
-        _ => insideMatchedItem,
+        MatchedContext.Invariant => true,
+        MatchedContext.MatchedItem => MatchedInvariant,
+        _ => false,
+    };
+
+    /// <summary>
+    /// The context of values inside this field, given the context of the field's own values. A matched list starts
+    /// matched items, a field marked <c>[Invariant]</c> in a matched item starts an invariant value, components inside
+    /// rich text are embedded (not matched), and an invariant value keeps everything inside it invariant.
+    /// </summary>
+    public MatchedContext ChildContext(MatchedContext context) => context switch
+    {
+        MatchedContext.Invariant => MatchedContext.Invariant,
+        MatchedContext.Entry => !Localized ? MatchedContext.Invariant
+            : IsMatchedList(MatchedContext.Entry) ? MatchedContext.MatchedItem
+            : MatchedContext.Embedded,
+        MatchedContext.MatchedItem => MatchedInvariant ? MatchedContext.Invariant
+            : Kind == FieldKind.RichText ? MatchedContext.Embedded
+            : MatchedContext.MatchedItem,
+        _ => MatchedContext.Embedded,
     };
 
     public bool BuiltIn => Manifest.BuiltIn;
@@ -895,15 +929,6 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>Whether the type has variants: some of its fields are localized.</summary>
     public bool HasVariants => Variant.Fields.Count > 0;
 
-    /// <summary>Whether <paramref name="field"/> is a matched list where its values sit, answering from this type's schema (<see cref="FieldSchema.IsMatchedList"/>).</summary>
-    public bool IsMatchedList(FieldSchema field, bool insideMatchedItem = false) => field.IsMatchedList(insideMatchedItem);
-
-    /// <summary>Whether <paramref name="field"/> is the same in every language of the matched item it sits in (<see cref="FieldSchema.IsItemInvariant"/>).</summary>
-    public bool IsItemInvariant(FieldSchema field, bool insideMatchedItem = false) => field.IsItemInvariant(insideMatchedItem);
-
-    /// <summary>The matched context of values inside <paramref name="field"/> (<see cref="FieldSchema.InsideMatchedItem"/>).</summary>
-    public bool InsideMatchedItem(FieldSchema field, bool insideMatchedItem = false) => field.InsideMatchedItem(insideMatchedItem);
-
     /// <summary>The invariant part's fields: every field that isn't localized.</summary>
     public PartSchema Invariant { get; }
 
@@ -998,7 +1023,7 @@ public sealed class ContentSchema
     private readonly Dictionary<string, SiteDefinition> _sites;
     private readonly Dictionary<(string Site, string Locale), IReadOnlyList<string>> _readingChains;
 
-    private ContentSchema(ManifestDocument manifest, string json)
+    private ContentSchema(ManifestDocument manifest, string json, IReadOnlySet<string>? packageTypes = null, IReadOnlySet<string>? packageObjects = null)
     {
         if (manifest.FormatVersion != 1)
         {
@@ -1006,6 +1031,8 @@ public sealed class ContentSchema
         }
         Manifest = manifest;
         Json = json;
+        PackageTypes = packageTypes ?? new HashSet<string>(StringComparer.Ordinal);
+        PackageObjectNames = packageObjects ?? new HashSet<string>(StringComparer.Ordinal);
         Objects = [.. (manifest.Objects ?? []).Select(o => new ObjectSchema(o))];
         _objects = Objects.ToDictionary(o => o.Name, StringComparer.Ordinal);
         Types = [.. (manifest.Types ?? []).Select(t => new ContentTypeSchema(t))];
@@ -1182,6 +1209,12 @@ public sealed class ContentSchema
 
     public ManifestDocument Manifest { get; }
 
+    /// <summary>The content type keys that come from packages in this model, supplied by the generated content model.</summary>
+    internal IReadOnlySet<string> PackageTypes { get; }
+
+    /// <summary>The plain object type names that come from packages in this model.</summary>
+    internal IReadOnlySet<string> PackageObjectNames { get; }
+
     /// <summary>Whether any enum member was renamed, so stored values are read through the renames.</summary>
     public bool HasEnumRenames { get; private set; }
 
@@ -1203,7 +1236,7 @@ public sealed class ContentSchema
     /// </summary>
     internal ContentSchema With(SchemaHistory history)
     {
-        var copy = Parse(Json);
+        var copy = Parse(Json, PackageTypes, PackageObjectNames);
         copy.AttachHistory(history);
         return copy;
     }
@@ -1438,7 +1471,9 @@ public sealed class ContentSchema
     /// <summary>Every locale of every site, in site order: the locales a shared entry can have variants in.</summary>
     public IReadOnlyList<string> AllLocales => [.. Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal)];
 
-    public static ContentSchema Parse(string json)
+    public static ContentSchema Parse(string json) => Parse(json, null, null);
+
+    internal static ContentSchema Parse(string json, IReadOnlySet<string>? packageTypes, IReadOnlySet<string>? packageObjects)
     {
         ManifestDocument? manifest;
         try
@@ -1449,10 +1484,13 @@ public sealed class ContentSchema
         {
             throw new InvalidManifestException($"The manifest isn't valid JSON for format version 1: {ex.Message}");
         }
-        return new ContentSchema(manifest ?? throw new InvalidManifestException("The manifest is empty."), json);
+        return new ContentSchema(manifest ?? throw new InvalidManifestException("The manifest is empty."), json, packageTypes, packageObjects);
     }
 
-    public static ContentSchema From(ContentModel model) => Parse(model.ManifestJson);
+    public static ContentSchema From(ContentModel model) =>
+        Parse(model.ManifestJson,
+            model.PackageTypeKeys.ToHashSet(StringComparer.Ordinal),
+            model.PackageObjects.Select(o => o.ClrType.Name).ToHashSet(StringComparer.Ordinal));
 }
 
 public sealed class InvalidManifestException(string message) : Exception(message);

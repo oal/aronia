@@ -50,6 +50,28 @@ public sealed class StartupHintTests
     }
 
     [Fact]
+    public async Task Other_blocked_steps_keep_the_expand_contract_advice_beside_the_matched_list_hint()
+    {
+        const string Hint = "Take [Matched] away again, or put it on a new field and move the content there, since turning it on for a list with content isn't possible yet.";
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "article", "sections")["matched"] = true;
+            var summary = EditedModel.Field(m, "article", "summary");
+            summary["kind"] = "number";
+            summary["format"] = "int32";
+            summary["default"] = 0;
+        });
+
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.RestartAsync());
+
+        Assert.Contains("Turn on [Matched] for 'article.sections'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(Hint, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Revert those model changes, or follow expand/contract", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Development_names_dev_reset_when_a_schema_plan_is_refused_and_staging_does_not()
     {
         await using var host = await StartAsync();

@@ -77,32 +77,127 @@ public sealed class MatchedListSchemaTests
         var value = option.FindField("value")!;
 
         Assert.True(inputs.Matched);
-        Assert.True(inputs.IsMatchedList(insideMatchedItem: false));
-        Assert.True(form.IsMatchedList(inputs, insideMatchedItem: false));
-        Assert.False(extra.IsMatchedList(insideMatchedItem: false));
-        // A matched list's values (and a single component inside an item) are inside a matched item; rich text is not.
-        Assert.True(inputs.InsideMatchedItem(insideMatchedItem: false));
-        Assert.False(body.InsideMatchedItem(insideMatchedItem: false));
+        Assert.True(inputs.IsMatchedList(MatchedContext.Entry));
+        Assert.False(extra.IsMatchedList(MatchedContext.Entry));
+        // A matched list's values are inside a matched item; rich text starts an embedded context.
+        Assert.Equal(MatchedContext.MatchedItem, inputs.ChildContext(MatchedContext.Entry));
+        Assert.Equal(MatchedContext.Embedded, body.ChildContext(MatchedContext.Entry));
 
         Assert.True(name.MatchedInvariant);
-        Assert.True(name.IsItemInvariant(insideMatchedItem: true));
-        Assert.True(input.IsItemInvariant(name, insideMatchedItem: true));
-        Assert.False(name.IsItemInvariant(insideMatchedItem: false));
-        Assert.False(label.IsItemInvariant(insideMatchedItem: true));
+        Assert.True(name.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.False(name.IsItemInvariant(MatchedContext.Embedded));
+        Assert.False(label.IsItemInvariant(MatchedContext.MatchedItem));
 
         // Nested component lists and list-of-object fields inside a matched item are matched too; outside it they are not unless marked.
-        Assert.True(options.IsMatchedList(insideMatchedItem: true));
-        Assert.False(options.IsMatchedList(insideMatchedItem: false));
-        Assert.True(form.IsMatchedList(options, insideMatchedItem: true));
-        Assert.True(choices.IsMatchedList(insideMatchedItem: true));
-        Assert.False(choices.IsMatchedList(insideMatchedItem: false));
-        Assert.True(choices.InsideMatchedItem(insideMatchedItem: true));
+        Assert.True(options.IsMatchedList(MatchedContext.MatchedItem));
+        Assert.False(options.IsMatchedList(MatchedContext.Entry));
+        Assert.False(options.IsMatchedList(MatchedContext.Embedded));
+        Assert.True(choices.IsMatchedList(MatchedContext.MatchedItem));
+        Assert.False(choices.IsMatchedList(MatchedContext.Entry));
+        Assert.False(choices.IsMatchedList(MatchedContext.Embedded));
+        Assert.Equal(MatchedContext.MatchedItem, choices.ChildContext(MatchedContext.MatchedItem));
 
         // A plain object item field is invariant in its matched list's items.
         Assert.True(key.MatchedInvariant);
-        Assert.True(key.IsItemInvariant(insideMatchedItem: true));
-        Assert.False(key.IsItemInvariant(insideMatchedItem: false));
-        Assert.True(value.IsItemInvariant(insideMatchedItem: true));
+        Assert.True(key.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.False(key.IsItemInvariant(MatchedContext.Embedded));
+        Assert.True(value.IsItemInvariant(MatchedContext.MatchedItem));
+    }
+
+    [Fact]
+    public void A_standalone_components_matched_list_counts_only_on_its_own_entries()
+    {
+        var manifest = ManifestOf(matched: false, invariant: true, objectInvariant: false, "sha256:test");
+        var form = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!;
+        var fields = form["fields"]!.AsArray();
+        JsonObject Field(string key, string kind, bool localized, bool matched = false, string? components = null)
+        {
+            var field = new JsonObject
+            {
+                ["key"] = key, ["kind"] = kind, ["format"] = null, ["required"] = false, ["nullable"] = kind == "component",
+                ["localized"] = localized, ["default"] = kind == "components" ? new JsonArray() : null,
+                ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            };
+            if (matched)
+            {
+                field["matched"] = true;
+            }
+            if (components is not null)
+            {
+                field["components"] = new JsonArray(components);
+            }
+            return field;
+        }
+        fields.Add(Field("single", "component", localized: true, components: "shared"));
+        fields.Add(Field("ordinary", "components", localized: true, components: "shared"));
+        fields.Add(Field("rich", "richText", localized: true, components: "shared"));
+        var shared = new JsonObject
+        {
+            ["key"] = "shared", ["name"] = "Shared", ["kind"] = "component", ["localized"] = true,
+            ["titleField"] = null, ["route"] = null, ["standalone"] = true,
+            ["fields"] = new JsonArray(Field("rows", "components", localized: true, matched: true, components: "input"), Field("label", "text", localized: true)),
+        };
+        manifest["types"]!.AsArray().Add(shared);
+        var schema = ContentSchema.Parse(manifest.ToJsonString());
+        var sharedType = schema.FindType("shared")!;
+        var rows = sharedType.FindField("rows")!;
+        var inputName = schema.FindType("input")!.FindField("name")!;
+        var entry = schema.FindType("form")!;
+
+        Assert.True(rows.IsMatchedList(MatchedContext.Entry));
+        Assert.Equal(MatchedContext.MatchedItem, rows.ChildContext(MatchedContext.Entry));
+        foreach (var field in new[] { entry.FindField("single")!, entry.FindField("ordinary")!, entry.FindField("rich")! })
+        {
+            Assert.Equal(MatchedContext.Embedded, field.ChildContext(MatchedContext.Entry));
+        }
+        Assert.False(rows.IsMatchedList(MatchedContext.Embedded));
+        Assert.Equal(MatchedContext.Embedded, rows.ChildContext(MatchedContext.Embedded));
+        Assert.False(inputName.IsItemInvariant(MatchedContext.Embedded));
+        Assert.True(rows.IsMatchedList(MatchedContext.MatchedItem));
+        Assert.True(inputName.IsItemInvariant(MatchedContext.MatchedItem));
+    }
+
+    [Fact]
+    public void An_invariant_item_value_makes_everything_wrapped_in_it_invariant()
+    {
+        var manifest = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:test");
+        var input = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!;
+        var fields = input["fields"]!.AsArray();
+        fields.Single(f => (string?)f!["key"] == "name")!["matchedInvariant"] = true;
+        fields.Single(f => (string?)f!["key"] == "options")!["matchedInvariant"] = true;
+        fields.Single(f => (string?)f!["key"] == "choices")!["matchedInvariant"] = true;
+        fields.Add(new JsonObject
+        {
+            ["key"] = "detail", ["kind"] = "component", ["format"] = null, ["required"] = false, ["nullable"] = true,
+            ["localized"] = false, ["matchedInvariant"] = true, ["default"] = null, ["constraints"] = new JsonObject(),
+            ["builtIn"] = false, ["components"] = new JsonArray("option"),
+        });
+        var schema = ContentSchema.Parse(manifest.ToJsonString());
+        var inputType = schema.FindType("input")!;
+        var option = schema.FindType("option")!;
+        var choice = schema.Objects.Single(o => o.Name == "Choice");
+        var detail = inputType.FindField("detail")!;
+        var options = inputType.FindField("options")!;
+        var choices = inputType.FindField("choices")!;
+        var optionText = option.FindField("text")!;
+        var choiceText = choice.FindField("text")!;
+
+        Assert.True(detail.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.Equal(MatchedContext.Invariant, detail.ChildContext(MatchedContext.MatchedItem));
+        Assert.True(optionText.IsItemInvariant(MatchedContext.Invariant));
+        Assert.False(optionText.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.Equal(MatchedContext.Invariant, optionText.ChildContext(MatchedContext.Invariant));
+
+        Assert.True(options.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.Equal(MatchedContext.Invariant, options.ChildContext(MatchedContext.MatchedItem));
+        Assert.False(options.IsMatchedList(MatchedContext.Invariant));
+        Assert.True(option.FindField("value")!.IsItemInvariant(MatchedContext.Invariant));
+
+        Assert.True(choices.IsItemInvariant(MatchedContext.MatchedItem));
+        Assert.Equal(MatchedContext.Invariant, choices.ChildContext(MatchedContext.MatchedItem));
+        Assert.True(choiceText.IsItemInvariant(MatchedContext.Invariant));
+        Assert.True(choice.FindField("key")!.IsItemInvariant(MatchedContext.Invariant));
+        Assert.False(choices.IsMatchedList(MatchedContext.Invariant));
     }
 
     [Fact]
@@ -112,9 +207,9 @@ public sealed class MatchedListSchemaTests
         var form = schema.FindType("form")!;
         var input = schema.FindType("input")!;
         Assert.False(form.FindField("inputs")!.Matched);
-        Assert.False(form.FindField("inputs")!.IsMatchedList(false));
+        Assert.False(form.FindField("inputs")!.IsMatchedList(MatchedContext.Entry));
         Assert.False(input.FindField("name")!.MatchedInvariant);
-        Assert.False(input.FindField("name")!.IsItemInvariant(true));
+        Assert.False(input.FindField("name")!.IsItemInvariant(MatchedContext.MatchedItem));
         Assert.False(schema.Objects.Single(o => o.Name == "Choice").FindField("key")!.MatchedInvariant);
     }
 
@@ -130,7 +225,7 @@ public sealed class MatchedListSchemaTests
 
         var form = copy.FindType("form")!;
         Assert.True(form.FindField("inputs")!.Matched);
-        Assert.True(form.FindField("inputs")!.IsMatchedList(false));
+        Assert.True(form.FindField("inputs")!.IsMatchedList(MatchedContext.Entry));
         Assert.True(copy.FindType("input")!.FindField("name")!.MatchedInvariant);
         Assert.True(copy.Objects.Single(o => o.Name == "Choice").FindField("key")!.MatchedInvariant);
         // The host's own model stays unchanged.
@@ -191,8 +286,10 @@ public sealed class MatchedListSchemaTests
         });
     }
 
-    private static JsonObject FormField(JsonObject manifest, string key) =>
-        (JsonObject)manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
+    private static JsonObject TypeField(JsonObject manifest, string typeKey, string fieldKey) =>
+        (JsonObject)manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == typeKey)!["fields"]!.AsArray().Single(f => (string?)f!["key"] == fieldKey)!;
+
+    private static JsonObject FormField(JsonObject manifest, string key) => TypeField(manifest, "form", key);
 
     private static JsonObject AddFormField(JsonObject manifest, JsonObject field)
     {
@@ -239,6 +336,78 @@ public sealed class MatchedListSchemaTests
         var step = Assert.Single(plan.Steps, s => s.Type == "shared" && s.Field == "code");
         Assert.Equal(SchemaStepKind.AlterField, step.Kind);
         Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void A_reused_plain_object_class_whose_new_field_starts_empty_is_allowed()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var oldFields = (JsonObject)older["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "choices")!.DeepClone();
+        var newFields = newer["types"]!.AsArray().Single(t => (string?)t!["key"] == "input")!["fields"]!.AsArray();
+        newFields.Remove(newFields.Single(f => (string?)f!["key"] == "choices")!);
+        var fresh = (JsonObject)oldFields.DeepClone();
+        fresh["key"] = "fresh";
+        newFields.Add(fresh);
+        newer["objects"]!.AsArray().Single(o => (string?)o!["name"] == "Choice")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "key")!["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.All(plan.Steps, s => Assert.True(s.Supported));
+        var step = Assert.Single(plan.Steps, s => s.Object == "Choice" && s.Field == "key");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void A_matched_list_replaced_by_a_new_matched_field_is_allowed()
+    {
+        var older = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:older");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+        var form = newer["types"]!.AsArray().Single(t => (string?)t!["key"] == "form")!;
+        var fields = form["fields"]!.AsArray();
+        var oldInputs = (JsonObject)FormField(newer, "inputs").DeepClone();
+        fields.Remove(fields.Single(f => (string?)f!["key"] == "inputs")!);
+        oldInputs["key"] = "inputs2";
+        fields.Add(oldInputs);
+        TypeField(newer, "input", "name")["matchedInvariant"] = true;
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        Assert.All(plan.Steps, s => Assert.True(s.Supported));
+        var step = Assert.Single(plan.Steps, s => s.Type == "input" && s.Field == "name");
+        Assert.Equal(SchemaStepKind.AlterField, step.Kind);
+        Assert.True(step.ConsumerSafe);
+    }
+
+    [Fact]
+    public void A_field_localized_and_matched_in_one_deploy_says_that_is_not_possible_in_one_step()
+    {
+        var older = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older");
+        FormField(older, "inputs")["localized"] = false;
+        FormField(older, "inputs").Remove("matched");
+        var newer = ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer");
+
+        var plan = SchemaPlanner.Plan(ContentSchema.Parse(older.ToJsonString()), ContentSchema.Parse(newer.ToJsonString()));
+
+        var step = Assert.Single(plan.Steps, s => s.Type == "form" && s.Field == "inputs" && !s.Supported);
+        Assert.Contains("isn't possible in one step yet", step.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("existing entries may have different items in each language", step.Description, StringComparison.Ordinal);
+        Assert.Contains("can't become localized and matched in one step yet", step.UnsupportedHint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_matched_list_step_from_a_package_tells_the_person_to_go_back_to_the_packages_earlier_version()
+    {
+        var older = ContentSchema.Parse(ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:older").ToJsonString());
+        var newer = ContentSchema.Parse(ManifestOf(matched: true, invariant: false, objectInvariant: false, "sha256:newer").ToJsonString(),
+            new HashSet<string> { "form" }, null);
+
+        var plan = SchemaPlanner.Plan(older, newer);
+
+        var step = Assert.Single(plan.Steps, s => s.Type == "form" && s.Field == "inputs");
+        Assert.Equal(SchemaStepKind.Unsupported, step.Kind);
+        Assert.Contains("package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
     }
 
     [Fact]
