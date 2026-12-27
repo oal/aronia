@@ -14,13 +14,18 @@ internal static class PublishUntilRules
 {
     public static DateTimeOffset? Effective(LoadedEntry entry, string? locale)
     {
-        var invariant = entry.Invariant.PublishUntil;
+        var (invariant, variant) = OwnTimes(entry, locale);
+        return invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+    }
+
+    /// <summary>The entry's own time (its invariant part's) and the locale variant's own time in this layer.</summary>
+    public static (DateTimeOffset? Entry, DateTimeOffset? Locale) OwnTimes(LoadedEntry entry, string? locale)
+    {
         if (!entry.Type.HasVariants || locale is null)
         {
-            return invariant;
+            return (entry.Invariant.PublishUntil, null);
         }
-        var variant = entry.Variant(locale)?.PublishUntil;
-        return invariant is { } a && variant is { } b ? (a < b ? a : b) : invariant ?? variant;
+        return (entry.Invariant.PublishUntil, entry.Variant(locale)?.PublishUntil);
     }
 
     /// <summary>Whether <paramref name="a"/> ends before <paramref name="b"/>; null is no end (it never ends).</summary>
@@ -73,6 +78,22 @@ internal static class PublishUntilRules
         var ancestors = new HashSet<Guid>();
         var finiteEntries = new HashSet<Guid>();
         var finiteSubtrees = new HashSet<Guid>();
+        var routedKeys = new List<(Guid Entry, string SiteId, string Locale)>();
+        foreach (var outcome in outcomes)
+        {
+            if (outcome.Plan.PublishUntilChanges.Values.Any(v => v is not null) && outcome.After.Type.IsPage && outcome.After.Entry.SiteId is { } pageSite)
+            {
+                // Rule 7 asks at the end time whether live children remain; read the pages' routed children together.
+                foreach (var key in Publishing.LiveKeys(ctx.Schema, outcome.After))
+                {
+                    routedKeys.Add((outcome.After.Entry.Id, pageSite, key.Locale));
+                }
+            }
+        }
+        if (routedKeys.Count > 0)
+        {
+            await state.PrefetchRoutedChildrenAsync(routedKeys, ct).ConfigureAwait(false);
+        }
         foreach (var outcome in outcomes)
         {
             var after = outcome.After;
@@ -101,12 +122,13 @@ internal static class PublishUntilRules
         }
         if (targets.Count > 0)
         {
-            await state.PrefetchPublishUntilAsync(targets, ct).ConfigureAwait(false);
+            // The documents read for required references carry the end times too.
             await state.LiveDocumentsAsync(targets, ct).ConfigureAwait(false);
         }
         if (ancestors.Count > 0)
         {
-            await state.PrefetchPublishUntilAsync(ancestors, ct).ConfigureAwait(false);
+            // The placement read is made anyway (depth and path), and carries the ancestors' end times.
+            await state.PrefetchPlacementsAsync(ancestors, ct).ConfigureAwait(false);
         }
         if (finiteEntries.Count > 0)
         {
@@ -115,12 +137,13 @@ internal static class PublishUntilRules
             var referrerIds = referrers.Select(r => r.FromEntryId).ToHashSet();
             if (referrerIds.Count > 0)
             {
-                await state.PrefetchPublishUntilAsync(referrerIds, ct).ConfigureAwait(false);
                 await state.LiveDocumentsAsync(referrerIds, ct).ConfigureAwait(false);
+                await state.PrefetchPublishUntilAsync(referrerIds, ct).ConfigureAwait(false);
             }
         }
         if (finiteSubtrees.Count > 0)
         {
+            await state.SubtreesAsync(finiteSubtrees, ct).ConfigureAwait(false);
             var descendants = new HashSet<Guid>();
             foreach (var id in finiteSubtrees)
             {
@@ -128,14 +151,14 @@ internal static class PublishUntilRules
             }
             if (descendants.Count > 0)
             {
-                await state.PrefetchPublishUntilAsync(descendants, ct).ConfigureAwait(false);
                 await state.LiveDocumentsAsync(descendants, ct).ConfigureAwait(false);
+                await state.PrefetchPublishUntilAsync(descendants, ct).ConfigureAwait(false);
             }
         }
     }
 
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, EntryOutcome outcome,
-        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required, CancellationToken ct)
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required, DateTimeOffset? publishMoment, CancellationToken ct)
     {
         var after = outcome.After;
         var before = outcome.Before;
@@ -145,12 +168,30 @@ internal static class PublishUntilRules
         {
             await CheckSetAsync(ctx, state, outcome, required, timeChanges, ct).ConfigureAwait(false);
         }
+        // A passed time can't go live again: the worker would take it down at its next run. A scheduled changeset is
+        // judged at its own publishAt, so one that runs late after downtime still publishes; sync carries its own times.
         if (entry.Lifecycle != "active" || entry.CreatedIn is not null || after.AllParts.All(p => p.Published is null))
         {
             return;
         }
+        if (!ctx.AllowsPastPublishUntil && publishMoment is { } dueAt)
+        {
+            foreach (var key in state.LiveKeys(after))
+            {
+                if (PublishUntilRules.Effective(after, key.Locale) is { } end && end <= dueAt)
+                {
+                    throw Passed(entry, key.Locale, end, dueAt);
+                }
+            }
+        }
         await CheckLaterPublishAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
     }
+
+    private static ProblemException Passed(EntryRow entry, string? locale, DateTimeOffset end, DateTimeOffset at) =>
+        Fail.Validation(ValidationReason.PublishUntilPassed, "The entry's end time has already passed",
+            $"The entry '{entry.Id}'{(locale is null ? "" : $" ({locale})")} ends at {end.UtcDateTime:O}, which is not after the publish time {at.UtcDateTime:O}, so it wouldn't stay published.",
+            "Publish with a later publishUntil, or cancel the end time first with entries.setPublishUntil.",
+            [new ProblemError("/sys/publishUntil", "publishUntilPassed", $"The end time {end.UtcDateTime:O} has already passed") { Entry = entry.Id, Locale = locale }]);
 
     /// <summary>Rule 7: a time is refused when the unpublish it names would be refused then. Content that ends no later doesn't count.</summary>
     private static async ValueTask CheckSetAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required,
@@ -242,8 +283,8 @@ internal static class PublishUntilRules
         IReadOnlyList<Guid> descendants = entryEnds && after.Type.IsTreePage
             ? await state.DescendantsAsync(entry.Id, ct).ConfigureAwait(false)
             : [];
-        await state.PrefetchPublishUntilAsync(targetIds.Concat(referrerIds).Concat(ancestors).Concat(descendants), ct).ConfigureAwait(false);
         var docs = (await state.LiveDocumentsAsync(targetIds.Concat(referrerIds).Concat(descendants).Distinct().ToList(), ct).ConfigureAwait(false));
+        await state.PrefetchPublishUntilAsync(targetIds.Concat(referrerIds).Concat(ancestors).Concat(descendants), ct).ConfigureAwait(false);
 
         // A required reference to an entry that ends sooner.
         foreach (var (key, reference) in required)
@@ -257,7 +298,9 @@ internal static class PublishUntilRules
             if (target.Any && Earlier(target.End, referrerEnd))
             {
                 throw Conflict(ctx, entry, reference.Target,
-                    $"'{reference.Path}' of '{entry.Id}' would require '{reference.Target}', which ends at {target.End?.UtcDateTime:O}, before '{entry.Id}' ends at {referrerEnd?.UtcDateTime:O}.",
+                    referrerEnd is null
+                        ? $"'{reference.Path}' of '{entry.Id}' would require '{reference.Target}', which ends at {target.End?.UtcDateTime:O}, but '{entry.Id}' has no end time."
+                        : $"'{reference.Path}' of '{entry.Id}' would require '{reference.Target}', which ends at {target.End?.UtcDateTime:O}, before '{entry.Id}' ends at {referrerEnd?.UtcDateTime:O}.",
                     [new ProblemError(reference.Pointer, "publishUntilConflict", $"The required reference points to an entry that ends sooner") { Entry = entry.Id, Target = reference.Target }]);
             }
         }
@@ -280,7 +323,9 @@ internal static class PublishUntilRules
                 if (target.Any && Earlier(target.End, referrerEnd))
                 {
                     throw Conflict(ctx, entry, row.FromEntryId,
-                        $"'{row.FieldPath}' of '{row.FromEntryId}' ({doc.Locale}) would require '{entry.Id}', which ends at {target.End?.UtcDateTime:O}, before '{row.FromEntryId}' ends at {referrerEnd?.UtcDateTime:O}.",
+                        referrerEnd is null
+                            ? $"'{row.FieldPath}' of '{row.FromEntryId}' ({doc.Locale}) would require '{entry.Id}', which ends at {target.End?.UtcDateTime:O}, but '{row.FromEntryId}' has no end time."
+                            : $"'{row.FieldPath}' of '{row.FromEntryId}' ({doc.Locale}) would require '{entry.Id}', which ends at {target.End?.UtcDateTime:O}, before '{row.FromEntryId}' ends at {referrerEnd?.UtcDateTime:O}.",
                         [new ProblemError($"/referrers/0", "publishUntilConflict", $"'{row.FieldPath}' of '{row.FromEntryId}' requires an entry that ends sooner")
                         {
                             Entry = row.FromEntryId, Locale = doc.Locale, Target = entry.Id,
@@ -301,7 +346,9 @@ internal static class PublishUntilRules
                     if (Earlier(ancestorEnd, pageEnd))
                     {
                         throw Conflict(ctx, entry, ancestor,
-                            $"The page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after its parent '{ancestor}' ends at {ancestorEnd?.UtcDateTime:O}.",
+                            pageEnd is null
+                                ? $"The page '{entry.Id}' has no end time, but its parent '{ancestor}' ends at {ancestorEnd?.UtcDateTime:O}."
+                                : $"The page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after its parent '{ancestor}' ends at {ancestorEnd?.UtcDateTime:O}.",
                             [new ProblemError("/entry", "publishUntilConflict", $"The parent '{ancestor}' ends sooner") { Entry = entry.Id, Locale = key.Locale, Target = ancestor }]);
                     }
                 }
@@ -320,7 +367,9 @@ internal static class PublishUntilRules
                     if (Earlier(pageEnd, descendantEnd))
                     {
                         throw Conflict(ctx, entry, descendant,
-                            $"The page '{entry.Id}' would end at {pageEnd?.UtcDateTime:O}, before the live child '{descendant}' ends at {descendantEnd?.UtcDateTime:O} ({doc.Locale}).",
+                            descendantEnd is null
+                                ? $"The page '{entry.Id}' would end at {pageEnd?.UtcDateTime:O}, before the live child '{descendant}', which has no end time ({doc.Locale})."
+                                : $"The page '{entry.Id}' would end at {pageEnd?.UtcDateTime:O}, before the live child '{descendant}' ends at {descendantEnd?.UtcDateTime:O} ({doc.Locale}).",
                             [new ProblemError("/children/0", "publishUntilConflict", $"'{descendant}' is a live child in '{doc.Locale}' that ends later")
                             {
                                 Entry = descendant, Locale = doc.Locale,
@@ -349,11 +398,15 @@ internal static class PublishUntilRules
                     var targetPage = await state.MountTargetPageAsync(site.Id, key.Locale, mount.SettingsType!, mount.Field!, ct).ConfigureAwait(false);
                     if (targetPage is { } mountPage)
                     {
+                        // The route read is made anyway for the mount's path; it carries the mount page's end time.
+                        await state.StoredCanonicalRouteAsync(site.Id, key.Locale, mountPage, ct).ConfigureAwait(false);
                         var targetEnd = await state.EffectivePublishUntilAsync(mountPage, key.Locale, ct).ConfigureAwait(false);
                         if (Earlier(targetEnd, pageEnd))
                         {
                             throw Conflict(ctx, entry, mountPage,
-                                $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after its mount page '{mountPage}' ends at {targetEnd?.UtcDateTime:O}.",
+                                pageEnd is null
+                                    ? $"The mounted page '{entry.Id}' has no end time, but its mount page '{mountPage}' ends at {targetEnd?.UtcDateTime:O}."
+                                    : $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after its mount page '{mountPage}' ends at {targetEnd?.UtcDateTime:O}.",
                                 [new ProblemError("/entry", "publishUntilConflict", $"The mount page '{mountPage}' ends sooner") { Entry = entry.Id, Locale = key.Locale, Target = mountPage }]);
                         }
                     }
@@ -363,7 +416,9 @@ internal static class PublishUntilRules
                         if (Earlier(mountSettingsEnd, pageEnd))
                         {
                             throw Conflict(ctx, entry, settings,
-                                $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after the settings '{settings}' that make its mount end at {mountSettingsEnd?.UtcDateTime:O}.",
+                                pageEnd is null
+                                    ? $"The mounted page '{entry.Id}' has no end time, but the settings '{settings}' that make its mount end at {mountSettingsEnd?.UtcDateTime:O}."
+                                    : $"The mounted page '{entry.Id}' would stay live until {pageEnd?.UtcDateTime:O}, after the settings '{settings}' that make its mount end at {mountSettingsEnd?.UtcDateTime:O}.",
                                 [new ProblemError("/entry", "publishUntilConflict", $"The mount settings '{settings}' end sooner") { Entry = entry.Id, Locale = key.Locale, Target = settings }]);
                         }
                     }
@@ -374,13 +429,24 @@ internal static class PublishUntilRules
                 foreach (var mountedType in ctx.Schema.Types.Where(t => t.Route?.Mount is not null && t.Route.AnchorKey is not null && t.Route.Mount.SettingsType == after.Type.Key))
                 {
                     var mountPattern = mountedType.Route!.Mount!;
+                    var targetPage = await state.MountTargetPageAsync(site.Id, key.Locale, mountPattern.SettingsType!, mountPattern.Field!, ct).ConfigureAwait(false);
+                    if (targetPage is { } target)
+                    {
+                        await state.StoredCanonicalRouteAsync(site.Id, key.Locale, target, ct).ConfigureAwait(false);
+                    }
+                    var targetEnd = targetPage is { } t ? await state.EffectivePublishUntilAsync(t, key.Locale, ct).ConfigureAwait(false) : (DateTimeOffset?)null;
+                    // Nothing ends here, so every mounted page is within it: no reads of the pages below.
+                    if (settingsEnd is null && targetEnd is null)
+                    {
+                        continue;
+                    }
                     var mounted = await state.MountedPagesAsync(site.Id, key.Locale, mountPattern.SettingsType!, mountPattern.Field!, ct).ConfigureAwait(false);
                     if (mounted.Count == 0)
                     {
                         continue;
                     }
-                    var targetPage = await state.MountTargetPageAsync(site.Id, key.Locale, mountPattern.SettingsType!, mountPattern.Field!, ct).ConfigureAwait(false);
-                    var targetEnd = targetPage is { } t ? await state.EffectivePublishUntilAsync(t, key.Locale, ct).ConfigureAwait(false) : (DateTimeOffset?)null;
+                    // The mounted pages' times in one statement, not one per page.
+                    await state.PrefetchPublishUntilAsync(mounted, ct).ConfigureAwait(false);
                     var mountKey = RouteSchema.MountKey(mountPattern.SettingsType!, mountPattern.Field!);
                     foreach (var page in mounted)
                     {
@@ -388,13 +454,17 @@ internal static class PublishUntilRules
                         if (Earlier(settingsEnd, mountedEnd))
                         {
                             throw Conflict(ctx, entry, page,
-                                $"Pages mounted under '{mountKey}' ({key.Locale}) would stay live until {mountedEnd?.UtcDateTime:O}, after the settings '{entry.Id}' ends at {settingsEnd?.UtcDateTime:O}.",
+                                Earlier(settingsEnd, mountedEnd) && mountedEnd is null
+                                    ? $"Pages mounted under '{mountKey}' ({key.Locale}) have no end time, after the settings '{entry.Id}' ends at {settingsEnd!.Value.UtcDateTime:O}."
+                                    : $"Pages mounted under '{mountKey}' ({key.Locale}) would stay live until {mountedEnd?.UtcDateTime:O}, after the settings '{entry.Id}' ends at {settingsEnd?.UtcDateTime:O}.",
                                 [new ProblemError("/mounted/0", "publishUntilConflict", $"'{page}' is mounted there and outlives the settings") { Entry = page, Locale = key.Locale }]);
                         }
                         if (Earlier(targetEnd, mountedEnd))
                         {
                             throw Conflict(ctx, entry, page,
-                                $"Pages mounted under '{mountKey}' ({key.Locale}) would stay live until {mountedEnd?.UtcDateTime:O}, after the mount page ends at {targetEnd?.UtcDateTime:O}.",
+                                mountedEnd is null
+                                    ? $"Pages mounted under '{mountKey}' ({key.Locale}) have no end time, after the mount page ends at {targetEnd?.UtcDateTime:O}."
+                                    : $"Pages mounted under '{mountKey}' ({key.Locale}) would stay live until {mountedEnd?.UtcDateTime:O}, after the mount page ends at {targetEnd?.UtcDateTime:O}.",
                                 [new ProblemError("/mounted/0", "publishUntilConflict", $"'{page}' is mounted there and ends later") { Entry = page, Locale = key.Locale }]);
                         }
                     }

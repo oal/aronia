@@ -130,11 +130,11 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; since issue 828 `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until); later publishes keep it) |
+| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until); later publishes keep it; a time already past is refused with `publishUntilPassed`) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
 | `entries.delete` | Publish | `POST /entries/{entry}/delete` |
@@ -410,9 +410,12 @@ two can never collide:
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
   Responses that return an entry carry the revision as their `ETag`. Since issue 828 `entries.get`'s `sys` carries
-  `publishUntil` (the effective end time for the locale read: the earlier of the entry's and its variant's), `publishUntilFailed`
-  (the problem recorded when the worker was refused at its time, while the time stands) and `publishUntilChanged` (true
-  when the layer's changeset records an end-time change); `entries.find` summaries carry `publishUntil` and `publishUntilFailed` too.
+  `publishUntil` (the effective end time for the locale read: the earlier of the entry's and its variant's),
+  `publishUntilEntry` (the entry's own time) and `publishUntilLocale` (the locale's variant's own time), beside
+  `publishUntilFailed` (the problem recorded when the worker was refused at its time, while the time stands) and
+  `publishUntilChanged` (true when the layer's changeset records an end-time change); `entries.find` summaries carry
+  `publishUntil`, `publishUntilEntry`, `publishUntilLocale` and `publishUntilFailed` too, and filter with
+  `publishUntilFailed=true|false`.
 
 ### Refs (identifiers in input)
 

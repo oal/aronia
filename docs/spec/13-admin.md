@@ -876,9 +876,9 @@ publishing does.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Publish until** is beside Publish: the entry's end time (or chosen languages') is `sys.publishUntil` and can be set with
   `publishUntil` on `entries.publish` or with `entries.setPublishUntil`, cancelled with null, and recorded in a changeset as
-  its own change. Where an approval is needed, the time is part of what is approved. When the worker is refused at the
+  its own change. `sys.publishUntilEntry` and `sys.publishUntilLocale` say which of the entry's own time and the language's produced the effective `sys.publishUntil`, so the editor changes the right one. Where an approval is needed, the time is part of what is approved. When the worker is refused at the
   time, the entry stays live and keeps its time: `sys.publishUntilFailed` shows the problem in the editor, and `entries.find`
-  summaries (`publishUntil`, `publishUntilFailed`) show it on Home. A page with live pages below it needs each of them to
+  summaries (`publishUntil`, `publishUntilEntry`, `publishUntilLocale`, `publishUntilFailed`, and the `publishUntilFailed=true` filter) show it on Home. A page with live pages below it needs each of them to
   end no later, and the time is refused where the unpublish would be ([03](03-content-model.md#publish-until)). The
   scheduled changeset's time and the entry's end time are one timeline: at the same moment the end runs first.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for

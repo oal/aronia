@@ -176,11 +176,6 @@ _Avoid_: Merge conflict (for the stored note), collision
 What will be published once the scheduled changesets and end times come due, in order; at the same moment an end time
 comes first. Publishes and schedules are validated against it, so content operations can't break a scheduled
 changeset.
-
-**Publish until**:
-The end time kept with a published entry, or with one of its languages: when it stops being published. A worker takes
-it down then as Aronia; later publishes keep it, and taking it down clears it.
-_Avoid_: Expiry, embargo, scheduled unpublish (an unpublish in a scheduled changeset is another thing)
 _Avoid_: Timeline, release plan
 
 **Approval**:

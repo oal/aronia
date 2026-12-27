@@ -70,7 +70,7 @@ public sealed class ReviewFixTests
             cms.Services.AddSingleton<IOperationPolicy>(policy);
         });
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
-        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+        var publisher = host.Services.GetRequiredService<DueWorkPublisher>();
         var at = host.Clock.GetUtcNow().AddHours(1).ToString("O");
 
         var poisoned = await Cs.CreateAsync(host, "Poisoned");
@@ -88,9 +88,9 @@ public sealed class ReviewFixTests
         Assert.Equal("published", (string?)(await Cs.GetAsync(host, next))["state"]);
         Assert.Equal(0, await publisher.RunDueAsync(Ct));
 
-        for (var attempt = 2; attempt <= ScheduledPublisher.MaxAttempts; attempt++)
+        for (var attempt = 2; attempt <= DueWorkPublisher.MaxAttempts; attempt++)
         {
-            host.Clock.Advance(ScheduledPublisher.Backoff(attempt - 1));
+            host.Clock.Advance(DueWorkPublisher.Backoff(attempt - 1));
             Assert.Equal(1, await publisher.RunDueAsync(Ct));
         }
         var failed = await Cs.GetAsync(host, poisoned);

@@ -209,7 +209,7 @@ public sealed record GetEntry : IOperation<EntryView>
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
-[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.PublishUntilConflict, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, UsageReason.BadInput, NotFoundReason.Entry)]
+[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, ValidationReason.PublishUntilPassed, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, UsageReason.BadInput, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishEntry : IOperation<EntryWriteResult>
 {
@@ -277,7 +277,7 @@ public sealed record AddLocale : IOperation<EntryWriteResult>, IValidatableOpera
 [OperationExample("Publish until the end of the year", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": "2030-12-31T23:00:00Z" }""")]
 [OperationExample("End one language sooner, in a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": "2030-10-01T08:00:00Z", "locales": ["nb"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Cancel the end time", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "publishUntil": null }""")]
-[OperationReasons(UsageReason.BadInput, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.PublishUntilConflict, ValidationReason.BreaksScheduled, NotFoundReason.Entry, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired)]
+[OperationReasons(UsageReason.BadInput, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, ValidationReason.PublishUntilPassed, ValidationReason.BreaksScheduled, NotFoundReason.Entry, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetPublishUntil : IOperation<EntryWriteResult>, IValidatableOperation
 {
@@ -576,7 +576,7 @@ public sealed record SetEntryVisibility : IOperation<EntryWriteResult>, IValidat
 [HttpEndpoint("POST", "entries/{entry}/move")]
 [OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.NoRoomBetween, ValidationReason.PublishUntilConflict, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.NoRoomBetween, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
     RefusedReason.MissingPermission, ValidationReason.ReferenceRestricted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation

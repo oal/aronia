@@ -1325,7 +1325,7 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("published", (string?)finished["step"]);
         Assert.True(await LivePartsAsync(target, entry) > 0);
         Assert.Equal(until, await StoredUntilAsync(target, entry));
-        Assert.Equal(1, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await target.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         Assert.Equal(0, await LivePartsAsync(target, entry));
         Assert.Null(await StoredUntilAsync(target, entry));
 
@@ -1341,7 +1341,7 @@ public sealed class SyncTests : IDisposable
         }
         Assert.Equal(SyncItems.Hash(new SyncItem(Guid.Parse(entry), "", null, Live: false, Deleted: false)),
             await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(entry)));
-        Assert.Equal(0, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(0, await target.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
     }
 
     [Fact]
@@ -1369,7 +1369,7 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("published", finished.Step);
         Assert.True(await LivePartsAsync(target, entry) > 0);
         Assert.Equal(until, await StoredUntilAsync(target, entry));
-        Assert.Equal(1, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await target.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         Assert.Equal(0, await LivePartsAsync(target, entry));
         Assert.Null(await StoredUntilAsync(target, entry));
 
@@ -1385,7 +1385,7 @@ public sealed class SyncTests : IDisposable
         var key = SyncDirections.PushKey(changes.Environment);
         Assert.Equal(SyncItems.Hash(new SyncItem(Guid.Parse(entry), "", null, Live: false, Deleted: false)),
             await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = $1 AND entry_id = $2", key, Guid.Parse(entry)));
-        Assert.Equal(0, await target.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync(Ct));
+        Assert.Equal(0, await target.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
     }
 
     [Fact]

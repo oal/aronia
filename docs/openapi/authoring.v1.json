@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:77f9e809968ea787d218dfe67c0d58ba53dcd377aa5ca907a9b7d309eea9be62"
+    "x-aronia-catalog-hash": "sha256:79a174f9e4a6fd74c4075d251a719cf61a20743defc9b74704c3558b6206cc3f"
   },
   "servers": [
     {
@@ -1355,6 +1355,7 @@
           "validation/mountInUse",
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
           "refused/missingPermission",
           "refused/approvalRequired"
         ]
@@ -1713,6 +1714,7 @@
           "validation/mountInUse",
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
           "usage/badInput",
           "refused/missingPermission",
           "refused/approvalRequired"
@@ -2759,6 +2761,18 @@
             "schema": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "publishUntilFailed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -4924,6 +4938,7 @@
           "validation/treeTooDeep",
           "conflict/noRoomBetween",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
           "not_found/entry",
           "conflict/changesetNotOpen",
           "needs_confirmation/confirmTokenRequired",
@@ -5191,6 +5206,8 @@
           "validation/pathTooLong",
           "validation/treeTooDeep",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
+          "validation/publishUntilPassed",
           "validation/referenced",
           "validation/liveChildren",
           "validation/mountInUse",
@@ -5323,6 +5340,8 @@
           "validation/liveChildren",
           "validation/mountInUse",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
+          "validation/publishUntilPassed",
           "validation/breaksScheduled",
           "not_found/entry",
           "not_found/changeset",
@@ -7447,6 +7466,7 @@
           "validation/singleton",
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
           "not_found/entry",
           "not_found/blob",
           "not_found/route",
@@ -7943,6 +7963,7 @@
           "validation/singleton",
           "validation/referenceRestricted",
           "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
           "not_found/entry",
           "not_found/blob",
           "not_found/route",
@@ -22716,6 +22737,20 @@
                         ],
                         "format": "date-time"
                       },
+                      "publishUntilEntry": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "publishUntilLocale": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
                       "publishUntilFailed": {
                         "type": [
                           "object",
@@ -23506,6 +23541,20 @@
                         }
                       },
                       "publishUntil": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "publishUntilEntry": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "publishUntilLocale": {
                         "type": [
                           "string",
                           "null"
@@ -25553,6 +25602,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -26358,6 +26421,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -27223,6 +27300,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -27961,6 +28052,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -28863,6 +28968,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -29727,6 +29846,12 @@
               "null"
             ]
           },
+          "publishUntilFailed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "sort": {
             "type": [
               "string",
@@ -30076,6 +30201,20 @@
                   ],
                   "format": "date-time"
                 },
+                "publishUntilEntry": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "publishUntilLocale": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
                 "publishUntilFailed": {
                   "type": [
                     "object",
@@ -30183,6 +30322,20 @@
                 }
               },
               "publishUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "publishUntilEntry": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "publishUntilLocale": {
                 "type": [
                   "string",
                   "null"
@@ -30706,6 +30859,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -31532,6 +31699,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -32317,6 +32498,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -33085,6 +33280,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -33869,6 +34078,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -34954,6 +35177,20 @@
                       ],
                       "format": "date-time"
                     },
+                    "publishUntilEntry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilLocale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
                     "publishUntilFailed": {
                       "type": [
                         "object",
@@ -35128,6 +35365,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -35921,6 +36172,20 @@
                     ],
                     "format": "date-time"
                   },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
                   "publishUntilFailed": {
                     "type": [
                       "object",
@@ -36695,6 +36960,20 @@
                 ],
                 "format": "date-time"
               },
+              "publishUntilEntry": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "publishUntilLocale": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
               "publishUntilFailed": {
                 "type": [
                   "object",
@@ -37010,6 +37289,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -37872,6 +38165,20 @@
                     }
                   },
                   "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
                     "type": [
                       "string",
                       "null"
@@ -39290,6 +39597,20 @@
                       ]
                     },
                     "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilEntry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilLocale": {
                       "type": [
                         "string",
                         "null"
@@ -42578,6 +42899,20 @@
                           ],
                           "format": "date-time"
                         },
+                        "publishUntilEntry": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "publishUntilLocale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
                         "publishUntilFailed": {
                           "type": [
                             "object",
@@ -42850,6 +43185,20 @@
                           ]
                         },
                         "publishUntil": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "publishUntilEntry": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "publishUntilLocale": {
                           "type": [
                             "string",
                             "null"
@@ -43411,6 +43760,20 @@
                       ]
                     },
                     "publishUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilEntry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "publishUntilLocale": {
                       "type": [
                         "string",
                         "null"
@@ -52167,6 +52530,7 @@
               "previewOutdated",
               "providerSignInRequired",
               "publishUntilConflict",
+              "publishUntilPassed",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -53020,6 +53384,12 @@
             "reason": "publishUntilConflict",
             "description": "The change would make an end time impossible: something that stays published longer needs it.",
             "hint": "Change the end times so what is needed stays live while it is needed, or remove the reference."
+          },
+          {
+            "code": "validation",
+            "reason": "publishUntilPassed",
+            "description": "The entry's end time has already passed, so it would not stay published.",
+            "hint": "Publish with a later publishUntil, or cancel the end time first with entries.setPublishUntil."
           },
           {
             "code": "validation",

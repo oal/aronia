@@ -159,7 +159,7 @@ internal static class ChangesetPublishing
             var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
             var next = state.Clone();
             next.At = moment;
-            await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct).ConfigureAwait(false);
+            await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct, publishMoment: moment).ConfigureAwait(false);
             if (deciding)
             {
                 await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
@@ -478,16 +478,26 @@ internal static class ChangesetPublishing
     /// first broken scheduled changeset, as publishing does. Without it the first problem throws.
     /// </param>
     public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
-        bool publishing = false, ICollection<ChangesetProblem>? problems = null, DateTimeOffset? at = null)
+        bool publishing = false, ICollection<ChangesetProblem>? problems = null, DateTimeOffset? at = null, IDictionary<Guid, EntryPlan>? merge = null)
     {
         var moment = at ?? changeset.PublishAt;
-        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: moment).ConfigureAwait(false);
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct, at: null).ConfigureAwait(false);
+        if (merge is not null)
+        {
+            for (var i = 0; i < plans.Count; i++)
+            {
+                if (merge.TryGetValue(plans[i].Before.Entry.Id, out var merged))
+                {
+                    plans[i] = merged;
+                }
+            }
+        }
         var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
-        var baseline = new FutureState(ctx) { At = moment };
+        var baseline = new FutureState(ctx);
         var state = baseline.Clone();
         try
         {
-            await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct, problems).ConfigureAwait(false);
+            await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct, problems, moment ?? ctx.Now).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (problems is null)
         {

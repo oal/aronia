@@ -1007,7 +1007,9 @@ publish an agent's edits to the shared draft directly, without approval. Where o
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included), destroy or act outside Aronia with their dry run's
-token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is.
+token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is. An
+entry's end time is part of what a confirm token observes when it is set, so changing it after a dry run makes the token
+stale (`conflict`/`approvalStale`); an entry without one has the same state hash as before end times existed.
 
 The environment, its kind and the actor appear in every Authoring API `/meta` response and in CLI and MCP output,
 so production can't be mistaken for anything else.

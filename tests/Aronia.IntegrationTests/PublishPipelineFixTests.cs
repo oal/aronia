@@ -6,6 +6,7 @@ using Aronia.TestStorage;
 using Aronia.Operations.Changesets;
 using Aronia.Storage;
 using Aronia.Testing;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -140,7 +141,7 @@ public sealed class PublishPipelineFixTests
         Assert.Null(await Cs.PublishedHeadingAsync(host, "/a"));
 
         host.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
         var published = (await host.Query.GetJson("sites/main/resolve?path=/a")).Json["entry"]!["fields"]!;
         Assert.Equal("Heading a", (string?)published["heading"]);
@@ -172,7 +173,7 @@ public sealed class PublishPipelineFixTests
             cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
         });
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
-        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+        var publisher = host.Services.GetRequiredService<DueWorkPublisher>();
 
         var first = await Cs.CreateAsync(host, "First");
         (await Cs.PatchAsync(host, pages[0], first, new JsonObject { ["heading"] = "Scheduled" })).Expect(HttpStatusCode.OK);

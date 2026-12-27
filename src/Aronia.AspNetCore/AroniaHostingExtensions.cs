@@ -426,8 +426,7 @@ internal sealed partial class SchemaFollowService(
 /// publish lock with <c>FOR UPDATE SKIP LOCKED</c>. The clock is the host's <see cref="TimeProvider"/>.
 /// </summary>
 internal sealed partial class ScheduledPublishingService(
-    Aronia.Operations.Changesets.ScheduledPublisher publisher,
-    Aronia.Operations.Entries.PublishUntilPublisher publishUntil,
+    Aronia.Operations.DueWorkPublisher due,
     IOptions<AroniaHostOptions> options,
     TimeProvider clock,
     Aronia.Storage.IStorage storage,
@@ -445,8 +444,7 @@ internal sealed partial class ScheduledPublishingService(
         {
             try
             {
-                await publisher.RunDueAsync(stoppingToken).ConfigureAwait(false);
-                await publishUntil.RunDueAsync(stoppingToken).ConfigureAwait(false);
+                await due.RunDueAsync(stoppingToken).ConfigureAwait(false);
                 log.Succeeded();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -14,7 +14,7 @@ and writes from other processes would never reach webhooks.
     `changeset.published` (the affected entries, parts, versions, routes and cache tags), `changeset.failed`;
     `entry.publishUntilChanged` (the parts whose end time changed, with their times now) and `entry.publishUntilFailed`
     (the worker could not take the entry down at its time; the entry stays live and keeps its time, the problem is on the part);
-  - Taking an entry or a language down clears its end time, and `entry.unpublished` is the only event that says so: no `entry.publishUntilChanged` follows it.
+  - Taking an entry or a language down clears its end time, and `entry.unpublished` is the only event that says so: no `entry.publishUntilChanged` follows it. A takedown at an end time is Aronia's own act even when a scheduled changeset publishes the same entry in the same transaction: its `entry.unpublished` has the system actor and no changeset, and the changeset's own events carry its author.
   - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
     As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants

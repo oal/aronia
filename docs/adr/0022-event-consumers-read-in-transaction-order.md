@@ -84,7 +84,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    the shared draft, a direct publish and a schema plan can take its layer's lock without it; they come before or after the plan's.)
    A plan with a new changeset needs no lock on it, since no other transaction sees it. A transaction over very many entries takes the covering
    lock exclusively instead of a lock per entry ([below](#many-entries-179)). Whatever publishes takes the publish lock before its
-   entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks.
+   entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks. A due
+   moment takes the publish lock, then a due changeset's lock, then every entry of that moment or batch in one
+   `LockEntriesAsync`; one transaction takes down at most 500 entries.
    After the entry locks, and still before the first write, a write that chooses a tree page's sort key takes the
    placement lock (advisory, exclusive, M14-A3) of the parent's children in that site and layer (`place:{site}:{layer}:{parent}`,
    the layer a changeset or the shared draft): `entries.create`, `entries.move` (and its recorded form),

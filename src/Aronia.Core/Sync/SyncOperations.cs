@@ -1373,6 +1373,21 @@ internal static class SyncApplier
     /// </summary>
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
+        // Sync carries the source's end times even after they have passed here, so its own validation and publish allow them.
+        var allowedPast = ctx.AllowsPastPublishUntil;
+        ctx.AllowsPastPublishUntil = true;
+        try
+        {
+            return await FinishCoreAsync(ctx, row, publish, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ctx.AllowsPastPublishUntil = allowedPast;
+        }
+    }
+
+    private static async ValueTask<SyncResult> FinishCoreAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
+    {
         if (row.PendingChangeset is not { } id)
         {
             return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };

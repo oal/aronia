@@ -86,6 +86,36 @@ public sealed record PartRow(
 /// <summary>A part's end time as a lookup for validation, indexing and the worker.</summary>
 public sealed record PartUntilRow(Guid EntryId, string Locale, bool Published, DateTimeOffset? PublishUntil, DateTimeOffset? RetryAt, int Attempts, JsonObject? Failure);
 
+/// <summary>A published document read by its entry, with its end times from the same statement.</summary>
+public sealed record LiveDocumentRow(Guid EntryId, string? SiteId, string Locale, DateTimeOffset? InvariantUntil, DateTimeOffset? LocaleUntil);
+
+/// <summary>End times read alongside another row (JSON <c>[[locale, time]]</c>), so a query made anyway carries them.</summary>
+public static class StoredPublishUntil
+{
+    public static IReadOnlyList<(string Locale, DateTimeOffset Until)> Parse(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return [];
+        }
+        var result = new List<(string, DateTimeOffset)>();
+        if (JsonNode.Parse(json) is not JsonArray rows)
+        {
+            return result;
+        }
+        foreach (var row in rows)
+        {
+            if (row is JsonArray pair && pair.Count == 2 && pair[0] is JsonValue locale && locale.TryGetValue<string>(out var l)
+                && pair[1] is JsonValue until && until.TryGetValue<string>(out var text)
+                && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at))
+            {
+                result.Add((l, at.ToUniversalTime()));
+            }
+        }
+        return result;
+    }
+}
+
 /// <summary>
 /// A draft: a full snapshot of field values, the top-level fields that differ from its base, and the published
 /// version each changed field was based on. <see cref="ChangesetId"/> is null for the shared draft. The snapshot keeps
@@ -164,6 +194,9 @@ public sealed record PlacementRow(Guid EntryId, Guid? ParentId, string SortKey, 
 {
     public string TreePath { get; init; } = EntryId.ToString();
 
+    /// <summary>The entry's end times read with its placement (see <see cref="StoredPublishUntil.Parse"/>).</summary>
+    public IReadOnlyList<(string Locale, DateTimeOffset Until)> PublishUntilTimes { get; init; } = [];
+
     /// <summary>The ids of the page's ancestors, root first.</summary>
     public IReadOnlyList<Guid> Ancestors => [.. TreePath.Split('/').SkipLast(1).Select(Guid.Parse)];
 }
@@ -178,6 +211,9 @@ public sealed record HistoryRedirectPosition(string Locale, string Path, Guid Id
 /// </summary>
 public sealed record RouteRow(string SiteId, string Locale, string Path, Guid EntryId, string Kind, DateTimeOffset CreatedAt)
 {
+    /// <summary>The entry's end times read with its route when the route query carried them.</summary>
+    public IReadOnlyList<(string Locale, DateTimeOffset Until)> PublishUntilTimes { get; init; } = [];
+
     public const string Canonical = "canonical";
     public const string Fallback = "fallback";
     public const string Mount = "mount";
@@ -423,6 +459,9 @@ public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string?
     /// the fallback's its fallback route serves), which the reader sees: the URL is only used then.
     /// </summary>
     public string? UrlVisibility { get; init; }
+
+    /// <summary>The entry's end times read with its document (see <see cref="StoredPublishUntil.Parse"/>).</summary>
+    public IReadOnlyList<(string Locale, DateTimeOffset Until)> PublishUntilTimes { get; init; } = [];
 }
 
 /// <summary>
@@ -502,6 +541,9 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
 
     /// <summary>A <c>LIKE</c> pattern (lower case) over a blob field's media type, as the layer has it.</summary>
     public string? MediaTypePattern { get; init; }
+
+    /// <summary>Only entries whose end-time takedown failed (true), or only those whose takedown hasn't failed (false).</summary>
+    public bool? PublishUntilFailed { get; init; }
 
     /// <summary><c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c>.</summary>
     public string Sort { get; init; } = EntrySorts.CreatedAt;

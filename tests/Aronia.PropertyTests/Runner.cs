@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
 using Aronia.TestStorage;
 using Aronia.AspNetCore;
+using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Testing;
@@ -165,8 +166,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             // Nothing scheduled outlives the run.
             host.Clock.Advance(TimeSpan.FromHours(2));
-            await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
-            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+            await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync();
         }
         MergeCounts(model);
     }
@@ -238,8 +238,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         finally
         {
             host.Clock.Advance(TimeSpan.FromHours(2));
-            await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
-            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+            await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync();
         }
         foreach (var model in models)
         {
@@ -305,8 +304,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             if (r is null)
             {
-                await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
-                await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+                await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync();
                 return (HttpStatusCode.OK, null, "");
             }
             using var response = await SendRawAsync(r.Value.Method, r.Value.Path, r.Value.Body);
@@ -331,20 +329,11 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             }
         }
 
-        // The worker takes due end times down first and publishes each due changeset in a transaction of its own, so
-        // its steps interleave with the others'.
+        // The worker processes every due moment and changeset at it; the round's other commands run beside it.
         var steps = new List<RoundStep>();
         for (var i = 0; i < round.Length; i++)
         {
-            if (round[i] is RunDue or Tick)
-            {
-                steps.Add(new RoundStep(i, -2));
-                steps.AddRange(Enumerable.Range(0, Programs.Changesets).Select(t => new RoundStep(i, t)));
-            }
-            else
-            {
-                steps.Add(new RoundStep(i, -1));
-            }
+            steps.Add(new RoundStep(i, round[i] is RunDue or Tick ? -2 : -1));
         }
 
         PropertyFailure? last = null;
@@ -371,12 +360,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                     var (i, tick) = steps[s];
                     if (tick == -2)
                     {
-                        candidate.EndTimesWork(candidate.Now);
-                        return true;
-                    }
-                    if (tick >= 0)
-                    {
-                        candidate.TickOne();
+                        candidate.RunDue(candidate.Now);
                         return true;
                     }
                     var command = round[i];
@@ -864,8 +848,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             {
                 var scheduled = Enumerable.Range(0, changesets.Length).Where(c => model.Slots[c].State == NoteModel.SlotState.Scheduled).ToList();
                 host.Clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(NoteModel.LeaseLapseSeconds));
-                await host.Services.GetRequiredService<PublishUntilPublisher>().RunDueAsync();
-                await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+                await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync();
                 model.Tick();
                 model.LapseLeases();
                 foreach (var c in scheduled.Where(c => model.Slots[c].State == NoteModel.SlotState.Open))

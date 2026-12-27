@@ -288,6 +288,11 @@ public sealed class FutureStateCostTests
 
         public int RedirectReads { get; private set; }
 
+        /// <summary>How many times each content-store method was called.</summary>
+        public Dictionary<string, int> Calls { get; } = new(StringComparer.Ordinal);
+
+        public int Count(string method) => Calls.GetValueOrDefault(method);
+
         public static CountedStorage Of(OperationContext ctx)
         {
             ref var session = ref SessionOf(ctx);
@@ -307,6 +312,7 @@ public sealed class FutureStateCostTests
                 return _content;
             }
             _counts.RedirectReads += targetMethod!.Name == nameof(IContentStore.GetManualRedirectsAsync) ? 1 : 0;
+            _counts.Calls[targetMethod.Name] = _counts.Calls.GetValueOrDefault(targetMethod.Name) + 1;
             return targetMethod.Invoke(_inner, BindingFlags.DoNotWrapExceptions, null, args, null);
         }
     }
@@ -445,4 +451,58 @@ public sealed class FutureStateCostTests
         }
         return rows;
     }
+    /// <summary>
+    /// Children are indexed by parent once per state and dropped by Apply, so DescendantsAsync doesn't walk every
+    /// overlaid entry for each page; subtrees and routed children are read in bulk, not once per page.
+    /// </summary>
+    [Fact]
+    public async Task Descendants_and_routed_children_read_once_and_the_child_index_follows_Apply()
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var pages = new List<Guid>();
+        for (var i = 0; i < 12; i++)
+        {
+            pages.Add(Guid.Parse(await Routes.PageAsync(host, $"p{i}", root.ToString())));
+        }
+        var child = pages[0];
+        await InContextAsync(host, async ctx =>
+        {
+            var inputs = await ctx.Content.GetEntryInputsAsync([root, .. pages], Ct);
+            var loaded = new[] { root }.Concat(pages).ToDictionary(id => id, id => EntryLoader.Load(ctx, inputs[id], null));
+            var state = new FutureState(ctx);
+            var future = ctx.Now.AddDays(30);
+            var plans = loaded.Values.Select(e => new EntryPlan(e) { PublishUntilChanges = new Dictionary<string, DateTimeOffset?> { [""] = future } }).ToList();
+            var outcomes = Publisher.Prepare(ctx, plans, null);
+            foreach (var outcome in outcomes)
+            {
+                state.Apply(outcome.After);
+            }
+            // Bulk subtrees of every page: one statement, then the calls read nothing more.
+            var counts = CountedStorage.Of(ctx);
+            await state.SubtreesAsync(pages, Ct);
+            Assert.Equal(1, counts.Count(nameof(IContentStore.GetSubtreesAsync)));
+            await state.SubtreesAsync(pages, Ct);
+            Assert.Equal(1, counts.Count(nameof(IContentStore.GetSubtreesAsync)));
+
+            // Routed children of many pages in one language and site: one statement.
+            var keys = pages.Select(p => (p, "main", "en")).ToList();
+            await state.PrefetchRoutedChildrenAsync(keys, Ct);
+            Assert.Equal(1, counts.Count(nameof(IContentStore.GetRoutedChildrenAsync)));
+            await state.PrefetchRoutedChildrenAsync(keys, Ct);
+            Assert.Equal(1, counts.Count(nameof(IContentStore.GetRoutedChildrenAsync)));
+
+            // Descendants: repeated questions don't scan the overlaid entries or read storage again.
+            var before = counts.Calls.Values.Sum();
+            Assert.Empty(await state.DescendantsAsync(child, Ct));
+            Assert.Equal(before, counts.Calls.Values.Sum());
+
+            // Moving a page under another drops the index: the next question rebuilds it and follows the move.
+            Assert.DoesNotContain(child, await state.DescendantsAsync(pages[1], Ct));
+            var moved = loaded[child] with { Placement = loaded[child].Placement! with { ParentId = pages[1] }, Moved = true };
+            state.Apply(moved);
+            Assert.Contains(child, await state.DescendantsAsync(pages[1], Ct));
+        });
+    }
+
 }

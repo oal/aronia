@@ -1837,6 +1837,8 @@ export interface ComponentsExtractResult {
         visibility?: string[];
         effectiveVisibility?: (string[])[];
         publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
         publishUntilChanged?: boolean | null;
         visibilityChanged?: boolean;
@@ -1988,6 +1990,8 @@ export interface ComponentsInlineResult {
         visibility?: string[];
         effectiveVisibility?: (string[])[];
         publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
         publishUntilChanged?: boolean | null;
         visibilityChanged?: boolean;
@@ -2366,6 +2370,8 @@ export interface DraftsResolveConflictsResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -2514,6 +2520,8 @@ export interface EntriesAddLocaleResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -2673,6 +2681,8 @@ export interface EntriesCreateResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -2818,6 +2828,8 @@ export interface EntriesDeleteResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -2992,6 +3004,8 @@ export interface EntriesDuplicateResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -3154,6 +3168,7 @@ export interface EntriesFindInput {
   status?: string | null;
   editedBy?: string | null;
   mediaType?: string | null;
+  publishUntilFailed?: boolean | null;
   sort?: string | null;
   limit?: number | null;
   cursor?: string | null;
@@ -3216,6 +3231,8 @@ export interface EntriesFindResult {
     visibility?: string[] | null;
     visibilityChanged?: boolean | null;
     publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
     publishUntilFailed?: { [key: string]: JsonValue } | null;
   })[];
   next: string | null;
@@ -3237,6 +3254,8 @@ export interface EntriesGetResult {
     visibility?: string[];
     effectiveVisibility?: (string[])[];
     publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
     publishUntilFailed?: { [key: string]: JsonValue } | null;
     publishUntilChanged?: boolean | null;
     visibilityChanged?: boolean;
@@ -3331,6 +3350,8 @@ export interface EntriesMoveResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -3477,6 +3498,8 @@ export interface EntriesPublishResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -3626,6 +3649,8 @@ export interface EntriesReplacePartResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -3771,6 +3796,8 @@ export interface EntriesRestoreResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -3920,6 +3947,8 @@ export interface EntriesRestoreVersionResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -4116,6 +4145,8 @@ export interface EntriesSearchResult {
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
     };
     matchedLocale: string;
@@ -4151,6 +4182,8 @@ export interface EntriesSetPublishUntilResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -4298,6 +4331,8 @@ export interface EntriesSetVisibilityResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -4443,6 +4478,8 @@ export interface EntriesSingletonResult {
     visibility?: string[];
     effectiveVisibility?: (string[])[];
     publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
     publishUntilFailed?: { [key: string]: JsonValue } | null;
     publishUntilChanged?: boolean | null;
     visibilityChanged?: boolean;
@@ -4499,6 +4536,8 @@ export interface EntriesUnpublishResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -4665,6 +4704,8 @@ export interface EntriesUpdateResult {
       visibility?: string[];
       effectiveVisibility?: (string[])[];
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
       publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
@@ -4917,6 +4958,8 @@ export interface EntriesWhereUsedResult {
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
     } | null;
   })[];
@@ -5621,6 +5664,8 @@ export interface RedirectsCheckResult {
         visibility?: string[] | null;
         visibilityChanged?: boolean | null;
         publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
       } | null;
       movedAt?: string | null;
@@ -5702,6 +5747,8 @@ export interface RedirectsCheckResult {
         visibility?: string[] | null;
         visibilityChanged?: boolean | null;
         publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
         publishUntilFailed?: { [key: string]: JsonValue } | null;
       } | null;
       rights?: {
@@ -5796,6 +5843,8 @@ export interface RedirectsListResult {
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
       publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
       publishUntilFailed?: { [key: string]: JsonValue } | null;
     } | null;
     rights?: {

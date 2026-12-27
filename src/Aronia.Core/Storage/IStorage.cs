@@ -425,6 +425,9 @@ public interface IContentStore
     /// <summary>The parts of these entries that have an end time, read by entry id (one statement).</summary>
     ValueTask<IReadOnlyList<PartUntilRow>> GetPublishUntilAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
+    /// <summary>Every published part whose end time is due at <paramref name="now"/>, its retry wait run out, ordered by end time, entry and locale.</summary>
+    ValueTask<IReadOnlyList<PartUntilRow>> GetDuePublishUntilAsync(DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>Whether any published part is due to be taken down at its end time at <paramref name="now"/> (an unlocked check).</summary>
     ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
@@ -658,10 +661,16 @@ public interface IContentStore
     /// <summary>The published tree children of a page that have a route in a locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetRoutedChildrenAsync(Guid entryId, string siteId, string locale, CancellationToken cancellationToken);
 
+    /// <summary>The published tree children of many pages that have a route in a locale, by parent (one statement).</summary>
+    ValueTask<ILookup<Guid, Guid>> GetRoutedChildrenAsync(IReadOnlyCollection<Guid> entryIds, string siteId, string locale, CancellationToken cancellationToken);
+
     // Routes, read with full paths
 
     /// <summary>An entry's canonical route in a site and locale.</summary>
     ValueTask<RouteRow?> GetCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>A stored canonical route with its entry's end times from the same statement.</summary>
+    ValueTask<RouteRow?> GetCanonicalRouteWithUntilAsync(string siteId, string locale, Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>An entry's canonical routes in every site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Guid entryId, CancellationToken cancellationToken);
@@ -871,7 +880,7 @@ public interface IContentStore
     ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>Where each of these entries has published documents (live), by site and locale.</summary>
-    ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<LiveDocumentRow>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// For each id, the published document in the first locale of <paramref name="locales"/> that has one, in the site

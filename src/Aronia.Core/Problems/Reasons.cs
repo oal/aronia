@@ -384,6 +384,9 @@ public enum ValidationReason
 
     /// <summary>The change would make an end time impossible: a reference, a page below, or a mount would outlive what it needs.</summary>
     PublishUntilConflict,
+
+    /// <summary>The entry being published has an end time that has already passed; it is taken down before it goes live again.</summary>
+    PublishUntilPassed,
 }
 
 public enum UnavailableReason

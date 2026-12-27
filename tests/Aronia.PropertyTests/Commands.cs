@@ -303,6 +303,37 @@ public static class Programs
             new PublishEntryUntil(1, 3000),
             new Tick(),
         ])),
+        // Two entries that require each other end at the same moment: both come down, neither refuses the other.
+        (3, Gen.Const((Command[])
+        [
+            new SetTarget(0, 0, 1),
+            new SetPublishUntil(0, 0, 0, 600),
+            new SetPublishUntil(0, 1, 0, 600),
+            new PublishChangeset(0),
+            new Tick(),
+        ])),
+        // Both languages of an entry end at the same moment, beside another entry.
+        (3, Gen.Const((Command[])
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new SetTarget(0, 1, 1),
+            new SetPublishUntil(0, 0, 1, 600),
+            new SetPublishUntil(0, 0, 2, 600),
+            new SetPublishUntil(0, 1, 0, 600),
+            new PublishChangeset(0),
+            new Tick(),
+        ])),
+        // Downtime over several moments: an entry ends earlier, another ends at a changeset's moment.
+        (3, Gen.Const((Command[])
+        [
+            new SetPublishUntil(null, 1, 0, 600),
+            new SetPublishUntil(null, 0, 0, 3601),
+            new Set(0, 0, 0, "tagline", "At end"),
+            new Set(0, 0, 1, "heading", "At end"),
+            new Schedule(0),
+            new Tick(),
+        ])),
         // A changeset that both unpublishes an entry and sets an end time on it: at the end time the unpublish
         // leaves it not live, whether or not something else still requires it.
         (2, Gen.Const((Command[])
@@ -328,7 +359,7 @@ public static class Programs
         (6, Command.Array[1, 24]),
         (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
         (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
-        (3, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest])));
+        (8, Gen.Select(UntilScenario, Command.Array[0, 14], (start, rest) => (Command[])[.. start, .. rest])));
 
     /// <summary>
     /// A command a round runs on its own: anything but a restore, whose version is read before it runs, a write with a base

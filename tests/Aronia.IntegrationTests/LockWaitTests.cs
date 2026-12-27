@@ -670,7 +670,7 @@ public sealed class LockWaitTests
         (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
             .Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromHours(1));
-        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+        var publisher = host.Services.GetRequiredService<DueWorkPublisher>();
 
         await using (await HoldAsync(host, async s => await s.Content.LockChangesetAsync(Guid.Parse(changeset), exclusive: true, Ct)))
         {

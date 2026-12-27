@@ -67,6 +67,12 @@ public sealed record EntrySys
     /// </summary>
     public DateTimeOffset? PublishUntil { get; init; }
 
+    /// <summary>The entry's own end time (its invariant part's), as the layer has it; beside <see cref="PublishUntil"/> so the editor can change the right one.</summary>
+    public DateTimeOffset? PublishUntilEntry { get; init; }
+
+    /// <summary>The locale's own end time (its variant part's), as the layer has it; null for a type without variants or a locale without one.</summary>
+    public DateTimeOffset? PublishUntilLocale { get; init; }
+
     /// <summary>The problem that stopped the worker taking it down at its time, while the time stands; null when none.</summary>
     public JsonObject? PublishUntilFailed { get; init; }
 

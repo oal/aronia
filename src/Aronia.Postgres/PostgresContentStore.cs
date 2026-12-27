@@ -128,8 +128,8 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         // Placements and drafted places in one read: a tree page has one or the other.
         var places = await ListAsync(
             $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
-            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
-            r => r.GetBoolean(5) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
+            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
+            r => r.GetBoolean(6) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var placements = places.OfType<PlacementRow>().ToDictionary(p => p.EntryId);
         var drafted = places.OfType<DraftPlaceRow>().ToDictionary(p => p.EntryId);
@@ -514,6 +514,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
             ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<PartUntilRow>> GetDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id, locale, published_version_id IS NOT NULL, publish_until, publish_until_retry_at, publish_until_attempts, publish_until_failure " +
+            "FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
+            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) ORDER BY publish_until, entry_id, locale COLLATE \"C\"",
+            r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
+            ct, Sql.Time(now)).ConfigureAwait(false);
+
     public async ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct)
     {
         await using var command = await CommandAsync(ct,
@@ -786,13 +794,16 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)),
             ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<LiveDocumentRow>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var rows = ids.Count == 0 ? [] : await ListAsync(
-            "SELECT entry_id, site_id, locale FROM published_documents WHERE entry_id = ANY($1)",
-            r => (Id: r.GetGuid(0), Key: new DocumentKey(r.GetText(1), r.GetString(2))),
+            "SELECT d.entry_id, d.site_id, d.locale, " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = ''), " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = d.locale) " +
+            "FROM published_documents d WHERE d.entry_id = ANY($1)",
+            r => new LiveDocumentRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4)),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
-        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
+        return rows.GroupBy(r => r.EntryId).ToDictionary(g => g.Key, g => (IReadOnlyList<LiveDocumentRow>)[.. g]);
     }
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,

@@ -263,7 +263,7 @@ public sealed class OlderHostDocumentTests
         (await Cs.PatchAsync(host, second, scheduled, new JsonObject { ["heading"] = "Scheduled" })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         var scheduledDoc = await StoredDocAsync(host, "published_documents", second);
         Assert.Equal(author, (string?)scheduledDoc["fields"]!["writer"]!["id"]);
         Assert.False(scheduledDoc["fields"]!.AsObject().ContainsKey("author"));

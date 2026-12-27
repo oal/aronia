@@ -144,6 +144,9 @@ public sealed class OperationContext
     /// </summary>
     internal bool DepthCheckedByPublish { get; set; }
 
+    /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
+    internal bool AllowsPastPublishUntil { get; set; }
+
     /// <summary>
     /// Whether another operation's handler is running as a step of this one (<see cref="StepAsync"/>): whoever runs it reads
     /// what it did, never the entry's view, which <see cref="Entries.EntryLoader.BuildViewAsync"/> then leaves empty.
@@ -415,11 +418,15 @@ public sealed class OperationContext
 
     /// <summary>Records an event with a typed payload; the executor appends it in the operation's transaction.</summary>
     public void Emit<TPayload>(EventType type, Guid? entryId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
-        Emit(type, entryId, null, payload, payloadInfo, cacheTags);
+        EmitAs(Actor, type, entryId, null, payload, payloadInfo, cacheTags);
 
     /// <summary>Records an event that belongs to a changeset (its <c>changesetId</c>).</summary>
     public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
-        _events.Add(new EventRecord(NewId(), type.Name, type.Retention, entryId, changesetId, Actor.ToRef(),
+        EmitAs(Actor, type, entryId, changesetId, payload, payloadInfo, cacheTags);
+
+    /// <summary>Records an event for an actor other than the operation's, as a takedown at an end time is Aronia's own act.</summary>
+    internal void EmitAs<TPayload>(Actor actor, EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
+        _events.Add(new EventRecord(NewId(), type.Name, type.Retention, entryId, changesetId, actor.ToRef(),
             JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], Now));
 
     /// <summary>Drops the events recorded so far for a changeset that was created and removed again in this operation.</summary>

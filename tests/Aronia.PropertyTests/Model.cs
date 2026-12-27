@@ -1062,95 +1062,247 @@ public sealed class NoteModel
         }
     }
 
-    /// <summary>
-    /// The worker's actual takedown at <paramref name="now"/>: entries due by their times, in the database's order,
-    /// with a refusal kept and retried after the scheduled publisher's waits. <see cref="EndTimesAt"/> is the future
-    /// timeline, where end times before a scheduled publish end content whether or not the worker could take it down.
-    /// </summary>
-    public (int TakenDown, int Refused, int Retried) EndTimesWork(int now)
+    /// <summary>The moment a part is due for a worker run at <paramref name="now"/>, or null when not due by then.</summary>
+    private static int? DueMoment(Part part, int now)
     {
-        var taken = 0;
-        var refused = 0;
-        var retried = 0;
-        var idRank = IdOrder.Select((entry, rank) => (entry, rank)).ToDictionary(x => x.entry, x => x.rank);
-        while (true)
+        if (part.Published is null || part.PublishUntil is not { } at)
         {
-            (int Entry, int Part, int At)? next = null;
-            for (var entry = 0; entry < Entries.Length; entry++)
+            return null;
+        }
+        if (part.PublishUntilFailure is not null && part.PublishUntilRetryAt is { } retry)
+        {
+            return retry <= now ? retry : null;
+        }
+        return at <= now ? at : null;
+    }
+
+    /// <summary>The parts due at or before <paramref name="moment"/>: invariant time ends every live part, a variant's only itself.</summary>
+    private HashSet<(int Entry, int Part)> DuePartsAt(int moment, int now)
+    {
+        var due = new HashSet<(int, int)>();
+        for (var e = 0; e < Entries.Length; e++)
+        {
+            if (Entries[e].Deleted)
             {
-                for (var part = 0; part < 3; part++)
+                continue;
+            }
+            var parts = Entries[e].Parts;
+            var whole = DueMoment(parts[0], now) is { } invariant && invariant <= moment;
+            for (var i = 0; i < 3; i++)
+            {
+                if (parts[i].Published is null)
                 {
-                    var p = Entries[entry].Parts[part];
-                    if (p.Published is null || p.PublishUntil is not { } due || due > now || !RetryDue(p, now))
+                    continue;
+                }
+                if (whole || (i > 0 && DueMoment(parts[i], now) is { } own && own <= moment))
+                {
+                    due.Add((e, i));
+                }
+            }
+        }
+        return due;
+    }
+
+    /// <summary>Takes down exactly the due parts at a moment, clearing their times: the worker's candidate, before keeping what live content needs.</summary>
+    private void EndDueAt(IReadOnlySet<(int Entry, int Part)> due)
+    {
+        foreach (var (e, i) in due)
+        {
+            var part = Entries[e].Parts[i];
+            if (part.Published is null)
+            {
+                continue;
+            }
+            part.LastPublished = part.Published;
+            part.Published = null;
+            part.PublishUntil = null;
+            part.PublishUntilFailure = null;
+            part.PublishUntilAttempts = 0;
+            part.PublishUntilRetryAt = null;
+            part.Shared ??= new Draft();
+        }
+    }
+
+    /// <summary>
+    /// The rule for what comes down when end times are due: everything due comes down unless something that stays
+    /// live needs it. Only the parts live content actually needs in its fallback chain stay up, restored from
+    /// <paramref name="before"/>; the model states the rule, it doesn't try subsets.
+    /// </summary>
+    private void KeepWhatLiveNeeds(NoteModel before, IReadOnlySet<(int Entry, int Part)> due, Dictionary<(int Entry, int Part), string> refused)
+    {
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach (var entry in IdOrder)
+            {
+                if (Entries[entry].Deleted)
+                {
+                    continue;
+                }
+                for (var part = 1; part < 3; part++)
+                {
+                    if (!LiveIn(entry, part) || TargetOf(entry) is not { } target || target == entry || Available(target, part))
                     {
                         continue;
                     }
-                    var candidate = (Entry: entry, Part: part, At: due);
-                    if (next is not { } known || due < known.At
-                        || (due == known.At && (idRank[entry] < idRank[known.Entry] || (idRank[entry] == idRank[known.Entry] && part < known.Part))))
-                    {
-                        next = candidate;
-                    }
+                    var chain = part == 2 ? new[] { 2, 1 } : new[] { part };
+                    changed |= Restore(before, target, chain, due, refused);
                 }
-            }
-            if (next is not { } due0)
-            {
-                break;
-            }
-            var e = due0.Entry;
-            var entryParts = Entries[e].Parts;
-            var invariantDue = entryParts[0].Published is not null && entryParts[0].PublishUntil is { } whole && whole <= now && RetryDue(entryParts[0], now);
-            var dueParts = invariantDue
-                ? Enumerable.Range(0, 3).Where(i => entryParts[i].Published is not null).ToList()
-                : Enumerable.Range(0, 3).Where(i => entryParts[i].Published is not null && entryParts[i].PublishUntil is { } at && at <= now && RetryDue(entryParts[i], now)).ToList();
-            if (dueParts.Count == 0)
-            {
-                // The claimed part's retry wait is in the future (or it has no unpublished part): the probe wouldn't pick it.
-                break;
-            }
-            var trial = Clone();
-            foreach (var i in dueParts)
-            {
-                trial.Entries[e].Parts[i].Published = null;
-            }
-            var problem = trial.ReferrerProblem(trial, e);
-            var failedBefore = dueParts.Any(i => Entries[e].Parts[i].PublishUntilFailure is not null);
-            if (problem is not null)
-            {
-                refused++;
-                foreach (var i in dueParts)
-                {
-                    var p = Entries[e].Parts[i];
-                    if (p.PublishUntil is { } own && own <= now)
-                    {
-                        p.PublishUntilFailure = problem;
-                        p.PublishUntilAttempts++;
-                        p.PublishUntilRetryAt = now + Math.Min(3600, 30 * (1 << Math.Min(10, p.PublishUntilAttempts - 1)));
-                    }
-                }
-                continue;
-            }
-            taken++;
-            if (failedBefore)
-            {
-                retried++;
-            }
-            foreach (var i in dueParts)
-            {
-                var p = Entries[e].Parts[i];
-                p.LastPublished = p.Published;
-                p.Published = null;
-                p.PublishUntil = null;
-                p.PublishUntilFailure = null;
-                p.PublishUntilAttempts = 0;
-                p.PublishUntilRetryAt = null;
-                p.Shared ??= new Draft();
             }
         }
-        Counts["takedown"] = Counts.GetValueOrDefault("takedown") + taken;
-        Counts["takedownRefused"] = Counts.GetValueOrDefault("takedownRefused") + refused;
-        Counts["takedownRetried"] = Counts.GetValueOrDefault("takedownRetried") + retried;
-        return (taken, refused, retried);
+        while (changed);
+    }
+
+    private bool Restore(NoteModel before, int target, IReadOnlyList<int> chain, IReadOnlySet<(int Entry, int Part)> due,
+        Dictionary<(int Entry, int Part), string> refused)
+    {
+        var original = before.Entries[target];
+        if (original.Parts[0].Published is null)
+        {
+            return false;
+        }
+        var restored = false;
+        if (Entries[target].Parts[0].Published is null && due.Contains((target, 0)))
+        {
+            Entries[target].Parts[0] = original.Parts[0].Clone();
+            refused[(target, 0)] = "referenced";
+            restored = true;
+        }
+        if (!chain.Any(i => Entries[target].Parts[i].Published is not null))
+        {
+            foreach (var i in chain)
+            {
+                if (due.Contains((target, i)) && original.Parts[i].Published is not null)
+                {
+                    Entries[target].Parts[i] = original.Parts[i].Clone();
+                    refused[(target, i)] = "referenced";
+                    restored = true;
+                    break;
+                }
+            }
+        }
+        return restored;
+    }
+
+    private static int BackoffSeconds(int attempts) => Math.Min(3600, 30 * (1 << Math.Min(10, Math.Max(0, attempts - 1))));
+
+    /// <summary>
+    /// Processes all due work at or before <paramref name="now"/> by the rule, going through its moments in time order:
+    /// at each moment due end times come down unless something that stays live needs them, then changesets due there run.
+    /// A failure is recorded at the end of the run only for what is still refused.
+    /// </summary>
+    public void RunDue(int now)
+    {
+        var last = int.MinValue;
+        var moments = 0;
+        var refusedAt = new Dictionary<(int Entry, int Part), string>();
+        while (true)
+        {
+            var candidates = new SortedSet<int>();
+            for (var slot = 0; slot < Slots.Length; slot++)
+            {
+                if (Slots[slot].State == SlotState.Scheduled && Slots[slot].DueTime <= now && Slots[slot].DueTime > last)
+                {
+                    candidates.Add(Slots[slot].DueTime);
+                }
+            }
+            for (var e = 0; e < Entries.Length; e++)
+            {
+                if (Entries[e].Deleted)
+                {
+                    continue;
+                }
+                foreach (var part in Entries[e].Parts)
+                {
+                    if (DueMoment(part, now) is { } moment && moment <= now && moment > last)
+                    {
+                        candidates.Add(moment);
+                    }
+                }
+            }
+            if (candidates.Count == 0)
+            {
+                break;
+            }
+            var next = candidates.Min;
+            moments++;
+            ProcessMoment(next, now, refusedAt);
+            last = next;
+        }
+        if (moments > 1)
+        {
+            Counts["downtimeMoments"] = Counts.GetValueOrDefault("downtimeMoments") + moments;
+        }
+
+        // What is still due after every moment has run is refused: record its problem and backoff once.
+        var refusedEntries = new HashSet<int>();
+        foreach (var ((entry, part), reason) in refusedAt)
+        {
+            var p = Entries[entry].Parts[part];
+            if (p.Published is null || p.PublishUntil is not { } own || own > now)
+            {
+                continue;
+            }
+            p.PublishUntilFailure = reason;
+            p.PublishUntilAttempts++;
+            p.PublishUntilRetryAt = now + BackoffSeconds(p.PublishUntilAttempts);
+            refusedEntries.Add(entry);
+        }
+        Counts["takedownRefused"] = Counts.GetValueOrDefault("takedownRefused") + refusedEntries.Count;
+    }
+
+    private void ProcessMoment(int moment, int now, Dictionary<(int Entry, int Part), string> refusedAt)
+    {
+        var due = DuePartsAt(moment, now);
+        var dueEntries = due.Select(k => k.Entry).Distinct().ToList();
+        var slots = Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled && Slots[s].DueTime == moment).OrderBy(s => s).ToList();
+        if (dueEntries.Count > 1)
+        {
+            Counts["sameMomentEntries"] = Counts.GetValueOrDefault("sameMomentEntries") + 1;
+            var mutual = dueEntries.Any(a => dueEntries.Any(b => b != a && TargetOf(a) == b && TargetOf(b) == a));
+            if (mutual)
+            {
+                Counts["sameMomentMutualRequirements"] = Counts.GetValueOrDefault("sameMomentMutualRequirements") + 1;
+            }
+        }
+        if (due.GroupBy(k => k.Entry).Any(g => g.Count() > 1 && g.Any(x => x.Part > 0 && g.Any(y => y.Part > 0 && x.Part != y.Part))))
+        {
+            Counts["sameMomentLanguages"] = Counts.GetValueOrDefault("sameMomentLanguages") + 1;
+        }
+        if (slots.Count > 0 && due.Count > 0)
+        {
+            Counts["sameMomentChangeset"] = Counts.GetValueOrDefault("sameMomentChangeset") + 1;
+        }
+        if (due.Count == 0 && slots.Count == 0)
+        {
+            return;
+        }
+        var before = Clone();
+        EndDueAt(due);
+        foreach (var slot in slots)
+        {
+            if (ValidateChangeset(slot) is null)
+            {
+                ApplyChangeset(slot);
+            }
+            else
+            {
+                Slots[slot].State = SlotState.Failed;
+            }
+        }
+        var refused = new Dictionary<(int Entry, int Part), string>();
+        KeepWhatLiveNeeds(before, due, refused);
+        foreach (var (key, reason) in refused)
+        {
+            refusedAt[key] = reason;
+        }
+        var after = due.Where(k => !refused.ContainsKey(k)).Select(k => k.Entry).Distinct().Count();
+        Counts["takedown"] = Counts.GetValueOrDefault("takedown") + after;
+        if (refused.Count > 0)
+        {
+            Counts["partialLanguages"] = Counts.GetValueOrDefault("partialLanguages") + (refused.Keys.Select(k => k.Entry).Distinct().Count(e => due.Any(d => d.Entry == e && d.Part > 0)));
+        }
     }
 
     private static bool RetryDue(Part part, int now) => part.PublishUntilFailure is null || part.PublishUntilRetryAt is not { } retry || retry <= now;
@@ -1659,14 +1811,11 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>The worker: end times due first, then every due changeset in order, validated again and published, or failed.</summary>
+    /// <summary>The worker: all due work at or before the advanced clock, moments in time order.</summary>
     public void Tick()
     {
         AdvanceClock(7200);
-        EndTimesWork(Now);
-        while (TickOne())
-        {
-        }
+        RunDue(Now);
     }
 
     /// <summary>

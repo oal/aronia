@@ -310,8 +310,9 @@ sorted index, which made listings about 20 times slower in the M24 spike.
   changeset: the changeset (shared, so a schedule or publish of the changeset waits for them, and they wait for it),
   then the entry. Draft writes to the shared draft lock only the entry. An agent's first write, when it has no open per-client changeset yet, takes an advisory lock on its owner key
   first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
-  so a concurrent first write finds the new changeset and locks it in the usual order. The
-  scheduled-publishing worker takes the publish lock, then locks the first due changeset and reads it again.
+  so a concurrent first write finds the new changeset and locks it in the usual order. The due-work worker takes
+  the publish lock, then a due changeset's lock and reads it again, then every entry of that moment or batch in one
+  entry lock; one transaction takes down at most 500 entries.
 - **Very many entries.** Every transaction that locks entries also tries for, in the same statement, a share of one lock that covers them all, and
   without one gives up and runs again later. One that comes to more entries than a quarter of Postgres' lock table takes that lock exclusively instead of one per entry
   ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179),

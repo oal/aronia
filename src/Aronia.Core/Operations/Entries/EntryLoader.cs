@@ -453,7 +453,8 @@ internal static partial class EntryLoader
         }
         // What a confirm token binds to: the entry's lifecycle, parts and drafts as this operation read them.
         ctx.Observe($"entry:{entry.Id}:{layer}", string.Join(";",
-            parts.Select(p => $"{p.Locale}:{p.Revision}:{p.PublishedVersionId}").Concat(allDrafts.Select(d => $"d{d.Locale}:{d.ChangesetId}:{d.Revision}"))
+            parts.Select(p => $"{p.Locale}:{p.Revision}:{p.PublishedVersionId}" + (p.PublishUntil is { } until ? $":{until.UtcDateTime:O}" : ""))
+                .Concat(allDrafts.Select(d => $"d{d.Locale}:{d.ChangesetId}:{d.Revision}"))
                 .Prepend($"{entry.Lifecycle}:{entry.Visibility}:{entry.EffectiveVisibility}")));
         var sharedPlace = placement is null && type.IsTreePage ? inputs.Place : null;
         var visibility = layer is { } recording && changes.FirstOrDefault(c => c.ChangesetId == recording && c.Kind == Changesets.ChangeKinds.Visibility) is { } change
@@ -658,6 +659,7 @@ internal static partial class EntryLoader
         var live = type.HasVariants ? loaded.IsLive(readLocale) : loaded.Invariant.Published is not null;
         var changed = loaded.PartsFor(readLocale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
         var status = !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published;
+        var (untilEntry, untilLocale) = PublishUntilRules.OwnTimes(loaded, type.HasVariants ? readLocale : null);
 
         return new EntryView
         {
@@ -683,6 +685,8 @@ internal static partial class EntryLoader
                 EffectiveVisibility = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements,
                 VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
                 PublishUntil = PublishUntilRules.Effective(loaded, type.HasVariants ? readLocale : null),
+                PublishUntilEntry = untilEntry,
+                PublishUntilLocale = untilLocale,
                 PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
                 PublishUntilChanged = loaded.PartsFor(readLocale).Any(p => p.PublishUntilChanged) ? true : null,
             },

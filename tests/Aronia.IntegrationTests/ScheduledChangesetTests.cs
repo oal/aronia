@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Aronia.Webhooks;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -104,7 +105,7 @@ public sealed class ScheduledChangesetTests
         (await Cs.PatchAsync(host, pages[0], cs, new JsonObject { ["heading"] = "Tomorrow's heading" })).Expect(HttpStatusCode.OK);
         (await ScheduleAsync(host, cs, TimeSpan.FromHours(1))).Expect(HttpStatusCode.OK);
 
-        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+        var publisher = host.Services.GetRequiredService<DueWorkPublisher>();
         Assert.Equal(0, await publisher.RunDueAsync(TestContext.Current.CancellationToken));
         Assert.Equal("Heading a", await Cs.PublishedHeadingAsync(host, "/a"));
 
@@ -154,7 +155,7 @@ public sealed class ScheduledChangesetTests
             "UPDATE aronia.drafts SET data = jsonb_set(data, '{heading}', to_jsonb(repeat('x', 100))) WHERE changeset_id = $1", Guid.Parse(cs));
 
         host.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
         var view = await Cs.GetAsync(host, cs);
         Assert.Equal("failed", (string?)view["state"]);
         Assert.Equal("fieldInvalid", (string?)view["failure"]!["reason"]);
@@ -186,7 +187,7 @@ public sealed class ScheduledChangesetTests
         await Database.ExecuteAsync(host,
             "UPDATE aronia.drafts SET data = jsonb_set(data, '{heading}', to_jsonb(repeat('x', 100))) WHERE changeset_id = $1", Guid.Parse(cs));
         host.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(ct));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(ct));
         var detail = (string)(await Cs.GetAsync(host, cs))["failure"]!["detail"]!;
         Assert.Contains("100 characters", detail, StringComparison.Ordinal);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'changeset.failed' AND payload ->> 'detail' IS NOT NULL"));
