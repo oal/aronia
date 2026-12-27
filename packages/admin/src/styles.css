@@ -8290,6 +8290,10 @@ img.ProseMirror-separator {
   color: var(--text);
   text-decoration: none;
 }
+/* A long line beside it takes none of its width. */
+.today-compare {
+  flex: none;
+}
 .today-link:hover {
   background: var(--hover);
   color: var(--text);
