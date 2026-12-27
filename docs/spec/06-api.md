@@ -597,9 +597,16 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
   with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown.
-  The token of a publish (`entries.publish`, `changesets.publish`) also binds to where each entry is placed once it is live: its
+  **Confirm tokens bind to where a page is placed.** The token of a publish (`entries.publish`, `changesets.publish`, a
+  `plans.apply` or `migrations.run` that publishes, a sync's publish) also binds to where each entry is placed once it is live: its
   parent and place there, its addresses and its effective visibility. A page moved after the dry run, or a page above it
-  moved, renamed or given another visibility, makes the token stale, and the move of a sibling doesn't. The same pattern covers plan tokens, seals and drift fingerprints.
+  moved, renamed or given another visibility, makes the token stale. The move or creation of a sibling doesn't, and neither does
+  another publish elsewhere, a scheduled changeset's included. A plan chooses the places among the siblings of the pages it creates and moves when it
+  is applied, so its token binds to its steps for those, not to the place they got in the dry run.
+  `changesets.schedule` binds to where a publish now would put the entries; when only the changesets scheduled before it make
+  that possible, to where it puts them after those. `entries.unpublish` and `entries.delete` bind to what goes: the page's parent and the addresses it
+  loses, and for a delete the unpublished pages under it that its warning names, in no order. A plan over the dry-run limit
+  shows no places, so its token binds to the plan and to the content of a changeset it goes on with. The same pattern covers plan tokens, seals and drift fingerprints.
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
