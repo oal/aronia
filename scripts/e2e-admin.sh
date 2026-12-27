@@ -134,18 +134,17 @@
 #      room, an entry someone else has open read-only. On a phone, by touch: the tap's offer, the drawer, one tap to another
 #      field, a simulated on-screen keyboard, the handle tapped and dragged, a swipe down, a link selected before it is
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.
-#  22. Since M24-A2 (scripts/admin-shots.mjs m24Flow, in the main pass): an open changeset compared on its pages. Compare
-#      on pages from its page, Before and After loaded on slots of their own with overlays that compare, the changed regions
+#  22. Since M24-A2 (scripts/admin-shots.mjs m24Flow, in the main pass): an open changeset reviewed on its pages. An old
+#      link to its compare route leads to the review, Before and After loaded on slots of their own with overlays that compare, the changed regions
 #      outlined in both, a wheel over After scrolling Before along, wheels over either frame keeping the heading or
 #      paragraph both pages share at the reference line within 4 px (After longer in the middle), picking the author
 #      bringing its card into view in both, a Reviewed tick kept across a reload and cleared by an edit, Approve… from the
-#      bar through the step-up page back to the route; on a phone, the entry and page selects above the frame, Phone by
-#      default, picking the author there, flip mode with F, Norwegian and dark. Since M24-B2 a changeset plans.apply
-#      published, with the article published again since: its page's list, both frames at the versions it replaced and
+#      bar through the step-up page back to the review; on a phone, one side at a time at a phone's width, the panel one
+#      press away and closed by picking the author there, F for the other side, Norwegian and dark. Since M24-B2 a changeset plans.apply
+#      published, with the article published again since: its review's list, both frames at the versions it replaced and
 #      published, outlines, the changed-again note, the placeholders of a page it made and one it took down, Checked, and
-#      Norwegian and dark. Since M24-C an edit inside a paragraph diffed inline on the changeset's page, the pages' pictures
-#      loaded static with no request to the preview stream (a pair opens the route at its entry), Home's Recently published
-#      with Compare, and a published changeset's pictures without Validation. Screenshots in artifacts/admin-shots/m24/
+#      Norwegian and dark. Since M24-C an edit inside a paragraph diffed inline in the text view, with no page loaded for
+#      it, and Home's Recently published with Compare. Screenshots in artifacts/admin-shots/m24/
 #      (m24c-*). E2E_ONLY=m24.
 #  23. Several sites (scripts/admin-shots.mjs multisiteFlow, in the main pass): the sample's Example and Docs. The switcher
 #      lists All sites and both, each with its mark (its favicon, else its letters; on the cards and chips too, with no
@@ -173,7 +172,7 @@
 #  27. Field hints (issue #239, scripts/admin-shots.mjs hintsFlow, in the main pass): an article whose draft fields are
 #      empty shows its placeholders on the page; a click focuses Heading, a double-click edits it in place from empty
 #      (Escape restores the hint, typing saves and hides it, clearing restores it), a rich-text hint focuses its field;
-#      Norwegian and dark, phone; comparison frames and static pictures hide the hints they carry and published pages
+#      Norwegian and dark, phone; comparison frames hide the hints they carry and published pages
 #      carry none. Screenshots in artifacts/admin-shots/hints/. E2E_ONLY=hints.
 #  28. Issue #741 (scripts/admin-shots.mjs firstClickFlow): one real mouse click at the centre and near the bottom edge
 #      of a control in a field shared by all languages, on a Norwegian entry, opens it: nothing moves on focus, and the

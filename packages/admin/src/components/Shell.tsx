@@ -5,6 +5,7 @@ import { refusedProvider } from "../api.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { PanelTab } from "../model/panel.js";
 import { Bar } from "./Bar.js";
 import { useFindKey } from "./CommandPalette.js";
 import { NO_SLOTS, ShellContext, StagedContext, StagedTitleContext, type BarPlace, type Crumb, type PanelPlace, type Slots, type Staged } from "./frame.js";
@@ -25,10 +26,10 @@ function sectionOf(pathname: string) {
 const isStart = (pathname: string) => /^(?:\/admin)?\/?$/.test(pathname);
 
 /** The routes drawn without the admin's frame. */
-const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview", "/changesets/$id/compare"]);
+const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview"]);
 
 export function Shell() {
-  // The full-screen preview (M22-A) and the compare route (M24) draw nothing of the admin's frame: the site and their bars only.
+  // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
   // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
   // drawn, and putting the shell around it then would mount it a second time.
   const bare = useRouterState({ select: (s) => BARE_ROUTES.has(s.matches.at(-1)?.routeId ?? "") });
@@ -70,7 +71,6 @@ export function Frame({ children }: { children: ReactNode }) {
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
   usePartKeys(panelRef, mainRef, barRef);
   useNarrowedPanel(panel, panelRef, toggleRef);
-  const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots }), [slots]);
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
@@ -98,11 +98,22 @@ export function Frame({ children }: { children: ReactNode }) {
   const picked = useCallback(() => {
     if (!latestCover.current.covers) return;
     latestCover.current.setOpen(false);
-    // To another page the focus goes to its heading; picking the page already there leaves it nowhere.
+    // To another page the focus goes to its heading; a pick that stays on the page leaves it nowhere, or for a moment still in
+    // the panel that just closed.
     requestAnimationFrame(() => {
-      if (document.activeElement === null || document.activeElement === document.body) mainRef.current?.focus();
+      const at = document.activeElement;
+      if (at === null || at === document.body || panelRef.current?.contains(at)) mainRef.current?.focus();
     });
   }, []);
+  const { lend, select } = panel;
+  const latestSelect = useRef(select);
+  latestSelect.current = select;
+  const show = useCallback((tab: PanelTab, target?: string) => {
+    latestSelect.current(tab, true);
+    requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
+  }, []);
+  const shownTab = panel.open ? panel.tab : null;
+  const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked } }), [slots, shownTab, lend, show, picked]);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"}>

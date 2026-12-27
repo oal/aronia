@@ -66,7 +66,7 @@ export async function changesetPreviewPage(
 }
 
 /**
- * An entry's own page on both sides of a changeset (the compare route, M24): its site and locale, its address as
+ * An entry's own page on both sides of a changeset (its review, M24): its site and locale, its address as
  * published now (`before`; null when it has none: created in the changeset, or never published) and in the changeset's
  * stack (`after`; its own address there or its place's in the changeset's tree, null when the changeset takes it down or
  * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side. `created`: the

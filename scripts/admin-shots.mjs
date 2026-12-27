@@ -371,6 +371,12 @@ async function axeCheck(page, label, { strict = false, frames = false } = {}) {
   }
 }
 
+/**
+ * A review shows the site's page, and moves its frame to another page when the entry or the changeset changes. A call the site
+ * had in flight is cut off then, and the site's own error boundary logs it (issue #30). That says nothing about the admin.
+ */
+const siteCutOff = (message, host) => message.text().startsWith("TypeError: Failed to fetch") && !message.location().url.startsWith(`${new URL(host).origin}/`);
+
 async function cspCheck(page, label, errors) {
   // The preview's frames too: the site's pages have a policy of their own. One that navigates meanwhile is asked the next time.
   const violations = (await Promise.all(page.frames().map((frame) => frame.evaluate(() => window.__cspViolations ?? []).catch(() => [])))).flat();
@@ -429,7 +435,6 @@ export async function tour({ browser, host, storageState, out, review, open }) {
   const ready = {
     changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
     filters: { en: "Team page update", nb: "Team page update" },
-    review: { en: "Ready to publish — no errors found.", nb: "Klart til publisering – ingen feil funnet." },
     settings: { en: "Browser default", nb: "Nettleserens språk" },
     passkeys: { en: "Add a passkey", nb: "Legg til en passnøkkel" },
     tree: { en: "Page tree", nb: "Sidetre" },
@@ -460,7 +465,8 @@ export async function tour({ browser, host, storageState, out, review, open }) {
       if (name === "home" || name === "menu") {
         await page.getByTestId("entry-editor").waitFor({ timeout: 15_000 });
         if (variant.device !== "phone") await page.getByTestId("today-section-waiting").waitFor({ timeout: 15_000 });
-      } else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      } else if (name === "review") await page.getByTestId("review-panel").locator(".review-valid").or(page.getByTestId("review-open-panel")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+      else await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
       if (name === "tree" || name === "treecs") {
         // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
         const root = stageTree(page).locator('[role="row"]').first();
@@ -594,8 +600,8 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
   const plan = (await asDev("GET", "schema/plan")).planHash ?? fail("schema.plan has no planHash");
   const image = (await asDev("GET", "entries?type=image&limit=1")).items[0]?.id ?? fail("no image to show the asset form with");
   const shots = [
-    { name: "cs-schedule", path: `/admin/changesets/${open}`, button: { en: "Schedule…", nb: "Planlegg …" }, dialog: true },
-    { name: "cs-publish", path: `/admin/changesets/${open}`, button: { en: "Publish…", nb: "Publiser …" }, dialog: true },
+    { name: "cs-schedule", path: `/admin/changesets/${open}`, act: "manage-schedule", dialog: true },
+    { name: "cs-publish", path: `/admin/changesets/${open}`, act: "manage-publish", dialog: true },
     { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Schema plan", nb: "Skjemaplan" } },
     { name: "assets", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" } },
     { name: "uploads", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" }, upload: true },
@@ -635,6 +641,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
         }
         await button.click();
       }
+      if (shot.act) await reviewAct(page, shot.act);
       if (shot.dialog) await page.getByRole("dialog").or(page.getByRole("alertdialog")).first().waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: no dialog opened`));
       if (shot.slider) await page.getByRole("slider").first().waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset's form has no focal point picker`));
       if (shot.upload) {
@@ -1888,7 +1895,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await item.waitFor({ timeout: 15_000 }).catch(() => fail("the review page doesn't show the banner's change"));
   await item.getByText("Banner").first().waitFor({ timeout: 5_000 });
   await item.getByText("Pruning course: book now").first().waitFor({ timeout: 5_000 });
-  const entryCard = r.page.locator("section.entry").first();
+  const entryCard = r.page.locator('[data-testid="review-wording"], [data-testid="compare-diff"]').first();
   await noKeys(entryCard, "the review page's diff");
   await r.page.waitForLoadState("networkidle").catch(() => {});
   await check(r.page, r.errors, "review component diff (en, light, desktop)");
@@ -2799,30 +2806,20 @@ export async function hintsFlow({ browser, host, storageState, out, dev, article
   await ownContext.close();
   ok("a preview in a tab of its own shows hints too");
 
-  // 7. A comparison frame and a static picture hide the hint markup they carry; published pages carry none.
+  // 7. A comparison frame hides the hint markup it carries; published pages carry none.
   const compareChangeset = (await asOla("POST", "changesets", { title: "Hints in compare" })).id;
   await asOla("PATCH", `entries/${article}`, { changeset: compareChangeset, locale: "en", set: { summary: "" } });
   const cmp = await open({ storageState, lang: "en", theme: "light" });
-  await cmp.page.goto(`${host}/admin/changesets/${compareChangeset}/compare`);
+  await cmp.page.goto(`${host}/admin/changesets/${compareChangeset}`);
   await cmp.page.getByTestId("compare-view-pages").click({ timeout: 15_000 }).catch(() => {});
-  await cmp.page.locator('[data-testid="compare-frame-after"] [data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the compare route's After frame didn't load"));
+  await cmp.page.locator('[data-testid="compare-frame-after"] [data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the review's After frame didn't load"));
   const after = cmp.page.frameLocator('[data-testid="compare-frame-after"] [data-testid="preview-frame"]');
   const compareHint = after.locator(`.aronia-hint[data-aronia="${article}:en:summary"]`);
   await compareHint.waitFor({ state: "attached", timeout: 15_000 }).catch(() => fail("the comparison's After page didn't carry the empty summary's hint"));
   const compareSeen = await after.locator("html").evaluate((html) => ({ marked: html.hasAttribute("data-aronia-compare"), hidden: [...document.querySelectorAll(".aronia-hint")].map((el) => getComputedStyle(el).display) }));
   if (!compareSeen.marked || compareSeen.hidden.length === 0 || compareSeen.hidden.some((display) => display !== "none")) fail(`a comparison frame doesn't hide its hints: ${JSON.stringify(compareSeen)}`);
-  await check(cmp.page, cmp.errors, "the compare route with hints hidden (en, light, desktop)");
+  await check(cmp.page, cmp.errors, "a review with hints hidden (en, light, desktop)");
   await shoot(cmp.page, "hints-compare-en-light-desktop", { fullPage: true });
-  await cmp.page.goto(`${host}/admin/changesets/${compareChangeset}`);
-  const picture = cmp.page.locator('[data-testid="page-picture-after"]').first();
-  await picture.waitFor({ timeout: 30_000 }).catch(() => fail("the changeset's page shows no After picture"));
-  const picFrame = cmp.page.frameLocator('[data-testid="page-picture-after"]').first();
-  await picFrame.locator("h1").first().waitFor({ timeout: 30_000 }).catch(() => fail("the static After picture didn't load"));
-  const pictureHint = picFrame.locator(`.aronia-hint[data-aronia="${article}:en:summary"]`);
-  await pictureHint.waitFor({ state: "attached", timeout: 15_000 }).catch(() => fail("the static picture's page didn't carry the empty summary's hint"));
-  const pictureSeen = await picFrame.locator("html").evaluate((html) => ({ marked: html.hasAttribute("data-aronia-static"), hidden: [...document.querySelectorAll(".aronia-hint")].map((el) => getComputedStyle(el).display) }));
-  if (pictureSeen.marked || pictureSeen.hidden.length === 0 || pictureSeen.hidden.some((display) => display !== "none")) fail(`a static picture doesn't hide its hints: ${JSON.stringify(pictureSeen)}`);
-  await shoot(cmp.page, "hints-picture-en-light-desktop", { fullPage: true });
   await cmp.context.close();
   await asOla("POST", `changesets/${compareChangeset}/abandon`, {});
 
@@ -2830,7 +2827,7 @@ export async function hintsFlow({ browser, host, storageState, out, dev, article
     const published = await (await fetch(`${previewSite}${path}`)).text();
     if (published.includes("aronia-hint") || published.includes("data-aronia-hint")) fail(`the published page ${path} carries hint markup`);
   }
-  ok("comparison frames and static pictures carry hints hidden by their overlay's sheet; published pages carry none");
+  ok("comparison frames carry hints hidden by their overlay's sheet; published pages carry none");
   ok(`field hints work in the browser; ${written.length} screenshots in ${out}`);
   return written;
 }
@@ -4162,7 +4159,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
       };
     }
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && !siteCutOff(m, host) && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     return { context, page, errors };
   };
@@ -4190,7 +4187,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const approve = async (page, id) => {
     // Read afresh: no notice left from an earlier approval stands in for this one.
     await page.reload();
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await pressApprove(page);
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
       page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
@@ -4204,7 +4201,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   };
   /** Publishes from the changeset's page: the dry run's dialog, then Publish with its confirm token. */
   const publish = async (page, id, shot = null) => {
-    await page.getByTestId("manage-publish").click();
+    await reviewAct(page, "manage-publish");
     const dialog = page.getByTestId("publish-changeset");
     await dialog.getByTestId("publish-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the publish dialog didn't offer Publish: ${await dialog.innerText().catch(() => "")}`));
     if (shot) {
@@ -4237,14 +4234,14 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const spring = a.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
   if ((await changesetOf(spring)).title !== "Spring pages") fail("the new changeset isn't titled Spring pages");
   await framed(a.page, spring).waitFor({ timeout: 15_000 }).catch(() => fail("the tab doesn't work in the new changeset"));
-  await a.page.getByText("No entries yet").waitFor({ timeout: 15_000 });
+  await a.page.getByText("No entries yet").first().waitFor({ timeout: 15_000 });
   ok("a changeset created from the list opens on its page, and the tab works in it");
 
   // 2. An entry added from the shared view with the picker (from its shared draft), another added and removed.
   const walk = await page("orchard-walk", "A walk through the orchard", "Guided walks on Saturdays in April.");
   const hours = await page("spring-hours", "Spring opening hours", "Longer days from March.", { publish: true });
   await asOla("PATCH", `entries/${hours}`, { locale: "en", target: "shared", set: { summary: "Longer days from March: 9 to 19." } });
-  await a.page.getByTestId("add-entry").click();
+  await reviewAct(a.page, "add-entry");
   const add = a.page.getByTestId("add-entry-dialog");
   await add.getByTestId("add-entry-search").fill("orchard walk");
   await add.getByRole("button", { name: /A walk through the orchard/ }).click();
@@ -4253,15 +4250,16 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await shoot(a.page, "add-entry-picker-en-light-desktop");
   await add.getByTestId("add-entry-confirm").click();
   await until("the walk isn't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === walk));
-  await a.page.getByTestId("changeset-entries").getByText("A walk through the orchard", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("compare-entry-pick").filter({ hasText: "A walk through the orchard" }).first().waitFor({ timeout: 15_000 });
   // The changed page, from its shared draft (the picker's second step offers all three ways).
-  await a.page.getByTestId("add-entry").click();
+  await reviewAct(a.page, "add-entry");
   await add.getByTestId("add-entry-search").fill("spring opening hours");
   await add.getByRole("button", { name: /Spring opening hours/ }).click();
   await add.getByTestId("add-from-published").waitFor({ timeout: 10_000 }).catch(() => fail("a changed page doesn't offer starting from what is published"));
   await add.getByTestId("add-from-published").click();
   await add.getByTestId("add-entry-confirm").click();
   await until("the opening hours aren't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === hours));
+  await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours" }).click();
   await a.page.getByRole("button", { name: "Remove Spring opening hours from the changeset" }).click();
   const remove = a.page.getByTestId("remove-entry");
   await remove.getByTestId("remove-entry-confirm").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
@@ -4272,7 +4270,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // 3. Scheduled in New York's time (shown in the browser's Oslo time too), then unscheduled.
   const when = new Date(Date.now() + 10 * 24 * 3600_000);
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(when);
-  await a.page.getByTestId("manage-schedule").click();
+  await reviewAct(a.page, "manage-schedule");
   const schedule = a.page.getByTestId("schedule-dialog");
   await schedule.getByTestId("schedule-zone").selectOption("America/New_York");
   await schedule.getByTestId("schedule-date").fill(day);
@@ -4287,12 +4285,12 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const inNewYork = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
   if (inNewYork !== `${day}, 09:00`) fail(`the changeset is scheduled for ${at} (${inNewYork} in New York), not ${day} 09:00 there`);
   await a.page.getByTestId("publish-at").waitFor({ timeout: 15_000 });
-  await a.page.getByTestId("manage-unschedule").click();
+  await reviewAct(a.page, "manage-unschedule");
   await waitState(spring, "open", "after unscheduling");
   ok(`scheduled for 09:00 in New York (${at}), shown in Oslo time too, then unscheduled`);
 
   // 4. Published after its dry run, with the confirm token; the Query API serves the page.
-  await a.page.getByTestId("manage-publish").waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("state").filter({ hasText: "Open" }).waitFor({ timeout: 15_000 });
   await check(a.page, a.errors, "changeset page (en, light, desktop)");
   await shoot(a.page, "changeset-page-en-light-desktop", { fullPage: true });
   await publish(a.page, spring, "publish-dry-run-en-light-desktop");
@@ -4313,9 +4311,9 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const b = await open({ authenticator: true });
   await b.page.goto(`${host}/admin/changesets/${agentCs}`);
   await b.page.getByRole("heading", { level: 1, name: /Copy assistant/ }).waitFor({ timeout: 15_000 });
-  await b.page.getByTestId("manage-work-in").click();
+  await reviewAct(b.page, "manage-work-in");
   await framed(b.page, agentCs).waitFor({ timeout: 15_000 });
-  await b.page.getByTestId("changeset-entries").getByRole("link", { name: "Visiting the nursery", exact: true }).click();
+  await b.page.getByRole("link", { name: "Edit Visiting the nursery", exact: true }).click();
   await b.page.waitForURL(new RegExp(`/admin/entries/${visit}\\?.*changeset=${agentCs}`), { timeout: 15_000 });
   const summary = b.page.getByRole("textbox", { name: "Summary" });
   await summary.fill("Directions, parking and the bus from town (line 31).");
@@ -4323,7 +4321,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await until("Ola's edit isn't in the agent's changeset", async () => (await asDev("GET", `entries/${visit}?locale=en&changeset=${agentCs}`)).fields.summary.includes("line 31"));
   if (!(await changesetOf(agentCs)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't among the agent's changeset's authors after her edit");
   await b.page.goto(`${host}/admin/changesets/${agentCs}`);
-  await b.page.getByTestId("changeset-entries").waitFor({ timeout: 15_000 });
+  await b.page.getByTestId("compare-rail").waitFor({ timeout: 15_000 });
   await approve(b.page, agentCs);
   // The agent writes again: the page drops the approval on its next read (every 30 seconds), without a reload.
   await asAgent("PATCH", `entries/${visit}`, { locale: "en", set: { heading: "Visiting us" } });
@@ -4599,22 +4597,60 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // 8. The changeset's page in Norwegian (dark) and at phone width.
   const nb = await open({ lang: "nb", theme: "dark" });
   await nb.page.goto(`${host}/admin/changesets/${picks}`);
-  await nb.page.getByTestId("changeset-entries").getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
-  await nb.page.getByText("Planlegg …").waitFor({ timeout: 15_000 });
+  await nb.page.getByTestId("compare-entry-pick").filter({ hasText: "Garden tours" }).first().waitFor({ timeout: 15_000 });
+  await nb.page.locator(".bar").getByText("Publiser …").waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "changeset page (nb, dark, desktop)");
   await shoot(nb.page, "changeset-page-nb-dark-desktop", { fullPage: true });
   await nb.context.close();
   const phone = await open({ device: "phone" });
   await phone.page.goto(`${host}/admin/changesets/${picks}`);
-  await phone.page.getByTestId("changeset-entries").getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await phone.page.getByTestId("review-open-panel").waitFor({ timeout: 15_000 });
   await check(phone.page, phone.errors, "changeset page (en, light, phone)");
   await shoot(phone.page, "changeset-page-en-light-phone", { fullPage: true });
+  await (await reviewPanel(phone.page)).getByTestId("compare-entry-pick").filter({ hasText: "Garden tours" }).first().waitFor({ timeout: 15_000 });
+  await check(phone.page, phone.errors, "changeset page with its panel (en, light, phone)");
+  await shoot(phone.page, "changeset-panel-en-light-phone");
   const overflow = await phone.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (overflow > 1) fail(`the changeset page scrolls sideways at phone width (${overflow}px)`);
   await phone.context.close();
   await asDev("POST", `changesets/${picks}/abandon`, {});
   ok("the changeset's page in Norwegian and dark, and at phone width without sideways scrolling");
   return written;
+}
+
+/**
+ * Does something a review offers: its button in the bar, or the item in the bar's "…" menu. Which of them leads follows what
+ * the core answers (whether publishing needs an approval, say), so both places are looked in until one has it.
+ */
+async function reviewAct(page, testId) {
+  const button = page.locator(`.bar button[data-testid="${testId}"]:enabled`);
+  const item = page.locator(`[role="menuitem"][data-testid="${testId}"]:not([aria-disabled="true"])`);
+  await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+  await page.waitForLoadState("networkidle").catch(() => {});
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; await page.waitForTimeout(250)) {
+    if (await button.count()) return button.click();
+    if (!(await page.getByTestId("review-more").count())) continue;
+    await page.getByTestId("review-more").click();
+    if (await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) return item.click();
+    await page.keyboard.press("Escape");
+  }
+  fail(`the review doesn't offer ${testId}; its bar says: ${await page.locator(".bar").innerText().catch(() => "")}`);
+}
+
+/** Approve from the bar and its dialog. */
+async function pressApprove(page, comment = null) {
+  await reviewAct(page, "compare-approve");
+  if (comment !== null) await page.getByRole("dialog").getByRole("textbox").fill(comment);
+  await page.getByTestId("compare-approve-submit").and(page.locator(":enabled")).click({ timeout: 15_000 });
+}
+
+/** The panel of a review in sight: beside the page, or opened over it where it is closed. */
+async function reviewPanel(page) {
+  await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+  if (await page.getByTestId("review-open-panel").isVisible()) await page.getByTestId("review-open-panel").click();
+  const panel = page.getByTestId("review-panel");
+  await panel.waitFor({ timeout: 10_000 });
+  return panel;
 }
 
 /**
@@ -4652,7 +4688,7 @@ function flowKit({ browser, host, out, asDev, written }) {
     const page = await context.newPage();
     const keys = passkeys ? await authenticate(context, page, passkeys) : null;
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && !siteCutOff(m, host) && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     return { context, page, errors, keys };
   };
@@ -4677,9 +4713,9 @@ function flowKit({ browser, host, out, asDev, written }) {
   const changesetOf = (id) => asDev("GET", `changesets/${id}`);
   const waitState = (id, state, what) => until(`${what}: the changeset isn't ${state}`, async () => (await changesetOf(id)).state === state);
   /** Approves on the changeset's page (`approved` is the page's words for it), through the step-up page when asked. */
-  const approve = async (page, id, { approveLabel = "Approve", approved = "Approved. This changeset is ready to publish", stepUp = "Confirm with your passkey" } = {}) => {
+  const approve = async (page, id, { approved = "Approved. This changeset is ready to publish", stepUp = "Confirm with your passkey" } = {}) => {
     await page.reload();
-    await page.getByRole("button", { name: approveLabel, exact: true }).click();
+    await pressApprove(page);
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
       page.getByText(approved).waitFor({ timeout: 15_000 }).then(() => "approved"),
@@ -4719,7 +4755,7 @@ function flowKit({ browser, host, out, asDev, written }) {
     await dialog.waitFor({ state: "detached", timeout: 15_000 });
   };
   const publish = async (page, id) => {
-    await page.getByTestId("manage-publish").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await reviewAct(page, "manage-publish");
     const dialog = page.getByTestId("publish-changeset");
     await dialog.getByTestId("publish-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the publish dialog didn't offer Publish: ${await dialog.innerText().catch(() => "")}`));
     await dialog.getByTestId("publish-confirm").click();
@@ -5027,12 +5063,14 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await n.page.getByTestId("asset-file-input").setInputFiles({ name: "tulipaner.png", mimeType: "image/png", buffer: orchard(800, 500, 0.4) });
   await until("Nora's upload isn't in her changeset", async () => (await changesetOf(talk)).entries.some((e) => e.type === "image"));
   await n.page.goto(`${host}/admin/changesets/${talk}`);
+  // The file is an entry of its own, without a page: its details are the text on the stage.
+  await n.page.locator(`[data-testid="compare-entry"]:not([data-entry="${talkPage}"]) [data-testid="compare-entry-pick"]`).click({ timeout: 15_000 });
   const main = n.page.locator("main");
   await main.getByText("Filnavn").first().waitFor({ timeout: 15_000 }).catch(async () => fail(`the diff doesn't show the file's details in Norwegian: ${(await main.innerText()).slice(0, 800)}`));
   if (!(await main.innerText()).includes("tulipaner.png")) fail("the diff doesn't name the uploaded file");
   await check(n.page, n.errors, "Nora's changeset with a file (nb)", { strict: true });
   await shoot(n.page, "changeset-diff-file-nb-light-desktop", { fullPage: true });
-  await n.page.getByTestId("manage-request-review").click();
+  await reviewAct(n.page, "manage-request-review");
   await n.page.getByTestId("request-review").getByTestId("request-review-confirm").click();
   await waitState(talk, "in_review", "after Nora asked for review");
   await n.context.close();
@@ -5044,13 +5082,12 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   // with a step-up and publishes.
   const o = await open({ storageState, passkeys });
   await o.page.goto(`${host}/admin/changesets/${talk}`);
-  await o.page.getByTestId("changeset-entries").getByText("Hageprat i april").first().waitFor({ timeout: 15_000 });
-  if (await o.page.locator(".cs-entry-parts").count()) fail("the Entries card still lists each part's fields");
+  await o.page.getByTestId("compare-entry-pick").filter({ hasText: "Hageprat i april" }).first().waitFor({ timeout: 15_000 });
   await check(o.page, o.errors, "changeset page after the clean-ups (en)", { strict: true });
   await shoot(o.page, "changeset-page-en-light-desktop", { fullPage: true });
   await o.page.getByTestId("content-hash").locator("summary").click();
   await o.page.getByTestId("content-hash").getByRole("button", { name: "Copy the whole fingerprint" }).waitFor({ timeout: 5_000 });
-  await shoot(o.page.locator(".review-header"), "changeset-fingerprint-en-light-desktop");
+  await shoot(o.page.getByTestId("review-panel"), "changeset-fingerprint-en-light-desktop");
   await approve(o.page, talk);
   await publish(o.page, talk);
   const live = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/hageprat-i-april`)).json();
@@ -5062,7 +5099,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const autumn = (await asDev("POST", "changesets", { title: "Autumn bulbs" })).id;
   const s = await open({ storageState });
   await s.page.goto(`${host}/admin/changesets/${autumn}`);
-  await s.page.getByTestId("manage-schedule").click();
+  await reviewAct(s.page, "manage-schedule");
   const schedule = s.page.getByTestId("schedule-dialog");
   const zone = schedule.getByTestId("schedule-zone");
   const optionText = await zone.locator('option[value="America/New_York"]').textContent();
@@ -5136,7 +5173,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   if (ringed !== "solid") fail(`the focused preview frame shows no ring (${ringed})`);
   await shoot(k.page, "keyboard-focus-preview-en-light-desktop");
   await k.page.goto(`${host}/admin/changesets/${talk}`);
-  await k.page.getByTestId("published-entries").waitFor({ timeout: 15_000 });
+  await k.page.getByTestId("compare-rail").waitFor({ timeout: 15_000 });
   await tabStops(k.page, 20, "Changeset page");
   await check(k.page, k.errors, "changeset page after the keyboard pass", { strict: true });
   await k.context.close();
@@ -5161,7 +5198,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     await visit(`/admin/entries/${article}?locale=en&mode=edit`, formReady, "editor");
     await visit("/admin/content", (p) => stageTree(p).locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
     await visit("/admin/people", (p) => p.getByTestId("people-list").waitFor({ timeout: 15_000 }), "people");
-    await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("published-entries").waitFor({ timeout: 15_000 }), "changeset");
+    await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("review-open-panel").waitFor({ timeout: 15_000 }), "changeset");
     await r.context.close();
     ok(`the editor, the tree, People and a changeset page reflow at ${label} px without sideways scrolling`);
   }
@@ -5174,7 +5211,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await handset.page.goto(`${host}/admin/changesets/${coded}`);
   await handset.page.locator(".rich-diff pre").first().waitFor({ timeout: 15_000 });
   await noSidewaysScroll(handset.page, "a changeset with a long line of code on a phone");
-  await handset.page.getByTestId("manage-publish").tap();
+  await reviewAct(handset.page, "manage-publish");
   await handset.page.getByTestId("publish-changeset").waitFor({ timeout: 15_000 });
   const box = await handset.page.getByTestId("publish-changeset").boundingBox();
   if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 390 || box.y > 844) fail(`Publish… opens outside a phone's screen: ${JSON.stringify(box)}`);
@@ -5220,7 +5257,7 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   await asOla("POST", `changesets/${summer}/request-review`, {});
   if (!(await changesetOf(summer)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't an author of her changeset");
   await o.page.goto(`${host}/admin/changesets/${summer}`);
-  await o.page.getByRole("button", { name: "Approve", exact: true }).click();
+  await pressApprove(o.page);
   const refused = await Promise.race([
     o.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
     o.page.getByText("You contributed to this changeset").first().waitFor({ timeout: 15_000 }).then(() => "refused"),
@@ -5242,7 +5279,7 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   await n.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
   await n.page.getByRole("heading", { level: 1, name: "Summer opening hours" }).waitFor({ timeout: 15_000 });
   // Her admin is in Norwegian: the page's words for approving.
-  await approve(n.page, summer, { approveLabel: "Godkjenn", approved: /Godkjent\. Endringssettet er klart til publisering/, stepUp: "Bekreft med passnøkkelen din" });
+  await approve(n.page, summer, { approved: /Godkjent\. Endringssettet er klart til publisering/, stepUp: "Bekreft med passnøkkelen din" });
   await check(n.page, n.errors, "four-eyes: Nora approved (nb)", { strict: true });
   await shoot(n.page, "four-eyes-nora-approved-nb-light-desktop", { fullPage: true });
   await n.context.close();
@@ -5828,7 +5865,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   // 1. From the changeset's page: Preview opens the full-screen preview at its first page, in the changeset.
   const a = await open({ theme: "light", lang: "en", viewport: "desktop" });
   await a.page.goto(`${host}/admin/changesets/${cs}`);
-  await a.page.getByTestId("changeset-preview").click();
+  await reviewAct(a.page, "changeset-preview");
   await a.page.waitForURL(/\/admin\/preview\?/, { timeout: 15_000 });
   const address = new URL(a.page.url());
   if (address.searchParams.get("layer") !== cs || address.searchParams.get("site") === null) fail(`Preview opened ${a.page.url()}, not the changeset's layer`);
@@ -5990,7 +6027,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   // 5. Exit: back to the changeset's page.
   await a.page.getByTestId("fs-exit").click();
   await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}$`), { timeout: 15_000 });
-  await a.page.getByTestId("changeset-preview").waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("review-panel").waitFor({ timeout: 15_000 });
   ok("Exit lands back on the changeset's page");
   await a.context.close();
 
@@ -7038,7 +7075,7 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
  * picked in the rail bringing its card into view in both, a one-sided added block outlined current only in After, the table
  * row diffed by row with its current outline and scrolling inside its box at 320 px, the toolbar one row at 1440 and 1280 px
  * in English and Norwegian, the article ticked Reviewed (kept across a reload, cleared when it is edited in the changeset),
- * then approved from the bar (through the step-up page, which comes back to the compare route). On a phone in Norwegian and
+ * then approved from the bar (through the step-up page, which comes back to the review). On a phone in Norwegian and
  * dark: the entry and page selects above the frame, Phone by default, the author picked there; flip mode, one frame shown, F
  * flipping it. Axe and CSP clean; screenshots in m24.
  */
@@ -7120,39 +7157,36 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const siteOf = (page, side) => page.frameLocator(`[data-testid="compare-frame-${side}"] [data-testid="preview-frame"]`);
   const outlines = async (page, side) => siteOf(page, side).locator("#aronia-regions > .aronia-compare-outline").count().catch(() => 0);
   const scrollY = (page, side) => siteOf(page, side).locator("html").evaluate(() => window.scrollY).catch(() => -1);
-  /** The compare toolbar is one row at 1440 and 1280 in English and Norwegian: same height, no wrapped child, no overflow. */
+  /** The bar's controls stand beside each other inside the window, on one row at 1440 px and at most two at 1280. */
   const checkToolbarRow = async (page, width, words) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.waitForTimeout(250);
-    const info = await page.locator(".compare-toolbar").evaluate((el) => {
-      const row = el.querySelector(".compare-toolbar-row");
-      if (!row) return { missing: true };
-      const kids = [...row.children].filter((c) => c.getBoundingClientRect().width > 0).map((c) => c.getBoundingClientRect());
-      const centers = kids.map((r) => (r.top + r.bottom) / 2);
-      return {
-        height: row.getBoundingClientRect().height,
-        spread: Math.max(...centers) - Math.min(...centers),
-        rowWidth: row.clientWidth,
-        contentWidth: row.scrollWidth,
-        kids: kids.map((r) => Math.round(r.width)),
-      };
+    await page.waitForTimeout(350);
+    const info = await page.locator(".bar").evaluate((bar) => {
+      const boxes = [...bar.querySelectorAll("button, a")].map((el) => ({ name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim(), box: el.getBoundingClientRect(), radio: el.getAttribute("role") === "radio" })).filter((x) => x.box.width > 0);
+      const over = [];
+      for (const [i, x] of boxes.entries()) {
+        if (x.box.left < 0 || x.box.right > window.innerWidth + 1) over.push(`${x.name} leaves the window`);
+        if (!x.radio && x.box.width < 24) over.push(`${x.name} is ${Math.round(x.box.width)} px wide`);
+        for (const y of boxes.slice(i + 1)) if (x.box.left < y.box.right - 1 && y.box.left < x.box.right - 1 && x.box.top < y.box.bottom - 1 && y.box.top < x.box.bottom - 1) over.push(`${x.name} over ${y.name}`);
+      }
+      const working = bar.querySelector(".working-button");
+      if (working && working.scrollWidth > working.clientWidth + 1) over.push(`the working-in switch is cut (${working.scrollWidth} > ${working.clientWidth})`);
+      return { height: Math.round(bar.getBoundingClientRect().height), over, controls: boxes.length };
     });
-    if (info.missing) fail(`no compare toolbar row at ${width} px (${words})`);
-    if (info.height > 50 || info.spread > 10) fail(`the compare toolbar wrapped at ${width} px (${words}): height ${info.height}, centers spread ${info.spread} px, widths ${info.kids.join(", ")}`);
-    if (info.contentWidth > info.rowWidth + 1) fail(`the compare toolbar overflows at ${width} px (${words}): ${info.contentWidth} > ${info.rowWidth} px`);
-    ok(`the compare toolbar is one row at ${width} px in ${words} (${Math.round(info.height)} px high, ${info.kids.length} controls)`);
+    if (info.over.length > 0) fail(`the bar has no room at ${width} px (${words}): ${info.over.join("; ")}`);
+    const most = width >= 1408 ? 66 : 126;
+    if (info.height > most) fail(`the bar is ${info.height} px high at ${width} px (${words}), not at most ${most}`);
+    ok(`the bar's ${info.controls} controls have room at ${width} px in ${words} (${info.height} px high)`);
   };
-  /** At 320 and 360 px none of the compare route's chrome or its next button may scroll sideways, in either language or state. */
+  /** At 320 and 360 px nothing around a review may scroll sideways, in either language or state. */
   const checkNarrowCompare = async (page, label, width) => {
     const info = await page.evaluate(() => {
-      const boxes = [".compare", ".compare-bar", ".compare-toolbar", ".compare-toolbar-row", ".compare-toolbar-end"]
+      const boxes = [".review-stage", ".review-strip", ".review-text", ".review-side", ".bar", ".bar-modes", ".bar-end"]
         .map((selector) => {
           const el = document.querySelector(selector);
           return el ? { selector, scroll: el.scrollWidth, client: el.clientWidth } : null;
         })
         .filter(Boolean);
-      const next = document.querySelector('[data-testid="compare-next-reviewed"]');
-      if (next) boxes.push({ selector: ".compare-next-reviewed", scroll: next.scrollWidth, client: next.clientWidth });
       return {
         boxes,
         documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -7164,11 +7198,11 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     ok(`${label} fits at ${width} px without sideways scrolling (${info.boxes.length} boxes)`);
   };
 
-  // 1. From the changeset's page: Compare on pages opens the route with both frames.
+  // 1. The changeset's page shows its entries' pages; an old link to the compare route leads there.
   const a = await open({ passkeys, storageState });
   const refreshesA = serverCalls(a.page);
   await a.page.goto(`${host}/admin/changesets/${cs}`);
-  // The changeset page itself, at 320 and 360 px in English: its header, cards, inline table diff and pictures stay in the viewport.
+  // The changeset page itself, at 320 and 360 px in English: its strip, its page and its text stay in the viewport.
   for (const width of [320, 360]) {
     await a.page.setViewportSize({ width, height: 844 });
     await a.page.waitForTimeout(300);
@@ -7176,21 +7210,20 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   }
   await a.page.setViewportSize({ width: 1440, height: 900 });
   await a.page.waitForTimeout(200);
-  await a.page.getByTestId("changeset-compare").click();
-  await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
+  await a.page.goto(`${host}/admin/changesets/${cs}/compare?entry=${article}`);
+  await a.page.waitForURL((url) => url.pathname === `/admin/changesets/${cs}` && url.searchParams.get("entry") === article, { timeout: 15_000 }).catch(() => fail(`an old compare link doesn't lead to the review: ${a.page.url()}`));
   // The article changed a component (its fact box) as well as text, so it opens on Pages; pick it explicitly (the first
   // entry may be the author, which changed text only and opens on Text and page).
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "The compare walk" }).click();
-  await until("the article didn't open on Pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("the article didn't open on Pages", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(a.page, side).and(a.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the ${side} frame didn't load`));
-  if ((await a.page.locator(".side-panel, .bar").count()) !== 0) fail("the compare route draws the admin's frame");
   const src = async (side) => new URL(await frameOf(a.page, side).getAttribute("src"));
   const [before, after] = [await src("before"), await src("after")];
   if (before.searchParams.get("path") !== after.searchParams.get("path")) fail(`the frames show different pages: ${before} and ${after}`);
   const slot = (u) => /slot=([A-Za-z0-9]+)/.exec(u.hash)?.[1] ?? "";
   if (slot(before) === slot(after) || slot(before).slice(0, -1) !== slot(after).slice(0, -1)) fail(`the frames' slots aren't the tab's with a letter each: ${slot(before)}, ${slot(after)}`);
   if ((await a.page.getByTestId("compare-unsynced").count()) !== 0) fail("the sample site's overlay doesn't compare");
-  ok("Compare on pages opens both frames on the same page, each on the tab's slot with a letter, their overlays comparing");
+  ok("the review opens both frames on the same page, each on the tab's slot with a letter, their overlays comparing");
   const heading = clean => (clean ?? "").replace(/⁤[​‌‍⁠]*⁤?/g, "").trim();
   await until("After doesn't show the changeset's heading", async () => heading(await siteOf(a.page, "after").locator("h1").first().textContent().catch(() => "")).endsWith("(compared)"));
   await until("Before doesn't show the published heading", async () => {
@@ -7339,13 +7372,12 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       .catch(() => null);
   await pick(a.page, "Hedda Compare").click();
   // The author changed text only: the entry opens on Text and page (the diff beside one frame, with a Before/After toggle).
-  await until("a text-only entry didn't open on Text and page", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  await until("a text-only entry didn't open on Text and page", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "both");
   if ((await a.page.getByTestId("compare-diff").count()) !== 1) fail("the text view has no diff");
   await a.page.getByTestId("compare-side-before").waitFor({ timeout: 10_000 }).catch(() => fail("Text and page shows no Before/After toggle"));
   if ((await a.page.getByTestId("compare-diff").locator("[data-change-current]").count()) !== 1) fail("the text view marks no current change");
   // The rail: no type/meta line, and the uses disclosure opens by itself for an entry without a page of its own; it collapses.
   const rail = a.page.getByTestId("compare-rail");
-  if ((await rail.locator(".compare-entry-meta").count()) !== 0) fail("the rail still shows a type and changes line");
   const uses = rail.getByTestId("compare-uses-toggle");
   await uses.waitFor({ timeout: 10_000 }).catch(() => fail("the selected entry has no uses disclosure"));
   if ((await uses.getAttribute("aria-expanded")) !== "true") fail("the uses disclosure didn't open by itself for an entry without its own page");
@@ -7353,24 +7385,24 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const useText = await useItem.textContent();
   if (!useText?.startsWith("The compare walk")) fail(`the disclosure's item doesn't lead with the page's title: ${useText}`);
   await uses.click();
-  if ((await uses.getAttribute("aria-expanded")) !== "false" || (await rail.getByTestId("compare-page").count()) !== 0) fail("the uses disclosure didn't collapse");
+  if ((await uses.getAttribute("aria-expanded")) !== "false" || (await rail.getByTestId("compare-page").filter({ visible: true }).count()) !== 0) fail("the uses disclosure didn't collapse");
   await uses.click();
-  ok("a text-only entry opened on Text and page with its change marked; the collapsed rail shows no meta line and its uses disclosure toggles");
+  ok("a text-only entry opened on Text and page with its change marked; its uses disclosure toggles");
   // Pages shows both frames (the frames stay loaded when the view changes); the pick brings the author's card into view in both.
   await a.page.getByTestId("compare-view-pages").click();
-  await until("Pages didn't show both frames for the author", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("Pages didn't show both frames for the author", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
   await until(async () => `the author's card didn't come into view in both frames (${await inView("before")}, ${await inView("after")})`, async () => ((await inView("before")) ?? -1) >= 0 && ((await inView("after")) ?? -1) >= 0);
   ok(`picking the author brought its card into view in both frames (its outline ${await inView("before")} and ${await inView("after")} px from the top, the pages at ${await scrollY(a.page, "before")} and ${await scrollY(a.page, "after")} px)`);
   await shoot(a.page, "compare-author-card-en-light-desktop");
   const labels = await siteOf(a.page, "before").locator(".aronia-compare-label").allTextContents();
   if (labels.some((l) => l.endsWith("(compared)"))) fail(`Before labels an entry with the changeset's title: ${labels.join(", ")}`);
   await pick(a.page, "The compare walk").click();
-  await until("the article didn't show its pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("the article didn't show its pages", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
 
   // 2d. Change by change: in Text and page the diff marks the current change, steps with the buttons and k/j, and the page
   // follows it. The article's first change is its summary; the next are the four added paragraphs (far down the page).
   await a.page.getByTestId("compare-view-both").click();
-  await until("Text and page didn't show the diff beside one frame", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  await until("Text and page didn't show the diff beside one frame", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "both");
   if ((await a.page.getByTestId("compare-frame-after").getAttribute("data-hidden")) !== null) fail("Text and page shows After by default");
   await siteOf(a.page, "after").locator("html").evaluate(() => window.scrollTo(0, 0));
   const changeText = async () => (await a.page.getByTestId("compare-change-progress").textContent()) ?? "";
@@ -7406,14 +7438,14 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // 2d-ii. A one-sided change in Pages: only After outlines the added block as current; Before scrolls to its kept neighbour
   // and marks nothing current.
   await a.page.getByTestId("compare-view-pages").click();
-  await until("Pages didn't show both frames for the one-sided change", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("Pages didn't show both frames for the one-sided change", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
   await until("a one-sided added block wasn't marked current only in After", async () =>
     (await siteOf(a.page, "after").locator("#aronia-regions > .aronia-compare-outline[data-block][data-current]").count()) > 0 &&
     (await siteOf(a.page, "before").locator("#aronia-regions > .aronia-compare-outline[data-current]").count()) === 0);
   await shoot(a.page, "compare-onesided-en-light-desktop");
   ok("in Pages a one-sided added block is outlined current only in After, while Before marks nothing current and stays on its kept neighbour");
   await a.page.getByTestId("compare-view-both").click();
-  await until("Text and page didn't return for the table change", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  await until("Text and page didn't return for the table change", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "both");
 
   // 2d-iii. The table change: step to the changed table row; the row is diffed cell by cell and outlined without losing its
   // colours, and the table scrolls inside its own box at 320 px instead of widening the page.
@@ -7440,7 +7472,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (!tableVisible) await a.page.getByTestId("compare-diff").locator(".diff-table-scroll tr[data-change-current]").first().scrollIntoViewIfNeeded();
   await a.page.waitForTimeout(250);
   await shoot(a.page, "compare-table-en-light-desktop");
-  await check(a.page, a.errors, "the compare route with a table change (en, light)");
+  await check(a.page, a.errors, "the review with a table change (en, light)");
   await a.page.setViewportSize({ width: 320, height: 844 });
   await until("the page scrolls sideways at 320 px with a table diff", async () =>
     a.page.evaluate(() => {
@@ -7452,7 +7484,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await a.page.setViewportSize({ width: 360, height: 844 });
   await a.page.waitForTimeout(250);
   await checkNarrowCompare(a.page, "the English compare route with a table diff", 360);
-  ok("the table change is diffed by row (current row outlined, colours kept) and scrolls inside its own box at 320 px without widening the page or the compare route (320 and 360 px fit)");
+  ok("the table change is diffed by row (current row outlined, colours kept) and scrolls inside its own box at 320 px without widening the page (320 and 360 px fit)");
   await a.page.setViewportSize({ width: 1440, height: 900 });
   await a.page.waitForTimeout(250);
 
@@ -7494,9 +7526,9 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (sticky.hits === 0) fail(`the sticky fact box's heading lost its outline after scrolling (top ${sticky.title})`);
   ok(`the sticky fact box's outline followed the page scroll (box top ${sticky.sticky}, heading top ${sticky.title}, ${sticky.hits} outline box(es) over it at ${sticky.scrollY} px)`);
   await a.page.getByTestId("compare-view-pages").click();
-  await until("Pages didn't show both frames again", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("Pages didn't show both frames again", async () => (await a.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
   await shoot(a.page, "compare-en-light-desktop");
-  await check(a.page, a.errors, "the compare route (en, light)");
+  await check(a.page, a.errors, "the review (en, light)");
 
   // 3. Reviewed: ticked, kept across a reload, cleared by an edit in the changeset.
   await tickOf(a.page, "The compare walk").click();
@@ -7509,7 +7541,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await tickOf(a.page, "The compare walk").click();
   ok("the Reviewed tick is kept across a reload and cleared by an edit in the changeset");
 
-  // 4. Approve from the bar (through the step-up page, back to the compare route).
+  // 4. Approve from the bar (through the step-up page, back to the review).
   await a.page.getByTestId("compare-approve").and(a.page.locator(":enabled")).click({ timeout: 20_000 });
   const dialog = a.page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("Checked on the pages.");
@@ -7521,35 +7553,36 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   ]);
   if (outcome === "step-up") {
     await a.page.getByRole("button", { name: "Confirm with your passkey" }).click();
-    await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
+    await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}`), { timeout: 15_000 });
     await a.page.getByTestId("compare-done").waitFor({ timeout: 15_000 });
   }
-  await kit.waitState(cs, "approved", "after approving from the compare route");
+  await kit.waitState(cs, "approved", "after approving from the review");
   if (new URL(a.page.url()).searchParams.get("resume") !== null) fail("the resume nonce stayed in the address");
   const steps = (await asDev("GET", `changesets/${cs}`)).review.approvals;
   if (!steps.some((s) => s.comment === "Checked on the pages.")) fail(`the approval didn't carry the comment: ${JSON.stringify(steps)}`);
-  ok(`approved from the compare route${outcome === "step-up" ? ", through the step-up page and back" : ""}, with the comment`);
+  ok(`approved from the review${outcome === "step-up" ? ", through the step-up page and back" : ""}, with the comment`);
   await shoot(a.page, "compare-approved-en-light-desktop");
   await a.context.close();
 
-  // 5. A phone, Norwegian and dark: the rail as two selects above the frame, drawn at a phone's width; flip mode, F flips.
+  // 5. A phone, Norwegian and dark: the page has the stage, one side at a time, F flips; the panel is one press away.
   const b = await open({ lang: "nb", theme: "dark", device: "phone", storageState });
   const refreshesB = serverCalls(b.page);
-  await b.page.goto(`${host}/admin/changesets/${cs}/compare`);
-  await b.page.getByTestId("compare").and(b.page.locator('[data-flip="true"]')).waitFor({ timeout: 15_000 }).catch(() => fail("the compare route isn't in flip mode at a phone's width"));
-  if ((await b.page.getByTestId("compare-rail").count()) !== 0) fail("the rail shows on a phone");
-  await b.page.getByTestId("compare-picker").waitFor({ timeout: 10_000 }).catch(() => fail("no entry and page selects on a phone"));
+  await b.page.goto(`${host}/admin/changesets/${cs}`);
+  await b.page.getByTestId("compare").waitFor({ timeout: 15_000 });
+  if (await b.page.getByTestId("review-panel").isVisible()) fail("the panel is open at first on a phone");
+  if (!/^\D+0 av 2$/.test((await b.page.getByTestId("review-open-panel").textContent()) ?? "")) fail(`the panel's button doesn't say how many are left: ${await b.page.getByTestId("review-open-panel").textContent()}`);
+  if ((await b.page.getByTestId("compare-view-pages").count()) !== 0) fail("side by side is offered on a phone");
   // The author is selected at first and changed text only: on a phone it opens on the text alone.
-  await until("a text-only entry didn't open on the text on a phone", async () => (await b.page.locator(".compare-workspace").getAttribute("data-view")) === "text");
+  await until("a text-only entry didn't open on the text on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "text");
   if ((await b.page.getByTestId("compare-diff").count()) !== 1 || (await b.page.getByTestId("compare-frame-after").count()) !== 0) fail("the phone's text view isn't the text alone");
-  await b.page.getByTestId("compare-view-pages").click();
-  await until("Pages didn't show the frame on a phone", async () => (await b.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
-  await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the phone's After frame didn't load in Pages"));
+  await b.page.getByTestId("compare-view-page").click();
+  await until("Page didn't show the frame on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "page");
+  await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the phone's After frame didn't load"));
   if ((await b.page.locator(".compare-frames").getAttribute("data-device")) !== "phone") fail("the frames aren't drawn at a phone's width on a phone");
   const frameTop = (await b.page.getByTestId("compare-frame-after").boundingBox()).y;
   const tall = b.page.viewportSize().height;
-  if (frameTop > 310) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen (was about 355 px: the phone's header must be compact)`);
-  ok(`on a phone the rail is two selects, a text-only entry opens on the text, and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
+  if (frameTop > 130) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen`);
+  ok(`on a phone the panel is one press away, a text-only entry opens on the text, and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
   await refreshesB.settled("the phone's frame before the first pick");
   const phoneView = () =>
     siteOf(b.page, "after")
@@ -7562,11 +7595,14 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       .catch(() => false);
   await until("picking the author on a phone didn't bring its card into view", phoneView);
   await shoot(b.page, "compare-nb-dark-phone-author");
-  await b.page.locator(".compare-pick-entry .select-button").click();
-  await b.page.getByRole("option", { name: /compared/ }).click();
+  const phonePanel = await reviewPanel(b.page);
+  await check(b.page, b.errors, "a review's panel (nb, dark, phone)");
+  await shoot(b.page, "compare-nb-dark-phone-panel");
+  await phonePanel.getByTestId("compare-entry-pick").filter({ hasText: "compared" }).click();
+  await phonePanel.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => fail("picking an entry doesn't close the panel over the page"));
   await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 });
   const hidden = (side) => b.page.getByTestId(`compare-frame-${side}`).getAttribute("data-hidden");
-  if ((await hidden("before")) !== "true" || (await hidden("after")) !== null) fail("flip mode doesn't show After alone first");
+  if ((await hidden("before")) !== "true" || (await hidden("after")) !== null) fail("a phone doesn't show After alone first");
   await shoot(b.page, "compare-nb-dark-phone-after");
   await b.page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
   await b.page.keyboard.press("f");
@@ -7576,17 +7612,16 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await b.page.keyboard.press("f");
   await until("F didn't flip to Before again", async () => (await hidden("before")) === null, 20);
   await shoot(b.page, "compare-nb-dark-phone-before");
-  await check(b.page, b.errors, "the compare route (nb, dark, phone)");
-  ok("at a phone's width in Norwegian and dark: flip mode with After first, F and the toggle flip it; axe and CSP clean");
+  await check(b.page, b.errors, "the review (nb, dark, phone)");
+  ok("at a phone's width in Norwegian and dark: After first, F and the toggle flip it; axe and CSP clean");
   await b.context.close();
 
-  // 5b. M24-C on the changeset's page: an edit inside a paragraph diffed inline, word by word, and pictures of the article's
-  // page before and after as static frames (no stream: no request to the preview stream while the page is open).
+  // 5b. As text: an edit inside a paragraph diffed inline, word by word, with no page loaded for it.
   await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { body: md(blocks(inserted, true).join("\n\n").replace("The compare walk goes through", "The compare walk goes slowly through")) } });
   const e = await open({ passkeys, storageState });
   const streams = [];
   e.context.on("request", (r) => void (r.url().includes("/preview/stream") && streams.push(r.url())));
-  await e.page.goto(`${host}/admin/changesets/${cs}`);
+  await e.page.goto(`${host}/admin/changesets/${cs}?entry=${article}&view=text`);
   const body = e.page.locator('[data-field="body"] .rich-diff');
   await body.locator(".block-edited ins").first().waitFor({ timeout: 20_000 }).catch(() => fail("the edited paragraph isn't diffed inline"));
   const insertedWord = (await body.locator(".block-edited ins").first().textContent())?.trim();
@@ -7595,37 +7630,10 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if ((await body.locator(".block-same > summary").count()) === 0) fail("the unchanged paragraphs aren't collapsed");
   if ((await body.locator(".block-added").count()) !== 4) fail(`the four inserted paragraphs aren't marked added: ${await body.locator(".block-added").count()}`);
   ok(`the body's edit is diffed inline ("slowly" inserted), unchanged paragraphs collapsed (${await body.locator(".block-same > summary").first().textContent()}), the inserted ones added whole`);
-  // The article's card (the author's comes first in the changeset's order; it has no page of its own, so it shows the page that
-  // shows it, the article's).
-  const card = e.page.locator(`li[data-entry="${article}"]`);
-  const pictures = card.locator('[data-testid="page-pictures"]');
-  await pictures.first().waitFor({ timeout: 20_000 }).catch(() => fail("no page pictures on the changeset's page"));
-  await pictures.first().scrollIntoViewIfNeeded();
-  await e.page.locator('[data-testid="page-pictures"][data-live="true"]').first().waitFor({ timeout: 20_000 }).catch(() => fail("no live page pictures on the changeset's page"));
-  const live = await e.page.locator('[data-testid="page-pictures"][data-live="true"]').count();
-  if (live < 1 || live > 3) fail(`${live} pairs of pictures are live`);
-  for (const side of ["before", "after"]) {
-    const frame = card.getByTestId(`page-picture-${side}`).first();
-    await frame.waitFor({ timeout: 20_000 }).catch(() => fail(`no ${side} picture`));
-    const u = new URL(await frame.getAttribute("src"));
-    if (!/(^#|&)static=1(&|$)/.test(u.hash)) fail(`the ${side} picture isn't static: ${u}`);
-    if (!new RegExp(`slot=[A-Za-z0-9]{12}${side === "before" ? "b" : "a"}(&|$)`).test(u.hash)) fail(`the ${side} picture's slot: ${u.hash}`);
-  }
-  const pictureHeading = (side) => card.frameLocator(`[data-testid="page-picture-${side}"]`).first().locator("h1").first().textContent({ timeout: 2_000 }).then(heading).catch(() => "");
-  await until("the After picture doesn't show the changeset's heading", async () => (await pictureHeading("after")).endsWith("(compared)"));
-  await until("the Before picture doesn't show the published heading", async () => {
-    const h = await pictureHeading("before");
-    return h.length > 0 && !h.endsWith("(compared)");
-  });
-  const shownOn = (await e.page.locator(`li[data-entry="${author}"] [data-testid="pictures-shown-on"]`).textContent({ timeout: 20_000 }).catch(() => null))?.trim();
-  if (!shownOn?.startsWith("Shown on: ")) fail(`the author's card doesn't name the page that shows it: ${shownOn}`);
-  await e.page.waitForTimeout(1500);
-  if (streams.length > 0) fail(`the pictures opened the preview stream: ${streams.join(", ")}`);
-  await shoot(e.page, "m24c-changeset-pictures-en-light-desktop");
-  await check(e.page, e.errors, "the changeset's page with pictures and the inline diff (en, light)");
-  await pictures.first().getByRole("link").click();
-  await e.page.waitForURL((url) => url.pathname.endsWith(`/admin/changesets/${cs}/compare`) && url.searchParams.get("entry") === article, { timeout: 15_000 }).catch(() => fail(`the pictures don't open the compare route at the article: ${e.page.url()}`));
-  ok(`the changeset's page shows ${live} live pair(s) of static pictures (Before published, After the changeset's), no stream opened; a pair opens the compare route at its entry; the author is pictured on the page that shows it ("${shownOn}")`);
+  await e.page.waitForTimeout(1000);
+  if (streams.length > 0 || (await e.page.locator('[data-testid="preview-frame"]').count()) !== 0) fail("the text view loads the pages");
+  await shoot(e.page, "review-text-en-light-desktop");
+  await check(e.page, e.errors, "the inline diff as text (en, light)");
   await e.context.close();
 
   await asDev("POST", `changesets/${cs}/abandon`, {});
@@ -7660,26 +7668,24 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if (!compared.entries.find((e) => e.entry === article)?.changedAgain) fail("changesets.compare doesn't say the article was changed again since");
   ok(`plans.apply published "Compare walk, published" (${compared.entries.length} entries: changed, created, unpublished), and the article was published again since`);
 
-  // Its page lists what it published, with Compare on pages.
+  // Its review lists what it published.
   const c = await open({ passkeys, storageState });
   const refreshesC = serverCalls(c.page);
   await c.page.goto(`${host}/admin/changesets/${pub}`);
-  await c.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("a published changeset's page doesn't list its entries"));
-  const listed = await c.page.getByTestId("published-entry").count();
+  await c.page.getByTestId("compare-rail").waitFor({ timeout: 15_000 }).catch(() => fail("a published changeset's page doesn't list its entries"));
+  const listed = await c.page.getByTestId("compare-entry").count();
   if (listed !== compared.entries.length) fail(`the published changeset's page lists ${listed} entries, not ${compared.entries.length}`);
   await shoot(c.page, "compare-published-changeset-en-light-desktop");
   await check(c.page, c.errors, "a published changeset's page (en, light)");
-  await c.page.getByTestId("changeset-compare").click();
-  await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 });
-  await until("the published compare's bar doesn't say when and by whom", async () => /\S/.test((await c.page.getByTestId("compare-published").textContent().catch(() => "")) ?? ""));
+  await until("the panel doesn't say when and by whom it was published", async () => /\S/.test((await c.page.getByTestId("compare-published").textContent().catch(() => "")) ?? ""));
   if ((await c.page.getByTestId("compare-approve").count()) !== 0) fail("a published changeset offers Approve");
   await refreshesC.settled("the published compare's frames before the first pick");
   await pick(c.page, "The compare walk, as published").click();
   // A published entry that changed text only opens on Text and page; Pages shows both frames at its versions.
-  await until("a published text-only entry didn't open on Text and page", async () => (await c.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  await until("a published text-only entry didn't open on Text and page", async () => (await c.page.locator(".review-workspace").getAttribute("data-view")) === "both");
   if ((await c.page.getByTestId("compare-diff").count()) !== 1) fail("the published text view has no diff");
   await c.page.getByTestId("compare-view-pages").click();
-  await until("Pages didn't show both published frames", async () => (await c.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("Pages didn't show both published frames", async () => (await c.page.locator(".review-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(c.page, side).and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the published compare's ${side} frame didn't load`));
   const tokens = await c.page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/preview-tokens")).length);
   if (tokens < 2) fail(`the published compare made ${tokens} preview tokens`);
@@ -7713,22 +7719,15 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await shoot(c.page, "m24c-home-published-en-light-desktop");
   await check(c.page, c.errors, "Today with Published lately (en, light)");
   await recent.getByRole("link", { name: "Compare Compare walk, published on its pages" }).first().click();
-  await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 }).catch(() => fail("Published lately's Compare doesn't open the compare route"));
-  ok("Today's Published lately lists the published changeset, and its Compare opens the compare route");
-  // Its changeset's page: pictures of the pages at the versions it replaced and published; no Validation.
-  await c.page.goto(`${host}/admin/changesets/${pub}`);
-  await c.page.locator('[data-testid="page-pictures"][data-live="true"]').first().waitFor({ timeout: 20_000 }).catch(() => fail("no live page pictures on the published changeset's page"));
-  if ((await c.page.locator("#validation").count()) !== 0) fail("a published changeset's page shows Validation");
-  await c.page.getByTestId("page-picture-before").first().waitFor({ timeout: 20_000 }).catch(() => fail("no Before picture on the published changeset's page"));
-  if (!/(^#|&)static=1(&|$)/.test(new URL(await c.page.getByTestId("page-picture-before").first().getAttribute("src")).hash)) fail("the published changeset's pictures aren't static");
-  await shoot(c.page, "m24c-published-pictures-en-light-desktop");
-  ok("a published changeset's page shows static pictures and no Validation");
+  await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}(\\?|$)`), { timeout: 15_000 }).catch(() => fail("Published lately's Compare doesn't open the review"));
+  ok("Today's Published lately lists the published changeset, and its Compare opens the review");
+  if ((await c.page.locator("#review-problems").count()) !== 0) fail("a published changeset's review says what stops it");
   await c.context.close();
 
   // In Norwegian and dark: the sides' own names, axe and CSP clean; its changeset page and compare route at 320 px.
   const d = await open({ lang: "nb", theme: "dark", storageState });
   await d.page.goto(`${host}/admin/changesets/${pub}`);
-  await d.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("the published changeset page didn't load in Norwegian"));
+  await d.page.getByTestId("compare-rail").waitFor({ timeout: 15_000 }).catch(() => fail("the published changeset page didn't load in Norwegian"));
   for (const width of [320, 360]) {
     await d.page.setViewportSize({ width, height: 844 });
     await d.page.waitForTimeout(300);
@@ -7736,7 +7735,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   }
   await d.page.setViewportSize({ width: 1440, height: 900 });
   await d.page.waitForTimeout(200);
-  await d.page.goto(`${host}/admin/changesets/${pub}/compare?entry=${article}`);
+  await d.page.goto(`${host}/admin/changesets/${pub}?entry=${article}`);
   await frameOf(d.page, "after").and(d.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the published compare didn't load in Norwegian"));
   if (!((await d.page.getByTestId("compare-frame-before").textContent()) ?? "").includes("Før endringssettet")) fail("Before isn't named for a published changeset in Norwegian");
   await checkToolbarRow(d.page, 1440, "Norwegian");
@@ -7752,7 +7751,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await d.page.setViewportSize({ width: 360, height: 844 });
   await d.page.waitForTimeout(250);
   await checkNarrowCompare(d.page, "the Norwegian published compare", 360);
-  ok("the published compare in Norwegian and dark: its sides named, its page and compare route fit at 320 and 360 px, axe and CSP clean");
+  ok("the published compare in Norwegian and dark: its sides named, its review fits at 320 and 360 px, axe and CSP clean");
   await d.context.close();
   return written;
 }

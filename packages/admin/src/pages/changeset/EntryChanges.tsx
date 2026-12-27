@@ -1,6 +1,5 @@
 // An entry's changes in a changeset (docs/spec/13-admin.md#changesets): its structural changes, a visibility change, and its
-// field changes per variant, as the changeset's page lists them in each entry's card and the compare route's drawer shows the
-// selected one. Holds no rule: what changed is changesets.diff's.
+// field changes per variant, as its review shows them on the stage and in the panel. Holds no rule: what changed is changesets.diff's.
 import { DiffChanges, DiffReads, FieldChanges, type Titles } from "../../components/FieldDiff.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -17,7 +16,7 @@ function PartHead({ level, children }: { level: 3 | 4; children: string }) {
 /**
  * An entry's changes in a changeset: its structural changes (unless the caller shows them in its own heading, `structural`
  * false), a visibility change, and its field changes per variant, each under a heading at `level` (a level below whatever
- * names the entry: the changeset page's card heading, or the compare route's drawer).
+ * names the entry: the text's heading on the stage, or the entry's title in the panel).
  */
 export function EntryChanges({
   entry,
@@ -34,7 +33,7 @@ export function EntryChanges({
   titles: Titles;
   level?: 3 | 4;
   structural?: boolean;
-  /** The change the compare route is on (its DOM node carries `data-change-current`). */
+  /** The change the review is on (its DOM node carries `data-change-current`). */
   currentChange?: string | null;
 }) {
   const i18n = useI18n();

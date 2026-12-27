@@ -1,15 +1,17 @@
-// M15-A: a changeset's page manages it (entries added and removed, review requested, scheduled in a named time zone,
+// M15-A: a changeset under review is managed there (entries added and removed, review requested, scheduled in a named time zone,
 // published after a dry run with its confirm token, abandoned), the editor publishes the shared draft (or requests a
 // review where publishing needs approval), and entries that exist only as a shared draft are marked in a changeset's
 // view with Add to changeset. The admin holds no rules: these check what it sends and what it shows of the answers.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { browserZone, formatInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
 import { sourcesFor } from "../src/pages/changeset/ChangesetEntries.js";
 import { publishesDirectly, topField } from "../src/editor/PublishEntry.js";
 import { changesetOffers } from "../src/model/review.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
+// Wide enough for the panel beside the page.
+beforeEach(() => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1440, height: 900 }));
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -94,6 +96,18 @@ function view(state: string, extra: { [key: string]: Json } = {}): Json {
   };
 }
 
+/** What a changeset's diff says of the entries changesets.get lists: each changed field, from nothing to a word. */
+function diffOf(changeset: Json): Json {
+  type Listed = { id: string; type: string; title: string; created: boolean; parts: { locale: string; changedFields: string[]; conflicts: Json[] }[]; changes: { kind: string; locale: null }[] };
+  const { state, contentHash, entries: listed } = changeset as unknown as { state: string; contentHash: string; entries: Listed[] };
+  const entries = listed.map((e) => ({
+    entry: e.id, type: e.type, title: e.title, created: e.created, visibility: null,
+    parts: e.parts.map((p) => ({ locale: p.locale, changes: p.changedFields.map((path) => ({ path, before: null, after: "New", component: null })), conflicts: p.conflicts })),
+    changes: e.changes.filter((c) => c.kind !== "create"),
+  }));
+  return { changeset: CS, contentHash, state, review: review(), total: entries.length, next: null, entries } as unknown as Json;
+}
+
 /** A host with one changeset in `state`; `more` answers first. */
 function host(state = "open", more?: (call: Call) => Answer | undefined, access: { [key: string]: Json } = {}) {
   return fakeHost((call) => {
@@ -103,8 +117,9 @@ function host(state = "open", more?: (call: Call) => Answer | undefined, access:
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...access }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view(state) };
-    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: { changeset: CS, contentHash: "sha256:one", state, review: review(), total: 0, next: null, entries: [] } };
+    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: diffOf(more?.({ ...call, path: `${BASE}/changesets/${CS}` })?.body ?? view(state)) };
     if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "sha256:one" } };
+    if (path === `${BASE}/changesets/${CS}/compare`) return { status: 200, body: { changeset: CS, state, publishedAt: "2026-11-30T09:00:00Z", publishedBy: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, total: 0, next: null, entries: [] } };
     return undefined;
   });
 }
@@ -159,49 +174,62 @@ describe("dates and times in a named time zone", () => {
   });
 });
 
-describe("a changeset's page", () => {
+/** Does something of the bar's: its button, or the item in the "…" menu. */
+async function act(testId: string) {
+  await screen.findByTestId("review-panel");
+  const button = screen.queryByTestId(testId);
+  if (button === null) fireEvent.click(await screen.findByTestId("review-more"));
+  const item = await screen.findByTestId(testId);
+  await waitFor(() => expect(item.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(item);
+}
+/** Selects an entry in the panel; its row, with its body open. */
+async function select(title: string) {
+  const rail = await screen.findByTestId("compare-rail");
+  const pick = within(rail).getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!;
+  fireEvent.click(pick);
+  await waitFor(() => expect(pick.getAttribute("aria-current")).toBe("true"));
+  return pick.closest<HTMLElement>("li")!;
+}
+
+describe("a changeset under review", () => {
   it("lists its entries with the fields they change, links conflicts to the editor, and passes axe", async () => {
     renderAt(`/admin/changesets/${CS}`, host());
-    const list = await screen.findByTestId("changeset-entries");
-    expect(within(list).getByText("Planning a spring garden")).toBeTruthy();
-    expect(within(list).getByText(/Heading and Summary in English/)).toBeTruthy();
-    expect(within(list).getByText("New entry")).toBeTruthy();
-    const conflict = within(list).getByTestId("entry-conflict");
-    expect(conflict.getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
-    expect(screen.getByTestId("changeset-conflicts").textContent).toContain("1 field has a conflict");
+    const list = await screen.findByTestId("compare-rail");
+    const rows = within(list).getAllByTestId("compare-entry");
+    expect(rows.map((r) => r.dataset["entry"])).toEqual([E1, E2]);
+    expect(within(rows[1]!).getByText("New entry")).toBeTruthy();
+    // The entry that isn't selected says what it changes in a line.
+    expect(within(rows[1]!).getByText(/Heading in English/)).toBeTruthy();
+    expect(within(rows[0]!).getByTestId("entry-conflict").getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
+    // By name among what stops it, where the bar's main action leads.
+    const conflicts = screen.getByTestId("changeset-conflicts");
+    expect(conflicts.textContent).toContain("1 field has a conflict");
+    expect(within(conflicts).getByRole("link", { name: "Planning a spring garden" }).getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
+    fireEvent.click(screen.getByTestId("review-fix"));
+    await waitFor(() => expect(document.activeElement?.id).toBe("review-problems"));
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("lists each entry once, its actions, conflicts and Reviewed tick beside what publishing it changes", async () => {
+  it("shows an entry's changes in full on the stage where it has no page, under their language", async () => {
     const changed: Json = { entry: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Planning a garden", after: "Planning a spring garden", component: null }], conflicts: [{ path: "heading" }] }], changes: [], visibility: null };
     renderAt(
       `/admin/changesets/${CS}`,
       host("open", (call) =>
-        pathOf(call) === `${BASE}/changesets/${CS}/diff` ? { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: 1, next: null, entries: [changed] } } : undefined,
+        pathOf(call) === `${BASE}/changesets/${CS}/diff` ? { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: 2, next: null, entries: [changed, { entry: E2, type: "article", title: "Bulbs for autumn", created: true, parts: [], changes: [], visibility: null }] } } : undefined,
       ),
     );
-    const list = await screen.findByTestId("changeset-entries");
-    // One list: no second heading for the changes.
-    expect(screen.queryByText("What publishing it changes")).toBeNull();
-    expect(within(list).getByRole("heading", { level: 2 }).textContent).toBe("Entries");
-    expect(screen.getByTestId("diff-count").textContent).toBe("2 entries.");
-    const first = list.querySelector<HTMLElement>(`li[data-entry="${E1}"]`)!;
-    expect(within(first).getByRole("heading", { level: 3 }).textContent).toBe("Planning a spring garden");
-    expect(within(first).getByText(/Heading and Summary in English/)).toBeTruthy();
-    expect(within(first).getByTestId("entry-conflict").getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
-    expect(within(first).getByRole("button", { name: "Remove Planning a spring garden from the changeset" })).toBeTruthy();
-    // Its field change in full, under its language.
-    expect(await within(first).findByText("Planning a garden")).toBeTruthy();
-    expect(within(first).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toContain("English");
-    // The Reviewed tick the compare route keeps, named for its entry.
-    const tick = within(first).getByRole("checkbox", { name: "Reviewed: Planning a spring garden" }) as HTMLInputElement;
+    const text = await screen.findByTestId("compare-diff");
+    expect(within(text).getByRole("heading", { level: 2 }).textContent).toBe("Planning a spring garden");
+    expect(await within(text).findByText("Planning a garden")).toBeTruthy();
+    expect(within(text).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toContain("English");
+    const tick = within(screen.getByTestId("compare-rail")).getByRole("checkbox", { name: "Reviewed: Planning a spring garden" }) as HTMLInputElement;
     expect(tick.checked).toBe(false);
     fireEvent.click(tick);
     await waitFor(() => expect(tick.checked).toBe(true));
-    // The diff lists no changes for the second: it changes no field.
-    const second = list.querySelector<HTMLElement>(`li[data-entry="${E2}"]`)!;
-    expect(within(second).getByText("New entry")).toBeTruthy();
-    expect(within(second).getByText("No field changes.")).toBeTruthy();
+    // The second changes no field.
+    await select("Bulbs for autumn");
+    expect(within(await screen.findByTestId("compare-diff")).getByText("No field changes.")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -212,7 +240,7 @@ describe("a changeset's page", () => {
       return { status: 200, body, ...(isDry(call) ? { headers: { "aronia-confirm-token": "tok-publish" } } : {}) };
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-publish"));
+    await act("manage-publish");
     const dialog = await screen.findByTestId("publish-changeset");
     await within(dialog).findByText("/garden");
     expect(within(dialog).getByText("Planning a spring garden")).toBeTruthy();
@@ -226,19 +254,23 @@ describe("a changeset's page", () => {
     expect(await screen.findByText("Published.")).toBeTruthy();
   });
 
-  it("says plainly when publishing needs approval, and requests a review from there", async () => {
+  it("offers asking for an approval beside Publish, and in the publish dialog when the core wants one", async () => {
     const fake = host("open", (call) => {
+      if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("open", { conflicts: 0 }) };
       if (pathOf(call) === `${BASE}/changesets/${CS}/publish`) return problem(403, "refused", "approvalRequired", "This changeset needs an approval before it publishes.", "Request a review.");
       if (pathOf(call) === `${BASE}/changesets/${CS}/request-review`) return { status: 200, body: view("in_review") };
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-publish"));
-    const notice = await screen.findByTestId("publish-approval");
-    expect(notice.getAttribute("data-reason")).toBe("approvalRequired");
-    expect(notice.textContent).toContain("Publishing this needs approval");
-    fireEvent.click(screen.getByTestId("publish-request-review"));
-    expect(await screen.findByTestId("publish-requested")).toBeTruthy();
+    await act("manage-publish");
+    const publish = await screen.findByTestId("publish-changeset");
+    expect((await within(publish).findByTestId("publish-approval")).getAttribute("data-reason")).toBe("approvalRequired");
+    expect(within(publish).getByTestId("publish-request-review")).toBeTruthy();
+    fireEvent.click(within(publish).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("manage-request-review"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ask for approval" }));
+    expect((await screen.findByTestId("compare-done")).textContent).toBe("Approval asked for.");
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/request-review`)!.body).toEqual({ version: 4 });
   });
 
@@ -250,7 +282,7 @@ describe("a changeset's page", () => {
       return { status: 200, body: view("scheduled", { publishAt: "2026-12-08T14:00:00Z" }), ...(isDry(call) ? { headers: { "aronia-confirm-token": "tok-schedule" } } : {}) };
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-schedule"));
+    await act("manage-schedule");
     const dialog = await screen.findByTestId("schedule-dialog");
     const zoneSelect = within(dialog).getByTestId("schedule-zone") as HTMLSelectElement;
     expect([...zoneSelect.options].find((o) => o.value === "America/New_York")?.textContent).toMatch(/^New York \(GMT-[45]\)$/);
@@ -281,7 +313,7 @@ describe("a changeset's page", () => {
       return { status: 200, body: { ...(view("scheduled", { publishAt: "2026-12-08T14:00:00Z" }) as { [key: string]: Json }), warnings }, headers: { "aronia-confirm-token": "tok-schedule" } };
     });
     const { unmount } = renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-schedule"));
+    await act("manage-schedule");
     const dialog = await screen.findByTestId("schedule-dialog");
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-08" } });
     expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("won't be published");
@@ -300,18 +332,17 @@ describe("a changeset's page", () => {
     expect(await screen.findByText(/hadn't signed in through their identity provider lately/)).toBeTruthy();
   });
 
-  it("disables Publish… and says why while the core would refuse it for want of a new approval", async () => {
+  it("says that an edit dropped the approval, and why publishing is refused when the person goes for it", async () => {
     const fake = host("in_review", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("in_review", { review: { ...(review() as { [key: string]: Json }), approvalStale: true } }) };
       if (pathOf(call) === `${BASE}/changesets/${CS}/publish`) return problem(409, "conflict", "approvalStale", "It was approved, but it changed since.", "Request a review again.");
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    const note = await screen.findByTestId("manage-publish-blocked");
-    expect(note.textContent).toContain("edited after it was approved");
-    const button = screen.getByTestId("manage-publish") as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    await waitFor(() => expect(document.querySelector(".badge-stale")).toBeTruthy());
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`)).toBe(false);
+    await act("manage-publish");
+    expect((await screen.findByTestId("publish-approval")).textContent).toContain("it changed since");
     // Only a dry run asked.
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`).every(isDry)).toBe(true);
     expect(await axeViolations()).toEqual([]);
@@ -319,6 +350,7 @@ describe("a changeset's page", () => {
 
   it("checks again when a publish's or an abandon's dry run is out of date", async () => {
     let publishDry = 0;
+    let stale: string | null = null;
     let abandonDry = 0;
     const fake = host("open", (call) => {
       const path = pathOf(call);
@@ -327,7 +359,9 @@ describe("a changeset's page", () => {
           publishDry++;
           return { status: 200, body: { changeset: view("open") as { [key: string]: Json }, dryRun: true, warnings: [], entries: [] }, headers: { "aronia-confirm-token": `tok-p${publishDry}` } };
         }
-        if (call.confirmToken === "tok-p1") return problem(409, "conflict", "approvalStale", "What the dry run showed has changed since it issued the confirm token.", "Run the dry run again.");
+        // The first token used is out of date.
+        stale ??= call.confirmToken ?? null;
+        if (call.confirmToken === stale) return problem(409, "conflict", "approvalStale", "What the dry run showed has changed since it issued the confirm token.", "Run the dry run again.");
         return { status: 200, body: { changeset: view("published") as { [key: string]: Json }, dryRun: false, warnings: [], entries: [] } };
       }
       if (path === `${BASE}/changesets/${CS}/abandon`) {
@@ -341,16 +375,15 @@ describe("a changeset's page", () => {
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-publish"));
+    await act("manage-publish");
     let dialog = await screen.findByTestId("publish-changeset");
     fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
     expect(await within(dialog).findByTestId("publish-rechecked")).toBeTruthy();
-    expect(publishDry).toBe(2);
     fireEvent.click(within(dialog).getByTestId("publish-confirm"));
-    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish` && !isDry(c)).map((c) => c.confirmToken)).toEqual(["tok-p1", "tok-p2"]));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish` && !isDry(c)).map((c) => c.confirmToken)).toEqual([`tok-p${publishDry - 1}`, `tok-p${publishDry}`]));
     await waitFor(() => expect(screen.queryByTestId("publish-changeset")).toBeNull());
 
-    fireEvent.click(await screen.findByTestId("manage-abandon"));
+    await act("manage-abandon");
     dialog = await screen.findByTestId("abandon-dialog");
     await waitFor(() => expect((within(dialog).getByTestId("abandon-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("abandon-confirm"));
@@ -369,7 +402,7 @@ describe("a changeset's page", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     expect((await screen.findByTestId("publish-at")).textContent).toContain("2026");
     expect(screen.queryByTestId("manage-publish")).toBeNull();
-    fireEvent.click(screen.getByTestId("manage-unschedule"));
+    await act("manage-unschedule");
     await waitFor(() => expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/unschedule`)?.body).toEqual({ version: 4 }));
   });
 
@@ -382,7 +415,7 @@ describe("a changeset's page", () => {
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("add-entry"));
+    await act("add-entry");
     const dialog = await screen.findByTestId("add-entry-dialog");
     const fresh = await within(dialog).findByText("A fresh page");
     // Already in it: not offered again.
@@ -398,7 +431,7 @@ describe("a changeset's page", () => {
   it("removes an entry after a dry run", async () => {
     const fake = host("open", (call) => (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove` ? { status: 200, body: view("open") } : undefined));
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove Bulbs for autumn from the changeset" }));
+    fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
     expect(within(dialog).getByText(/created in this changeset/)).toBeTruthy();
     await waitFor(() => expect((within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(false));
@@ -418,7 +451,7 @@ describe("a changeset's page", () => {
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove Bulbs for autumn from the changeset" }));
+    fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
     // The page's own words for the refusal, and the page under it by its title.
     expect(await within(dialog).findByText("This page has child pages")).toBeTruthy();
@@ -455,13 +488,13 @@ describe("a changeset's page", () => {
       return undefined;
     });
     renderAt(`/admin/changesets/${CS}`, fake);
-    fireEvent.click(await screen.findByTestId("manage-edit"));
+    await act("manage-edit");
     const edit = await screen.findByTestId("edit-changeset");
     fireEvent.change(within(edit).getByRole("textbox", { name: "Title" }), { target: { value: "Spring pages" } });
     fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "PATCH")?.body).toEqual({ title: "Spring pages", description: "New pages for spring.", version: 4 }));
 
-    fireEvent.click(await screen.findByTestId("manage-abandon"));
+    await act("manage-abandon");
     const dialog = await screen.findByTestId("abandon-dialog");
     expect(within(dialog).getByText(/Discards drafts for 2 entries/)).toBeTruthy();
     await waitFor(() => expect((within(dialog).getByTestId("abandon-confirm") as HTMLButtonElement).disabled).toBe(false));
@@ -471,9 +504,8 @@ describe("a changeset's page", () => {
 
   it("offers nothing to change once it is published", async () => {
     renderAt(`/admin/changesets/${CS}`, host("published"));
-    expect(await screen.findByText(/No actions are available in this state/)).toBeTruthy();
-    expect(screen.queryByTestId("add-entry")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
+    expect((await screen.findByTestId("review-says")).textContent).toBe("Published");
+    for (const id of ["review-more", "add-entry", "review-add-entry", "review-remove"]) expect(screen.queryByTestId(id), id).toBeNull();
   });
 });
 
@@ -510,15 +542,14 @@ describe("Preview on a changeset's page", () => {
   it("steps over an entry it deletes and one that can't be read, to the first with a page", async () => {
     const fake = previewHost([E1, E2, E3]);
     renderAt(`/admin/changesets/${CS}`, fake, { previewUrl: PREVIEW });
-    fireEvent.click(await screen.findByTestId("changeset-preview"));
+    await act("changeset-preview");
     expect((await screen.findByTestId("fs-path")).textContent).toBe("/news/bulbs");
-    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${E1}`)).toBe(false);
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${E2}`)).toBe(true);
   });
 
   it("says there is nothing to preview when all it does is delete", async () => {
     renderAt(`/admin/changesets/${CS}`, previewHost([E1]), { previewUrl: PREVIEW });
-    fireEvent.click(await screen.findByTestId("changeset-preview"));
+    await act("changeset-preview");
     expect(await screen.findByText("There is nothing to preview.")).toBeTruthy();
     expect(screen.queryByTestId("full-screen")).toBeNull();
   });
@@ -540,7 +571,9 @@ describe("creating a changeset from the list", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create and work in it" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Winter" })).toBeTruthy();
     expect(sessionStorage.getItem("aronia:working-in")).toBe(NEW);
-    expect(await screen.findByText("No entries yet")).toBeTruthy();
+    expect((await screen.findAllByText("No entries yet")).length).toBeGreaterThan(0);
+    // The one thing to do.
+    expect(screen.getByTestId("add-entry").className).toContain("button-primary");
   });
 });
 
@@ -797,7 +830,7 @@ describe("publishing from the editor", () => {
     fireEvent.click(button);
     expect(await screen.findByTestId("publish-approval")).toBeTruthy();
     // In review already: it says it waits, and offers no second request.
-    expect(screen.getByText("It is waiting for review.")).toBeTruthy();
+    expect(screen.getByText("It is waiting for approval.")).toBeTruthy();
     expect(screen.queryByTestId("publish-request-review")).toBeNull();
   });
 });

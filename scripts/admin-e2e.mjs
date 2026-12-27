@@ -212,7 +212,8 @@ try {
   };
   /** Clicks Approve; follows the step-up page if the host asks for it; waits until the page says it's approved. */
   const approve = async () => {
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByTestId("compare-approve").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await page.getByTestId("compare-approve-submit").and(page.locator(":enabled")).click({ timeout: 15_000 });
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
       page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
@@ -260,7 +261,7 @@ try {
     if ((await text('[data-field="body"] .rich-diff .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
     await expectText('[data-field="body"] .rich-diff .block-removed', "The old text.");
     await expectText('[data-testid="state"]', "In review");
-    await expectText(".history", "Review requested");
+    await expectText(".history", "Asked for approval");
     await page.screenshot({ path: join(shots, "review.png"), fullPage: true });
     ok("the approval page shows the diff: the heading before and after, the body rendered with the removed and added blocks marked");
 

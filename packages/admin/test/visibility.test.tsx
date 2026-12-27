@@ -185,7 +185,7 @@ describe("the changeset review's visibility row", () => {
       );
       return { ...answer, body: { ...body, entries } as Json };
     });
-    renderAt(`/admin/changesets/${changesets.april}`, host);
+    renderAt(`/admin/changesets/${changesets.april}?entry=${ids.board}`, host);
     const row = await screen.findByTestId("review-visibility");
     expect(row.textContent).toContain("Its new place changes who may read it");
     expect(row.textContent).not.toContain("→");

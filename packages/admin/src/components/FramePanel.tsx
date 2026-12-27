@@ -36,6 +36,8 @@ export interface PanelState {
   setOpen: (open: boolean) => void;
   /** Shows a tab. `quietly`: without the focus going into what it shows (moving along the tabs with the arrow keys). */
   select: (tab: PanelTab, quietly?: boolean) => void;
+  /** Shows a page's tab in place of the person's own, until null or they pick another. Not while the assistant is open. */
+  lend: (tab: PanelTab | null) => void;
   /** Puts the panel back as it was, leaving the focus alone. */
   restore: (open: boolean, tab: PanelTab) => void;
 }
@@ -72,7 +74,8 @@ export function usePanel(): PanelState {
     readFor.current = user;
     setChoice(first);
   }, [user]);
-  const tab: PanelTab = choice.tab === "assistant" && !available ? "site" : choice.tab;
+  const [lent, setLent] = useState<PanelTab | null>(null);
+  const tab: PanelTab = lent ?? (choice.tab === "assistant" && !available ? "site" : choice.tab);
   const open = beside ? choice.open : over;
   const tabs = useMemo<readonly PanelTab[]>(() => (available ? ["site", "today", "assistant"] : ["site", "today"]), [available]);
 
@@ -80,10 +83,11 @@ export function usePanel(): PanelState {
   const show = useCallback(
     (nextOpen: boolean, nextTab: PanelTab) => {
       if (!beside) setOver(nextOpen);
-      const next = { open: beside ? nextOpen : choice.open, tab: nextTab };
+      if (lent !== null && nextTab !== lent) setLent(null);
+      const next = { open: beside ? nextOpen : choice.open, tab: nextTab === lent ? choice.tab : nextTab };
       if (next.open !== choice.open || next.tab !== choice.tab) change(next);
     },
-    [beside, choice, change],
+    [beside, choice, change, lent],
   );
   const setAssistant = assistant?.setOpen;
   const select = useCallback(
@@ -114,6 +118,7 @@ export function usePanel(): PanelState {
   const shown = open && tab === "assistant";
   const latest = useRef({ show, shown });
   latest.current = { show, shown };
+  const lend = useCallback((next: PanelTab | null) => setLent(latest.current.shown ? null : next), []);
   useEffect(() => {
     if (asked && !latest.current.shown) latest.current.show(true, "assistant");
   }, [asked]);
@@ -124,7 +129,7 @@ export function usePanel(): PanelState {
     if (shown !== asked) setAssistant?.(shown, true);
   }, [shown, asked, setAssistant]);
 
-  return { open, beside, tab, tabs, setOpen, select, restore };
+  return { open, beside, tab, tabs, setOpen, select, restore, lend };
 }
 
 const TAB_LABELS = { site: "panel.site", today: "panel.today", assistant: "assistant.open" } as const;

@@ -227,9 +227,9 @@ describe("roles that don't count in this session", () => {
     expect((await screen.findByTestId("roles-not-counting", {}, { timeout: 4000 })).textContent).toContain("Sign in through Example SSO again");
   });
 
-  it.each(["/admin/preview?site=main&layer=shared&path=/", "/admin/changesets/019b1c9e-0000-7000-8000-0000000000c1/compare"])("are named where a page without the frame has nothing to show (%s)", async (path) => {
+  it("are named where a page without the frame has nothing to show", async () => {
     const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["changesets.get"], signInAgain: [{ provider: "Example SSO" }] }) } : undefined));
-    renderAt(path, fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    renderAt("/admin/preview?site=main&layer=shared&path=/", fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
     const notice = await screen.findByTestId("roles-not-counting");
     expect(screen.queryByTestId("bar")).toBeNull();
     expect(notice.closest("main")).not.toBeNull();
