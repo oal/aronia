@@ -31,7 +31,7 @@ export type RichTextMarks = { [K in Mark["type"]]?: ComponentType<{ mark: Extrac
 export type RichTextNodes = { [K in BlockNode["type"]]?: ComponentType<{ node: Extract<BlockNode, { type: K }>; children: ReactNode }> };
 
 type RichTextBaseProps<C extends ComponentLike> = {
-  value: RichTextValue<C>;
+  value: RichTextValue<C> | null | undefined;
   marks?: RichTextMarks;
   nodes?: RichTextNodes;
   /** Wraps the content in a `<div>` with this class; without it the content renders as a fragment. */
@@ -61,7 +61,7 @@ export type RichTextProps<C extends ComponentLike> = RichTextBaseProps<C> & ([C]
 export function RichText<C extends ComponentLike = never>(props: RichTextProps<C>): ReactNode {
   const { value, className } = props;
   const active = usePreview() !== null;
-  if (value.content.length === 0) return null;
+  if (!value || value.content.length === 0) return null;
   const context: Context = {
     components: props.components as Components | undefined,
     edit: (node) => componentEdit(props.of, props.field, node.attrs.key, node.attrs.sys, active),

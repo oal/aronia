@@ -20,7 +20,7 @@ export function DocPage({ entry, page }: TemplateProps<Schema, "docPage">) {
         {(summary !== null || preview) && (
           <p className="summary" {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
         )}
-        {author !== null && (
+        {author && (
           <p className="byline">
             <span className="author">{`${words.by} ${author.sys.title ?? ""}`}</span>
           </p>
@@ -30,10 +30,10 @@ export function DocPage({ entry, page }: TemplateProps<Schema, "docPage">) {
         <RichText value={body} />
         <FieldHint of={entry} field="body" />
       </div>
-      {tags.length > 0 && (
+      {(tags ?? []).length > 0 && (
         <footer className="article-footer">
           <ul className="tags" aria-label={words.tags}>
-            {tags.map((tag) => (
+            {(tags ?? []).map((tag) => (
               <li key={tag.id}>{tag.sys.title}</li>
             ))}
           </ul>

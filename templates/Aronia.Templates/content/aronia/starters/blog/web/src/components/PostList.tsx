@@ -28,7 +28,7 @@ function Card({ post, lead, onOpen }: { post: PostCard; lead: boolean; onOpen: P
   const editable = useEditable();
   return (
     <article className={lead ? "post lead" : "post"}>
-      {hero === null ? (
+      {hero == null ? (
         <p className="no-image" {...editable(post, "summary")}>
           {summary}
         </p>
@@ -51,7 +51,7 @@ function Card({ post, lead, onOpen }: { post: PostCard; lead: boolean; onOpen: P
             {heading}
           </EntryLink>
         </h2>
-        {hero !== null && (
+        {hero != null && (
           <p className="muted" {...editable(post, "summary")}>
             {summary}
           </p>
