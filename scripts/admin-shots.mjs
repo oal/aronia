@@ -2524,6 +2524,9 @@ export async function stegaFlow({ browser, host, storageState, out, dev, article
 
   // 3. Clicked, the bar says whose it is, and its button opens the author at Name.
   await card.click();
+  await a.page.getByTestId("editor-edit-other").waitFor({ timeout: 10_000 }).catch(() => fail("clicking the author card showed no note"));
+  await check(a.page, a.errors, "the note on another entry's region (en, light, desktop)");
+  await shoot(a.page, "other-entry-en-light-desktop");
   await a.page.getByTestId("editor-edit-other").click({ timeout: 10_000 }).catch(() => fail("clicking the author card didn't say it belongs to the author"));
   await a.page.waitForURL((url) => url.pathname.endsWith(`/entries/${author}`), { timeout: 15_000 }).catch(() => fail(`clicking the author card didn't open the author (at ${a.page.url()})`));
   await until("clicking the author card didn't focus the author's Name", async () => (await focusedPath(a.page)) === "name");
