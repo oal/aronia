@@ -25,6 +25,7 @@ import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
 import { MoveDialog, type Moved, type Moving } from "./MoveDialog.js";
 import { MoveConfirmDialog, useMoveConfirmation, type MoveOutcome } from "./moveFlow.js";
 import { NewEntryDialog } from "./NewEntry.js";
+import { describeProblem } from "../../api.js";
 import { LeaseAvatars, LocaleStatuses } from "./parts.js";
 import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
 import { TOP, treeStoreFor, type TreeNode, type TreeScope } from "./treeStore.js";
@@ -40,11 +41,27 @@ export const PANEL_LEVEL = 40;
 /** How long the panel's tree stands before it is read again when the window or the tab comes back. */
 const PANEL_STALE_MS = 30_000;
 
+/** How long a row that should have the focus is waited for once what brings it is read. */
+const FOCUS_WAIT_MS = 1_000;
+
 /** The pages open in the tree, kept by whoever outlives it (a change of layer draws a new tree). */
 export interface Expansion {
   keys: ReadonlySet<Key> | null;
   set: Dispatch<SetStateAction<ReadonlySet<Key> | null>>;
 }
+
+/** What the panel remembers of its tree while another layer's is drawn. */
+export interface TreeMemory {
+  /** The pages the person folded: nothing but the person, or a page opened under them, opens them again. */
+  readonly folded: Set<string>;
+  /** The page on the stage as it was last brought into view. */
+  revealed: string | null;
+  /** The rows that were in view as the last tree went, with how far down each was. */
+  inView: readonly (readonly [string, number])[] | null;
+}
+
+/** What is said at the tree's lower edge, and the page it is about. */
+type Said = { id: string; error: unknown } | { id: string; title: string; changeset: { id: string; title: string } };
 
 /** What the row's menu or a shortcut asked for. */
 type Pending = { kind: "action"; action: EntryAction; node: TreeNode } | { kind: "move"; node: TreeNode } | { kind: "child"; node: TreeNode };
@@ -56,6 +73,8 @@ export interface PageTreeProps {
   expansion: Expansion;
   /** The page whose level is shown (a long section on the stage); the whole site without one. */
   root?: string | null;
+  /** What is remembered from tree to tree (the panel's). */
+  memory?: TreeMemory;
   /** The entry on the stage. */
   openId?: string | null;
   /** The locale the page on the stage is in: a page picked opens in it where it has it. */
@@ -72,7 +91,7 @@ export function PageTree(props: PageTreeProps) {
   return <TreeOf key={`${site}|${changeset ?? ""}|${locale ?? ""}|${props.root ?? ""}`} {...props} />;
 }
 
-function TreeOf({ model, scope, variant, expansion, root = null, openId = null, keepLocale = null, shown = true, onPick }: PageTreeProps) {
+function TreeOf({ model, scope, variant, expansion, root = null, memory: given, openId = null, keepLocale = null, shown = true, onPick }: PageTreeProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -86,6 +105,8 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
   const expanded: ReadonlySet<Key> = expansion.keys ?? NONE;
   const { set: setKeys } = expansion;
+  const [own] = useState<TreeMemory>(() => ({ folded: new Set(), revealed: null, inView: null }));
+  const memory = given ?? own;
   const setExpanded = useCallback((next: (keys: ReadonlySet<Key>) => ReadonlySet<Key>) => setKeys((keys) => next(keys ?? NONE)), [setKeys]);
   const latestKeys = useRef(expansion.keys);
   latestKeys.current = expansion.keys;
@@ -111,13 +132,13 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   const [cut, setCut] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [problem, setProblem] = useState<unknown>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const [recorded, setRecorded] = useState<{ title: string; changeset: { id: string; title: string } } | null>(null);
   const flow = useMoveConfirmation();
   const adding = useAddToChangeset(scope.changeset);
   const treeRef = useRef<HTMLDivElement>(null);
-  const focusAfter = useRef<string | null>(null);
+  /** The row to focus once it shows; `id` is null until it is known which. */
+  const focusAfter = useRef<{ id: string | null } | null>(null);
   const mayMove = mayRun(access.data, "entries.move");
   const mayCreate = mayRun(access.data, "entries.create");
   // What the actor may do with each page where this view has it (the core's answer under grant limits, else access.mine's).
@@ -149,19 +170,52 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
     setAnnouncement((current) => (current === message ? `${message} ` : message));
   };
 
-  const focusRow = (id: string) => {
-    focusAfter.current = id;
+  const giveFocus = useCallback(() => {
+    const id = focusAfter.current?.id ?? null;
+    const row = id === null ? null : rowOf(treeRef.current, id);
+    if (!row) return;
+    focusAfter.current = null;
+    row.focus();
+  }, []);
+  /**
+   * After a change, focus goes to the page it was about (where it moved to), or to what `pick` answers once `read` is
+   * done. It is given up when the row still doesn't show then, and when the person does something else.
+   */
+  const focusRow = (pick: string | (() => string | null), read: Promise<unknown> = Promise.resolve()) => {
+    const request: { id: string | null } = { id: typeof pick === "string" ? pick : null };
+    focusAfter.current = request;
+    const then = () => {
+      if (focusAfter.current !== request) return;
+      if (typeof pick === "function") request.id = pick();
+      giveFocus();
+      setTimeout(() => {
+        if (focusAfter.current === request) focusAfter.current = null;
+      }, FOCUS_WAIT_MS);
+    };
+    void read.then(then, then);
   };
-  // After a change has rendered, focus goes to the page it was about (where it moved to).
+  useEffect(giveFocus);
   useEffect(() => {
-    const id = focusAfter.current;
-    if (id === null) return;
-    const row = treeRef.current?.querySelector<HTMLElement>(`[role="row"][data-key="${CSS.escape(id)}"]`);
-    if (row) {
+    const giveUp = () => {
       focusAfter.current = null;
-      row.focus();
-    }
-  });
+    };
+    document.addEventListener("pointerdown", giveUp, true);
+    document.addEventListener("keydown", giveUp, true);
+    return () => {
+      document.removeEventListener("pointerdown", giveUp, true);
+      document.removeEventListener("keydown", giveUp, true);
+    };
+  }, []);
+
+  const clearNotice = () => {
+    setNotice(null);
+    adding.clear();
+  };
+  /** A problem in words: what didn't happen, why, and what to do. */
+  const announceProblem = (what: string, error: unknown) => {
+    const view = describeProblem(error, i18n);
+    announce([what, view.message, view.hint].filter((part) => part).map((part) => String(part).replace(/[.\s]+$/, "")).join(". ") + ".");
+  };
 
   const open = (node: TreeNode) => {
     // The locale the page on the stage is in, where this one has it.
@@ -180,12 +234,10 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   };
 
   const expand = async (id: string) => {
+    memory.folded.delete(id);
     setExpanded((keys) => new Set(keys).add(id));
     await store.load(id);
   };
-  /** A page further down than the panel shows of its level stays in view once something was done with it. */
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
-
   const describe = (placement: Placement): string => {
     const target = titleOf(store.node(placement.target));
     if (placement.kind === "on") return t("content.tree.movedUnder", { target });
@@ -199,15 +251,14 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
       announce(t("content.tree.notHere", { title: titleOf(node) }));
       return;
     }
-    setProblem(null);
-    setRecorded(null);
+    clearNotice();
     const newParent = placement.kind === "on" ? placement.target : (store.find(placement.target)?.parent ?? null);
     let outcome: MoveOutcome;
     try {
       outcome = await flow.run(id, titleOf(node), moveInput(placement, store.find, scope.changeset));
     } catch (error) {
-      setProblem(error);
-      announce(t("content.tree.moveRefused", { title: titleOf(node) }));
+      setNotice({ id, error });
+      announceProblem(t("content.tree.moveRefused", { title: titleOf(node) }), error);
       return;
     }
     if (outcome.kind === "cancelled") {
@@ -224,7 +275,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   const settled = async (id: string, title: string, parent: string | null, outcome: Exclude<MoveOutcome, { kind: "cancelled" }>, message: string) => {
     setCut(null);
     if (outcome.kind === "recorded") {
-      setRecorded({ title, changeset: outcome.changeset });
+      setNotice({ id, title, changeset: outcome.changeset });
       announce(t("content.tree.recorded", { title, changeset: outcome.changeset.title }));
       focusRow(id);
       return;
@@ -232,7 +283,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
     await store.refresh();
     if (parent !== null) await expand(parent);
     if (store.node(id)) {
-      setKept((ids) => new Set(ids).add(id));
+      void store.keep(id);
       announce(message);
       focusRow(id);
     } else {
@@ -242,8 +293,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   };
 
   const afterMoveDialog = (moving: Moving, moved: Moved) => {
-    setProblem(null);
-    setRecorded(null);
+    clearNotice();
     return settled(moving.id, moving.title, moved.parent, moved.outcome, t("content.tree.moved", { title: moving.title }));
   };
 
@@ -308,11 +358,8 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
         if (cut) void move(cut, { kind: "after", target: node.id });
         break;
       case "addToChangeset":
-        void adding.add(node.id).then(async (ok) => {
-          if (!ok) return;
-          await store.refresh();
-          announce(t("shared.added", { title: titleOf(node) }));
-        });
+        clearNotice();
+        void adding.add(node.id).then((ok) => (ok ? announce(t("shared.added", { title: titleOf(node) })) : undefined));
         break;
       case "duplicate":
       case "unpublish":
@@ -405,12 +452,56 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
       store.release("stage");
       return;
     }
+    // In another layer the same page keeps the scroll, and what the person folded.
+    const fresh = memory.revealed !== openId;
+    memory.revealed = openId;
     void store.reveal("stage", openId).then((above) => {
       if (above === null) return;
-      if (above.length > 0) setExpanded((keys) => (above.every((id) => keys.has(id)) ? keys : new Set([...keys, ...above])));
-      setToShow(openId);
+      if (fresh) for (const id of above) memory.folded.delete(id);
+      const closed = above.filter((id) => !memory.folded.has(id));
+      if (closed.length > 0) setExpanded((keys) => (closed.every((id) => keys.has(id)) ? keys : new Set([...keys, ...closed])));
+      if (fresh) setToShow(openId);
     });
-  }, [panel, shown, openId, store, setExpanded]);
+  }, [panel, shown, openId, store, setExpanded, memory]);
+  // Moved by someone else under a folded page, it shows again; under one the person folded, that page's row says so.
+  const above = panel && openId !== null ? store.above(openId) : [];
+  const toOpen = above.filter((id) => !expanded.has(id) && !memory.folded.has(id)).join(" ");
+  useEffect(() => {
+    if (toOpen === "" || !shown || expansion.keys === null) return;
+    const ids = toOpen.split(" ");
+    setExpanded((keys) => new Set([...keys, ...ids]));
+    for (const id of ids) void store.load(id);
+  }, [toOpen, shown, expansion.keys, setExpanded, store]);
+  const inside = above.findLast((id) => !expanded.has(id)) ?? null;
+  // Another layer's tree begins where this one was scrolled to, at the first row in view that it has too.
+  useLayoutEffect(() => {
+    if (!panel) return;
+    const tree = treeRef;
+    return () => {
+      memory.inView = rowsInView(tree.current);
+    };
+  }, [panel, memory]);
+  const placing = useRef(true);
+  useLayoutEffect(() => {
+    if (!panel || !shown || !placing.current || memory.inView === null) return;
+    const seen = memory.inView.find(([id]) => rowOf(treeRef.current, id));
+    if (seen) keepAt(rowOf(treeRef.current, seen[0])!, seen[1]);
+    const read = store.level(from);
+    if (read && !read.loading && [...expanded].every((id) => !store.level(String(id))?.loading)) {
+      placing.current = false;
+      memory.inView = null;
+    }
+  });
+  useEffect(() => {
+    const stop = () => {
+      placing.current = false;
+    };
+    const events = ["wheel", "pointerdown", "keydown"] as const;
+    for (const name of events) document.addEventListener(name, stop, { capture: true, passive: true });
+    return () => {
+      for (const name of events) document.removeEventListener(name, stop, { capture: true });
+    };
+  }, []);
   useLayoutEffect(() => {
     if (toShow === null || !shown) return;
     const row = rowOf(treeRef.current, toShow);
@@ -438,23 +529,26 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   const tip = useWholeTitle();
   const top = store.level(from);
   /** What shows of a level, and the row that leads to the rest of it (null: all of it shows). */
-  const cutOff = (parent: string): { items: readonly TreeNode[]; all: string | null } => {
+  const cutOff = (parent: string): { items: readonly TreeNode[]; all: string | null; unread: boolean } => {
     const level = store.level(parent);
     const items = level?.items ?? [];
-    if (!panel) return { items, all: null };
+    if (!panel) return { items, all: null, unread: false };
     const pinned = store.pinnedIn(parent);
     const whole = level !== undefined && level.next === null;
-    if (items.length <= PANEL_LEVEL && whole) return { items: [...items, ...pinned], all: null };
-    const stays = (n: TreeNode) => n.id === openId || n.id === cut || kept.has(n.id) || expanded.has(n.id) || marksOf(n, scope.changeset).some((m) => m.edit);
+    if (items.length <= PANEL_LEVEL && whole) return { items: [...items, ...pinned], all: null, unread: false };
+    const stays = (n: TreeNode) => n.id === openId || n.id === inside || n.id === cut || store.keeps(n.id) || expanded.has(n.id) || marksOf(n, scope.changeset).some((m) => m.edit);
+    const count = whole ? { count: items.length, more: false } : (level?.count ?? null);
     const name = parent === TOP ? null : titleOf(store.node(parent));
     return {
       items: [...items.slice(0, PANEL_LEVEL), ...items.slice(PANEL_LEVEL).filter(stays), ...pinned],
-      all: whole ? t("content.tree.allCount", { count: i18n.number(items.length) }) : name === null ? t("content.tree.allPages") : t("content.tree.allUnder", { title: name }),
+      all: count !== null ? t(count.more ? "content.tree.allOver" : "content.tree.allCount", { count: i18n.number(count.count) }) : name === null ? t("content.tree.allPages") : t("content.tree.allUnder", { title: name }),
+      // Edits are known among the pages read, not among the rest.
+      unread: !whole,
     };
   };
   const renderLevel = (parent: string): ReactNode[] => {
     const level = store.level(parent);
-    const { items, all } = cutOff(parent);
+    const { items, all, unread } = cutOff(parent);
     const rows: ReactNode[] = items.map((node) => {
       const rights = rightsOf(node);
       const readOnly = !writes(rights);
@@ -467,7 +561,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
       const front = parent === TOP && items.length === 1;
       const icon: IconName = front ? "home" : node.hasChildren ? "folder" : "content";
       // The name says what the marks say, after the title: type-ahead goes by the title alone.
-      const name = [title, ...marks.map((m) => t(m.words)), ...(readOnly ? [t("content.tree.readOnly")] : []), ...(cut === node.id ? [t("content.tree.cut")] : [])].join(", ");
+      const name = [title, ...marks.map((m) => t(m.words)), ...(node.id === inside ? [t("content.tree.openInside")] : []), ...(readOnly ? [t("content.tree.readOnly")] : []), ...(cut === node.id ? [t("content.tree.cut")] : [])].join(", ");
       return (
         <TreeItem
           key={node.id}
@@ -475,7 +569,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
           textValue={title}
           aria-label={name}
           hasChildItems={node.hasChildren}
-          className={`tree-item${isOpen ? " tree-item-open" : ""}`}
+          className={`tree-item${isOpen ? " tree-item-open" : ""}${node.id === inside ? " tree-item-inside" : ""}`}
           onAction={() => open(node)}
           onPointerEnter={(e) => (e.pointerType === "touch" ? undefined : tip.show(e.currentTarget as HTMLElement))}
           onPointerLeave={tip.hide}
@@ -556,15 +650,18 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
         </TreeItem>
       );
     });
-    const status = (key: string, words: string, className: string, drawn: ReactNode, onAction?: () => void) => (
-      <TreeItem key={`${key}:${parent}`} id={`${key}:${parent}`} textValue={words} className="tree-item tree-item-status" {...(onAction ? { onAction } : {})}>
+    const status = (key: string, words: string, className: string, drawn: ReactNode, onAction?: () => void, note?: string) => (
+      <TreeItem key={`${key}:${parent}`} id={`${key}:${parent}`} textValue={words} aria-label={note ? `${words}, ${note}` : words} className="tree-item tree-item-status" {...(onAction ? { onAction } : {})}>
         <TreeItemContent>
           {({ level: depth }) => (
             <div className={`tree-row tree-row-status ${className}`} data-testid={`tree-${key}`}>
               <Guides depth={depth} />
               <span className="tree-chevron-space" aria-hidden="true" />
               {drawn}
-              <span className="tree-status-text">{words}</span>
+              <span className="tree-status-text">
+                {words}
+                {note ? <span className="tree-status-note">{note}</span> : null}
+              </span>
             </div>
           )}
         </TreeItemContent>
@@ -577,7 +674,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
         status("all", all, "tree-row-more", <Icon name="list" />, () => {
           void navigate({ to: "/content", search: parent === TOP ? {} : { under: parent } });
           onPick?.();
-        }),
+        }, unread ? t("content.tree.furtherEdits") : undefined),
       );
     else if (level.next) rows.push(status("more", t("content.tree.more"), "tree-row-more", <Icon name="chevronDown" />, () => void store.load(parent, true)));
     return rows;
@@ -587,29 +684,22 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
   const childParent: FixedParent | undefined = pending?.kind === "child" ? { id: pending.node.id, label: titleOf(pending.node) } : undefined;
 
   const helping = cut !== null || dragging;
+  const saying: Said | null = notice ?? (adding.error ? { id: adding.error.entry, error: adding.error.error } : null);
+  // A failed Add to changeset is known here once it has rendered.
+  const failed = useRef<unknown>(null);
+  useEffect(() => {
+    if (failed.current === adding.error) return;
+    failed.current = adding.error;
+    if (adding.error) announceProblem(t("content.tree.addRefused", { title: titleOf(store.node(adding.error.entry)) }), adding.error.error);
+  });
+  // Rows brought into view stand clear of what is stuck to the lower edge.
+  const footRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    treeRef.current?.style.setProperty("--tree-foot", `${footRef.current?.offsetHeight ?? 0}px`);
+  });
 
   return (
     <div className={`content-tree content-tree-${variant}`}>
-      {problem ? (
-        <div className="content-problem">
-          <ProblemNotice error={problem} changeset={scope.changeset} />
-        </div>
-      ) : null}
-      {adding.error ? (
-        <div className="content-problem">
-          <ProblemNotice error={adding.error.error} />
-        </div>
-      ) : null}
-      {recorded ? (
-        <div className="content-problem">
-          <Notice tone="info" role="status" testId="move-recorded">
-            {t("content.tree.recorded", { title: recorded.title, changeset: recorded.changeset.title })}{" "}
-            <Link to="/changesets/$id" params={{ id: recorded.changeset.id }}>
-              {t("content.tree.openChangeset")}
-            </Link>
-          </Notice>
-        </div>
-      ) : null}
       {top === undefined || (top.loading && top.items.length === 0) ? (
         <Loading label={t("common.loading")} />
       ) : top.error && top.items.length === 0 ? (
@@ -645,7 +735,12 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
             className="tree"
             expandedKeys={expanded}
             onExpandedChange={(keys) => {
-              for (const key of keys) if (!expanded.has(key)) void store.load(String(key));
+              for (const key of keys) {
+                if (expanded.has(key)) continue;
+                memory.folded.delete(String(key));
+                void store.load(String(key));
+              }
+              for (const key of expanded) if (!keys.has(key)) memory.folded.add(String(key));
               setExpanded(() => new Set(keys));
             }}
             dragAndDropHooks={dragAndDropHooks}
@@ -654,21 +749,51 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
             {renderLevel(from)}
           </Tree>
           {/* After the last row and stuck to the lower edge: no row moves as it appears. */}
-          {helping ? (
-            <div className="tree-help" data-testid="tree-help">
-              <p>{cut !== null ? t("content.tree.cutHelp", { title: titleOf(store.node(cut)) }) : t("content.tree.dragHelp")}</p>
-              {cut !== null ? (
-                <Button
-                  size="sm"
-                  onPress={() => {
-                    const was = cut;
-                    setCut(null);
-                    announce(t("content.tree.cutCancelled"));
-                    focusRow(was);
-                  }}
-                >
-                  {t("common.cancel")}
-                </Button>
+          {helping || saying ? (
+            <div className="tree-foot" ref={footRef}>
+              {saying ? (
+                <div className="tree-notice" data-testid="tree-notice">
+                  {"error" in saying ? (
+                    <ProblemNotice error={saying.error} changeset={scope.changeset} says />
+                  ) : (
+                    <Notice tone="info" testId="move-recorded">
+                      <p>
+                        {t("content.tree.recorded", { title: saying.title, changeset: saying.changeset.title })}{" "}
+                        <Link to="/changesets/$id" params={{ id: saying.changeset.id }}>
+                          {t("content.tree.openChangeset")}
+                        </Link>
+                      </p>
+                    </Notice>
+                  )}
+                  <AriaButton
+                    className="icon-button tree-notice-close"
+                    aria-label={t("common.close")}
+                    onPress={() => {
+                      clearNotice();
+                      focusRow(saying.id);
+                    }}
+                  >
+                    <Icon name="close" />
+                  </AriaButton>
+                </div>
+              ) : null}
+              {helping ? (
+                <div className="tree-help" data-testid="tree-help">
+                  <p>{cut !== null ? t("content.tree.cutHelp", { title: titleOf(store.node(cut)) }) : t("content.tree.dragHelp")}</p>
+                  {cut !== null ? (
+                    <Button
+                      size="sm"
+                      onPress={() => {
+                        const was = cut;
+                        setCut(null);
+                        announce(t("content.tree.cutCancelled"));
+                        focusRow(was);
+                      }}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -693,7 +818,10 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
         scope={{ model, site: scope.site, changeset: scope.changeset, locale: scope.locale }}
         parent={childParent}
         heading={t("content.tree.newChild")}
-        onCreated={onPick}
+        onCreated={(id) => {
+          void store.keep(id);
+          onPick?.();
+        }}
       />
       <EntryActionDialog
         action={pending?.kind === "action" ? pending.action : null}
@@ -703,11 +831,20 @@ function TreeOf({ model, scope, variant, expansion, root = null, openId = null, 
         page
         onClose={() => setPending(null)}
         onDone={(action, result) => {
-          void client.invalidateQueries({ queryKey: ["content"] });
+          // The next row, the one before it or the page above, for when the deleted one is gone.
+          const parent = pendingNode ? (store.find(pendingNode.id)?.parent ?? null) : null;
+          const rows = cutOff(parent ?? TOP).items;
+          const index = rows.findIndex((n) => n.id === pendingNode?.id);
+          const beside = (index < 0 ? undefined : (rows[index + 1] ?? rows[index - 1]))?.id ?? parent;
+          const read = client.invalidateQueries({ queryKey: ["content"] });
           announce(t("content.action.done", { title: titleOf(pendingNode) }));
-          if (action === "delete" && pendingNode && pendingNode.id === openId) leave(pendingNode);
-          if (action === "duplicate") focusRow(result.entry.id);
-          else if (pendingNode) focusRow(pendingNode.id);
+          if (action === "duplicate") {
+            const copy = result.entry.id;
+            focusRow(copy, Promise.all([read, store.keep(copy)]));
+          } else if (action === "delete" && pendingNode) {
+            if (pendingNode.id === openId) leave(pendingNode);
+            else focusRow(() => (store.node(pendingNode.id) ? pendingNode.id : beside), read);
+          } else if (pendingNode) focusRow(pendingNode.id, read);
         }}
       />
     </div>
@@ -754,11 +891,11 @@ interface RowMark {
   testId?: string;
 }
 
-/** What a row marks: an edit in the shared draft, one in the changeset, and a page that isn't on the site. */
+/** What a row marks: an edit in the shared draft, one in the changeset, and a page that isn't on the site, which is all draft. */
 function marksOf(node: TreeNode, changeset: string | null): RowMark[] {
   const marks: RowMark[] = [];
   const changed = node.status === "changed" || node.statuses.some((s) => s.status === "changed");
-  if (!onSite(node)) marks.push({ icon: "notOnSite", words: "content.tree.notOnSite", testId: "tree-off" });
+  if (!onSite(node)) marks.push({ icon: "notOnSite", words: "content.tree.notOnSite", edit: true, testId: "tree-off" });
   if (sharedOnly(node, changeset)) marks.push({ icon: "pencil", words: "shared.only", tone: "shared", edit: true, testId: "shared-only" });
   else if (changeset === null) {
     if (changed) marks.push({ icon: "pencil", words: "content.tree.editedShared", tone: "shared", edit: true, testId: "tree-edited" });
@@ -774,6 +911,29 @@ const NONE: ReadonlySet<Key> = new Set();
 
 function rowOf(tree: HTMLElement | null, id: string): HTMLElement | null {
   return tree?.querySelector<HTMLElement>(`[role="row"][data-key="${CSS.escape(id)}"]`) ?? null;
+}
+
+/** What scrolls an element, or null when nothing around it does. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let at = el.parentElement; at; at = at.parentElement) if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  return null;
+}
+
+/** The rows in view in a tree that is scrolled down, with how far each is below the top of what scrolls; else null. */
+function rowsInView(tree: HTMLElement | null): readonly (readonly [string, number])[] | null {
+  const scroller = tree ? scrollerOf(tree) : null;
+  if (!tree || !scroller || scroller.scrollTop === 0) return null;
+  const box = scroller.getBoundingClientRect();
+  return [...tree.querySelectorAll<HTMLElement>('[role="row"][data-key]')].flatMap((row) => {
+    const at = row.getBoundingClientRect();
+    return at.top >= box.top && at.bottom <= box.bottom ? [[row.dataset["key"] ?? "", at.top - box.top] as const] : [];
+  });
+}
+
+/** Scrolls so that a row is as far below the top of what scrolls as it was. */
+function keepAt(row: HTMLElement, top: number): void {
+  const scroller = scrollerOf(row);
+  if (scroller) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - top;
 }
 
 /** Whether the keyboard is on the row itself (a focus the person can see). */

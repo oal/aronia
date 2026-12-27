@@ -3521,6 +3521,62 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await two.context.close();
   await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: shared0 } });
   await asOla("POST", `changesets/${layer}/abandon`, {});
+  // 13. A long section in the panel, scrolled: a move the core refuses says why where the person is, and choosing another
+  // layer keeps the scroll. A page at the address a move would give stands in the way.
+  const publishedPage = async (parent, slug, heading) => {
+    const id = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent, locale: "en", fields: { slug, heading } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return id;
+  };
+  const section = await publishedPage(home.id, "plant-stories", "Plant stories");
+  for (let n = 1; n <= 30; n++) await publishedPage(section, `story-${n}`, `Story ${n}`);
+  const archive = await publishedPage(home.id, "story-archive", "Story archive");
+  await publishedPage(archive, "story-30", "An older story");
+  const long = await open();
+  await openTree(long.page);
+  await long.page.goto(`${host}/admin/`);
+  await panelRow(long.page, "Plant stories").getByRole("button", { name: /^Show the pages under/ }).click();
+  await panelRow(long.page, "Story 30").focus();
+  await long.page.keyboard.press("Control+x");
+  await panelRow(long.page, "Story archive").focus();
+  await long.page.keyboard.press("Control+v");
+  const refusal = long.page.getByTestId("tree-notice");
+  await refusal.waitFor({ timeout: 15_000 }).catch(() => fail("a refused move says nothing in the panel"));
+  const seen = await refusal.evaluate((el) => {
+    const at = el.getBoundingClientRect();
+    const panel = el.closest(".side-panel-body").getBoundingClientRect();
+    const row = document.activeElement.getBoundingClientRect();
+    const foot = el.closest(".tree-foot").getBoundingClientRect();
+    return {
+      scrolled: el.closest(".side-panel-body").scrollTop,
+      within: at.top >= panel.top && at.bottom <= Math.min(panel.bottom, window.innerHeight),
+      onTop: el.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
+      rowClear: row.bottom <= foot.top || row.top >= foot.bottom,
+    };
+  });
+  if (seen.scrolled === 0) fail("the panel isn't scrolled, so this proves nothing about a refused move there");
+  if (!seen.within || !seen.onTop) fail(`the refused move's notice isn't in view in the scrolled panel: ${JSON.stringify(seen)}`);
+  if (!seen.rowClear) fail(`the refused move's notice covers the row with the focus: ${JSON.stringify(seen)}`);
+  const why = (await refusal.locator(".notice p").allInnerTexts()).slice(1);
+  const spoken = await long.page.getByTestId("panel-tree-announcer").textContent();
+  if (!spoken.startsWith("Story 30 wasn't moved") || !why[0] || !spoken.includes(why[0].replace(/[.\s]+$/, ""))) fail(`the live region doesn't say why the move was refused: "${spoken}", the notice says ${JSON.stringify(why)}`);
+  await check(long.page, long.errors.filter((e) => !/status of 4\d\d/.test(e)), "a refused move in the scrolled panel (en, light, desktop)");
+  await shoot(long.page, "tree-refused-panel-en-light-desktop");
+  await refusal.getByRole("button", { name: "Close" }).click();
+  await until("focus didn't go to the page the refusal was about", async () => (await long.page.evaluate(() => document.activeElement?.getAttribute("aria-label")))?.startsWith("Story 30"), 20);
+  await long.page.keyboard.press("Escape");
+  const topOf = () => panelRow(long.page, "Story 25").evaluate((el) => el.getBoundingClientRect().top);
+  const was = await topOf();
+  const another = (await asOla("POST", "changesets", { title: "Stories in order" })).id;
+  await long.page.getByTestId("working-in").click();
+  await long.page.getByRole("menuitemradio").filter({ hasText: "Stories in order" }).click();
+  await framed(long.page, another).waitFor({ timeout: 15_000 });
+  await panelRow(long.page, "Story 25").waitFor({ timeout: 15_000 });
+  await until("another layer doesn't keep where the panel was scrolled to", async () => Math.abs((await topOf()) - was) < 40, 20);
+  await long.context.close();
+  await asOla("POST", `changesets/${another}/abandon`, {});
+  ok("a refused move showed why at the edge of the scrolled panel and in the live region, and another layer kept the scroll");
+
   ok(`two tabs on different layers kept their own previews across refreshes; ${written.length} screenshots in ${out}`);
   return written;
 }

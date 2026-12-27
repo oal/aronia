@@ -418,8 +418,11 @@ by the text, `spark` among them.
   plain locks and rings. Their words are visually hidden and in the title.
 - **Actions** (`.tree-act`, 28 px, 34 × 44 px on touch) take their room when the row is hovered, focused or open. With no hover only the
   "…" menu shows, always.
-- **The rest of a level** is one line in `--accent` with the list icon ("All 2,140").
-- **Help** (`.tree-help`) is a raised line that sticks to the lower edge, only while a page is cut or dragged.
+- **A folded page with the open one under it** has the `--accent-soft` fill and a 1 px `--accent` line around it, weaker than the open page's own.
+- **The rest of a level** is one line in `--accent` with the list icon ("All 2,140"), and under it a 12 px line in `--text-2` while part of
+  the level isn't read.
+- **The foot** (`.tree-foot`) sticks to the lower edge of what scrolls. It holds a notice (a refused move, a move recorded in a new
+  changeset) with Close, at most 40 % of the window high, and the line of help (`.tree-help`) while a page is cut or dragged.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,

@@ -17,6 +17,8 @@ export interface Level {
   next: string | null;
   loading: boolean;
   error: unknown;
+  /** How many pages it has in all, as the core counted them (`more`: at least so many); null on a host that doesn't count. */
+  count: { count: number; more: boolean } | null;
 }
 
 export interface TreeScope {
@@ -34,8 +36,14 @@ export const TREE_PAGE = 50;
 /** The stores kept per client: going back to a layer shows its tree at once, read again behind it. */
 const KEPT_STORES = 6;
 
+/** How many pages stay pinned after something was done with them, the latest ones. */
+const KEPT_PAGES = 10;
+
 /** The most a level is read again with in one call (sites.tree's limit). */
 const MAX_LIMIT = 200;
+
+/** What the owner of a kept page's pin starts with. */
+const KEPT = "kept:";
 
 /** A page found from outside its level, and the pages above it, from the page up. */
 interface Pin {
@@ -51,6 +59,8 @@ export class TreeStore {
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private refreshing: Promise<void> | null = null;
+  /** Whether the refresh has begun to read: until then others may join it. */
+  private reading = false;
   private queued: Promise<void> | null = null;
 
   constructor(
@@ -120,12 +130,13 @@ export class TreeStore {
       ...(parent === TOP ? {} : { root: parent }),
       depth: parent === TOP ? 0 : 1,
       limit,
-      ...(cursor ? { cursor } : {}),
+      // The level's pages are counted with its first ones.
+      ...(cursor ? { cursor } : { count: true }),
       ...this.layer(),
     });
     // Below a page the walk starts at the page itself (depth 0): only its children are the level's.
     const items = parent === TOP ? answer.items : answer.items.filter((n) => n.depth === 1);
-    return { items, next: answer.next };
+    return { items, next: answer.next, count: answer.childCount ?? null };
   }
 
   /** One page as the tree has it, with the page it sits under; undefined for an entry that isn't in this site's tree. */
@@ -149,17 +160,17 @@ export class TreeStore {
     if (before?.loading) return;
     if (before && !more && before.error === null) return;
     if (more && (!before || before.next === null)) return;
-    this.levels.set(parent, { items: before?.items ?? [], next: before?.next ?? null, loading: true, error: null });
+    this.levels.set(parent, { items: before?.items ?? [], next: before?.next ?? null, loading: true, error: null, count: before?.count ?? null });
     this.changed();
     try {
       const page = await this.page(parent, more ? (before?.next ?? null) : null, TREE_PAGE);
       // What was read meanwhile (a refresh) stays, with this page after it.
       const kept = more ? (this.levels.get(parent)?.items ?? []) : [];
       this.remember(parent, page.items);
-      this.levels.set(parent, { items: [...kept, ...page.items.filter((n) => !kept.some((c) => c.id === n.id))], next: page.next, loading: false, error: null });
+      this.levels.set(parent, { items: [...kept, ...page.items.filter((n) => !kept.some((c) => c.id === n.id))], next: page.next, loading: false, error: null, count: page.count ?? before?.count ?? null });
     } catch (error) {
       const now = this.levels.get(parent);
-      this.levels.set(parent, { items: now?.items ?? [], next: now?.next ?? null, loading: false, error });
+      this.levels.set(parent, { items: now?.items ?? [], next: now?.next ?? null, loading: false, error, count: now?.count ?? null });
     }
     this.changed();
   }
@@ -167,9 +178,11 @@ export class TreeStore {
   /**
    * Reads every loaded level again (after a move, a creation, a delete), each as far as it showed: a page of up to 200,
    * then further pages until it holds as many as before. A level whose page is gone from its parent's is dropped. Asked
-   * for while one runs, another follows it: the first may have read what has changed since.
+   * for by several at once (the panel's tree and the stage's), it reads once; asked for while one reads, another follows
+   * it, since the first may have read what has changed since.
    */
   refresh(): Promise<void> {
+    if (this.refreshing && !this.reading) return this.refreshing;
     if (this.refreshing) {
       this.queued ??= this.refreshing.then(() => {
         this.queued = null;
@@ -177,14 +190,28 @@ export class TreeStore {
       });
       return this.queued;
     }
-    this.refreshing = this.readAgain().finally(() => {
-      this.refreshing = null;
-    });
+    // Those that ask in the same turn of the event loop join this one.
+    this.refreshing = new Promise((resolve) => setTimeout(resolve))
+      .then(() => {
+        this.reading = true;
+        return this.readAgain();
+      })
+      .finally(() => {
+        this.reading = false;
+        this.refreshing = null;
+      });
     return this.refreshing;
   }
 
   private async readAgain(): Promise<void> {
     const parents = [...this.levels.keys()];
+    // The pages above the pinned ones, each read once however many are pinned under it.
+    const read = new Map<string, Promise<TreeNode | undefined>>();
+    const anew = (id: string) => {
+      const answer = read.get(id) ?? this.one(id);
+      read.set(id, answer);
+      return answer;
+    };
     const shown = (parent: string) => this.levels.get(parent)?.items.length ?? 0;
     const [results] = await Promise.all([
       Promise.all(
@@ -193,20 +220,22 @@ export class TreeStore {
           try {
             const items: TreeNode[] = [];
             let cursor: string | null = null;
+            let count: Level["count"] = null;
             do {
               const page = await this.page(parent, cursor, limit);
               items.push(...page.items);
               cursor = page.next;
+              count ??= page.count;
             } while (cursor !== null && items.length < shown(parent));
-            return { parent, level: { items, next: cursor, loading: false, error: null } satisfies Level };
+            return { parent, level: { items, next: cursor, loading: false, error: null, count } satisfies Level };
           } catch (error) {
-            return { parent, level: { items: this.levels.get(parent)?.items ?? [], next: this.levels.get(parent)?.next ?? null, loading: false, error } satisfies Level };
+            return { parent, level: { items: this.levels.get(parent)?.items ?? [], next: this.levels.get(parent)?.next ?? null, loading: false, error, count: this.levels.get(parent)?.count ?? null } satisfies Level };
           }
         }),
       ),
       ...[...this.pins].map(async ([owner, pin]) => {
         const turn = this.turns.get(owner);
-        const nodes = await this.climb(pin.id, true).catch(() => pin.nodes);
+        const nodes = await this.climb(pin.id, anew).catch(() => pin.nodes);
         if (this.turns.get(owner) !== turn) return;
         if (nodes) this.pins.set(owner, { id: pin.id, nodes });
         else this.pins.delete(owner);
@@ -229,13 +258,13 @@ export class TreeStore {
     }
   }
 
-  /** A page and the pages above it, from the page up: as read already, or one read for each that isn't (every one, with `anew`). */
-  private async climb(id: string, anew = false): Promise<TreeNode[] | null> {
+  /** A page and the pages above it, from the page up: as read already, or one read for each that isn't (every one, by `anew`). */
+  private async climb(id: string, anew?: (id: string) => Promise<TreeNode | undefined>): Promise<TreeNode[] | null> {
     const nodes: TreeNode[] = [];
     let at: string | null = id;
     while (at !== null && !nodes.some((n) => n.id === at)) {
       const known: TreeNode | undefined = anew ? undefined : this.node(at);
-      const node: TreeNode | undefined = known ?? (await this.one(at));
+      const node: TreeNode | undefined = known ?? (await (anew ?? ((page: string) => this.one(page)))(at));
       if (!node) return null;
       nodes.push(node);
       at = known ? (this.placed.get(at)?.parent ?? null) : node.parent;
@@ -280,6 +309,38 @@ export class TreeStore {
   release(owner: string): void {
     this.turns.set(owner, (this.turns.get(owner) ?? 0) + 1);
     if (this.pins.delete(owner)) this.changed();
+  }
+
+  /** Keeps a page shown in the panel, wherever it is in its level, once something was done with it (made, copied, moved). */
+  async keep(id: string): Promise<void> {
+    const owner = `${KEPT}${id}`;
+    const turn = (this.turns.get(owner) ?? 0) + 1;
+    this.turns.set(owner, turn);
+    const nodes = await this.climb(id, (page) => this.one(page)).catch(() => null);
+    if (nodes === null || this.turns.get(owner) !== turn) return;
+    // The latest last; the first goes.
+    this.pins.delete(owner);
+    this.pins.set(owner, { id, nodes });
+    const kept = [...this.pins.keys()].filter((key) => key.startsWith(KEPT));
+    for (const oldest of kept.slice(0, Math.max(0, kept.length - KEPT_PAGES))) this.pins.delete(oldest);
+    this.place();
+    this.changed();
+  }
+
+  /** Whether a page is kept shown (keep). */
+  keeps(id: string): boolean {
+    return this.pins.has(`${KEPT}${id}`);
+  }
+
+  /** The pages above one, as far as they are read: the nearest first. */
+  above(id: string): readonly string[] {
+    const above: string[] = [];
+    let at = this.placed.get(id)?.parent ?? null;
+    while (at !== null && !above.includes(at)) {
+      above.push(at);
+      at = this.placed.get(at)?.parent ?? null;
+    }
+    return above;
   }
 
   /** Reads one page again where it stands (its title, status and marks), after its form saved. */

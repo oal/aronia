@@ -48,7 +48,7 @@ export function useAddToChangeset(changeset: string | null) {
       setPending(null);
     }
   };
-  return { add, pending, error };
+  return { add, pending, error, clear: () => setError(null) };
 }
 
 /** "Add to changeset" for one entry, with the refusal under it when there is one. */

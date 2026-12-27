@@ -34,7 +34,7 @@ export function NewEntryDialog({
   /** The page a new one is put under unless the person picks another (the one on the stage). */
   suggested?: SuggestedParent | undefined;
   /** Told once the entry is made, as it opens. */
-  onCreated?: (() => void) | undefined;
+  onCreated?: ((id: string) => void) | undefined;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
   /** Where the dialog was opened from: a type list or the command palette. */
@@ -79,7 +79,7 @@ export function NewEntryDialog({
                 onClose();
                 // The tree and the lists show it.
                 void client.invalidateQueries({ queryKey: ["content"] });
-                onCreated?.();
+                onCreated?.(entry.id);
                 void navigate({
                   to: "/entries/$id",
                   params: { id: entry.id },

@@ -85,7 +85,8 @@ export function bigTree(call: Call): Answer {
   const root = q.get("root");
   const itself = root === null ? null : bigSite.find(root, layer);
   if (itself === undefined) return notInTree;
-  const answer = (items: Page[], next: string | null): Answer => ({ status: 200, body: { site: "main", changeset: layer, items, next } });
+  const counted = q.get("count") === "true" ? { childCount: { count: bigSite.level(root, layer).length, more: false } } : {};
+  const answer = (items: Page[], next: string | null): Answer => ({ status: 200, body: { site: "main", changeset: layer, items, next, ...counted } });
   if (itself && q.get("depth") === "0") return answer([{ ...itself, depth: 0 }], null);
   const all = bigSite.level(root, layer);
   const from = Number(q.get("cursor") ?? "0");

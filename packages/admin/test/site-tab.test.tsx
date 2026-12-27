@@ -141,7 +141,8 @@ describe("the panel's page tree", () => {
     expect(shown.slice(40)).toEqual(["Reading list 45", "Reading list 1200"]);
     await settle();
     expect(treeCalls(h).filter((c) => url(c).searchParams.get("root") === big("Reading lists") && url(c).searchParams.get("depth") === "1")).toHaveLength(1);
-    fireEvent.click(row("All pages in Reading lists"));
+    expect(row("All 2,140").textContent).toContain("Pages further down may have edits that don't show here.");
+    fireEvent.click(row("All 2,140"));
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe(`/content?under=${big("Reading lists")}`));
   });
 
@@ -227,6 +228,177 @@ describe("the panel's page tree", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     const parent = await within(dialog).findByTestId("create-parent");
     expect(((await within(parent).findByRole("radio", { name: "About us · Landing page" })) as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+/** A library whose tree can change under the panel: pages added, moved and deleted between reads. */
+function changingSite() {
+  type Row = { id: string; title: string; parent: string | null; status?: string };
+  const pageId = (n: number) => `0195f3b0-0000-7000-8000-00000000e${String(n).padStart(3, "0")}`;
+  const rows: Row[] = [{ id: pageId(0), title: "Home", parent: null }];
+  const add = (title: string, parent: string, status = "published") => {
+    const id = pageId(rows.length);
+    rows.push({ id, title, parent, status });
+    return id;
+  };
+  const at = (title: string) => rows.find((r) => r.title === title)!;
+  const library = libraryHost();
+  const answer = (r: Row, depth: number) => ({
+    ...(library({ method: "GET", path: `/api/authoring/v1/sites/main/tree?root=${ids.about}&depth=0&limit=1` } as Call) as unknown as { body: { items: { [key: string]: unknown }[] } }).body.items[0]!,
+    id: r.id, title: r.title, parent: r.parent, depth, status: r.status ?? "published", statuses: [{ locale: "en", status: r.status ?? "published" }], hasChildren: rows.some((c) => c.parent === r.id),
+  });
+  const handler = (extra: Handler = () => undefined): Handler => (call) => {
+    const own = extra(call);
+    if (own) return own;
+    if (!url(call).pathname.endsWith("/sites/main/tree")) return library(call);
+    const q = url(call).searchParams;
+    const root = q.get("root");
+    const itself = rows.find((r) => r.id === root);
+    if (root && !itself) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry" } };
+    if (itself && q.get("depth") === "0") return { status: 200, body: { site: "main", changeset: q.get("changeset"), items: [answer(itself, 0)], next: null } } as never;
+    const children = rows.filter((r) => r.parent === root);
+    const from = Number(q.get("cursor") ?? "0");
+    const to = from + Number(q.get("limit"));
+    return { status: 200, body: { site: "main", changeset: q.get("changeset"), items: children.slice(from, to).map((r) => answer(r, root ? 1 : 0)), next: to < children.length ? String(to) : null, ...(q.get("count") === "true" ? { childCount: { count: children.length, more: false } } : {}) } } as never;
+  };
+  return { rows, add, at, home: pageId(0), handler };
+}
+
+const fold = (name: string) => fireEvent.click(within(row(name)).getByRole("button", { name: /^Show the pages under/ }));
+const said = () => screen.getByTestId("panel-tree-announcer").textContent;
+const refused = { status: 422, body: { type: "about:blank", title: "The address is taken", status: 422, code: "validation", reason: "routeTaken", detail: "Another page has /about/story-30.", hint: "Give one of them another slug." } };
+
+describe("what the panel's tree says after a change", () => {
+  it("shows a refused move at the visible edge, says why in the live region, and puts it away", async () => {
+    show((call) => (url(call).pathname.endsWith("/move") ? refused : libraryHost()(call)), "/");
+    const about = await findRow("About us");
+    act(() => about.focus());
+    fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
+    const notice = await screen.findByTestId("tree-notice");
+    expect(notice.closest(".tree-foot")).toBeTruthy();
+    expect(screen.getByTestId("panel-tree").compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.textContent).toContain("Another page has /about/story-30.");
+    expect(said()).toContain("About us wasn't moved");
+    expect(said()).toContain("Another page has /about/story-30.");
+    expect(said()).toContain("Give one of them another slug.");
+    expect(within(notice).queryByRole("alert")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("tree-notice")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(row("About us")));
+  });
+
+  it("shows a failed Add to changeset in the same place, with the reason said", async () => {
+    sessionStorage.setItem("aronia:working-in", changesets.april);
+    const site = changingSite();
+    site.add("Fresh", site.home, "unpublished");
+    const base = site.handler((call) => (/\/changesets\/[^/]+\/entries/.test(url(call).pathname) && call.method === "POST" ? { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "notOpen", detail: "The changeset is published." } } : undefined));
+    show((call) => {
+      const answer = base(call) as { body?: { items?: { [key: string]: unknown }[] } };
+      if (url(call).pathname.endsWith("/sites/main/tree")) answer.body?.items?.forEach((n) => (n["title"] === "Fresh" ? (n["layer"] = "shared") : undefined));
+      return answer as never;
+    }, "/");
+    fireEvent.click(within(await findRow("Fresh")).getByRole("button", { name: "Actions for Fresh" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to changeset" }));
+    expect((await screen.findByTestId("tree-notice")).textContent).toContain("The changeset is published.");
+    expect(said()).toContain("The changeset is published.");
+  });
+
+  it("keeps a page never published and a new copy in a long section", async () => {
+    const site = changingSite();
+    const news = site.add("News", site.home);
+    site.add("About", site.home);
+    for (let i = 1; i <= 60; i++) site.add(`Story ${i}`, news, i === 45 ? "unpublished" : "published");
+    let copy = "";
+    show(site.handler((call) => {
+      if (!url(call).pathname.endsWith("/duplicate")) return undefined;
+      const dry = url(call).searchParams.get("dryRun") === "true" || call.path.includes("dryRun");
+      if (!dry) copy = site.add("Copy of Story 40", news, "unpublished");
+      return { status: 200, body: { entry: { id: copy || news, type: "landingPage", locale: "en", sys: {}, fields: {} }, target: { kind: "shared" }, draft: null, changes: [], sideEffects: [], warnings: [], links: {}, undo: null, unchanged: false, dryRun: dry } } as never;
+    }), "/");
+    await findRow("News");
+    fold("News");
+    await findRow("Story 40");
+    expect(row("Story 45")).toBeTruthy();
+    fireEvent.click(within(row("Story 40")).getByRole("button", { name: "Actions for Story 40" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Duplicate" }));
+    const made = await findRow("Copy of Story 40");
+    await waitFor(() => expect(document.activeElement).toBe(made));
+    // Another page opened: the copy stays.
+    fireEvent.click(row("About"));
+    await settle();
+    expect(row("Copy of Story 40")).toBeTruthy();
+  });
+
+  const deletes = (site: ReturnType<typeof changingSite>) =>
+    site.handler((call) => {
+      if (call.method !== "DELETE" && !url(call).pathname.endsWith("/delete")) return undefined;
+      const id = url(call).pathname.split("/")[5]!;
+      const dry = call.path.includes("dryRun");
+      if (!dry) site.rows.splice(site.rows.findIndex((r) => r.id === id), 1);
+      return { status: 200, body: { entry: { id, type: "landingPage", locale: "en", sys: {}, fields: {} }, target: { kind: "shared" }, draft: null, changes: [], sideEffects: [], warnings: [], links: {}, undo: null, unchanged: false, dryRun: dry } } as never;
+    });
+  const remove = async (name: string) => {
+    fireEvent.click(within(row(name)).getByRole("button", { name: `Actions for ${name}` }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(within(screen.getByTestId("panel-tree")).queryByRole("row", { name: new RegExp(`^${name}(,|$)`) })).toBeNull());
+  };
+
+  it("moves the focus to the next page after a delete, else the one before, else the parent", async () => {
+    const site = changingSite();
+    for (const title of ["One", "Two", "Three"]) site.add(title, site.home);
+    show(deletes(site), "/");
+    await findRow("Two");
+    await remove("Two");
+    await waitFor(() => expect(document.activeElement).toBe(row("Three")));
+    await remove("Three");
+    await waitFor(() => expect(document.activeElement).toBe(row("One")));
+    await remove("One");
+    await waitFor(() => expect(document.activeElement).toBe(row("Home")));
+  });
+
+  it("leaves the focus to a person who did something else meanwhile", async () => {
+    const site = changingSite();
+    for (const title of ["One", "Two", "Three"]) site.add(title, site.home);
+    show(deletes(site), "/");
+    await findRow("Two");
+    fireEvent.click(within(row("Two")).getByRole("button", { name: "Actions for Two" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(site.rows.some((r) => r.title === "Two")).toBe(false));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const elsewhere = screen.getByRole("tab", { name: "Site" });
+    fireEvent.pointerDown(elsewhere);
+    act(() => elsewhere.focus());
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("opens the pages above the open page again when someone else moved it, unless the person folded them", async () => {
+    const site = changingSite();
+    const news = site.add("News", site.home);
+    const about = site.add("About", site.home);
+    site.add("Staff", about);
+    const story = site.add("Story", news);
+    const { queries } = show(site.handler(), `/entries/${story}`);
+    await waitFor(async () => expect((await findRow("Story")).getAttribute("aria-current")).toBe("page"));
+    expect(row("About").getAttribute("aria-expanded")).toBe("false");
+    site.at("Story").parent = about;
+    await act(() => queries.invalidateQueries({ queryKey: ["content"] }));
+    await waitFor(() => expect(row("About").getAttribute("aria-expanded")).toBe("true"));
+    expect((await findRow("Story")).getAttribute("aria-current")).toBe("page");
+
+    // Folded by the person: it stays so, and says that the open page is inside.
+    fold("About");
+    await waitFor(() => expect(row("About").getAttribute("aria-expanded")).toBe("false"));
+    await act(() => queries.invalidateQueries({ queryKey: ["content"] }));
+    await settle();
+    expect(row("About").getAttribute("aria-expanded")).toBe("false");
+    expect(row("About").getAttribute("aria-label")).toBe("About, The open page is under this one");
+    expect(row("About").classList.contains("tree-item-inside")).toBe(true);
+    expect(await axeViolations()).toEqual([]);
   });
 });
 

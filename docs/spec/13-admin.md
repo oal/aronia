@@ -1595,11 +1595,15 @@ the stage. From the top the tab has the site switcher, **New page**, the site's 
   page; a touch screen has the "…" menu always.
 - **The page on the stage** is filled and has `aria-current="page"`, whichever way it was opened. The pages above it open, found by
   climbing from it (`sites.tree` rooted at the page, `depth: 0, limit: 1`), and it is brought into view when it isn't in view already. That
-  never happens under a person who is on another row, drags or has a menu open. Its title follows its form as it is typed. Its status is
+  never happens under a person who is on another row, drags or has a menu open. Moved by someone else, the pages above it open again
+  after the next read. A page the person folded stays folded: its row then has a light fill, and its name says that the open page is
+  under it. Another changeset or the shared draft chosen keeps the panel's scroll, at the first row in view that the new tree has. Its title follows its form as it is typed. Its status is
   read again after a save. Picking a page keeps the changeset, the locale and where the panel is scrolled to.
 - **A long level** shows its first 40 pages in the panel, those after them that are loaded and have edits, and the open one. A last row,
-  **All 2,140**, opens the whole level on the stage (`/admin/content?under={id}`). `sites.tree` gives no count, so the row says the number
-  only where the level is read to its end, else **All pages in {title}**. The panel never reads a whole level to count it.
+  **All 2,140**, opens the whole level on the stage (`/admin/content?under={id}`). The number is the core's (`sites.tree` with `count`,
+  asked for with a level's first pages; above 5000 the row says "more than"). While some of the level isn't read, a line under the
+  number says that pages further down may have edits that don't show there. A page not on the site counts as an edit, and the last
+  ten pages made, copied or moved stay shown wherever they are in their level (`TreeStore.keep`).
 - **Also on the site** (`AlsoOnSite.tsx`) lists the site's types without a tree, Media, its menus (a type with an entry per key,
   folded, its entries read when opened, with New for another key), its settings and Redirects, each only for a person who may read it.
   An entry on the stage that isn't in the tree is marked there by its type. Type names are the manifest's labels in the UI language.
@@ -1622,7 +1626,8 @@ What the tree does, in either place:
   and Delete. Arrows, Home/End and type-ahead are the tree grid's; Enter opens the editor. **Keys:** Alt+Up/Down
   moves a page among its siblings (`entries.move` with `before`/`after`), Ctrl/Cmd+X cuts a page and Ctrl/Cmd+V pastes
   it under the focused page when the rules allow it there, else after it; Escape drops the cut; Shift+F10 (or the
-  context menu key) opens the row's menu. A move is announced in a live region and focus follows the moved page; when
+  context menu key) opens the row's menu. A move that is refused, a failed Add to changeset and a move recorded in a new changeset show in a notice stuck to the lower edge
+  of what scrolls, with Close, and the live region says the same with the reason. A move is announced in a live region and focus follows the moved page; when
   it lands beyond the part of its level that is loaded, focus goes to its new parent (or the level's Show more) and the
   announcement says it is further down (M14-A2). While a page is cut or dragged a line at the tree's foot says how to place it or
   drop the cut; otherwise no help shows.

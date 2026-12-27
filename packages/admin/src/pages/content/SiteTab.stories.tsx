@@ -1,5 +1,6 @@
 // Covers: PageTree.tsx (the panel's rows; ContentTree.stories.tsx has the stage's), AlsoOnSite.tsx, ContentLayout.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fireEvent, userEvent, within } from "storybook/test";
 import { bigSite, bigSiteHost } from "../../../testing/bigSite.js";
 import type { Answer, Handler } from "../../../testing/fakeHost.js";
 import { changesets, ids, libraryHost } from "../../../testing/fixtures.js";
@@ -52,6 +53,36 @@ export const APageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbour
 
 /** Its section has more pages than the panel shows: the first ones, those with edits, the open one, and the way to the rest. */
 export const ALongSection: Story = { args: { path: `/entries/${bigSite.ids["Reading list 1200"]}` }, parameters: { fakeHost: bigSiteHost() } };
+
+const chevron = (tree: HTMLElement, title: string) => within(tree).findByRole("row", { name: new RegExp(`^${title}`) }).then((row) => within(row).getByRole("button", { name: /^(Show the pages under|Vis sidene under)/ }));
+
+/** A page over the open one is folded: its row has a light fill, and says that the open page is under it. */
+export const TheOpenPageFoldedAway: Story = {
+  ...APageOpen,
+  play: async ({ canvasElement }) => {
+    const tree = await within(canvasElement).findByTestId("panel-tree");
+    await within(tree).findByRole("row", { name: /^Harbour branch/ });
+    await userEvent.click(await chevron(tree, "Visit us"));
+    await expect(await within(tree).findByRole("row", { name: /^Visit us, / })).toBeTruthy();
+  },
+};
+
+/** A move the core refuses: why, at the lower edge of what scrolls, until it is closed. */
+export const ARefusedMove: Story = {
+  parameters: {
+    fakeHost: ((call) =>
+      call.path.includes("/move")
+        ? { status: 422, body: { type: "about:blank", title: "The address is taken", status: 422, code: "validation", reason: "routeTaken", detail: "Another page has the address /about/opening-hours.", hint: "Give one of the pages another slug, then move it." } }
+        : libraryHost()(call)) satisfies Handler,
+  },
+  play: async ({ canvasElement }) => {
+    const tree = await within(canvasElement).findByTestId("panel-tree");
+    const row = await within(tree).findByRole("row", { name: /^(About us|Om oss)/ });
+    row.focus();
+    await fireEvent.keyDown(row, { key: "ArrowDown", altKey: true });
+    await expect(await within(canvasElement).findByTestId("tree-notice")).toBeTruthy();
+  },
+};
 
 /** An entry that isn't in the tree: its type is marked. */
 export const AnEntryOutsideTheTree: Story = {

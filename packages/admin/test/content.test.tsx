@@ -395,7 +395,21 @@ describe("the page tree on the stage", () => {
     act(() => contact.focus());
     fireEvent.keyDown(contact, { key: "ArrowUp", altKey: true });
     expect(await screen.findByText("A section can't go there.")).toBeTruthy();
-    expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved");
+    expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved. A section can't go there. Pick another parent.");
+    expect(screen.getByTestId("tree-notice").closest(".tree-foot")).toBeTruthy();
+  });
+
+  it("reads the levels again once for the panel's tree and the stage's together", async () => {
+    const h = host();
+    const { queries } = renderAt("/admin/content", h);
+    await screen.findByRole("treegrid", { name: "Page tree" });
+    await screen.findByRole("row", { name: /^Home/ });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    const before = treeCalls(h).length;
+    await act(() => queries.invalidateQueries({ queryKey: ["content"] }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    // The top level alone is loaded.
+    expect(treeCalls(h).length - before).toBe(1);
   });
 
   it.each([

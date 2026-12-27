@@ -574,6 +574,12 @@ public interface IContentStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// How many pages <see cref="GetTreeChildrenAsync"/> lists under <paramref name="parentId"/> in all, counted over its
+    /// index ranges, each to at most <paramref name="limit"/>: a count of at least the limit says no more than that.
+    /// </summary>
+    ValueTask<int> CountTreeChildrenAsync(string siteId, Guid? parentId, IReadOnlyCollection<Guid> excluded, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The shared draft's pages without a placement under <paramref name="parentId"/> that have a draft key (their drafted
     /// places), with it, in key order (the transaction's own writes included).
     /// </summary>

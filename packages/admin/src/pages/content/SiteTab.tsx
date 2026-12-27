@@ -16,7 +16,7 @@ import { mayChangeSomewhere, mayRead } from "../../model/rights.js";
 import { AlsoOnSite } from "./AlsoOnSite.js";
 import { useContentModel, useSiteLocale } from "./ContentLayout.js";
 import { NewEntryDialog } from "./NewEntry.js";
-import { PageTree } from "./PageTree.js";
+import { PageTree, type TreeMemory } from "./PageTree.js";
 import { canPlace, childTypesFor, hasTree } from "./rules.js";
 import { TOP, treeStoreFor, type TreeScope } from "./treeStore.js";
 
@@ -78,6 +78,7 @@ function SitePages({ model, site, shown, onPick }: { model: FormModel; site: str
   const scope = useTreeScope(site);
   const [bySite, setBySite] = useState<{ readonly [site: string]: ReadonlySet<Key> | null }>({});
   const setKeys = useCallback((next: SetStateAction<ReadonlySet<Key> | null>) => setBySite((all) => ({ ...all, [site]: typeof next === "function" ? next(all[site] ?? null) : next })), [site]);
+  const memory = useRef<TreeMemory>({ folded: new Set(), revealed: null, inView: null });
   const mine = staged?.id === openId ? staged : null;
   useSavedRow(scope, mine, shown);
   return (
@@ -91,7 +92,7 @@ function SitePages({ model, site, shown, onPick }: { model: FormModel; site: str
       {checking ? (
         <Loading label={t("common.loading")} />
       ) : (
-        <PageTree model={model} scope={scope} variant="panel" expansion={{ keys: bySite[site] ?? null, set: setKeys }} openId={openId} keepLocale={mine?.locale ?? null} shown={shown} onPick={onPick} />
+        <PageTree model={model} scope={scope} variant="panel" expansion={{ keys: bySite[site] ?? null, set: setKeys }} memory={memory.current} openId={openId} keepLocale={mine?.locale ?? null} shown={shown} onPick={onPick} />
       )}
     </div>
   );
@@ -155,7 +156,10 @@ function NewPage({ model, site, onPick }: { model: FormModel; site: string; onPi
       <NewEntryDialog
         isOpen={creating}
         onClose={() => setCreating(false)}
-        onCreated={onPick}
+        onCreated={(id) => {
+          void treeStoreFor(api, scope).keep(id);
+          onPick();
+        }}
         types={[...types].sort((a, b) => fits(a.key) - fits(b.key))}
         scope={{ model, ...scope }}
         suggested={suggested ?? undefined}
