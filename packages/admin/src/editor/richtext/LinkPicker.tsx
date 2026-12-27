@@ -16,14 +16,14 @@ import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
 import { useDrawer } from "../../pages/preview/FieldSurface.js";
 import { EDGE, GAP, type Box } from "../../pages/preview/fieldPlacement.js";
-import { useVisible } from "../../pages/preview/useVisible.js";
+import { useVisible, type Visible } from "../../pages/preview/useVisible.js";
 import { creatableTypes } from "../CreateEntry.js";
 import { useForm } from "../context.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { EntryPicker } from "../Picker.js";
 import { slashMove } from "../slash.js";
 import { entryLinkAttrs, ENTRY_LINK_MAX_QUERY, readEntryTitle, searchEntryLinks, type EntryLink } from "./entryLinks.js";
-import type { ChosenWords } from "./chosenWords.js";
+import type { ChosenWords, Drawn } from "./chosenWords.js";
 import { RichIcon } from "./icons.js";
 import type { LinkRef } from "./schema.js";
 
@@ -67,7 +67,7 @@ export interface LinkPickerProps {
   /** The entry types a link may point at (those with an address). */
   targets: readonly string[];
   /** Where the words are drawn, which it stands beside. */
-  anchor: () => Box | null;
+  anchor: () => Drawn | null;
   /** Closed in any way: chosen, removed, Escape, Close, a press outside. */
   onClose: () => void;
   /** It is gone from the page, so the text can take the focus: nothing holds it in the picker any more. */
@@ -95,7 +95,7 @@ export function LinkPicker({ words, targets, anchor, onClose, onClosed, onApply,
       <Modal className="link-picker-place">
         <Dialog className="link-picker" data-testid="link-picker">
           {last.current ? (
-            <Placed sheet={sheet} anchor={anchor}>
+            <Placed sheet={sheet} words={last.current} anchor={anchor}>
               <Picker words={last.current} targets={targets} gone={gone} onClose={onClose} onApply={onApply} onRemove={onRemove} />
             </Placed>
           ) : null}
@@ -105,30 +105,39 @@ export function LinkPicker({ words, targets, anchor, onClose, onClosed, onApply,
   );
 }
 
-/** The height at the top of a phone that the admin's header takes: words scrolled there would be behind it. */
-const HEADER = 100;
+/** The height at the top of a phone that the admin's header takes; the text's tools stand under it, and words scrolled there would be behind them. */
+const HEADER = 64;
+/** A sheet lower than this is compact: the box and what it found, with the rest under that, scrolled to. */
+const ROOMY = 400;
+/** The least a sheet takes: the box and most of two results. */
+const LEAST = 200;
+/** No more of many chosen lines than this is kept in view. */
+const LINES = 60;
+
+const px = (value: number) => `${Math.round(value)}px`;
 
 /** Puts the picker under the words, or over them where there is more room; on a phone on the bottom, above the keyboard. */
-function Placed({ sheet, anchor, children }: { sheet: boolean; anchor: () => Box | null; children: ReactNode }) {
+function Placed({ sheet, words, anchor, children }: { sheet: boolean; words: ChosenWords; anchor: () => Drawn | null; children: ReactNode }) {
   const inner = useRef<HTMLDivElement>(null);
   const visible = useVisible();
   const at = useRef(anchor);
   at.current = anchor;
+  const { spans } = words;
+  // Words that are gone are drawn nowhere: it stays where they were.
+  const was = useRef<Box | null>(null);
   useLayoutEffect(() => {
     const el = inner.current?.closest<HTMLElement>(".link-picker-place");
-    if (!el) return;
+    if (!el || sheet) return;
     const set = (values: { [name: string]: number | null }) => {
       for (const [name, value] of Object.entries(values)) {
         if (value === null) el.style.removeProperty(name);
-        else el.style.setProperty(name, `${Math.round(value)}px`);
+        else el.style.setProperty(name, px(value));
       }
     };
-    if (sheet) {
-      set({ left: 0, right: 0, top: null, bottom: visible.under, "max-height": Math.max(160, visible.height - 2 * EDGE) });
-      return;
-    }
+    el.removeAttribute("data-compact");
     const width = document.documentElement.clientWidth || window.innerWidth;
-    const words = at.current() ?? { left: width / 2, right: width / 2, top: visible.height / 3, bottom: visible.height / 3 };
+    const words = at.current() ?? was.current ?? { left: width / 2, right: width / 2, top: visible.height / 3, bottom: visible.height / 3 };
+    was.current = words;
     const under = visible.height - words.bottom - GAP - EDGE;
     const over = words.top - GAP - EDGE;
     const below = under >= 440 || under >= over;
@@ -140,37 +149,80 @@ function Placed({ sheet, anchor, children }: { sheet: boolean; anchor: () => Box
       bottom: below ? null : window.innerHeight - words.top + GAP,
       "max-height": Math.max(160, below ? under : over),
     });
-  }, [sheet, visible]);
-  useEffect(() => {
+  }, [sheet, visible, spans]);
+  useLayoutEffect(() => {
     const el = inner.current?.closest<HTMLElement>(".link-picker-place");
-    if (!sheet || !el) return;
-    // The page scrolls behind the sheet until the words stand over it, and again when the sheet grows with what it found.
-    let room = 0;
-    const show = () => {
-      const words = at.current();
-      if (!words) return;
-      const top = window.innerHeight - visible.under - el.offsetHeight;
-      const by = Math.min(words.bottom + 2 * GAP - top, words.top - HEADER);
-      if (by <= 0) return;
-      // Words at the end of the page have nothing below them to scroll by: the page gets that room while the sheet is open.
-      const page = document.documentElement;
-      const missing = Math.ceil(by - (page.scrollHeight - window.innerHeight - window.scrollY));
-      if (missing > 0) document.body.style.setProperty("padding-bottom", `${(room += missing)}px`);
-      window.scrollBy(0, by);
-    };
-    show();
-    const grown = new ResizeObserver(show);
-    grown.observe(el);
-    return () => {
-      grown.disconnect();
-      document.body.style.removeProperty("padding-bottom");
-    };
-  }, [sheet, visible]);
+    if (!el || !sheet) return;
+    return standOnBottom(el, visible, () => at.current());
+  }, [sheet, visible, spans]);
   return (
     <div ref={inner} className="link-picker-inner">
       {children}
     </div>
   );
+}
+
+/**
+ * The sheet on the bottom, above the keyboard, no higher than leaves the words in view over it. What scrolls the words
+ * brings them there, again when the sheet grows with what it found; a field's drawer, which has the bottom itself, is
+ * lifted over the sheet. Returns what puts the page back.
+ */
+function standOnBottom(el: HTMLElement, visible: Visible, anchor: () => Drawn | null): () => void {
+  const floor = window.innerHeight - visible.under;
+  const first = anchor();
+  const scroller = first?.scroller ?? null;
+  const drawer = scroller?.closest<HTMLElement>(".field-drawer") ?? null;
+  /** The highest place the words can stand at now. */
+  const top = () => (scroller === null ? Math.max(HEADER, visible.top) : scroller.getBoundingClientRect().top) + (first?.tools ?? 0);
+  // With the drawer lifted as far as it goes.
+  const liftable = drawer ? Math.max(0, drawer.getBoundingClientRect().top - visible.top - EDGE) : 0;
+  const tall = (words: Box) => Math.min(LINES, words.bottom - words.top);
+  const room = first ? floor - (top() - liftable) - tall(first) - GAP : visible.height - 2 * EDGE;
+  const height = Math.min(visible.height - EDGE, Math.max(LEAST, room));
+  for (const [name, value] of Object.entries({ left: 0, right: 0, bottom: visible.under, "max-height": height })) el.style.setProperty(name, px(value));
+  el.style.removeProperty("top");
+  el.toggleAttribute("data-compact", height < ROOMY);
+
+  const page = scroller ?? document.documentElement;
+  // The room a page is given at its end: the document's own is the body's.
+  const padded = scroller ?? document.body;
+  const padding = parseFloat(getComputedStyle(padded).paddingBottom) || 0;
+  let added = 0;
+  let lift = 0;
+  const show = () => {
+    const edge = floor - el.offsetHeight;
+    if (drawer) {
+      const natural = drawer.getBoundingClientRect();
+      lift = Math.max(0, Math.min(natural.bottom + lift - edge, natural.top + lift - visible.top - EDGE));
+      drawer.style.setProperty("translate", `0 ${px(-lift)}`);
+    }
+    const words = anchor();
+    if (!words) return;
+    const highest = words.top - top();
+    const by = highest < 0 ? highest : Math.min(Math.max(0, words.top + tall(words) + GAP - edge), highest);
+    if (by === 0) return;
+    // Words at the end have nothing below them to scroll by. What is given first fills the page's empty end, so it is
+    // given more than enough, and the rest taken back.
+    const spare = () => page.scrollHeight - page.clientHeight - page.scrollTop - by;
+    if (spare() < 0) {
+      // A drawer with room to spare would grow by it, and still not scroll.
+      if (scroller && added === 0) scroller.style.setProperty("max-height", px(scroller.offsetHeight));
+      const pad = (more: number) => padded.style.setProperty("padding-bottom", px(padding + (added += more)));
+      pad(page.clientHeight + by);
+      pad(-Math.floor(spare()));
+    }
+    page.scrollTop += by;
+  };
+  show();
+  const grown = new ResizeObserver(show);
+  grown.observe(el);
+  if (drawer) grown.observe(drawer);
+  return () => {
+    grown.disconnect();
+    padded.style.removeProperty("padding-bottom");
+    scroller?.style.removeProperty("max-height");
+    drawer?.style.removeProperty("translate");
+  };
 }
 
 function useSettled(value: string, ms: number): string {
@@ -200,7 +252,11 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const [optionsOpen, setOptionsOpen] = useState(title !== "" || anchor !== "" || newTab);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** What the box held at an Enter that came before its answer. */
+  const [entered, setEntered] = useState<string | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  const isGone = useRef(false);
+  isGone.current = words.gone === true;
   const alive = useRef(true);
   const ids = useId();
   const id = (name: string) => `${ids}-${name}`;
@@ -236,13 +292,15 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
 
   const options = () => ({ title: title.trim() || undefined, newTab: newTab || undefined });
   const apply = (link: LinkAttrs, name: string) => {
+    // It stays open and says so.
+    if (isGone.current) return;
     onClose();
     onApply(link, label.trim() || name);
   };
   const toAddress = (href: string) => apply({ kind: "external", href, ...options() }, href);
   const adding = useAddToChangeset(ctx.changeset);
   const toEntry = async (entry: EntryLink) => {
-    if (busy) return;
+    if (busy || isGone.current) return;
     setBusy(true);
     // An entry that is only in the shared draft goes into the changeset first, or the link wouldn't publish with it.
     const held = !sharedOnly(entry, ctx.changeset) || (await adding.add(entry.id));
@@ -259,11 +317,21 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const choose = (choice: Choice) => (choice.kind === "address" ? toAddress(choice.href) : void toEntry(choice.entry));
   /** Enter in the box, or in an option: what the list has active, else the options on the link there is. */
   const submit = () => {
+    // Its answer isn't here: the first of it, when it comes.
+    if (query !== "" && waiting && active === null) {
+      setEntered(text);
+      return;
+    }
     const choice = choices[chosen];
-    if (choice) {
-      if (choice.kind === "address" || !waiting) choose(choice);
-    } else if (current && !changed) save();
+    if (choice) choose(choice);
+    else if (current && !changed) save();
   };
+  useEffect(() => {
+    if (entered === null || waiting) return;
+    setEntered(null);
+    const choice = choices[0];
+    if (choice && !found.isError) choose(choice);
+  }, [entered, waiting]);
   const save = () => {
     if (current?.kind === "external") apply({ kind: "external", href: current.href, ...options() }, "");
     else if (current) apply({ kind: "internal", ref: current.ref, ...options(), anchor: anchor.trim() || undefined, query: current.query }, "");
@@ -275,6 +343,17 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
   const named = short(words.text.trim());
   return (
     <>
+    {words.gone ? (
+      <div className="link-picker-gone">
+        <Heading slot="title" className="link-picker-title">
+          {named ? t("rt.link.words", { text: named }) : t("rt.link.addTitle")}
+        </Heading>
+        <p role="alert">{t("rt.link.gone")}</p>
+        <Button size="sm" variant="primary" autoFocus onPress={onClose}>
+          {t("common.close")}
+        </Button>
+      </div>
+    ) : (
     <form
       onSubmit={(e) => {
         e.preventDefault();
@@ -318,9 +397,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
             <RichIcon name="unlink" />
             {t("rt.link.remove")}
           </Button>
-        ) : named ? null : (
-          <p className="link-picker-note">{t("rt.link.noWords")}</p>
-        )}
+        ) : null}
       </header>
       <div className="link-picker-find">
         <label className="field-label" htmlFor={id("box")}>
@@ -348,6 +425,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
           onChange={(e) => {
             setText(e.target.value);
             setActive(null);
+            setEntered(null);
           }}
           onKeyDown={(e) => {
             if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || choices.length === 0) return;
@@ -355,6 +433,7 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
             const next = chosen < 0 ? (e.key === "ArrowDown" ? 0 : choices.length - 1) : slashMove(e.key, chosen, choices.length);
             if (next === null) return;
             setActive(next);
+            setEntered(null);
             document.getElementById(id(`choice-${next}`))?.scrollIntoView?.({ block: "nearest" });
           }}
         />
@@ -364,6 +443,8 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
           </p>
         ) : null}
       </div>
+      <div className="link-picker-rest">
+      {named ? null : <p className="link-picker-note">{t("rt.link.noWords")}</p>}
       {found.isError && address?.sure !== true ? <ProblemNotice error={found.error} /> : null}
       {adding.error ? <ProblemNotice error={adding.error.error} /> : null}
       <p className="link-picker-status" role="status" data-shown={!listed && !unsafe && !found.isError ? "" : undefined}>
@@ -463,7 +544,9 @@ function Picker({ words, targets, gone, onClose, onApply, onRemove }: { words: C
           {t("picker.create.open")}
         </Button>
       ) : null}
+      </div>
     </form>
+    )}
       <EntryPicker
         isOpen={creating}
         onOpenChange={setCreating}

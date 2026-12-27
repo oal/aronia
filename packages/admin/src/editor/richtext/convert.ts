@@ -409,10 +409,26 @@ export const PASTED_STYLE = "data-rt-style";
 /**
  * Pasted HTML with each tag's `style` under another name. The page's CSP refuses a `style` attribute even in a document
  * that is only parsed, so the browser drops it with an error, and a word processor's bold (a style, there) went with it.
- * Linear: a tag ends at the next `<` at the latest.
+ * An attribute's value and the text between tags are left as they are. Linear: each part of a tag is read once.
  */
 export function withStylesRenamed(html: string): string {
-  return html.replace(/<[a-z][^<>]*>/gi, (tag) => tag.replace(/(\s)style(?=\s*=)/gi, `$1${PASTED_STYLE}`));
+  const open = /<[a-z]/gi;
+  const part = /=\s*(?:"[^"]*"|'[^']*')|\sstyle(?=\s*=)|>/gi;
+  let out = "";
+  let done = 0;
+  while (open.exec(html)) {
+    part.lastIndex = open.lastIndex;
+    let found = part.exec(html);
+    for (; found && found[0] !== ">"; found = part.exec(html)) {
+      if (found[0].startsWith("=")) continue;
+      out += `${html.slice(done, found.index + 1)}${PASTED_STYLE}`;
+      done = part.lastIndex;
+    }
+    // A tag that never ends is the last one.
+    if (!found) break;
+    open.lastIndex = part.lastIndex;
+  }
+  return out + html.slice(done);
 }
 
 /** One property of a pasted element's style, in lower case ("" when it has none). */

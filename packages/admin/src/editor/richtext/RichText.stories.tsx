@@ -66,13 +66,13 @@ export const ComponentNode: Story = {
   parameters: { fakeHost: formHost(nodeScratch) },
 };
 
-function LinkOpen({ text, link }: { text: string; link: LinkAttrs | null }) {
-  const [words, setWords] = useState<ChosenWords | null>({ spans: [{ from: 1, to: 1 + text.length }], text, link });
+function LinkOpen({ text, link, gone }: { text: string; link: LinkAttrs | null; gone?: boolean }) {
+  const [words, setWords] = useState<ChosenWords | null>({ spans: [{ from: 1, to: 1 + text.length }], text, link, gone: gone === true });
   const close = () => setWords(null);
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={nodeScratch}>
-        {() => <LinkPicker words={words} targets={["landingPage"]} anchor={() => ({ left: 80, top: 60, right: 180, bottom: 80 })} onClose={close} onClosed={() => {}} onApply={close} onRemove={close} />}
+        {() => <LinkPicker words={words} targets={["landingPage"]} anchor={() => ({ left: 80, top: 60, right: 180, bottom: 80, scroller: null, tools: 0 })} onClose={close} onClosed={() => {}} onApply={close} onRemove={close} />}
       </ScratchForm>
     </StoryRouter>
   );
@@ -90,6 +90,9 @@ export const LinkPickerInLink: Story = {
   render: () => <LinkOpen text="our spring talk" link={{ kind: "external", href: "https://events.example.org/garden-talk", newTab: true }} />,
   parameters: { fakeHost: formHost(nodeScratch) },
 };
+
+/** Someone else changed the words while it was open: it says so, and links nothing. */
+export const LinkPickerWordsGone: Story = { args: states, render: () => <LinkOpen text="opening hours" link={null} gone />, parameters: { fakeHost: formHost(nodeScratch) } };
 
 const twoTexts: Scratch = { fields: [{ key: "intro", kind: "richText", label: "Introduction" }, { key: "body", kind: "richText", label: "Text" }], values: { intro: doc(p(text("Come and see the courtyard."))), body } };
 

@@ -4,10 +4,11 @@
 // and neither moves the selection.
 import { Extension, type Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import type { Mark, Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
+import type { Mark, MarkType, Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
 import { CellSelection } from "@tiptap/pm/tables";
-import { AllSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
+import { AllSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { Box } from "../../pages/preview/fieldPlacement.js";
 import type { LinkAttrs } from "./LinkPicker.js";
 
 export interface Span {
@@ -22,6 +23,8 @@ export interface ChosenWords {
   text: string;
   /** The link they are, when they are inside one. */
   link: LinkAttrs | null;
+  /** A change from outside took them, or the caret's place, away: nothing can be linked any more. */
+  gone?: boolean;
 }
 
 const CHOSEN = new PluginKey<ChosenWords | null>("aroniaChosenWords");
@@ -47,27 +50,45 @@ function linkAround($pos: ResolvedPos, link: Mark): Span {
   return { from, to };
 }
 
+/** The caret's place at a position, or null where text can't be linked. */
+function caretAt($pos: ResolvedPos, type: MarkType): ChosenWords | null {
+  return $pos.parent.isTextblock && $pos.parent.type.allowsMarkType(type) ? { spans: [{ from: $pos.pos, to: $pos.pos }], text: "", link: null } : null;
+}
+
 /** What a press of Link is about, or null where a link can't be (a component, a code block). */
 export function wordsToLink(state: EditorState): ChosenWords | null {
   const { selection, doc, schema } = state;
   const type = schema.marks["link"];
   if (!type) return null;
-  const { $from, from, to, empty } = selection;
-  const here = empty ? linkOf($from.marks()) : linkOf($from.nodeAfter?.marks ?? []);
-  if (here && $from.parent.isTextblock) {
-    const span = linkAround($from, here);
+  const { $from, $to, empty } = selection;
+  let { from, to } = selection;
+  // The space a double click takes along isn't part of the link it is beside.
+  if (!empty && $from.sameParent($to) && $from.parent.isTextblock) {
+    const text = doc.textBetween(from, to, undefined, "\ufffc");
+    if (text.trim() !== "") {
+      from += text.length - text.trimStart().length;
+      to -= text.length - text.trimEnd().length;
+    }
+  }
+  const $first = doc.resolve(from);
+  const here = empty ? linkOf($from.marks()) : linkOf($first.nodeAfter?.marks ?? []);
+  if (here && $first.parent.isTextblock) {
+    const span = linkAround($first, here);
     if (span.from <= from && span.to >= to) return { spans: [span], text: textOf(doc, [span]), link: here.attrs as LinkAttrs };
   }
-  if (empty) return $from.parent.isTextblock && $from.parent.type.allowsMarkType(type) ? { spans: [{ from, to }], text: "", link: null } : null;
+  if (empty) return caretAt($from, type);
   if (!(selection instanceof TextSelection || selection instanceof AllSelection || selection instanceof CellSelection)) return null;
   const spans = selection.ranges.map((r) => ({ from: r.$from.pos, to: r.$to.pos }));
+  const text = textOf(doc, spans);
+  // Only spaces are no words: a link on them couldn't be seen. The title goes in after them.
+  if (text.trim() === "") return caretAt(Selection.near(selection.ranges[0]!.$to, -1).$to, type);
   let allowed = false;
   for (const s of spans)
     doc.nodesBetween(s.from, s.to, (node) => {
       if (node.isTextblock && node.type.allowsMarkType(type)) allowed = true;
       return !allowed;
     });
-  return allowed ? { spans, text: textOf(doc, spans), link: null } : null;
+  return allowed ? { spans, text, link: null } : null;
 }
 
 /** Marks the words in the text while the picker is open (null: no longer). */
@@ -76,16 +97,33 @@ export function markChosen(editor: Editor, words: ChosenWords | null): void {
   editor.view.dispatch(editor.state.tr.setMeta(CHOSEN, { words }).setMeta("addToHistory", false));
 }
 
-/** The marked words where they are now, or null when a change from outside took them away. */
-function stillChosen(state: EditorState): ChosenWords | null {
-  const words = CHOSEN.getState(state) ?? null;
-  return words !== null && textOf(state.doc, words.spans) === words.text ? words : null;
+/** The marked words where they are now, with whether they are gone; null while nothing is marked. */
+export const chosenNow = (state: EditorState): ChosenWords | null => CHOSEN.getState(state) ?? null;
+
+/** The marked words, or null when they can't be changed: a change from outside took them away, or the field is read-only now. */
+function stillChosen(editor: Editor): ChosenWords | null {
+  const words = chosenNow(editor.state);
+  return words !== null && !words.gone && editor.isEditable ? words : null;
 }
 
-/** Links the marked words, or puts `text` in as a link where nothing was chosen. False when they are gone. */
+/** The words after a change to the text. Changed words are gone; so is the caret's place when the text on both sides of it is. */
+function follow(words: ChosenWords, tr: Transaction): ChosenWords {
+  if (words.gone) return words;
+  if (words.text.length === 0) {
+    const place = tr.mapping.mapResult(words.spans[0]!.from, 1);
+    return { ...words, spans: [{ from: place.pos, to: place.pos }], gone: place.deletedAcross };
+  }
+  const spans = words.spans.map((s) => {
+    const from = tr.mapping.map(s.from, 1);
+    return { from, to: Math.max(from, tr.mapping.map(s.to, -1)) };
+  });
+  return { ...words, spans, gone: textOf(tr.doc, spans) !== words.text };
+}
+
+/** Links the marked words, or puts `text` in as a link where nothing was chosen. False when they are gone, or read-only. */
 export function linkChosen(editor: Editor, attrs: LinkAttrs, text: string): boolean {
   const { state } = editor;
-  const words = stillChosen(state);
+  const words = stillChosen(editor);
   const type = state.schema.marks["link"];
   if (!words || !type) return false;
   const tr = closeHistory(state.tr);
@@ -104,7 +142,7 @@ export function linkChosen(editor: Editor, attrs: LinkAttrs, text: string): bool
 /** Takes the link off the marked words, which stay. */
 export function unlinkChosen(editor: Editor): boolean {
   const { state } = editor;
-  const words = stillChosen(state);
+  const words = stillChosen(editor);
   const type = state.schema.marks["link"];
   if (!words || !type) return false;
   const tr = closeHistory(state.tr);
@@ -113,12 +151,21 @@ export function unlinkChosen(editor: Editor): boolean {
   return true;
 }
 
-/** Where the marked words are drawn in the window, or null while they aren't. */
-export function chosenBox(editor: Editor): { left: number; top: number; right: number; bottom: number } | null {
+/** Where something is drawn in the window, and what scrolls it there (null: the page). */
+export interface Drawn extends Box {
+  scroller: HTMLElement | null;
+  /** The height of the text's tools, which stay at the top of what scrolls. */
+  tools: number;
+}
+
+/** Where the marked words are drawn, or null while they aren't. */
+export function chosenBox(editor: Editor): Drawn | null {
   if (editor.isDestroyed) return null;
   const boxes = [...editor.view.dom.querySelectorAll(".rt-chosen")].flatMap((el) => [...el.getClientRects()]);
   if (boxes.length === 0) return null;
-  return { left: Math.min(...boxes.map((b) => b.left)), top: Math.min(...boxes.map((b) => b.top)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) };
+  let scroller = editor.view.dom.parentElement;
+  while (scroller && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller !== document.body)) scroller = scroller.parentElement;
+  return { left: Math.min(...boxes.map((b) => b.left)), top: Math.min(...boxes.map((b) => b.top)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)), scroller: scroller === document.documentElement ? null : scroller, tools: editor.view.dom.closest(".rt")?.querySelector<HTMLElement>(".rt-toolbar")?.offsetHeight ?? 0 };
 }
 
 export const ChosenWordsMark = Extension.create({
@@ -132,14 +179,13 @@ export const ChosenWordsMark = Extension.create({
           apply: (tr, words) => {
             const set = tr.getMeta(CHOSEN) as { words: ChosenWords | null } | undefined;
             if (set) return set.words;
-            if (words === null || !tr.docChanged) return words;
-            return { ...words, spans: words.spans.map((s) => ({ from: tr.mapping.map(s.from, 1), to: Math.max(tr.mapping.map(s.from, 1), tr.mapping.map(s.to, -1)) })) };
+            return words === null || !tr.docChanged ? words : follow(words, tr);
           },
         },
         props: {
           decorations: (state) => {
             const words = CHOSEN.getState(state);
-            if (!words) return null;
+            if (!words || words.gone) return null;
             return DecorationSet.create(
               state.doc,
               words.spans.map((s) =>

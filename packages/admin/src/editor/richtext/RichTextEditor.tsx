@@ -4,14 +4,14 @@
 // is written whole: every change the person makes is the field's new value, set through the form's edit buffer like any
 // field (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and
 // marks, links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's
-// "take theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the
+// "take theirs", a restore, another person's save taken in) changes what differs, without an undo step (takeIn.ts); the
 // editor's own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor
 // alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
-import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
+import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useApp } from "../../app.js";
@@ -27,8 +27,9 @@ import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
 import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, withStylesRenamed, type ComponentShape } from "./convert.js";
 import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
-import { chosenBox, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
+import { chosenBox, chosenNow, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
 import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
 import { useTextTools } from "./toolsSlot.js";
@@ -87,7 +88,6 @@ function slashEntries(own: readonly SlashEntry[], elsewhere: Elsewhere | null, p
 }
 
 /** A transaction that puts a value from outside into the editor (not the person's edit: not written back, not undone). */
-const EXTERNAL = EXTERNAL_CHANGE;
 
 /**
  * Which events a component's node view keeps from the editor: everything in its form (inputs, pickers, a rich-text
@@ -312,7 +312,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       shouldRerenderOnTransaction: false,
       editorProps: { attributes: { class: "rt-editor" } },
       onUpdate: ({ editor: e, transaction }) => {
-        if (transaction.getMeta(EXTERNAL)) return;
+        if (transaction.getMeta(EXTERNAL_CHANGE)) return;
         const out = fromEditorNode(e.state.doc);
         lastOut.current = out;
         latest.current.p.onChange(out);
@@ -342,6 +342,8 @@ export default function RichTextEditor(p: FieldEditorProps) {
     markChosen(editor, words);
     setLinking(words);
   };
+  // The words as they are in the text now: they follow changes from outside, and can be gone.
+  const chosen = useEditorState({ editor, selector: ({ editor: e }) => (e.isDestroyed ? null : chosenNow(e.state)) });
   // However the picker closes, the text has the caret or the selection it had. It takes the focus itself, at once: a
   // focus given back by the overlay a frame later has the caret at the start until ProseMirror puts it right.
   const linkClosed = () => {
@@ -390,24 +392,22 @@ export default function RichTextEditor(p: FieldEditorProps) {
   useEffect(() => {
     if (editor.isDestroyed) return;
     if (editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
-    // A field that turns read-only has no menu or pending choice any more.
+    // A field that turns read-only has no menu, link picker or pending choice any more.
     if (p.readOnly) {
+      setLinking(null);
       entryLinks.cancel();
       if (SLASH.getState(editor.state)?.active) exitSuggestion(editor.view, SLASH);
       if (ENTRY_LINK.getState(editor.state)?.active) exitSuggestion(editor.view, ENTRY_LINK);
     }
   }, [editor, p.readOnly]);
 
-  // A value from outside replaces the content (kept out of the undo history); the editor's own value is left alone.
+  // A value from outside is taken in where it differs (`takeIn`); the editor's own value is left alone.
   useEffect(() => {
     if (editor.isDestroyed || p.value === lastOut.current) return;
     const incoming = identityKey(editor.schema, p.value, allowed);
     if (incoming === canonical(identityOf(fromEditorNode(editor.state.doc)))) return;
-    const node = editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed)));
-    const { from } = editor.state.selection;
-    const tr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, node.content).setMeta(EXTERNAL, true).setMeta("addToHistory", false);
-    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size))));
-    editor.view.dispatch(tr);
+    const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))));
+    if (tr) editor.view.dispatch(tr);
   }, [editor, p.value, allowed]);
 
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);
@@ -496,7 +496,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             onPick={(item) => entryLinks.menu?.choose(item)}
           />
         ) : null}
-        <LinkPicker words={linking} targets={targets} anchor={() => chosenBox(editor)} onClose={() => setLinking(null)} onClosed={linkClosed} onApply={applyLink} onRemove={removeLink} />
+        <LinkPicker words={linking && (chosen ?? linking)} targets={targets} anchor={() => chosenBox(editor)} onClose={() => setLinking(null)} onClosed={linkClosed} onApply={applyLink} onRemove={removeLink} />
       </div>
     </RichTextFieldContext.Provider>
   );

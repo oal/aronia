@@ -5640,6 +5640,50 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   return written;
 }
 
+/** Run in a page before it loads: `__keyboard(px)` is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
+function onScreenKeyboard() {
+  const real = window.visualViewport;
+  let under = 0;
+  const fake = new EventTarget();
+  for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
+  Object.defineProperty(fake, "height", { get: () => real.height - under });
+  real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
+  Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
+  window.__keyboard = (px) => {
+    under = px;
+    fake.dispatchEvent(new Event("resize"));
+  };
+}
+
+/** What is wrong with the link picker's sheet, or null: the words stand over it and clear of what sticks above them, and the box and two results are in view above the keyboard. */
+const sheetHides = (page) =>
+  page.evaluate(() => {
+    const box = (el) => el?.getBoundingClientRect();
+    const mark = document.querySelector(".rt-chosen");
+    const words = box(mark);
+    const place = document.querySelector(".link-picker-place");
+    if (!words || !place) return "no words are marked, or there is no picker";
+    const sheet = box(place);
+    const floor = visualViewport.offsetTop + visualViewport.height;
+    // What is drawn over the words at their middle, but for the picker's own cover.
+    const over = document.elementsFromPoint((words.left + words.right) / 2, (words.top + words.bottom) / 2).filter((el) => !el.closest(".link-picker-overlay"))[0];
+    const rest = box(place.querySelector(".link-picker-rest"));
+    const results = [...place.querySelectorAll(".link-picker-choice")].map(box);
+    const input = box(place.querySelector(".link-picker-find input"));
+    const list = place.querySelector(".link-picker-list");
+    // The list scrolls by itself where there is room for it.
+    const end = Math.min(rest.bottom, floor, getComputedStyle(list).overflowY === "visible" ? Infinity : box(list).bottom);
+    const seen = results.filter((r) => r.top >= rest.top - 1 && r.bottom <= end + 1).length;
+    const wrong =
+      words.bottom > sheet.top ? "the words are behind the sheet"
+      : !over || !(mark.contains(over) || over.contains(mark)) ? `the words are behind ${over?.className}`
+      : sheet.bottom > floor + 1 ? "the sheet is behind the keyboard"
+      : input.top < sheet.top || input.bottom > rest.top + 1 ? "the box isn't in view"
+      : seen < Math.min(2, results.length) || results.length === 0 ? `${seen} of ${results.length} results are in view`
+      : null;
+    return wrong && `${wrong} (${JSON.stringify({ words, sheet, rest, floor, results: results.slice(0, 2) })})`;
+  });
+
 /**
  * M23: the page's fields opened over the full-screen preview. On a desktop: the lead image double-clicked opens its field
  * beside it, its region outlined (the outline measured), following it as the page scrolls; another region on one click;
@@ -5695,21 +5739,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
         if (e.data?.type === "aronia:fields" && e.data.entry !== "-") setTimeout(() => document.documentElement.setAttribute("data-e2e-fields", ""), 0);
       }),
     );
-    // The on-screen keyboard as iOS gives it: only the visual viewport gets smaller.
     if (keyboard)
-      await a.context.addInitScript(() => {
-        const real = window.visualViewport;
-        let under = 0;
-        const fake = new EventTarget();
-        for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
-        Object.defineProperty(fake, "height", { get: () => real.height - under });
-        real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
-        Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
-        window.__keyboard = (px) => {
-          under = px;
-          fake.dispatchEvent(new Event("resize"));
-        };
-      });
+      await a.context.addInitScript(onScreenKeyboard);
     await a.page.goto(`${host}/admin/preview?site=main&layer=shared&path=${encodeURIComponent(at)}&locale=en`);
     await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load"));
     const site = a.page.frameLocator('[data-testid="preview-frame"]');
@@ -6041,7 +6072,25 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   );
   await shoot(p.page, "drawer-keyboard-en-light-phone");
   await check(p.page, p.errors, "formatted text over the keyboard on a phone (en, light)", { strict: true });
-  await p.page.evaluate(() => window.__keyboard(0));
+
+  // The link picker's sheet over the drawer, with the keyboard and without: the words it links stand over it.
+  await text.evaluate((root) => {
+    const at = document.createTreeWalker(root.querySelector("p"), NodeFilter.SHOW_TEXT).nextNode();
+    getSelection().setBaseAndExtent(at, 0, at, 6);
+  });
+  await p.page.waitForTimeout(80);
+  await p.surface.getByRole("toolbar").getByRole("button", { name: "Link", exact: true }).tap();
+  await p.page.getByTestId("link-picker").getByRole("option").first().waitFor({ timeout: 10_000 });
+  for (const [keys, name] of [[320, "drawer-link-picker-keyboard-en-light-phone"], [0, "drawer-link-picker-en-light-phone"]]) {
+    await p.page.evaluate((px) => window.__keyboard(px), keys);
+    let hides;
+    await until(() => `the link picker over a field's drawer, with ${keys} px of keyboard: ${hides}`, async () => (hides = await sheetHides(p.page)) === null, 20);
+    await p.page.waitForTimeout(400);
+    await shoot(p.page, name);
+  }
+  await p.page.getByTestId("link-picker").getByRole("button", { name: "Close" }).tap();
+  await p.page.getByTestId("link-picker").waitFor({ state: "detached", timeout: 5_000 });
+  await until("the drawer didn't come back down after the link picker", async () => { const d = await drawer(); return Math.abs(d.y + d.height - height) <= 2; }, 20);
 
   // The handle: tapped taller and smaller, dragged up, dragged down twice (smaller, closed).
   const handle = p.page.getByTestId("field-drawer-handle");
@@ -8226,6 +8275,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   };
   const open = async (id, options = {}) => {
     const opened = await openWith({ storageState, ...options });
+    await opened.context.addInitScript(onScreenKeyboard);
     await opened.context.addInitScript(() => {
       for (const key of Object.keys(localStorage)) if (key.startsWith("aronia:arrangement:")) localStorage.removeItem(key);
     });
@@ -8424,5 +8474,30 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await context.close();
   }
   ok("the picker and the toolbar in Norwegian and dark, on a desktop and a phone");
+
+  // 9. Little room: a phone with its keyboard up, a small one, and a desktop at 200 %. The words stand over the sheet, for a link too.
+  const words = await article(`Soup keeps well.\n\n${SERVE}\n\nIt freezes too.`);
+  for (const [size, keys, touch] of [[{ width: 390, height: 844 }, 336, true], [{ width: 320, height: 568 }, 0, true], [{ width: 640, height: 400 }, 0, false]]) {
+    const name = `${size.width}x${size.height}${keys ? "-keyboard" : ""}`;
+    const { context, page, errors } = await open(words, touch ? { device: "phone" } : { viewport: size });
+    if (touch) await page.setViewportSize(size);
+    for (const linkIt of [false, true]) {
+      if (linkIt) {
+        await picker(page).getByRole("combobox").fill("https://example.com/bread");
+        await page.keyboard.press("Enter");
+        await picker(page).waitFor({ state: "detached", timeout: 5_000 });
+      } else await (touch ? press : drag)(page, "good bread");
+      await (touch ? tool(page, "Link").tap() : tool(page, "Link").click());
+      await picker(page).getByRole("option").nth(1).waitFor({ timeout: 15_000 });
+      await page.evaluate((px) => window.__keyboard(px), keys);
+      let hides;
+      await until(() => `the link picker at ${name}${linkIt ? ", in a link" : ""}: ${hides}`, async () => (hides = await sheetHides(page)) === null);
+      await until(`the link picker at ${name} never came to rest`, () => page.locator(".link-picker-place").evaluate((el) => getComputedStyle(el).opacity === "1" && el.getAnimations().length === 0));
+      await check(page, errors, `the link picker at ${name}`, { strict: true });
+      await shoot(page, `picker-${linkIt ? "in-a-link-" : ""}${name}`);
+    }
+    await context.close();
+  }
+  ok("with the keyboard up at 390x844, at 320x568 and at 640x400 the words stand over the sheet, with the box and two results in view");
   return written;
 }

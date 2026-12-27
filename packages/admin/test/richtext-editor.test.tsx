@@ -8,6 +8,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { typedAddress } from "../src/editor/richtext/LinkPicker.js";
+import { withStylesRenamed } from "../src/editor/richtext/convert.js";
 import { EXTERNAL_CHANGE } from "../src/editor/richtext/entryLinks.js";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
@@ -88,7 +89,7 @@ function entryBody(locale: string, fields: Fields, revision: number): Json {
 const operations = ["access.mine", "changesets.addEntry", "entries.find", "entries.get", "entries.search", "entries.update", "entries.create", "drafts.lease", "schema.get", "sites.list"];
 
 interface Options {
-  update?: (call: Call, n: number) => Answer | undefined;
+  update?: (call: Call, n: number) => Answer | Promise<Answer> | undefined;
   read?: (locale: string, n: number) => Json | undefined;
   manifest?: Json;
   readOnlyFields?: string[];
@@ -140,7 +141,7 @@ function host(options: Options = {}) {
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       updates++;
-      const answer = options.update?.(call, updates);
+      const answer = await options.update?.(call, updates);
       if (answer) return answer;
       const body = call.body as { locale: string; set?: Fields };
       fields[body.locale] = { ...fields[body.locale]!, ...(body.set ?? {}) };
@@ -186,6 +187,14 @@ async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${
   // The editor is its own chunk: the field shows the text read-only until it has loaded.
   await waitFor(() => expect(document.querySelectorAll(".rt .ProseMirror")).toHaveLength(editors));
   return rendered;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
 }
 
 const toolbarOf = (name: RegExp) => screen.getByRole("toolbar", { name });
@@ -509,9 +518,236 @@ describe("the rich-text editor", () => {
     const choice = await picker.findByRole("option", { name: /Another article/ });
     act(() => editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, editor.schema.nodes["paragraph"]!.create(null, editor.schema.text("Theirs."))).setMeta(EXTERNAL_CHANGE, true)));
     fireEvent.click(choice);
+    expect(picker.getByRole("alert").textContent).toMatch(/nothing was linked/);
+    fireEvent.click(picker.getByRole("button", { name: "Close" }));
     await gone();
     expect(editor.getText()).toBe("Theirs.");
     expect(editor.getJSON().content?.[0]?.content?.some((n) => (n.marks ?? []).length > 0) ?? false).toBe(false);
+  });
+
+  /** Another person's change to the text, which comes with the answer to a save of the heading, once `arrive` is called. */
+  const others = (after: Json) => {
+    let note: Json = doc(p(text("A note.")));
+    const saved = deferred<void>();
+    const fake = host({
+      read: (locale) => (locale === "en" ? entryBody("en", { ...start(), note }, 3) : undefined),
+      update: async (call) => {
+        const set = (call.body as { set?: Fields }).set ?? {};
+        if (set["note"] === undefined) await saved.promise;
+        note = set["note"] ?? after;
+        return { status: 200, body: { entry: entryBody("en", { ...start(), ...set, note }, 9), warnings: [] } };
+      },
+    });
+    const typeHeading = () => fireEvent.change(screen.getByRole("textbox", { name: /Heading/ }), { target: { value: "Hello there" } });
+    return { fake, typeHeading, arrive: () => act(async () => saved.resolve()) };
+  };
+
+  it("keeps its words, and the caret's place, through a change by someone else while it is open", async () => {
+    for (const [selection, linked] of [[{ from: 3, to: 7 }, "note"], [3, "Another article"]] as const) {
+      const { fake, typeHeading, arrive } = others(doc(p(text("Before it.")), p(text("A note."))));
+      await open(fake);
+      const { editor, dom } = editorOf("note");
+      typeHeading();
+      act(() => {
+        editor.commands.focus();
+        editor.commands.setTextSelection(selection);
+      });
+      const picker = await pressLink();
+      const choice = await picker.findByRole("option", { name: /Another article/ });
+      await arrive();
+      await waitFor(() => expect(editor.state.doc.childCount).toBe(2), { timeout: 4000 });
+      expect(dom.querySelectorAll(".rt-chosen")).toHaveLength(1);
+      expect(dom.children[1]!.querySelector(".rt-chosen")?.textContent).toBe(typeof selection === "number" ? "" : "note");
+      expect(picker.queryByRole("alert")).toBeNull();
+      fireEvent.click(choice);
+      await gone();
+      expect(editor.state.doc.child(1).textContent).toBe(typeof selection === "number" ? "A Another articlenote." : "A note.");
+      const runs = editor.getJSON().content![1]!.content as { text: string; marks?: { type: string }[] }[];
+      expect(runs.filter((r) => r.marks?.some((m) => m.type === "link")).map((r) => r.text)).toEqual([linked]);
+      cleanup();
+    }
+  });
+
+  it.each([["words", { from: 3, to: 7 }], ["the caret's place", 5]] as const)("says in the picker that %s went, and links nothing, when someone else changed the text", async (_what, selection) => {
+    const { fake, typeHeading, arrive } = others(doc(p(text("Theirs."))));
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    typeHeading();
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(selection);
+    });
+    const picker = await pressLink();
+    await picker.findByRole("option", { name: /Another article/ });
+    await arrive();
+    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else changed the text here/);
+    expect(picker.queryByRole("combobox")).toBeNull();
+    expect(picker.queryAllByRole("option")).toEqual([]);
+    expect(marked(dom)).toBe("");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(picker.getByRole("button", { name: "Close" }));
+    await gone();
+    expect(editor.getJSON().content).toEqual([p(text("Theirs."))]);
+  });
+
+  it("links nothing when the words go while the chosen page is being read, and says so in the picker", async () => {
+    const read = deferred<Answer>();
+    const fake = host({ get: () => read.promise });
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const picker = await pressLink();
+    fireEvent.click(await picker.findByRole("option", { name: /Another article/ }));
+    act(() => editor.view.dispatch(editor.state.tr.delete(3, 7).setMeta(EXTERNAL_CHANGE, true)));
+    await act(async () => {
+      read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: "Another article", url: null }, fields: {} } });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(picker.getByRole("alert")).toBeTruthy();
+    expect(editor.getText()).toBe("A .");
+  });
+
+  it("changes only what differs for a value from outside, keeps the caret at its words, and leaves nothing to undo it with", async () => {
+    const { fake, typeHeading, arrive } = others(doc(p(text("Before it.")), p(text("A note. Mine."))));
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.insertContentAt(8, " Mine.");
+      editor.commands.setTextSelection(3);
+    });
+    fireEvent.blur(editor.view.dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(1));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    const steps: number[] = [];
+    editor.on("transaction", ({ transaction }) => {
+      if (transaction.getMeta(EXTERNAL_CHANGE)) steps.push(transaction.steps.length);
+    });
+    typeHeading();
+    await arrive();
+    await waitFor(() => expect(editor.state.doc.childCount).toBe(2), { timeout: 4000 });
+    expect(steps).toEqual([1]);
+    expect(editor.state.selection.$from.parent.textContent).toBe("A note. Mine.");
+    expect(editor.state.selection.$from.parentOffset).toBe(2);
+    // As before: what was typed before the change isn't undone after it, or an undo could take their words too.
+    act(() => void editor.commands.undo());
+    expect(editor.state.doc.childCount).toBe(2);
+    expect(editor.state.doc.child(1).textContent).toBe("A note. Mine.");
+    // What is typed after it is.
+    act(() => void editor.commands.insertContent("own "));
+    act(() => void editor.commands.undo());
+    expect(editor.state.doc.child(1).textContent).toBe("A note. Mine.");
+  });
+
+  it("closes when the field turns read-only, and a pick after that writes nothing", async () => {
+    let occupied = false;
+    const other = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    const fake = host({ lease: () => ({ entry: ID, locale: "en", changeset: null, held: !occupied, lease: occupied ? other : null, takenOver: false, renewAfter: 0.05 }) });
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const choice = await (await pressLink()).findByRole("option", { name: /Another article/ });
+    occupied = true;
+    await waitFor(() => expect(screen.queryByTestId("link-picker")).toBeNull(), { timeout: 3000 });
+    expect(dom.getAttribute("contenteditable")).toBe("false");
+    fireEvent.click(choice);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(editor.getJSON().content).toEqual([p(text("A note."))]);
+    cleanup();
+
+    const locked = host();
+    await open(locked);
+    const second = editorOf("note").editor;
+    act(() => {
+      second.commands.focus();
+      second.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const last = await (await pressLink()).findByRole("option", { name: /Another article/ });
+    act(() => void second.setEditable(false));
+    fireEvent.click(last);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(second.getJSON().content).toEqual([p(text("A note."))]);
+  });
+
+  it("takes an Enter pressed while it searches: the first page found, unless the text has changed since", async () => {
+    const reads: ReturnType<typeof deferred<Answer>>[] = [];
+    const fake = host({
+      search: () => {
+        const next = deferred<Answer>();
+        reads.push(next);
+        return next.promise;
+      },
+    });
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const picker = await pressLink();
+    const box = picker.getByRole("combobox");
+    fireEvent.change(box, { target: { value: "opening" } });
+    fireEvent.submit(box);
+    fireEvent.change(box, { target: { value: "another" } });
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await act(async () => {
+      reads[0]!.resolve(searchAnswer(summary(OTHER, "article", "Another article", null)));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.queryByTestId("link-picker")).not.toBeNull();
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"link"');
+    fireEvent.change(box, { target: { value: "another one" } });
+    fireEvent.submit(box);
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(screen.queryByTestId("link-picker")).not.toBeNull();
+    await act(async () => reads[1]!.resolve(searchAnswer(summary(OTHER, "article", "Another article", null))));
+    await gone();
+    expect(JSON.stringify(editor.getJSON())).toContain(OTHER);
+  });
+
+  it("takes a chosen space for no words: the title goes in after it, and the space isn't linked", async () => {
+    await open(host());
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 2, to: 3 });
+    });
+    const picker = await pressLink();
+    expect(picker.getByText(/No words are chosen/)).toBeTruthy();
+    fireEvent.click(await picker.findByRole("option", { name: /Another article/ }));
+    await gone();
+    expect(editor.getText()).toBe("A Another articlenote.");
+    const runs = editor.getJSON().content![0]!.content as { text: string; marks?: Json[] }[];
+    expect(runs.filter((r) => r.marks).map((r) => r.text)).toEqual(["Another article"]);
+  });
+
+  it("knows a link chosen with the space after it: where it leads, and Remove link", async () => {
+    await open(withNote(doc(p(text("A "), text("note", [toOther()]), text(" here.")))));
+    const { editor, dom } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 8 });
+    });
+    const picker = await pressLink();
+    expect(picker.getByRole("heading").textContent).toBe("“note” leads to Another article");
+    expect(marked(dom)).toBe("note");
+    fireEvent.click(picker.getByRole("button", { name: /Remove link/ }));
+    await gone();
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"link"');
+    expect(editor.getText()).toBe("A note here.");
+  });
+
+  it("renames a pasted tag's style, and nothing inside an attribute's value or the text", () => {
+    expect(withStylesRenamed('<a href="https://x.example/?a=1 style=2" style="color:red">a style=3</a>')).toBe('<a href="https://x.example/?a=1 style=2" data-rt-style="color:red">a style=3</a>');
+    expect(withStylesRenamed(`<p title='a > b style=1' STYLE = 'x'>x</p><b\nstyle=y>`)).toBe(`<p title='a > b style=1' data-rt-style = 'x'>x</p><b\ndata-rt-style=y>`);
+    // The worst input for each part of it.
+    for (const worst of ["<a ", '<a "', '="', "= ", " style", "<a href='"]) withStylesRenamed(worst.repeat(100_000));
   });
 
   it("reads pasted Markdown into nodes (a directive becomes a component), and reduces it to what a field allows", async () => {
@@ -747,14 +983,6 @@ describe("the @ menu", () => {
   const UNTITLED = "0195f3b0-0000-7000-8000-000000000b03";
   const BOX = "0195f3b0-0000-7000-8000-000000000b04";
   const TITLE = "Another article";
-
-  function deferred<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>((r) => {
-      resolve = r;
-    });
-    return { promise, resolve };
-  }
 
   /** Appends a paragraph (with optional text before the @) and puts the caret at its end. */
   function startParagraph(editor: Editor, before = "") {

@@ -781,6 +781,7 @@ export const en = {
   "rt.link.words": "Link “{text}”",
   "rt.link.leadsTo": "“{text}” leads to",
   "rt.link.noWords": "No words are chosen. The page's title is put in as the link.",
+  "rt.link.gone": "Someone else changed the text here, so nothing was linked. Close this and choose the words again.",
   "rt.link.find": "Page or web address",
   "rt.link.change": "Change to another page or web address",
   "rt.link.findHint": "A page here, or a web address",

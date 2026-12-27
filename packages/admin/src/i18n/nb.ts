@@ -769,6 +769,7 @@ export const nb: Catalog = {
   "rt.link.words": "Lenk «{text}»",
   "rt.link.leadsTo": "«{text}» leder til",
   "rt.link.noWords": "Ingen ord er valgt. Tittelen på siden settes inn som lenke.",
+  "rt.link.gone": "Noen andre endret teksten her, så ingenting ble lenket. Lukk denne og velg ordene på nytt.",
   "rt.link.find": "Side eller nettadresse",
   "rt.link.change": "Bytt til en annen side eller nettadresse",
   "rt.link.findHint": "En side her, eller en nettadresse",

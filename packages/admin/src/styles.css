@@ -4765,11 +4765,22 @@ img.ProseMirror-separator {
   min-height: 0;
   outline: none;
 }
-.link-picker form {
+.link-picker form,
+.link-picker-rest,
+.link-picker-gone {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+}
+.link-picker form,
+.link-picker-gone {
   padding: var(--space-4);
+}
+.link-picker-gone {
+  justify-items: start;
+}
+.link-picker-gone p {
+  margin: 0;
 }
 .link-picker-head {
   display: grid;
@@ -4793,13 +4804,13 @@ img.ProseMirror-separator {
 .link-picker-create,
 .link-picker-save {
   justify-self: start;
+  align-self: start;
 }
 .link-picker-remove .icon {
   width: 16px;
   height: 16px;
 }
 .link-picker-note {
-  grid-column: 1 / -1;
   margin: 0;
   color: var(--text-2);
 }
@@ -4898,6 +4909,72 @@ img.ProseMirror-separator {
 }
 .link-picker-overlay[data-sheet] .link-picker-title {
   align-self: center;
+}
+/* The box stays in place: what is under it scrolls where the sheet has no room for it all. */
+.link-picker-overlay[data-sheet] :is(.link-picker, .link-picker-inner, form) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.link-picker-overlay[data-sheet] .link-picker {
+  overflow: hidden;
+}
+.link-picker-overlay[data-sheet] :is(.link-picker-head, .link-picker-find) {
+  flex: none;
+}
+.link-picker-overlay[data-sheet] .link-picker-rest {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  overflow-y: auto;
+}
+/* A list that scrolls would give up its own height first. */
+.link-picker-overlay[data-sheet] .link-picker-rest > * {
+  flex: none;
+}
+/* With the keyboard up, or on a low screen: the box and what it found, and the words in the text over it. */
+.link-picker-place[data-compact] form {
+  gap: var(--space-2);
+  padding-block: var(--space-1) env(safe-area-inset-bottom, 0px);
+}
+.link-picker-place[data-compact] .link-picker-head {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.link-picker-place[data-compact] .link-picker-remove {
+  grid-row: 1;
+  grid-column: 2;
+}
+.link-picker-place[data-compact] .link-picker-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-picker-place[data-compact] .link-picker-close {
+  margin-block: 0;
+}
+.link-picker-place[data-compact] .link-picker-find .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.link-picker-place[data-compact] .link-picker-list {
+  max-height: none;
+  overflow: visible;
+}
+/* What a page is, and its badges, on one line. */
+.link-picker-place[data-compact] .link-picker-choice {
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+}
+.link-picker-place[data-compact] .link-picker-name {
+  grid-column: 2 / -1;
+}
+.link-picker-place[data-compact] .link-picker-badges {
+  grid-column: 3;
 }
 /* iOS zooms the page in on an input whose text is smaller. */
 .link-picker-overlay[data-sheet] .input {

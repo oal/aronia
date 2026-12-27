@@ -604,8 +604,12 @@ Decisions the bullets above leave open:
   an address (`isSafeHref` first) makes the link at once: exactly the marked words, or the page's title at a bare caret.
   With the caret in a link the picker takes the whole link, says where it leads, and changes or removes it. Removing it keeps the
   words. **Options** holds **Open in a new tab** (`newTab: true`, stored only when true), the anchor and the title; an
-  existing query is kept, not shown. However it closes, the text has its caret or selection back. On a phone it is a
-  sheet from the bottom. Nothing is added under the toolbar while the caret is in a link: a line there moved
+  existing query is kept, not shown. However it closes, the text has its caret or selection back. A link chosen with the
+  space after it is that link, and only spaces are no words: the title goes in after them. Enter pressed while it searches
+  takes the first page found when the answer comes, unless the box has changed since. The words follow
+  another person's change that arrives meanwhile. If it changed the words, or the caret's place, the picker says so and
+  links nothing. It closes when the field turns read-only, as the `/` menu does. On a phone it is a sheet from the bottom, above the
+  keyboard, no higher than leaves the words in view over it. A field's drawer is lifted over the sheet. Nothing is added under the toolbar while the caret is in a link: a line there moved
   the text under the mouse. Copying and pasting links in the editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/
   `data-aronia-query`, and the editor's own `data-aronia-new-tab` marker); pasted HTML keeps `newTab` only from that
   marker, never from a foreign `target="_blank"` (the admin's own external links carry `target` in reviews, read-only
@@ -620,7 +624,9 @@ Decisions the bullets above leave open:
   starts and ends with paragraphs joins the text around the cursor; anything else goes in as whole blocks.
 - **Saving** is the field set whole through the edit buffer, debounced as any field, and flushed when focus leaves the
   field (the toolbar, the link picker and a component's form count as inside). A value from outside (Take theirs, a
-  restore, another person's save taken in) replaces the content without an undo step; the editor's own value coming
+  restore, another person's save taken in) changes the text in one step between the first and the last difference (`takeIn.ts`),
+  so the caret, the link picker's words and a pending `@` link keep their place outside it. Words between two changes lie inside that step, and
+  count as changed. It isn't an undo step, and what was typed before it can't be undone after it. The editor's own value coming
   back (normalised, or with a link's title read) is compared by identity and leaves the text and the cursor alone.
   Refusals (the node limit, nesting, allowed nodes) show on the field with the text held, as any field's. Undo is
   TipTap's (`UndoRedo`). Conflicts and diffs render both sides as rich text; translation mode shows the other locale's
