@@ -15,7 +15,7 @@ import type { EditorSession, EditorTarget, Sys } from "./session.js";
 
 export interface LocaleStatus {
   locale: string;
-  /** The variant's status in the form's layer; null when the entry has no variant there. */
+  /** The variant's status in the form's layer; null when the entry has no variant there, `unknown` when it can't be read. */
   status: string | null;
 }
 
@@ -45,7 +45,7 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
             : api
                 .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
                 .then((e) => ({ locale, status: e.sys.status as string | null }))
-                .catch(() => ({ locale, status: null })),
+                .catch(() => ({ locale, status: "unknown" })),
         ),
       ),
   });

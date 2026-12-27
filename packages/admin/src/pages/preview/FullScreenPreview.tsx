@@ -398,7 +398,7 @@ function FullScreen({
   // Opens an entry's form in the layer shown: the sessions' leave check writes first, and hands over what isn't saved there.
   const editAt = (to: { entry: string; locale: string | null; field?: string }) => {
     if (changeset === null) toShared();
-    void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
+    void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), mode: "edit", ...(to.field ? { field: to.field } : {}) } });
   };
   const offerTitle = offer === null ? null : offer.entry === entryId ? (title ?? t("entry.untitled")) : (other.data ? (other.data.sys.title ?? t("entry.untitled")) : null);
   // On a phone the region tapped is outlined until something else is (an open field outlines its own).

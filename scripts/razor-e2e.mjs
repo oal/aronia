@@ -321,8 +321,19 @@ async function preview() {
   const original = await draft();
 
   const { context, page, errors } = await open();
-  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  // An article opens as a document in Edit ([WriteMode]). This is about its page beside the form: the model read here
+  // has no write mode.
+  await context.route((url) => url.pathname === '/api/authoring/v1/schema', async (route) => {
+    const response = await route.fetch().catch(() => null);
+    if (response === null) return route.abort().catch(() => {});
+    if (!response.ok()) return route.fulfill({ response });
+    const body = await response.json();
+    for (const type of body.manifest?.types ?? []) delete type.writeMode;
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en&mode=edit`);
   await page.getByRole('button', { name: 'Continue as the local developer' }).click();
+  await page.getByTestId('editor-drawer-toggle').click();
   const heading = page.locator('[data-path="heading"] input');
   const saved = () => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
   const ready = () => page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
@@ -381,7 +392,7 @@ async function preview() {
   await until(async () => `a click on the shared banner went to ${page.url()}, focusing ${await focused()}`,
     async () => page.url().includes(`/admin/entries/${lentId}`) && (await focused()) === 'headline', 15);
   ok('a click on a shared component opens its own entry at the field');
-  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en&mode=edit`);
   await heading.waitFor({ timeout: 15_000 });
   await ready();
 

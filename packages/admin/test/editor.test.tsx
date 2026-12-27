@@ -535,13 +535,13 @@ describe("the problems panel", () => {
     const row = document.querySelector('[data-path="sections[k:a1].headline"]') as HTMLElement;
     expect(within(row).getByText("'headline' is required to publish")).toBeTruthy();
     expect(document.querySelector('[data-path="heading"] .field-problem')).toBeNull();
-    // The header counts them, a link back to the Problems tab from the form.
-    fireEvent.click(screen.getByRole("tab", { name: "Fields" }));
-    fireEvent.click(screen.getByRole("button", { name: "2 problems to fix" }));
+    // The bar's action counts them, and goes back to the Problems tab.
+    fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "2 things to fix" }));
     expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(within(panel).getAllByRole("button", { name: "Go to field" })[0]!);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Headline" })));
-    expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
     expect(await axeViolations()).toEqual([]);
   });
 });

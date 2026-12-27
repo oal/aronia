@@ -19,7 +19,8 @@
 // Since M24 (`compare`, `compare.ts`) the admin outlines a changeset's changed regions (`aronia:outline`), the page says
 // where it is as the person scrolls it (`aronia:scroll`), and the admin scrolls it to where the other frame is
 // (`aronia:scrollTo`). A frame loaded static (`static=1` in the link's fragment, kept in its slot state) opens no stream
-// and draws no overlay: a picture of the page.
+// and draws no overlay: a picture of the page. `aronia:browse` from the admin (the `browse` feature) turns the regions off
+// while a person only looks around: the page answers a click as the site does, and nothing is outlined under the pointer.
 
 import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
@@ -310,9 +311,9 @@ const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
  * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A), asks for fields to be
  * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
- * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24).
+ * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24), and leaves the page to itself (`aronia:browse`).
  */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"];
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks", "browse"];
 
 /**
  * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
@@ -422,6 +423,25 @@ export function readPoint(data: unknown): PointMessage | null {
   return { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: m.on };
 }
 
+/**
+ * Admin to preview: the person browses (`on: true`), so no region is outlined under the pointer and a click on one is the
+ * page's; or the regions answer again (`on: false`, as they do until the admin says otherwise). What the admin highlights
+ * is outlined either way, and pointing works in both.
+ */
+export interface BrowseMessage {
+  type: "aronia:browse";
+  version: number;
+  on: boolean;
+}
+
+/** Reads a browse message: null for anything else, or another version of the protocol. */
+export function readBrowse(data: unknown): BrowseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as { type?: unknown; version?: unknown; on?: unknown };
+  if (m.type !== "aronia:browse" || m.version !== PREVIEW_PROTOCOL_VERSION || typeof m.on !== "boolean") return null;
+  return { type: "aronia:browse", version: PREVIEW_PROTOCOL_VERSION, on: m.on };
+}
+
 /** Reads an opened message: null for anything else, or another version of the protocol. */
 export function readOpened(data: unknown): OpenedMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -454,10 +474,11 @@ export function readPatch(data: unknown): PatchMessage | null {
 const HIDE_HINTS_STYLE = ".aronia-hint{display:none!important}";
 
 const OVERLAY_STYLE = `@layer aronia{
-html[data-aronia-overlay] [data-aronia]{cursor:pointer;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) transparent;outline-offset:var(--aronia-region-offset,4px)}
+html[data-aronia-overlay]:not([data-aronia-browse]) [data-aronia]{cursor:pointer}
+html[data-aronia-overlay] [data-aronia]{outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) transparent;outline-offset:var(--aronia-region-offset,4px)}
 html[data-aronia-overlay][data-aronia-settled] [data-aronia]{transition:outline-color var(--aronia-region-fade-out,.25s) ease-out}
-html[data-aronia-overlay] [data-aronia]:is(:hover:not(:has([data-aronia]:hover)),:focus-visible){outline-color:var(--aronia-region-color,#2563eb);transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
-html[data-aronia-overlay] [data-aronia]:not(.aronia-highlight):has([data-aronia]):hover:not(:has([data-aronia]:hover)){outline-color:color-mix(in srgb,var(--aronia-region-color,#2563eb) var(--aronia-region-group-strength,40%),transparent)}
+html[data-aronia-overlay]:not([data-aronia-browse]) [data-aronia]:is(:hover:not(:has([data-aronia]:hover)),:focus-visible){outline-color:var(--aronia-region-color,#2563eb);transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
+html[data-aronia-overlay]:not([data-aronia-browse]) [data-aronia]:not(.aronia-highlight):has([data-aronia]):hover:not(:has([data-aronia]:hover)){outline-color:color-mix(in srgb,var(--aronia-region-color,#2563eb) var(--aronia-region-group-strength,40%),transparent)}
 html[data-aronia-overlay][data-aronia-link-hover] [data-aronia]:not(.aronia-highlight):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 html[data-aronia-overlay][data-aronia-taps] [data-aronia]:not(.aronia-highlight):not(:focus-visible):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
@@ -648,7 +669,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const updateHover = (at: Pick<MouseEvent, "target" | "clientX" | "clientY">, alt: boolean) => {
     pointer = at;
     const tap = fields?.open === "tap";
-    const link = linked && !alt && editing === null && !pointing && !tap ? linkAt(at.target) : null;
+    const link = linked && !quiet() && !alt && editing === null && !pointing && !tap ? linkAt(at.target) : null;
     const holdsField = link !== null && (link.closest("[data-aronia]") !== null || markAt(at) !== null || marks.at(link, at.clientX, at.clientY) !== null);
     root.toggleAttribute("data-aronia-link-hover", link !== null);
     const nextLink = tap ? tapped : holdsField ? link : null;
@@ -656,7 +677,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       hoveredLink = nextLink;
       drawLinkHint();
     }
-    const region = link !== null ? null : markAt(at);
+    const region = link !== null || quiet() ? null : markAt(at);
     if (region === hovered) return;
     hovered = region;
     drawHover();
@@ -762,6 +783,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       event.stopPropagation();
       return;
     }
+    // Browsing: the page is the person's, as on the site.
+    if (linked && quiet()) return;
     // A link is followed, in the pane as on the site (M17-C3); Alt-click reaches the field it holds instead. On a phone
     // there is no Alt: a tap selects a field of the page's own entry, and another tap follows the link.
     const link = linked ? linkAt(event.target) : null;
@@ -813,9 +836,17 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const cancelEdit = () => editing?.end("cancel");
   // Pointing (M22-A): the admin asked for the next region clicked or chosen with Enter.
   let pointing = false;
+  // Browsing (`aronia:browse`): the regions are off, except while pointing.
+  let browsing = false;
+  const quiet = () => browsing && !pointing;
+  const drawBrowsing = () => {
+    root.toggleAttribute("data-aronia-browse", quiet());
+    if (pointer !== null) updateHover(pointer, altHeld);
+  };
   const startPointing = () => {
     if (pointing) return;
     pointing = true;
+    drawBrowsing();
     cancelEdit();
     root.setAttribute("data-aronia-pointing", "");
     root.removeAttribute("data-aronia-link-hover");
@@ -830,7 +861,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (!pointing) return;
     pointing = false;
     root.removeAttribute("data-aronia-pointing");
-    if (pointer !== null) updateHover(pointer, altHeld);
+    drawBrowsing();
     if (tell) {
       const message: PointMessage = { type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: false };
       win.parent.postMessage(message, adminOrigin!);
@@ -1476,6 +1507,13 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       else stopPointing(false);
       return;
     }
+    const browse = readBrowse(event.data);
+    if (browse) {
+      browsing = browse.on;
+      if (browsing) cancelEdit();
+      drawBrowsing();
+      return;
+    }
     const received = readFields(event.data, PREVIEW_PROTOCOL_VERSION);
     if (received) {
       fields = received;
@@ -1659,6 +1697,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     root.removeAttribute("data-aronia-taps");
     root.removeAttribute("data-aronia-link-hover");
     root.removeAttribute("data-aronia-pointing");
+    root.removeAttribute("data-aronia-browse");
     win.removeEventListener("message", onMessage);
     doc.removeEventListener("keydown", onAlt, true);
     doc.removeEventListener("keyup", onAlt, true);

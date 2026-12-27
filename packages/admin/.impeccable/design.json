@@ -500,13 +500,13 @@
         "name": "shadow-lg",
         "value": "0 12px 40px rgb(29 36 34 / 0.18), 0 2px 8px rgb(29 36 34 / 0.08)",
         "dark": "0 16px 48px rgb(0 0 0 / 0.55)",
-        "purpose": "What floats: popovers, menus, dialogs, the preview sheet."
+        "purpose": "What floats: popovers, menus, dialogs."
       },
       {
         "name": "overlay",
         "value": "rgb(16 22 20 / 0.4)",
         "dark": "rgb(0 0 0 / 0.6)",
-        "purpose": "The scrim under modals and the sheet."
+        "purpose": "The scrim under modals and the panel."
       },
       {
         "name": "focus-ring",
@@ -536,11 +536,6 @@
         "purpose": "Drag handles and reordering."
       },
       {
-        "name": "sheet-in",
-        "value": "translateX(24px) and opacity 0 to rest, 240ms cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "The narrow editor's preview sheet."
-      },
-      {
         "name": "spinner",
         "value": "rotate 0.8s linear infinite",
         "purpose": "Pending buttons and loading."
@@ -553,9 +548,9 @@
     ],
     "breakpoints": [
       {
-        "name": "canvas",
+        "name": "panel-beside",
         "value": "1180px",
-        "purpose": "The editor's Canvas layout, and the panel beside the page, from here up."
+        "purpose": "The panel beside the page, from here up."
       },
       {
         "name": "wide",
@@ -568,7 +563,7 @@
       {
         "name": "phone",
         "value": "820px",
-        "purpose": "The panel over the whole page, the bar's short form, stacked list rows, the sheet full screen."
+        "purpose": "The panel over the whole page, the bar's short form, stacked list rows, the entry's drawer over its page."
       },
       {
         "name": "small",
@@ -583,10 +578,9 @@
       "panelWidth": "340px",
       "barHeight": "60px",
       "contentWidth": "1160px",
-      "inspectorWidth": "clamp(380px, 42%, 460px)",
+      "drawerWidth": "clamp(380px, 36%, 460px)",
       "narrowForm": "780px",
       "translatingForm": "1080px",
-      "sheet": "min(1120px, 100vw)",
       "previewWidths": [
         "1280px",
         "768px",

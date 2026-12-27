@@ -1,4 +1,4 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
@@ -142,6 +142,8 @@ const entry = createRoute({
   getParentRoute: () => root,
   path: "/entries/$id",
   validateSearch: (search: Record<string, unknown>): EditorSearch => readEditorSearch(search),
+  // The mode is kept from entry to entry; a link that names one goes to that.
+  search: { middlewares: [retainSearchParams(["mode"])] },
   component: function EntryRoute() {
     const { id } = entry.useParams();
     const search = entry.useSearch();

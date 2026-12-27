@@ -510,6 +510,7 @@ export class PreviewChannel {
   private isPointing = false;
   private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
   private outlined: OutlineSet | null = null;
+  private isBrowsing = false;
 
   /** The origin of the preview route the frame loads (its site's), which messages go to and come from. */
   private frameOrigin: string | null;
@@ -564,6 +565,7 @@ export class PreviewChannel {
     this.shown.clear();
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
+    if (this.isBrowsing) this.browse(true);
     // The open field before the highlight, as when it opens: the page doesn't scroll to a region that shows.
     if (this.openedRef !== null) this.opened(this.openedRef);
     if (this.last !== null) this.post(this.highlightMessage(this.last));
@@ -585,6 +587,17 @@ export class PreviewChannel {
     this.isPointing = on && can;
     if (can && (on || was)) this.post({ type: "aronia:point", version: PROTOCOL_VERSION, on });
     return can;
+  }
+
+  /**
+   * Browsing: the page is the person's, as on the site, so the overlay outlines nothing under the pointer and a click on
+   * a region is the page's own (`aronia:browse`); again after every load. Sent only to an overlay that names `browse`: an
+   * older one goes on saying which region was clicked, and whoever browses leaves that unread.
+   */
+  browse(on: boolean): void {
+    const was = this.isBrowsing;
+    this.isBrowsing = on;
+    if (this.has("browse") && (on || was)) this.post({ type: "aronia:browse", version: PROTOCOL_VERSION, on });
   }
 
   /** Whether the admin asked the overlay to point and it hasn't picked a region yet. */

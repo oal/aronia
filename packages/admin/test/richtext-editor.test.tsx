@@ -895,7 +895,7 @@ describe("the rich-text editor", () => {
   it("shows the other locale's text beside the editor in translation mode, and Copy writes it", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${ID}?locale=nb`, ["nb-NO"]);
-    fireEvent.click(screen.getByRole("button", { name: "Oversettelsesmodus" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Oversett" }));
     await waitFor(() => expect(screen.getAllByTestId("translation-aside").length).toBeGreaterThan(0));
     const aside = screen.getAllByTestId("translation-aside").find((a) => a.dataset["path"] === "body")!;
     expect(aside.getAttribute("lang")).toBe("en");

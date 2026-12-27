@@ -1,0 +1,344 @@
+// The entry on the stage (docs/spec/13-admin.md#layout): the frame around the open form, which outlives it. The page, the
+// document (write mode) or the form has the stage, from the window's top to the bar; the drawer stands on its right; and a
+// strip over the bar has what the person must know now. It draws the page's modes in the bar. Not keyed by the entry, so
+// going to another entry, or changing the mode, the drawer, the tab, the width or the language, keeps the page's frame
+// where it is (a moved or remounted iframe loads its page again). The form is one element too: it goes between the stage
+// and the drawer with its focus and its caret, and is never drawn twice.
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { BarSlot } from "../components/frame.js";
+import { Loading } from "../components/Problem.js";
+import { useI18n } from "../i18n/i18n.js";
+import type { PreviewPlace } from "../api.js";
+import type { PointedSession } from "../assistant/pointing.js";
+import type { DrawerTab } from "../model/drawer.js";
+import type { FormModel } from "../model/form.js";
+import { ModeControl } from "./EditorBar.js";
+import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
+import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
+import { tabIds } from "./preview/layout.js";
+import { PreviewPane, type Away } from "./preview/PreviewPane.js";
+import type { EditorMode } from "./search.js";
+import type { EditorTarget } from "./session.js";
+
+/** What has the stage: the page, the write document, or the form as a plain document. */
+export type StageView = "page" | "document" | "form";
+
+/** What the form tells the frame around it. */
+export interface EditorChrome {
+  /** Null while it can't tell yet (the pages that use an entry without a page of its own are being read): kept. */
+  stage: StageView | null;
+  mode: EditorMode;
+  /** The modes the person has here; with one there is nothing to choose. */
+  modes: readonly EditorMode[];
+  pane: PaneSpec | null;
+}
+
+/** The page's part that is the form's: what it previews, and what a region clicked or a page followed does. */
+export interface PaneSpec {
+  site: string;
+  /** The site's preview address (sites.list), with `{token}`. */
+  template: string;
+  target: EditorTarget;
+  usesLocale: string | null;
+  model: FormModel;
+  routed: boolean;
+  url: string | null;
+  title: string;
+  onFocus: (focus: FocusRequest) => void;
+  onFollow: (place: PreviewPlace) => void;
+  /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
+  fields: PageFields | null;
+  onEdit: (edit: PageEdit, active: boolean) => void;
+  /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
+  onPageLoad: () => void;
+  /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
+  pointValues: (entry: string, locale: string | null) => PointedSession | null;
+}
+
+function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.site === b.site &&
+    a.template === b.template &&
+    a.target.entry === b.target.entry &&
+    a.target.locale === b.target.locale &&
+    a.target.changeset === b.target.changeset &&
+    a.usesLocale === b.usesLocale &&
+    a.model === b.model &&
+    a.routed === b.routed &&
+    a.url === b.url &&
+    a.title === b.title &&
+    a.onFocus === b.onFocus &&
+    a.onFollow === b.onFollow &&
+    a.fields === b.fields &&
+    a.onEdit === b.onEdit &&
+    a.onPageLoad === b.onPageLoad &&
+    a.pointValues === b.pointValues
+  );
+}
+
+/** The elements the form draws into, each the frame's own. */
+interface Places {
+  /** The page's heading, first on the stage. */
+  heading: HTMLElement;
+  /** The form: on the stage, or in the drawer's Fields. */
+  form: HTMLElement;
+  drawerHead: HTMLElement;
+  drawerPanels: HTMLElement;
+  /** What the person must know now, over the bar. */
+  strip: HTMLElement;
+}
+
+/** The frame around the form, which outlives it: its places, the page's channel, the drawer and the announcer. */
+export interface EditorFrame extends Places {
+  channel: PreviewChannel;
+  /** What has the stage now. */
+  stage: StageView | null;
+  /** The next entry is being read: the form shows that instead of its fields. */
+  pending: boolean;
+  /** Browse stands on a page that is no entry's: nothing is offered for the entry before it, whose form is kept. */
+  away: Away | null;
+  drawer: DrawerState;
+  /** The tab the drawer shows: Fields only where the form isn't on the stage. */
+  tab: DrawerTab;
+  /** Opens the drawer at a tab, with the focus on the tab. */
+  openTab: (tab: DrawerTab) => void;
+  /** The bar's button for the drawer: opens or closes it, as the person's choice. */
+  toggleDrawer: () => void;
+  closeDrawer: () => void;
+  drawerButton: RefObject<HTMLButtonElement | null>;
+  /** The bar's place for the language, after the modes. */
+  localeSlot: HTMLElement | null;
+  announce: (message: string) => void;
+  setChrome: (chrome: EditorChrome) => void;
+}
+
+const EditorFrameContext = createContext<EditorFrame | null>(null);
+
+export function useEditorFrame(): EditorFrame {
+  const frame = useContext(EditorFrameContext);
+  if (frame === null) throw new Error("The editor needs its EditorLayout.");
+  return frame;
+}
+
+interface Chrome {
+  stage: StageView | null;
+  mode: EditorMode;
+  modes: readonly EditorMode[];
+  pane: PaneSpec | null;
+}
+
+export function EditorLayout({ pending, editorKey, onMode, notes, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; notes?: ReactNode; children: ReactNode }) {
+  const { t } = useI18n();
+  const [chrome, setChromeState] = useState<Chrome>({ stage: null, mode: "browse", modes: [], pane: null });
+  // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
+  // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
+  const channel = useMemo(() => new PreviewChannel(), []);
+  const setChrome = useCallback((next: EditorChrome) => {
+    setChromeState((before) => {
+      const stage = next.stage ?? before.stage;
+      const modes = next.modes.join() === before.modes.join() ? before.modes : next.modes;
+      if (stage === before.stage && next.mode === before.mode && modes === before.modes && samePane(before.pane, next.pane)) return before;
+      return { stage, mode: next.mode, modes, pane: next.pane };
+    });
+  }, []);
+  const { stage, pane } = chrome;
+  const page = stage === "page";
+  const [strayed, setAway] = useState<Away | null>(null);
+  const away = page && chrome.mode === "browse" ? strayed : null;
+  const drawer = useDrawer();
+  const { beside, show, choose, uncover } = drawer;
+  const open = drawer.open && away === null;
+  const covers = open && !beside;
+  // The form is in the drawer unless it has the stage (until that is known, too).
+  const inDrawer = page || stage === null;
+  const tab: DrawerTab = inDrawer || drawer.tab !== "fields" ? drawer.tab : "details";
+
+  // The page is made the first time it has the stage, then kept: hidden while the form or the document has it.
+  const [paneMade, setPaneMade] = useState(false);
+  if (page && pane !== null && !paneMade) setPaneMade(true);
+  // Browse: the page's links lead on, and nothing in it opens a field.
+  useEffect(() => channel.browse(page && chrome.mode === "browse"), [channel, page, chrome.mode]);
+
+  const [announcement, setAnnouncement] = useState("");
+  const announce = useCallback((message: string) => {
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(message));
+  }, []);
+
+  const [form] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "editor-form-host";
+    return element;
+  });
+  const documentRef = useRef<HTMLDivElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerButton = useRef<HTMLButtonElement>(null);
+  const [heading, setHeading] = useState<HTMLElement | null>(null);
+  const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
+  const [drawerPanels, setDrawerPanels] = useState<HTMLElement | null>(null);
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
+  const [localeSlot, setLocaleSlot] = useState<HTMLElement | null>(null);
+
+  const showsFields = open && tab === "fields";
+  useLayoutEffect(() => {
+    const home = inDrawer ? fieldsRef.current : documentRef.current;
+    if (!home || form.parentNode === home) return;
+    const focused = moveKeepingFocus(form, home);
+    // The page took the stage from a form the person is typing in: they go on in the drawer.
+    if (focused && page && !showsFields) show("fields");
+  }, [page, inDrawer, form, show, showsFields]);
+
+  const focusTab = useCallback((which: DrawerTab) => {
+    requestAnimationFrame(() => document.getElementById(tabIds(DRAWER_TABS, which).tab)?.focus());
+  }, []);
+  const openTab = useCallback(
+    (which: DrawerTab) => {
+      show(which);
+      focusTab(which);
+    },
+    [show, focusTab],
+  );
+  const closeDrawer = useCallback(() => {
+    choose({ open: false });
+    drawerButton.current?.focus();
+  }, [choose]);
+  const toggleDrawer = useCallback(() => {
+    if (open) return closeDrawer();
+    choose({ open: true, tab });
+    // Beside the stage the focus stays on the button; over it, it goes to the drawer.
+    if (!beside) focusTab(tab);
+  }, [open, beside, tab, choose, closeDrawer, focusTab]);
+  // Closed without the button (a narrower window, another entry) while the focus was in it: back to the button.
+  useLayoutEffect(() => {
+    if (!open && drawerRef.current?.contains(document.activeElement)) drawerButton.current?.focus();
+  }, [open]);
+  useEscape(covers, closeDrawer);
+
+  // Another entry's form replaced the last one: focus that was in the old form (gone with it) goes to the new page's
+  // heading, rather than the page's body. Focus elsewhere (the page's frame, where the person navigated) stays.
+  const lastKey = useRef(editorKey);
+  useLayoutEffect(() => {
+    if (lastKey.current === editorKey) return;
+    lastKey.current = editorKey;
+    uncover();
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const title = heading?.querySelector<HTMLElement>("h1");
+    if (!title || title.closest("[inert]")) return;
+    if (!title.hasAttribute("tabindex")) title.setAttribute("tabindex", "-1");
+    title.focus();
+  }, [editorKey, heading, uncover]);
+
+  const value = useMemo(
+    (): EditorFrame | null =>
+      heading && drawerHead && drawerPanels && strip
+        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, announce, setChrome }
+        : null,
+    // The drawer's state is a new object each time: compared by what it says.
+    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, localeSlot, announce, setChrome],
+  );
+  const fieldsIds = tabIds(DRAWER_TABS, "fields");
+  return (
+    <>
+      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-drawer={open ? "open" : "closed"}>
+        <div className="editor-main">
+          <div className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
+            <div className="editor-heading" ref={setHeading} />
+            {stage === null ? <Loading label={t("common.loading")} /> : null}
+            {/* Both always there: the form and the page change places without either being drawn again. */}
+            <div className="editor-document" hidden={inDrawer} ref={documentRef} />
+            {pane !== null ? (
+              <div className="editor-canvas" data-testid="editor-canvas" hidden={!page}>
+                {paneMade ? (
+                  <PreviewPane
+                    channel={channel}
+                    template={pane.template}
+                    site={pane.site}
+                    target={pane.target}
+                    usesLocale={pane.usesLocale}
+                    model={pane.model}
+                    routed={pane.routed}
+                    url={pane.url}
+                    title={pane.title}
+                    onFocus={pane.onFocus}
+                    onFollow={pane.onFollow}
+                    onAway={setAway}
+                    fields={pane.fields}
+                    onEdit={pane.onEdit}
+                    onPageLoad={pane.onPageLoad}
+                    pointValues={pane.pointValues}
+                    visible={page && !covers}
+                    viewSlot={page ? viewSlot : null}
+                    onFields={() => openTab("fields")}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <aside ref={drawerRef} id="editor-drawer" className="editor-drawer" aria-label={t("editor.inspector")} data-testid="editor-drawer" hidden={!open}>
+            <div className="editor-slot" ref={setDrawerHead} />
+            <div ref={fieldsRef} className="editor-drawer-panel" role="tabpanel" id={fieldsIds.panel} aria-labelledby={fieldsIds.tab} hidden={!inDrawer || tab !== "fields"} />
+            <div className="editor-slot" ref={setDrawerPanels} />
+          </aside>
+        </div>
+        <div className="editor-strip" data-testid="editor-strip">
+          {notes}
+          <div className="editor-slot" ref={setStrip} />
+        </div>
+        <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
+          {announcement}
+        </div>
+      </div>
+      <BarSlot place="modes">
+        {chrome.modes.length > 1 && away === null ? <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} /> : null}
+        <span className="bar-part" ref={setViewSlot} />
+        <span className="bar-part" ref={setLocaleSlot} />
+      </BarSlot>
+      {value ? <EditorFrameContext.Provider value={value}>{children}</EditorFrameContext.Provider> : null}
+    </>
+  );
+}
+
+/** Moves an element, with the focus and the caret that are in it; whether the focus was. */
+function moveKeepingFocus(element: HTMLElement, home: HTMLElement): boolean {
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement && element.contains(active);
+  // The browser's own move, where it has one, keeps all of it.
+  const moving = home as HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void };
+  if (typeof moving.moveBefore === "function" && element.isConnected && home.isConnected) {
+    moving.moveBefore(element, null);
+    return focused;
+  }
+  const input = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? { start: active.selectionStart, end: active.selectionEnd } : null;
+  const selection = window.getSelection();
+  const range = focused && !input && selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+  home.append(element);
+  if (!focused) return false;
+  active.focus({ preventScroll: true });
+  if (input && input.start !== null) (active as HTMLInputElement).setSelectionRange(input.start, input.end);
+  if (range && element.contains(range.startContainer)) {
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+  return true;
+}
+
+/** Escape closes the drawer while it lies over the stage; a menu, a dialog or an editor that takes the key for itself has it first. */
+function useEscape(on: boolean, close: () => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target !== document.body && event.target.closest(".editor, .bar") === null) return;
+      event.preventDefault();
+      latest.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [on]);
+}

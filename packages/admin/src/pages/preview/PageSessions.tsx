@@ -284,6 +284,10 @@ function PageSession({
   const [edited, setEdited] = useState(() => session.unsaved);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   const lease = useLease(api, canWrite && edited ? target : null, release);
+  const { forget } = lease;
+  useEffect(() => {
+    if (!edited) forget();
+  }, [edited, forget]);
   // Someone else editing this part (their lease, as the entry was last read): the page takes no edits, as the form would be read-only.
   const others = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
   const taken = lease.status === "other" || lease.status === "takenOver";

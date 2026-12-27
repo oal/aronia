@@ -16,6 +16,7 @@ import { creationTarget, type CreationPlace, type CreationSite, type ReferenceSc
 import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
+import { noteCreated } from "./created.js";
 import { FormContext } from "./context.js";
 import type { Entry } from "./session.js";
 
@@ -299,6 +300,7 @@ export function CreateStep({
         const answer = await api.call("entries.create", input, { idempotencyKey: attempt.current.key });
         created = { id: answer.entry.id, locale: answer.entry.locale, type };
         setMade(created);
+        noteCreated(created.id);
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
       const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: form.changeset });

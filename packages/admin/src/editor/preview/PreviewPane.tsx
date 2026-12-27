@@ -1,17 +1,18 @@
-// The preview pane (docs/spec/13-admin.md#preview): the site in an iframe through a preview token for the form's layer
+// The page on the stage (docs/spec/13-admin.md#preview): the site in an iframe through a preview token for the form's layer
 // (`preview.createToken`: the shared drafts, or the working changeset), at the configured preview route, opened at the
-// entry's page in the form's locale. The token is made again before it expires (the page the pane shows is kept). After
+// entry's page in the form's locale. The token is made again before it expires (the page shown is kept). After
 // each save the site re-renders by itself: its bridge hears the stack's `change` event. An entry without a page of its
-// own (an author, a menu) is previewed on the pages that use it (`entries.whereUsed`). The site is rendered at a real
-// device width (a desktop's 1280 px, a tablet's 768, a phone's 390) and scaled down to fit the pane's width, saying so
-// ("1280 px · shown at 68%"), as tall as the pane (the site scrolls inside the frame). The pane's controls: the device,
-// reload, open in a new tab, and the editor's own (closing the preview sheet). The pane outlives the form it is beside:
+// own (an author, a menu) is shown on the pages that use it (`entries.whereUsed`): on the page, when there is one, else on
+// the one picked. The site fills the stage at the stage's own width where that is a desktop's (1280 px) or more, and is drawn
+// at 1280 and scaled down where it isn't; a tablet's 768 and a phone's 390 are drawn at their width. How it is shown, and
+// what can be done with the page, is one button in the bar (`ViewMenu`, drawn into `viewSlot`). The pane outlives the form:
 // the editor switching entries keeps the frame, and a frame already showing the next entry's page isn't loaded again.
 // A page the person navigates to inside the frame is resolved in the token's stack (the Query API) and its entry handed
 // to the editor to follow (`onFollow`). Since M17-C the pane tells the page which of the form's fields it may edit in
 // place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
 // activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
-// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. A changeset that no longer takes
+// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. While the page loads, and when it can't
+// be reached, the pane says so, with Try again and the way to the fields. A changeset that no longer takes
 // edits has no preview: the pane says so, with the way back to the shared draft. Since M22-C the assistant's Point points at
 // the page the pane shows (`usePointing`, the form's values for its own entry). Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
@@ -19,12 +20,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { isAroniaError } from "@aronia-cms/client";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, EmptyState, SelectField } from "../../components/ui.js";
+import { Badge, Button, EmptyState } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import { usesByEntry } from "../../model/uses.js";
@@ -32,6 +34,8 @@ import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
 import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
+import { useMediaQuery } from "./layout.js";
+import { ViewMenu } from "./ViewMenu.js";
 import { fullScreenSearch, hereInAdmin } from "./fullScreen.js";
 import { usePointing, type PointedSession } from "../../assistant/pointing.js";
 import type { JsonObject } from "../../model/diff.js";
@@ -59,6 +63,8 @@ export interface PreviewPaneProps {
    * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal).
    */
   onFollow?: (place: PreviewPlace) => void;
+  /** The person went to a page inside the frame that is no entry's: its address and the way back to the entry's page, or null again. */
+  onAway?: (away: Away | null) => void;
   /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
   fields?: PageFields | null;
   /**
@@ -73,12 +79,18 @@ export interface PreviewPaneProps {
   onPageLoad?: () => void;
   /** The form's values when the person points at its entry for the assistant (M22-C): Point in the panel points here. */
   pointValues?: (entry: string, locale: string | null) => PointedSession | null;
-  /** Whether the pane is on screen (the narrow arrangement's sheet hides it while closed): Point is offered only then. */
+  /** Whether the page is on screen (the form may have the stage, or the drawer lie over it): Point is offered only then. */
   visible?: boolean;
-  /** Extra controls at the toolbar's end (closing the preview sheet). */
-  end?: ReactNode;
-  /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
-  headingId?: string;
+  /** Where the button for how the page is shown is drawn: the bar's place for it. */
+  viewSlot?: HTMLElement | null;
+  /** Opens the entry's fields, offered where there is no page to show; left out where they aren't a press away. */
+  onFields?: (() => void) | undefined;
+}
+
+/** Where the frame is when it shows no entry's page, and what goes back to the page it was opened at. */
+export interface Away {
+  path: string;
+  back: () => void;
 }
 
 /** A page that uses an entry without a page of its own, to preview it there. */
@@ -119,7 +131,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, fields = null, onEdit, onPageLoad, pointValues, visible = true, viewSlot = null, onFields }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -130,16 +142,22 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
   // The page the pane opens (the entry's, or one using it).
   const [chosen, setChosen] = useState<string | null>(null);
+  // The person asked for the list of pages that use the entry: one page alone isn't opened by itself then.
+  const [listing, setListing] = useState(false);
   // The page the frame showed when the editor switched to an entry without a page of its own (a region of it clicked
   // there): kept while the pages that use the entry load, then chosen when it is one of them.
   const [carried, setCarried] = useState<string | null>(null);
   const [showingNow, setShowingNow] = useState<string | null>(null);
   // Another entry (or locale, or layer) in the editor: what was chosen for the last one goes; the frame stays.
   const targetKey = `${target.entry}|${target.locale ?? usesLocale ?? ""}|${changeset ?? ""}`;
+  // The page the person went to in the frame that is no entry's.
+  const [away, setAway] = useState<string | null>(null);
   const [forTarget, setForTarget] = useState(targetKey);
   if (forTarget !== targetKey) {
     setForTarget(targetKey);
     setChosen(null);
+    setListing(false);
+    setAway(null);
     setCarried(!routed && showingNow !== null ? showingNow : null);
   }
 
@@ -172,6 +190,12 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     setCarried(null);
   }, [carried, routed, uses.isPending, pages]);
 
+  // One page uses the entry: that page, unasked.
+  const only = pages.length === 1 ? pages[0]!.path : null;
+  useEffect(() => {
+    if (!routed && only !== null && chosen === null && carried === null && !listing) setChosen(only);
+  }, [routed, only, chosen, carried, listing]);
+
   const start = chosen ?? (own !== null ? sitePath(own) : null) ?? carried;
   // The entry's page isn't known yet (its place in the layer's tree is being read).
   const startPending = start === null && routed && url === null && treeUrl.isPending;
@@ -185,17 +209,34 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     start,
     startPending,
     onFocus,
-    ...(onFollow ? { onFollow } : {}),
+    onFollow: (place) => {
+      setAway(null);
+      onFollow?.(place);
+    },
+    onNowhere: setAway,
     onShowing: (path) => setShowingNow(path),
     fields,
     ...(onEdit ? { onEdit } : {}),
     ...(onPageLoad ? { onPageLoad } : {}),
     onPoint: (focus) => pointRef.current(focus),
   });
-  const { token, secret, src, showing, current, ready } = frame;
+  const { token, secret, src, showing, current, ready, home } = frame;
+  useEffect(() => {
+    if (away === null) return;
+    onAway?.({
+      path: away,
+      back: () => {
+        setAway(null);
+        home();
+      },
+    });
+    return () => onAway?.(null);
+  }, [away, onAway, home]);
   // Pointing for the assistant (M22-C): the panel's Point points at the page the pane shows.
   pointRef.current = usePointing({ channel, ready, showing, changeset, visible, ...(pointValues ? { sessionOf: pointValues } : {}) });
-  const fit = useDeviceFit(DEVICE_PIXELS[device], src);
+  const small = useMediaQuery(SMALL_QUERY);
+  // On a phone the first width is the window's own; elsewhere a desktop's, and the stage's where that is wider.
+  const fit = useDeviceFit(device === "desktop" && small ? null : DEVICE_PIXELS[device], src, device === "desktop");
 
   // The full-screen preview at the page the pane shows, in its layer and locale (M22-A); Exit comes back here.
   const fullScreen = () => {
@@ -210,6 +251,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     body = (
       <div className="preview-state">
         <ProblemNotice error={token.error} />
+        <Unreachable onRetry={() => void token.refetch()} onFields={onFields} />
       </div>
     );
   } else if (routed && own === null && chosen === null && !treeUrl.isPending) {
@@ -217,7 +259,14 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
       <div className="preview-state" data-testid="preview-no-address">
         <EmptyState icon="preview" title={t("preview.noAddress.title")}>
           <p>{t("preview.noAddress.text")}</p>
-          <Button onPress={() => setChosen("/")}>{t("preview.frontPage")}</Button>
+          <div className="buttons">
+            {onFields ? (
+              <Button variant="primary" onPress={onFields}>
+                {t("drawer.fields")}
+              </Button>
+            ) : null}
+            <Button onPress={() => setChosen("/")}>{t("preview.frontPage")}</Button>
+          </div>
         </EmptyState>
       </div>
     );
@@ -249,6 +298,11 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
                 </li>
               ))}
             </ul>
+            {onFields ? (
+              <div className="buttons">
+                <Button onPress={onFields}>{t("drawer.fields")}</Button>
+              </div>
+            ) : null}
           </section>
         )}
       </div>
@@ -256,57 +310,81 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   } else if (!src) {
     body = <p className="preview-state muted">{t("preview.loading")}</p>;
   } else {
-    body = <PreviewStage className={`preview-stage preview-stage-${device}`} fit={fit} device={device} src={src} nonce={frame.nonce} frameRef={frame.frameRef} title={t("preview.frameTitle", { title })} ready={ready} showing={showing} />;
+    body = (
+      <>
+        <PreviewStage className={`preview-stage preview-stage-${device}`} fit={fit} device={device} src={src} nonce={frame.nonce} frameRef={frame.frameRef} title={t("preview.frameTitle", { title })} ready={ready} showing={showing} />
+        {ready ? null : <Opening key={`${src}|${frame.nonce}`} onRetry={frame.reload} onFields={onFields} />}
+      </>
+    );
   }
 
   const shown = fit.shown;
   const scaleText = shown === null ? null : shown.percent < 100 ? t("preview.scaled", { width: i18n.number(shown.width), percent: i18n.number(shown.percent) }) : t("preview.actual", { width: i18n.number(shown.width) });
   return (
-    <section className="preview-pane" aria-labelledby={headingId ?? "preview-heading"} data-testid="preview-pane">
-      <div className="preview-toolbar" role="toolbar" aria-label={t("preview.toolbar")}>
-        <span className="preview-where">
-          <span className="preview-heading" id={headingId ?? "preview-heading"}>
-            {t("preview.title")}
-          </span>
-          <PreviewLayer changeset={changeset} />
-          {current ? <span className="preview-path mono">{current}</span> : null}
-        </span>
-        {!routed && chosen !== null && pages.length > 0 ? (
-          <SelectField
-            className="preview-page-select"
-            label={t("preview.uses.pick")}
-            hideLabel
-            value={chosen}
-            onChange={(path) => setChosen(path)}
-            options={pages.map((p) => ({ id: p.path, label: p.title }))}
-          />
-        ) : null}
-        <span className="preview-controls">
-          <DeviceControl
-            device={device}
-            onChange={(next) => {
-              setDevice(next);
-              writeDevice(next);
-            }}
-          />
-          {scaleText && src ? (
-            <span className="preview-scale" data-testid="preview-scale">
-              {scaleText}
-            </span>
-          ) : null}
-          <Button size="sm" variant="quiet" icon="reload" aria-label={t("preview.reload")} onPress={frame.reload} isDisabled={!src} />
-          <Button size="sm" variant="quiet" icon="external" aria-label={t("preview.openTab")} onPress={frame.openInTab} isDisabled={!secret || !src} />
-          <Button size="sm" variant="quiet" icon="fullScreen" aria-label={t("preview.fullScreen")} onPress={fullScreen} isDisabled={!src || !current} data-testid="preview-full-screen" />
-          {!routed && chosen !== null ? (
-            <Button size="sm" variant="quiet" onPress={() => setChosen(null)}>
-              {t("preview.uses.back")}
-            </Button>
-          ) : null}
-          {end}
-        </span>
-      </div>
+    <section className="preview-pane" aria-label={t("preview.title")} data-testid="preview-pane">
       {body}
+      {viewSlot
+        ? createPortal(
+            <ViewMenu
+              device={device}
+              onDevice={(next) => {
+                setDevice(next);
+                writeDevice(next);
+              }}
+              small={small}
+              scale={src ? scaleText : null}
+              pages={routed ? [] : pages}
+              chosen={chosen}
+              onPage={(path) => {
+                setListing(path === null);
+                setChosen(path);
+              }}
+              onReload={src ? frame.reload : null}
+              onOpenTab={src && secret ? frame.openInTab : null}
+              onFullScreen={src && current ? fullScreen : null}
+            />,
+            viewSlot,
+          )
+        : null}
     </section>
+  );
+}
+
+/** A window this narrow is a phone's: the page is drawn at the window's own width. */
+const SMALL_QUERY = "(max-width: 820px)";
+
+/** How long the page may take before the stage offers another way. */
+export const SLOW_PAGE_MS = 10_000;
+
+/** Over the page until its overlay says it is there: that it is opening, and after a while that it doesn't answer, with what to do. */
+function Opening({ onRetry, onFields }: { onRetry: () => void; onFields?: (() => void) | undefined }) {
+  const { t } = useI18n();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW_PAGE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="preview-opening" role="status" data-testid="preview-opening" data-slow={slow ? "true" : undefined}>
+      <p>{slow ? t("preview.slow") : t("preview.loading")}</p>
+      {slow ? <Unreachable onRetry={onRetry} onFields={onFields} /> : null}
+    </div>
+  );
+}
+
+function Unreachable({ onRetry, onFields }: { onRetry: () => void; onFields?: (() => void) | undefined }) {
+  const { t } = useI18n();
+  return (
+    <div className="buttons">
+      <Button size="sm" onPress={onRetry} data-testid="preview-retry">
+        {t("preview.tryAgain")}
+      </Button>
+      {onFields ? (
+        <Button size="sm" onPress={onFields} data-testid="preview-to-fields">
+          {t("drawer.fields")}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -342,6 +420,45 @@ export function DeviceControl({ device, onChange }: { device: DeviceWidth; onCha
   );
 }
 
+/**
+ * Whether the keyboard has brought the focus into the frame in this box. The browser gives it to something in the page
+ * itself, and then nothing here matches `:focus-within`: this window only hears that it lost the focus to the frame.
+ */
+function useFrameFocus(box: RefObject<HTMLElement | null>): boolean {
+  const [inFrame, setInFrame] = useState(false);
+  useEffect(() => {
+    let tabbed = false;
+    const onKey = (event: KeyboardEvent) => void (tabbed = event.key === "Tab");
+    const onPointer = () => void (tabbed = false);
+    let asked: ReturnType<typeof setTimeout> | undefined;
+    const onBlur = () => {
+      if (!tabbed) return;
+      tabbed = false;
+      // The frame is the active element only once this event is over.
+      asked = setTimeout(() => {
+        const active = document.activeElement;
+        setInFrame(active instanceof HTMLIFrameElement && box.current?.contains(active) === true);
+      });
+    };
+    const onFocus = () => {
+      clearTimeout(asked);
+      setInFrame(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearTimeout(asked);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [box]);
+  return inFrame;
+}
+
 /** The stage the frame is drawn on: the viewport box at the scaled size, the sizer at the device's, the sandboxed frame. */
 export function PreviewStage({
   className,
@@ -364,9 +481,10 @@ export function PreviewStage({
   ready: boolean;
   showing: string | null;
 }) {
+  const byKeyboard = useFrameFocus(fit.box);
   return (
     <div className={className} ref={fit.stage}>
-      <div className="preview-viewport" ref={fit.box} data-testid="preview-viewport" data-device={device}>
+      <div className="preview-viewport" ref={fit.box} data-focus-ring={byKeyboard ? "true" : undefined} data-testid="preview-viewport" data-device={device}>
         <div className="preview-sizer" ref={fit.sizer}>
           <iframe
             key={nonce}

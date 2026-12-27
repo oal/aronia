@@ -10,7 +10,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMemo, useState } from "react";
-import { accessOf, axeViolations, fakeHost, servicesFor, type Answer, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, fromMenu, keepDrawer, servicesFor, type Answer, type Call, type Json } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { createAdminRouter, memoryRouter } from "../src/router.js";
 import { PreviewChannel, readPreviewMessage, type FocusRequest } from "../src/editor/preview/link.js";
@@ -181,7 +181,11 @@ function viewport(width: number) {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 900 });
 }
 
-beforeEach(() => viewport(1440));
+beforeEach(() => {
+  viewport(1440);
+  // Edit goes to the editor, whose fields are beside the page.
+  keepDrawer();
+});
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -1015,12 +1019,12 @@ describe("an edit on the page that isn't saved, or not yet", () => {
 });
 
 describe("the entry points", () => {
-  it("opens from the editor's preview toolbar at the page it shows, and Exit comes back to the form", async () => {
+  it("opens from the editor's view menu at the page it shows, and Exit comes back to the form", async () => {
     const router = open(host(), `/admin/entries/${ID}?locale=en`);
     await screen.findByTestId("entry-editor");
     const iframe = await frame();
     fromSite(iframe, ready("/news/hello"));
-    fireEvent.click(await screen.findByRole("button", { name: "Show the preview full screen" }));
+    await fromMenu("preview-view", "preview-full-screen");
     await waitFor(() => expect(location(router).pathname).toBe("/preview"));
     expect(search(router)).toMatchObject({ site: "main", layer: "shared", path: "/news/hello", locale: "en", from: `/entries/${ID}?locale=en` });
     await screen.findByTestId("full-screen");

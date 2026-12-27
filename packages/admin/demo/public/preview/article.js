@@ -3,7 +3,7 @@
 // any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
 // preview protocol as a site's bridge would (version 2, PROTOCOL_VERSION in src/editor/preview/link.ts): aronia:ready after
 // loading, aronia:focus when a region is clicked, and it outlines the region aronia:highlight names. Of the overlay's other
-// features it does only `compare` (M24): aronia:outline (the changed fields outlined, solid or dashed), aronia:scrollTo (an
+// features it does `browse` (a click opens no field) and `compare` (M24): aronia:outline (the changed fields outlined, solid or dashed), aronia:scrollTo (an
 // entry's region, else how far down) and aronia:scroll after the person scrolls (by how far down only), so the compare route
 // shows the article as a real site would. Demonstration content only.
 (function () {
@@ -106,8 +106,11 @@
 
   // ---- The preview protocol, to the pane ----
   if (framed) {
-    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: ["compare"] }, adminOrigin);
+    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: ["compare", "browse"] }, adminOrigin);
+    // Browse: the page is as a visitor has it, and a click opens no field.
+    var browsing = false;
     document.addEventListener("click", function (event) {
+      if (browsing) return;
       var region = event.target instanceof Element ? event.target.closest("[data-aronia]") : null;
       if (!region) return;
       event.preventDefault();
@@ -125,6 +128,11 @@
     window.addEventListener("message", function (event) {
       if (event.source !== window.parent || event.origin !== adminOrigin) return;
       var m = event.data || {};
+      if (m.type === "aronia:browse" && m.version === VERSION) {
+        browsing = m.on === true;
+        document.documentElement.toggleAttribute("data-browsing", browsing);
+        return;
+      }
       if (m.type === "aronia:outline" && m.version === VERSION) {
         document.querySelectorAll(".is-outlined").forEach(function (el) { el.classList.remove("is-outlined", "is-dashed"); });
         (Array.isArray(m.entries) ? m.entries : []).forEach(function (o) {

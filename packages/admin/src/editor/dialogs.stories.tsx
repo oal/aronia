@@ -5,9 +5,9 @@ import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../testing/ed
 import { ago, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { DiscardDialog } from "./Discard.js";
-import { CheckpointDialog } from "./EntryEditor.js";
-import { HistoryDrawer } from "./History.js";
-import { LeaveDialog, WaitingNotice, type OpenForm } from "./leave.js";
+import { CheckpointDialog } from "./CheckpointDialog.js";
+import { HistoryPanel } from "./History.js";
+import { LeaveDialog, UnfinishedDialog, WaitingNotice, type OpenForm } from "./leave.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -65,7 +65,7 @@ function dialogHost(): Handler {
   };
 }
 
-type Which = "discard" | "history" | "checkpoint" | "leave" | "waiting";
+type Which = "discard" | "history" | "checkpoint" | "leave" | "unfinished" | "waiting";
 
 /** The notice over a form that has typing the host hasn't taken. */
 function Waits({ form }: { form: OpenForm }) {
@@ -84,10 +84,14 @@ function Dialog({ which }: { which: Which }) {
             <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} onDiscarded={() => setOpen(false)} />
           ) : which === "leave" ? (
             <LeaveDialog isOpen={open} kind="leave" forms={[{ session, model, type }]} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
+          ) : which === "unfinished" ? (
+            <UnfinishedDialog isOpen={open} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
           ) : which === "waiting" ? (
             <Waits form={{ session, model, type, title: "Garden talk in April" }} />
           ) : which === "history" ? (
-            <HistoryDrawer isOpen={open} onOpenChange={setOpen} target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
+            <div className="editor-drawer-panel" data-testid="history">
+              <HistoryPanel target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
+            </div>
           ) : (
             <CheckpointDialog isOpen={open} onOpenChange={setOpen} session={session} onDone={() => setOpen(false)} />
           )
@@ -98,7 +102,7 @@ function Dialog({ which }: { which: Which }) {
 }
 
 /**
- * The entry editor's dialogs, each over an open form: Discard the draft (what goes, and the version kept), History
+ * The entry editor's dialogs, each over an open form: Discard the draft (what goes, and the version kept), the drawer's History
  * (versions and checkpoints, compare and restore), Save a version, and leaving with typing that didn't arrive.
  * Publishing has stories of its own (PublishEntry.stories.tsx).
  */
@@ -120,6 +124,9 @@ export const SaveAVersion: Story = { args: { which: "checkpoint" } };
 
 /** Leaving with typing the host hasn't taken: Keep editing (the default), or copy what was typed and leave. */
 export const Leave: Story = { args: { which: "leave" } };
+
+/** Leaving a field whose text isn't a value yet ("12x" in a number): Continue editing is the first answer. */
+export const Unfinished: Story = { args: { which: "unfinished" } };
 
 /** An edit handed over from the full-screen preview that no form could take: what it holds, to copy or discard. */
 export const Waiting: Story = { args: { which: "waiting" } };

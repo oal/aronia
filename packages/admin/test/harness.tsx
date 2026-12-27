@@ -1,9 +1,10 @@
 // The tests' harness: the shared fake host (testing/fakeHost.tsx, which the stories use too), rendering the admin at a
 // path with Testing Library, and axe.
 import { RouterProvider } from "@tanstack/react-router";
-import { render, type RenderResult } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, type RenderResult } from "@testing-library/react";
 import axe from "axe-core";
 import type { AppServices } from "../src/app.js";
+import { writeDrawer, type DrawerTab } from "../src/model/drawer.js";
 import { memoryRouter } from "../src/router.js";
 import { FakeAdmin, servicesFor, testQueryClient, type FakeHost, type RenderOptions } from "../testing/fakeHost.js";
 
@@ -29,6 +30,25 @@ export function renderAt(path: string, host: FakeHost, options: RenderOptions = 
 export function sizeWindow(width = 1440, height = 900): void {
   localStorage.clear();
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
+}
+
+/** Leaves an entry's drawer open at a tab, as the person last had it: its form is beside the page from the start. */
+export function keepDrawer(tab: DrawerTab = "fields"): void {
+  for (const user of [null, "ola@example.com"]) writeDrawer(user, { open: true, tab });
+}
+
+/** Opens an entry's drawer at a tab (its id), as a person does: All fields, then the tab. */
+export async function openDrawer(tab: DrawerTab): Promise<void> {
+  if (screen.getByTestId("editor-drawer").hidden) fireEvent.click(await screen.findByTestId("editor-drawer-toggle"));
+  fireEvent.click(await screen.findByTestId(`editor-inspector-tab-${tab}`));
+}
+
+/** Presses an entry of a menu a button opens (its test id, or the menu item's name). */
+export async function fromMenu(button: string, item: string | RegExp): Promise<void> {
+  fireEvent.click(await screen.findByTestId(button));
+  const menu = await screen.findByRole("menu");
+  const found = typeof item === "string" ? within(menu).getByTestId(item) : within(menu).getByRole("menuitem", { name: item });
+  await act(async () => fireEvent.click(found));
 }
 
 /**

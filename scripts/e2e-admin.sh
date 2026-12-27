@@ -33,7 +33,8 @@
 #      sample front end (samples/web, built and served on http://localhost, the same site as the host) is the host's
 #      preview site (Aronia:Sites:main:PreviewUrl); the article's page shows beside the form, an edit shows there after
 #      autosave, a region clicked there focuses its field, a focused field outlines its regions there, an author shows
-#      the pages that use it, the pane is a tab at tablet width and the device toggle sizes the page; axe and CSP;
+#      the page that uses it, the view menu sizes the page, Browse follows its links at 1024 px, and on a phone the drawer
+#      covers the page; axe and CSP;
 #      screenshots in artifacts/admin-shots/m13-b/.
 #   9. Since M14-A (m14aFlow): the Content section (the page tree with statuses and a lease, a keyboard move, a drag move,
 #      Move to…, New child page, a type's list with filters, delete and restore under the deleted filter, changeset mode,
@@ -70,7 +71,7 @@
 #  11. The screenshot tour (step 5's) is the frame, since the redesign's A1 the panel and the bar: the address and the
 #      working-in switch with the bar's changeset edge, the panel over the page on a phone, and
 #      the Content section's tree (also framed in a changeset) and a type list; saved to artifacts/admin-shots/m16/.
-#      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor's arrangements, and since
+#      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor (its page, drawer and menu), and since
 #      M16-D the rest (a changeset's Schedule and Publish dialogs, the schema plan, the media library with an upload,
 #      an asset's form, the asset picker, People with its invitation dialog, Connections, and the host's own pages as
 #      host-…: sign-in, recovery, the device page, an invitation, step-up, the email), at phone width too.
@@ -154,9 +155,9 @@
 #      published from its page; Norwegian and dark. Screenshots in artifacts/admin-shots/multisite/. E2E_ONLY=multisite.
 #  24. Write mode (scripts/admin-shots.mjs writemodeFlow, in the main pass): a new article (a [WriteMode] type) opens as one
 #      document; the heading, Enter to the summary, Enter to the text; / for a heading; /ban adds a banner to Sections
-#      from the text and Escape goes back; the Author and Published on chips; the side's preview; Canvas chosen and kept
-#      across a reload, then Write; published from the header; Norwegian and dark, phone. The session the earlier flows
-#      share chooses Canvas for articles and guides (they drive the canvas). Screenshots in artifacts/admin-shots/writemode/.
+#      from the text and Escape goes back; the Author and Published on chips; published from the bar; Browse and Edit across
+#      a reload and Back; Norwegian and dark, phone. The earlier flows read a model without write mode (watch in
+#      admin-shots.mjs): they are about the page and the form beside it. Screenshots in artifacts/admin-shots/writemode/.
 #      E2E_ONLY=writemode.
 #  25. Statistics (scripts/admin-shots.mjs statisticsFlow, in the main pass): the host counts (Aronia:Statistics:Enabled, off
 #      in development by default), and the flow posts counts to its collect endpoint with a token that may only collect:
@@ -176,7 +177,7 @@
 #      carry none. Screenshots in artifacts/admin-shots/hints/. E2E_ONLY=hints.
 #  28. Issue #741 (scripts/admin-shots.mjs firstClickFlow): one real mouse click at the centre and near the bottom edge
 #      of a control in a field shared by all languages, on a Norwegian entry, opens it: nothing moves on focus, and the
-#      short hint in the field's head stays on one line over nothing. The canvas form (Choose… and the Tags Add… below
+#      short hint in the field's head stays on one line over nothing. The drawer's form (Choose… and the Tags Add… below
 #      it) and write mode with and without a lead image (the shared hero place, a chip's Choose… and Done), each on a
 #      desktop and a phone. Screenshots in artifacts/admin-shots/first-click/. E2E_ONLY=first-click.
 #  29. Writing (scripts/admin-shots.mjs stageFlow, docs/plans/admin-redesign.md's checks): with a mouse on a desktop and

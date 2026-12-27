@@ -60,7 +60,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
 }
 
 /**
- * Tells the rest of the frame how high the bar is (`--bar-height`): on a phone a page's modes are a row of their own over
+ * Lays the bar out by its width (`data-size`) and tells the rest of the frame how high the bar is (`--bar-height`): on a phone a page's modes are a row of their own over
  * it. Without the safe area under it, which whoever uses the height adds.
  */
 function useBarHeight(bar: { readonly current: HTMLElement | null }) {
@@ -69,6 +69,7 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }) {
     if (!el) return;
     const root = document.documentElement;
     const measure = () => {
+      el.dataset["size"] = barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16));
       const height = el.getBoundingClientRect().height - (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0);
       if (height > 0) root.style.setProperty("--bar-height", `${Math.ceil(height)}px`);
     };
@@ -80,6 +81,15 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }) {
       root.style.removeProperty("--bar-height");
     };
   }, [bar]);
+}
+
+/**
+ * How the bar lays itself out, by how much text fits in it (its width in rem, so larger text counts as a narrower window):
+ * all in words; the quieter buttons as icons; the page's modes on a row of their own; a phone's two short lines; and with
+ * very large text the main action on a row of its own too.
+ */
+export function barSize(rem: number): "wide" | "medium" | "rows" | "phone" | "tight" {
+  return rem >= 88 ? "wide" : rem >= 70 ? "medium" : rem > 51.25 ? "rows" : rem >= 18 ? "phone" : "tight";
 }
 
 /** Where the page is: the section (a link back, its arrow alone on a phone) and the page. */

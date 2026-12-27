@@ -36,8 +36,8 @@ function framed() {
 describe("the demonstration's preview page", () => {
   it("says it is ready, naming no feature it doesn't have", () => {
     const { posted } = framed();
-    // Focus, highlight and compare's outlines and scrolling (M24): a feature named here is one the admin relies on (PreviewChannel.has).
-    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare"] }]);
+    // Focus, highlight, compare's outlines and scrolling (M24), and browsing: a feature named here is one the admin relies on (PreviewChannel.has).
+    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare", "browse"] }]);
   });
 
   it("outlines the changed fields the compare route names, dashed for before, and clears them", () => {
@@ -49,6 +49,18 @@ describe("the demonstration's preview page", () => {
     expect(page.querySelector(".is-outlined")?.classList.contains("is-dashed")).toBe(true);
     channel.outline(null);
     expect(page.querySelectorAll(".is-outlined")).toHaveLength(0);
+  });
+
+  it("asks for no field while the person browses, and does again after", () => {
+    const { posted, channel, field } = framed();
+    channel.ready(["compare", "browse"]);
+    posted.length = 0;
+    channel.browse(true);
+    field("heading").click();
+    expect(posted).toEqual([]);
+    channel.browse(false);
+    field("heading").click();
+    expect(posted).toHaveLength(1);
   });
 
   it("asks for the field of a region clicked", () => {
