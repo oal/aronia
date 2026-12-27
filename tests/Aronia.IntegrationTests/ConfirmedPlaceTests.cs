@@ -157,6 +157,15 @@ public sealed class ConfirmedPlaceTests
                             new JsonObject { ["create"] = "landingPage", ["site"] = "main", ["parent"] = section, ["fields"] = Fields("keyless") }),
                     },
                 }, page);
+            case "plan that deletes":
+                return (Agent(host), "plans/apply", new JsonObject
+                {
+                    ["plan"] = new JsonObject
+                    {
+                        ["version"] = 1, ["namespace"] = "3d9f1a6b-4c2e-4f7a-9b8d-1e5a7c3f9d22", ["changeset"] = new JsonObject { ["title"] = "Plan" }, ["publish"] = true,
+                        ["steps"] = new JsonArray(new JsonObject { ["delete"] = page }),
+                    },
+                }, page);
             case "unpublish":
                 return (host.Authoring, $"entries/{page}/unpublish", [], page);
             case "delete in a changeset":
@@ -183,7 +192,7 @@ public sealed class ConfirmedPlaceTests
     public static TheoryData<string, string, bool> Changes()
     {
         var data = new TheoryData<string, string, bool>();
-        foreach (var operation in new[] { "schedule", "plan", "unpublish", "delete", "delete in a changeset", "delete a draft" })
+        foreach (var operation in new[] { "schedule", "plan", "plan that deletes", "unpublish", "delete", "delete in a changeset", "delete a draft" })
         {
             data.Add(operation, "page", true);
             // A page that was never published has no address, and its delete shows the page it is under.
