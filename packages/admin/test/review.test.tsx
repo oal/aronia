@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { explainProblem } from "../src/api.js";
 import { saveIntent, takeIntent } from "../src/pages/ChangesetReview.js";
 import { INTENT_LIFETIME_MS } from "../src/model/intents.js";
@@ -8,6 +8,8 @@ import { stepUpWithResume } from "../src/stepUp.js";
 import type { SignedIn } from "../testing/fakeHost.js";
 import { accessOf, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
+// Wide enough for the panel beside the page.
+beforeEach(() => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1440, height: 900 }));
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -94,11 +96,24 @@ function host(options: { state?: string; hash?: string; approve?: (call: Call) =
   return Object.assign(fake, { setHash: (next: string) => (hash = next) });
 }
 
+/** Opens the bar's Approve, once it may be pressed; `submit` sends it from its dialog. */
+async function openApprove() {
+  const button = await screen.findByTestId("compare-approve");
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.findByTestId<HTMLButtonElement>("compare-approve-submit");
+}
+async function approve() {
+  const submit = await openApprove();
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+}
+
 describe("the changeset review page", () => {
   it("renders the diff: rich text edited in place word by word, references by title, structural changes", async () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
-    expect(await screen.findByRole("heading", { name: "Spring campaign" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Spring campaign" })).toBeTruthy();
     const body = await waitFor(() => {
       const found = document.querySelector('[data-field="body"]');
       if (!found) throw new Error("no body diff yet");
@@ -110,8 +125,8 @@ describe("the changeset review page", () => {
     expect(body.querySelector(".block-edited")?.textContent).toBe("OldNew sentence");
     expect(within(body).getByText("… 1 paragraph unchanged")).toBeTruthy();
     expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
-    expect(screen.getByText("Moved in the tree")).toBeTruthy();
-    expect(screen.getByText("Ready to publish — no errors found.")).toBeTruthy();
+    expect(screen.getAllByText("Moved in the tree").length).toBeGreaterThan(0);
+    expect(screen.getByText("No problems found.")).toBeTruthy();
     expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
     // Every call carried the session-bound token.
     expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
@@ -124,7 +139,9 @@ describe("the changeset review page", () => {
 
   it("hides Edit when the core says the limited grant may not rename it, whatever access.mine says", async () => {
     renderAt(`/admin/changesets/${ID}`, host({ state: "open", mayRename: false }));
-    expect(await screen.findByRole("heading", { name: "Spring campaign" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Spring campaign" })).toBeTruthy();
+    expect(screen.queryByTestId("manage-edit")).toBeNull();
+    if (screen.queryByTestId("review-more") !== null) fireEvent.click(screen.getByTestId("review-more"));
     expect(screen.queryByTestId("manage-edit")).toBeNull();
   });
 
@@ -162,8 +179,8 @@ describe("the changeset review page", () => {
     const fake = host({ validate: validation });
     renderAt(`/admin/changesets/${ID}`, fake);
     const list = await screen.findByTestId("validation-problems");
-    expect(list.querySelectorAll(".validation-problem-group").length).toBe(2);
-    const firstLink = within(list).getByRole("link", { name: first });
+    expect(list.querySelectorAll("li[data-entry]").length).toBe(2);
+    const firstLink = within(list).getByRole("link", { name: "Hello world" });
     expect(firstLink.getAttribute("href")).toBe(`/admin/entries/${first}?changeset=${ID}`);
     expect(within(list).getByRole("link", { name: second }).getAttribute("href")).toBe(`/admin/entries/${second}?changeset=${ID}`);
     expect(within(list).getByText("'heading' is required to publish")).toBeTruthy();
@@ -204,7 +221,7 @@ describe("the changeset review page", () => {
     const page = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03";
     const loop = () => problem(422, "validation", "treeCycle", "The changeset's moves make a loop of pages", "Move one out.", { pages: [{ entry: page, type: "landingPage", title: "Page c" }], acrossLayers: true });
     renderAt(`/admin/changesets/${ID}`, host({ approve: loop }));
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect((await screen.findByRole("link", { name: "Page c" })).getAttribute("href")).toBe(`/admin/entries/${page}?changeset=${ID}`);
   });
 
@@ -220,17 +237,17 @@ describe("the changeset review page", () => {
   it("approves with the content hash it showed, and reads the changeset again", async () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
-    const approve = fake.calls.find((c) => c.path.endsWith("/approve"))!;
-    expect(approve.body).toEqual({ contentHash: "sha256:one" });
+    const call = fake.calls.find((c) => c.path.endsWith("/approve"))!;
+    expect(call.body).toEqual({ contentHash: "sha256:one" });
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("Approved"));
   });
 
   it("drops what the last decision said once the content changes", async () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
     // An agent writes again: the next read of the changeset brings other content.
     fake.setHash("sha256:two");
@@ -243,8 +260,9 @@ describe("the changeset review page", () => {
   it("asked to step up, remembers what to approve in this tab and goes to the step-up page with only a nonce", async () => {
     const fake = host({ approve: () => problem(403, "refused", "stepUpRequired", "Approving needs a step-up.", "Confirm it's you.", { stepUp: `/auth/step-up?return=${encodeURIComponent(`/admin/changesets/${ID}`)}` }) });
     renderAt(`/admin/changesets/${ID}`, fake);
+    const submit = await openApprove();
     fireEvent.change(await screen.findByLabelText(/Comment/), { target: { value: "Looks good" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    fireEvent.click(submit);
     await waitFor(() => expect(fake.navigated).toHaveLength(1));
     const stored = JSON.parse(sessionStorage.getItem("aronia:approve-intent")!) as { nonce: string; contentHash: string; comment: string; changeset: string };
     expect(stored).toMatchObject({ changeset: ID, contentHash: "sha256:one", comment: "Looks good" });
@@ -271,9 +289,11 @@ describe("the changeset review page", () => {
     expect(await screen.findByText("Changeset modified during verification")).toBeTruthy();
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
     // Approve waits until the person says they reviewed it as it is now.
-    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "I've reviewed the latest changes" }));
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const submit = await openApprove();
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "I've reviewed the latest changes" }));
+    await approve();
     await waitFor(() => expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(1));
     expect(fake.calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ contentHash: "sha256:two" });
   });
@@ -282,7 +302,7 @@ describe("the changeset review page", () => {
     for (const link of [`?approve=${encodeURIComponent("sha256:one")}`, "?resume=0123456789abcdef0123456789abcdef"]) {
       const fake = host();
       renderAt(`/admin/changesets/${ID}${link}`, fake);
-      expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+      expect(await screen.findByTestId("compare-approve")).toBeTruthy();
       await waitFor(() => expect(fake.calls.some((c) => c.path.endsWith("/validate"))).toBe(true));
       await new Promise((r) => setTimeout(r, 50));
       expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
@@ -295,7 +315,7 @@ describe("the changeset review page", () => {
     const other = saveIntent(OLA, "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9eff", "sha256:one", "");
     const fake = host();
     renderAt(`/admin/changesets/${ID}?resume=${other.nonce}`, fake);
-    expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(await screen.findByTestId("compare-approve")).toBeTruthy();
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
 
@@ -311,9 +331,8 @@ describe("the changeset review page", () => {
     const intent = saveIntent(OLA, ID, "sha256:one", "Looks good");
     const fake = host({}, { user: { id: "kari@example.com", name: "Kari Nordmann", email: "kari@example.com" } });
     renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
-    const button = (await screen.findByRole("button", { name: "Approve" })) as HTMLButtonElement;
     // An ordinary review: Approve is theirs to press, and the comment isn't filled in.
-    await waitFor(() => expect(button.disabled).toBe(false));
+    await openApprove();
     await waitFor(() => expect(sessionStorage.getItem("aronia:approve-intent")).toBeNull());
     await new Promise((r) => setTimeout(r, 50));
     expect((screen.getByLabelText(/Comment/) as HTMLTextAreaElement).value).toBe("");
@@ -334,14 +353,15 @@ describe("the changeset review page", () => {
       },
     });
     renderAt(`/admin/changesets/${ID}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByTestId("changed-since")).toBeTruthy();
     expect(fake.calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ contentHash: "sha256:one" });
-    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await openApprove()).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "I've reviewed the latest changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "I've reviewed the latest changes" }));
     expect(screen.queryByTestId("changed-since")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await approve();
     expect(await screen.findByText(/Approved\. This changeset is ready to publish/)).toBeTruthy();
     expect(fake.calls.filter((c) => c.path.endsWith("/approve")).map((c) => c.body)).toEqual([{ contentHash: "sha256:one" }, { contentHash: "sha256:two" }]);
   });
@@ -349,46 +369,48 @@ describe("the changeset review page", () => {
   it("shows a four-eyes refusal with its reason and hint", async () => {
     const fake = host({ approve: () => problem(403, "refused", "authorCannotApprove", "Four-eyes is on: you wrote to it.", "Ask a colleague who didn't write to it to approve.") });
     renderAt(`/admin/changesets/${ID}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await approve();
     const alert = await screen.findByText("You contributed to this changeset");
     expect(alert.closest("[role=alert]")?.getAttribute("data-reason")).toBe("authorCannotApprove");
     expect(screen.getByText("Ask a colleague who didn't write to it to approve.")).toBeTruthy();
   });
 
-  it("rejects with a comment", async () => {
+  it("sends it back with a comment", async () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
-    fireEvent.click(await screen.findByRole("button", { name: "Reject…" }));
-    fireEvent.change(screen.getByLabelText(/What needs to change/), { target: { value: "Wrong date" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    expect(await screen.findByText(/Rejected\. The changeset is open again/)).toBeTruthy();
+    const back = await screen.findByTestId<HTMLButtonElement>("compare-reject");
+    await waitFor(() => expect(back.disabled).toBe(false));
+    fireEvent.click(back);
+    fireEvent.change(await screen.findByLabelText(/What needs to change/), { target: { value: "Wrong date" } });
+    fireEvent.click(screen.getByTestId("compare-reject-submit"));
+    expect(await screen.findByTestId("compare-done")).toBeTruthy();
     expect(fake.calls.find((c) => c.path.endsWith("/reject"))!.body).toEqual({ comment: "Wrong date" });
   });
 
-  it("hides Approve and Reject from someone access.mine says can't approve, and says why", async () => {
+  it("hides Approve and Send back from someone access.mine says can't approve, and says why", async () => {
     const fake = host({ access: { approve: false, operations: ["changesets.get", "changesets.list"] } });
     renderAt(`/admin/changesets/${ID}`, fake);
     expect(await screen.findByText(/needs a permission you don't have/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Reject…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send back…" })).toBeNull();
     // The diff still shows.
-    expect(await screen.findByText("Hello world")).toBeTruthy();
+    expect((await screen.findAllByText("Hello world")).length).toBeGreaterThan(0);
   });
 
   it("is shown in Norwegian for a person who chose it, the model's labels too", async () => {
     const fake = host({ access: { preferences: { language: "nb" } } });
     renderAt(`/admin/changesets/${ID}`, fake);
-    expect(await screen.findByRole("button", { name: "Godkjenn" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Din avgjørelse" })).toBeTruthy();
-    expect(await screen.findByText("Flyttet i treet")).toBeTruthy();
+    expect((await screen.findByTestId("compare-approve")).textContent).toMatch(/^Godkjenn/);
+    expect((await screen.findAllByText("Flyttet i treet")).length).toBeGreaterThan(0);
     expect(screen.getByTestId("state").textContent).toBe("Til gjennomgang");
-    expect(await screen.findByText("Klart til publisering – ingen feil funnet.")).toBeTruthy();
+    expect(await screen.findByText("Ingen problemer funnet.")).toBeTruthy();
   });
 
   it("offers no approval for an open changeset nobody asked to review", async () => {
     renderAt(`/admin/changesets/${ID}`, host({ state: "open" }));
-    expect(await screen.findByText(/Review hasn't been requested yet/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect((await screen.findByTestId("review-says")).textContent).toBe("Not sent for approval");
+    expect(screen.queryByTestId("compare-approve")).toBeNull();
+    expect(screen.queryByTestId("compare-reject")).toBeNull();
   });
 });
 

@@ -57,7 +57,7 @@ const shots = {
   },
   compare: {
     scene: "compare",
-    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the next entry to review in the toolbar.",
+    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
     pins: { rail: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', after: '[data-testid="compare-frame-after"]', next: '[data-testid="compare-next-reviewed"]' },
   },
   changesets: {
@@ -67,8 +67,8 @@ const shots = {
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries, each with what publishing it changes field by field, and the reviewer's approve and reject.",
-    pins: { entries: "[data-testid='changeset-entries'] > .section-head-row", diff: "[data-testid='changeset-entries'] li.cs-entry >> nth=0 >> .entry-changes", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
+    alt: "A changeset in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
+    pins: { entries: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', decision: '[data-testid="compare-approve"]', publish: '[data-testid="review-more"]' },
   },
   media: {
     scene: "media",

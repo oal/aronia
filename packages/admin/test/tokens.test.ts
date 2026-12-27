@@ -122,14 +122,14 @@ it("styles compare diffs safely: auto tables scroll in their own focusable box, 
   expect(cells).toContain("min-width: 9rem");
   expect(css).toContain(".diff-table-scroll:focus-visible");
   // The current table row is outlined, not filled, so the removed/added colours stay visible.
-  const currentRow = /\.compare tr\[data-change-current\][^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const currentRow = /:is\(\.review-text, \.review-wording\) tr\[data-change-current\][^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(currentRow).toContain("outline");
   expect(currentRow).not.toContain("background");
-  expect(css).not.toContain(".compare tr[data-change-current] > *");
+  expect(css).not.toContain("tr[data-change-current] > *");
   expect(css).not.toContain(".diff-table-row-removed");
   expect(css).not.toContain("--accent-soft-hover");
   // The text view gives every field the same padding, so the ring has room and nothing shifts when it moves.
-  const padded = /\.compare-diff-body \.field-diff \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const padded = /:is\(\.review-text, \.review-wording\) \.field-diff \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(padded).toContain("padding:");
   expect(css).toContain(".diff-mark-change");
   expect(css).toContain(".diff-change-note");

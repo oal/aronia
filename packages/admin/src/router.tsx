@@ -1,4 +1,4 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, redirect, retainSearchParams, type RouterHistory } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
@@ -43,17 +43,20 @@ const changesets = createRoute({
 /** The changeset page loads when first opened (its own chunk). */
 const ChangesetReview = lazyPage(() => import("./pages/ChangesetReview.js").then((m) => ({ default: m.ChangesetReview })));
 
-/** `?resume=<nonce>`: back from the step-up page, approve what this tab asked to approve (if the content is still that). */
+/**
+ * Reviewing a changeset: `?entry=&view=&site=&path=&locale=&device=&change=` what is shown of it, `?resume=<nonce>` back from
+ * the step-up page, approve what this tab asked to approve (if the content is still that).
+ */
 const changeset = createRoute({
   getParentRoute: () => root,
   path: "/changesets/$id",
-  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
   component: function ChangesetRoute() {
     const { id } = changeset.useParams();
-    const { resume } = changeset.useSearch();
+    const search = changeset.useSearch();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <ChangesetReview id={id} resume={resume ?? null} />
+        <ChangesetReview key={id} id={id} search={search} />
       </Suspense>
     );
   },
@@ -173,22 +176,13 @@ const preview = createRoute({
   },
 });
 
-/** The compare route loads when first opened (its own chunk). */
-const ComparePageLazy = lazyPage(() => import("./pages/compare/ComparePage.js").then((m) => ({ default: m.ComparePage })));
-
-/** Comparing a changeset on its pages (M24): `?entry=&site=&path=&locale=&device=` its state, `resume` back from step-up. The shell leaves it bare. */
+/** Where a changeset was compared on its pages before that was its review (links are out there): the review, at the same entry and view. */
 const compare = createRoute({
   getParentRoute: () => root,
   path: "/changesets/$id/compare",
   validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
-  component: function CompareRoute() {
-    const { id } = compare.useParams();
-    const search = compare.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <ComparePageLazy id={id} search={search} />
-      </Suspense>
-    );
+  beforeLoad: ({ params, search }) => {
+    throw redirect({ to: "/changesets/$id", params, search, replace: true });
   },
 });
 

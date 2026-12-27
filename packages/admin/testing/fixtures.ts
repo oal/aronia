@@ -1065,8 +1065,8 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
 // menu (which has no page), and preview tokens of both kinds.
 
 export interface CompareOptions extends ChangesetOptions {
-  /** Garden talk's revision in English (an edit in the changeset raises it, and its Reviewed tick goes). */
-  revision?: number;
+  /** Garden talk was edited in the changeset once more, in English: its Reviewed tick goes. */
+  edited?: boolean;
   /** preview.createToken answers this for a published-only token instead (an older host, say). */
   publishedRefused?: boolean;
 }
@@ -1085,12 +1085,10 @@ export function compareHost(id: string = changesets.newsletter, options: Compare
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
     if (path === `${BASE}/access`) return ok(accessOf({ operations: [...changesetOperations, "entries.get", "entries.whereUsed", "sites.tree"], approve: options.approve ?? true }));
-    if (path === `${BASE}/changesets/${id}` && call.method === "GET" && options.revision !== undefined && !options.missing) {
-      const view = changesetView(id, options);
-      const entries = (view["entries"] as { [key: string]: Json }[]).map((e) =>
-        e["id"] === ids.gardenTalk ? { ...e, parts: (e["parts"] as { [key: string]: Json }[]).map((p) => (p["locale"] === "en" ? { ...p, revision: options.revision! } : p)) } : e,
-      );
-      return ok({ ...view, entries });
+    if (path === `${BASE}/changesets/${id}/diff` && options.edited) {
+      const diff = changesetDiff(id, options) as { entries: { entry: string; parts: { changes: Json[] }[] }[] };
+      const entries = diff.entries.map((e) => (e.entry === ids.gardenTalk ? { ...e, parts: e.parts.map((p, i) => (i === 0 ? { ...p, changes: [...p.changes, { path: "place", before: "The hall", after: "The garden" }] } : p)) } : e));
+      return ok({ ...diff, entries } as unknown as Json);
     }
     if (path === `${BASE}/preview-tokens`) {
       const published = (call.body as { published?: Json } | null)?.published === true;

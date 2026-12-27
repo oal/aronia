@@ -1,4 +1,4 @@
-// What the compare route says about the selected entry of a published changeset (M24-B2, docs/spec/13-admin.md#comparing-on-the-pages-m24),
+// What a review says about the selected entry of a published changeset (M24-B2, docs/spec/13-admin.md#comparing-on-the-pages-m24),
 // above the frames: that it was published again since (by whom, when; After still shows what this changeset published), that the
 // version it replaced isn't in this database (Before shows it as published now), and that it moved (both sides at today's address,
 // naming the old one). Each from changesets.compare; holds no rule.

@@ -1,4 +1,4 @@
-// One of the compare route's two frames (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): Before (what is published
+// One of a review's two frames (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): Before (what is published
 // now, a published-only token) or After (the changeset's stack), or for a published changeset either side of its version
 // overlay (a token with versions, made again once, unasked, when the Query API calls it outdated; M24-B2), each on a slot of its own (the tab's slot and a letter),
 // drawn at the chosen width and scaled to fit, with the page's address above it. The frame's overlay outlines the
@@ -138,7 +138,7 @@ function LiveFrame({ side, label, versions, channel, template, site, changeset, 
     onStatus(side, { ready: frame.ready, compares });
   }, [side, frame.ready, compares, onStatus]);
   useEffect(() => () => onStatus(side, null), [side, onStatus]);
-  // A pick in the rail: once the page asked for shows (after its outlines went), its region comes into view, once.
+  // A pick in the panel: once the page asked for shows (after its outlines went), its region comes into view, once.
   const revealed = useRef<number | null>(null);
   useEffect(() => {
     if (reveal === null || revealed.current === reveal.seq || !frame.ready || !compares || frame.showing === null || !samePath(frame.showing, path)) return;

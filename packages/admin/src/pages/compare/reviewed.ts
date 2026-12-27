@@ -1,9 +1,10 @@
-// The compare route's Reviewed ticks (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): a reviewer's own notes on
+// A review's Reviewed ticks (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): a reviewer's own notes on
 // where they are, kept in this browser per person and changeset (`aronia:reviewed:{user}:{changeset}`), never sent to the
-// host (an approval stays the only decision it stores). Each tick is bound to the entry's fingerprint (its parts'
-// revisions in an open changeset), so an edit clears that entry's tick and no other. Signing out forgets them all, as it
+// host (an approval stays the only decision it stores). Each tick is bound to the entry's fingerprint (what the changeset's
+// diff says of it, in an open changeset), so an edit clears that entry's tick and no other. Signing out forgets them all, as it
 // does the recent entries.
 import { useCallback, useState } from "react";
+import type { EntryDiff } from "../changeset/decision.js";
 
 const PREFIX = "aronia:reviewed";
 
@@ -11,20 +12,27 @@ function keyOf(user: string, changeset: string): string {
   return `${PREFIX}:${user}:${changeset}`;
 }
 
-/** An open changeset's entry as changesets.get gives it: the parts it changes, with their revisions. */
-export interface FingerprintSource {
-  parts: readonly { locale: string | null; revision: number }[];
-  changes?: readonly { kind: string; locale: string | null }[];
+/**
+ * What the changeset does to an entry, as its diff says it: every changed value before and after, the structural changes and
+ * who can read it. It comes from the diff and nothing else, the reading the person is shown and whose hash Approve sends, so
+ * a tick holds only for changes that are in what gets approved. Conflicts don't count, as they don't in the content hash.
+ */
+export function entryFingerprint(entry: Pick<EntryDiff, "created" | "parts" | "changes" | "visibility">): string {
+  const text = JSON.stringify([entry.created, entry.parts.map((p) => [p.locale, p.changes]), entry.changes, entry.visibility ?? null]);
+  return `${text.length.toString(36)}-${digest(text)}`;
 }
 
-/**
- * What an entry is in the changeset now: its parts' revisions (each part's locale and revision, in order) and its
- * structural changes; any edit to it in the changeset changes it.
- */
-export function entryFingerprint(entry: FingerprintSource): string {
-  const parts = entry.parts.map((p) => `${p.locale ?? "-"}@${p.revision}`).sort();
-  const changes = (entry.changes ?? []).map((c) => `${c.kind}:${c.locale ?? "-"}`).sort();
-  return [...parts, ...changes].join(",");
+/** A 64-bit digest (two FNV-1a passes) that keeps what is stored short. It guards against an edit, not against anyone. */
+function digest(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x85ebca6b);
+    b ^= b >>> 13;
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
 /** A person's ticks on a changeset: entry id to the fingerprint it was ticked at. */

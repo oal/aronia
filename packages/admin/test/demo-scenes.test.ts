@@ -39,8 +39,8 @@ async function photoOf(host: Handler, sha: string): Promise<Response> {
 describe("the demonstration's scenes", () => {
   it("opens only the scenes it names", () => {
     expect(sceneOf("?scene=media")?.path).toBe("/assets");
-    // The compare route (M24) opens in the journal world, whose preview page draws both sides.
-    expect(sceneOf("?scene=compare")).toEqual({ world: "journal", path: `/changesets/${journal.springIssue}/compare` });
+    // A review with its pages (M24) opens in the journal world, whose preview page draws both sides.
+    expect(sceneOf("?scene=compare")).toEqual({ world: "journal", path: `/changesets/${journal.springIssue}` });
     expect(sceneOf("?scene=toString")).toBeNull();
     expect(sceneOf("")).toBeNull();
   });
