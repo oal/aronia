@@ -393,6 +393,11 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         }
         var view = await SiblingViewAsync(ctx, changeset, siteId, loaded.Entry.Id, loaded.Entry.Id, ct).ConfigureAwait(false);
         var unplaced = view.Rows.Where(r => !view.Placed.Contains(r.EntryId)).Select(r => r.EntryId).ToList();
+        if (!ctx.InStep)
+        {
+            // The dry run names them, so its confirm token binds to them, in no order. A plan's result doesn't.
+            ctx.Observe($"below:{loaded.Entry.Id}", string.Join(";", unplaced.Order()));
+        }
         return unplaced.Count == 0
             ? null
             : new WriteWarning("unplacedChildren", null,
