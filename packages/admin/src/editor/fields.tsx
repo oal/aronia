@@ -63,14 +63,16 @@ export function TextEditor(p: FieldEditorProps) {
   const max = p.field.constraints.maxLength;
   // A value with line breaks gets a textarea even without [MultiLine]: an input shows its lines run together and drops
   // the breaks on the next keystroke.
-  if (p.field.multiLine || text.includes("\n")) {
+  // The title of write mode gets one too, so a long title wraps on a phone. It still holds one line.
+  const lines = p.field.multiLine || text.includes("\n");
+  if (lines || (p.appearance === "title" && !p.field.format)) {
     return (
       <textarea
         {...props}
         className="input textarea"
         rows={p.appearance === "lede" || p.appearance === "title" ? 1 : Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
         value={text}
-        onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
+        onChange={(e) => p.onChange(emptyText(p.field, lines ? e.target.value : e.target.value.replace(/\s*\r?\n\s*/g, " ")))}
       />
     );
   }
