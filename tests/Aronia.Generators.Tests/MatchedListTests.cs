@@ -214,6 +214,11 @@ public sealed class MatchedListTests
             .Where(p => p.Item2.Manifest.MatchedInvariant)
             .Select(p => p.Item1)
             .ToHashSet(StringComparer.Ordinal);
+        // The core's answer is the generator's mark, so each invariant field the walk reaches is named here.
+        foreach (var id in new[] { "t:input:name", "t:option:value", "o:Choice:code", "t:node:code", "t:shared:code" })
+        {
+            Assert.Contains(id, marked);
+        }
         Assert.Contains("t:frozen:code", marked);
         Assert.DoesNotContain("t:frozen:code", reached.Keys);
         Assert.DoesNotContain("t:richChild:text", marked);
