@@ -160,7 +160,7 @@ internal static class PlanMerge
         }
         await images.ScanAsync(steps).ConfigureAwait(false);
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files)
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1112,7 +1112,7 @@ internal static class PlanMerge
                 if (sequence[i] is string id)
                 {
                     step = creates[id];
-                    original = !converted.Contains(id) && originals.TryGetValue(id, out var originalCreate) ? steps.IndexOf(originalCreate) : int.MaxValue;
+                    original = originals.TryGetValue(id, out var originalCreate) ? steps.IndexOf(originalCreate) : int.MaxValue;
                 }
                 else
                 {

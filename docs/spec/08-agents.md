@@ -864,9 +864,10 @@ publish: true
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
   warning that the target needs the blob; a file the token can't read or the host no longer has says why it wasn't
-  exported). A file replaced in the shared draft of a published asset is read from the Authoring API (`uploads.file`),
-  as a restricted asset's file is, so the plan is complete for an empty host; the exporter names no signed URL in its
-  output. A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  exported). With `--into`, a create step whose `$blob` file still has the blob's SHA-256 keeps that reference: nothing
+  is downloaded, the plan and its files stay as they were, and no such warning is given. A file replaced in the shared
+  draft of a published asset is read from the Authoring API (`uploads.file`), as a restricted asset's file is, so the
+  plan is complete for an empty host; the exporter names no signed URL in its output. A file that stops coming (nothing for a minute, or a connection that ends) fails the
   export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#

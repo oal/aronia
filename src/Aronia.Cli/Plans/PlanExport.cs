@@ -37,7 +37,7 @@ internal static class PlanExport
     /// (<c>publishedAt</c>), which applying it elsewhere keeps (it needs <c>content.backdate</c> there).
     /// </summary>
     public static async Task<Export> CollectAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
-        IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct, FileBatch? files = null)
+        IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct, FileBatch? files = null, IReadOnlyDictionary<string, JsonObject>? originals = null, string? display = null)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         var queue = new Queue<string>();
@@ -129,9 +129,40 @@ internal static class PlanExport
                 create["publishedAt"] = null;
             }
             create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
-            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
+            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } storedSha)
             {
-                create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct, files).ConfigureAwait(false);
+                var reuse = false;
+                if (originals?.TryGetValue(id, out var originalCreate) == true
+                    && originalCreate["fields"] is JsonObject originalFields && originalFields["blob"] is JsonObject originalBlob
+                    && PlanWriters.Text(originalBlob["$blob"]) is { Length: > 1 } reference && reference[0] == '@')
+                {
+                    try
+                    {
+                        var path = PlanFile.ResolveReference(reference, folder, display ?? folder);
+                        var shas = await PlanMerge.ShasAsync(connection, path, ct).ConfigureAwait(false);
+                        reuse = shas.Any(sha => string.Equals(sha, storedSha, StringComparison.OrdinalIgnoreCase));
+                    }
+                    catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+                if (reuse)
+                {
+                    var writeBlob = new JsonObject { ["sha256"] = storedSha };
+                    if (Text(blob["name"]) is { } name)
+                    {
+                        writeBlob["name"] = name;
+                    }
+                    if (blob["focalPoint"] is JsonNode focalPoint && focalPoint.GetValueKind() != System.Text.Json.JsonValueKind.Null)
+                    {
+                        writeBlob["focalPoint"] = focalPoint.DeepClone();
+                    }
+                    create["fields"]!["blob"] = writeBlob;
+                }
+                else
+                {
+                    create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct, files).ConfigureAwait(false);
+                }
             }
             var steps = new List<JsonObject> { create };
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])

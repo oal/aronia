@@ -74,7 +74,12 @@ public sealed class PlanExportFaultTests
 
     private static async Task ApplyAndPublishAsync(CliSession cli, string plan)
     {
-        var applied = (await cli.RunAsync("apply", plan)).Ok();
+        var applied = await cli.RunAsync("apply", plan);
+        if (applied.Exit != 0 && applied.Problem["details"]?["confirmToken"] is JsonValue token && token.TryGetValue<string>(out var confirm))
+        {
+            applied = await cli.RunAsync("apply", plan, "--confirm", confirm);
+        }
+        applied.Ok();
         if ((bool?)applied.Data!["published"] == true || (string?)applied.Data["changeset"] is not { } changeset)
         {
             return;
@@ -366,6 +371,59 @@ public sealed class PlanExportFaultTests
         Assert.Equal(
             (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
             (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_unchanged_export_into_reuses_a_create_steps_blob_file_without_downloading_another()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: pic\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Dot }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var beforePlan = await File.ReadAllTextAsync(plan, Ct);
+        var before = await SnapshotAsync(folder);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(beforePlan, await File.ReadAllTextAsync(plan, Ct));
+        AssertSameFiles(before, await SnapshotAsync(folder), "unchanged export of an image create step");
+    }
+
+    [Fact]
+    public async Task Converting_a_created_image_after_a_locale_edit_keeps_its_later_visibility_step()
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + $"  - create: image\n    id: {asset}\n    locale: nb\n    visibility: [members]\n    fields: {{ blob: {{ $blob: \"@files/dot.png\" }} }}\n"
+            + "  - create: article\n    key: art\n    site: docs\n    parent: { $key: front }\n    locale: en\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", caption: Cap } }\n"
+            + $"  - set: {asset}\n    locale: en\n    fields: {{ alt: Alt }}\n    visibility: [public]\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["alt"] = "Nb alt" }, "nb");
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var visibility = steps.Last(s => s["visibility"] is not null && ((string?)s["create"] == "image" || string.Equals((string?)s["set"], asset, StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal("[\"public\"]", visibility["visibility"]!.ToJsonString());
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+        var sourceContent = (await GetAsync(cli, asset))["fields"]!.ToJsonString();
+        var sourceVisibility = (await GetAsync(cli, asset))["sys"]!["visibility"]!.ToJsonString();
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(sourceContent, (await GetAsync(to, asset))["fields"]!.ToJsonString());
+        Assert.Equal(sourceVisibility, (await GetAsync(to, asset))["sys"]!["visibility"]!.ToJsonString());
     }
 
     [Fact]
