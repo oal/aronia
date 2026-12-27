@@ -357,7 +357,7 @@ public sealed class PlanExportFidelityTests
     [InlineData("    visibility: [members]\n    fields: { alt: Other }\n")]
     [InlineData("    locale: en\n    visibility: [members]\n")]
     [InlineData("    visibility: [members]\n")]
-    public async Task A_step_about_an_asset_goes_with_a_warning_when_nothing_makes_or_names_it(string rest)
+    public async Task A_step_about_an_asset_names_it_so_it_keeps_making_it(string rest)
     {
         await using var host = await SampleHost.StartAsync();
         var (cli, folder) = await SessionAsync(host);
@@ -374,13 +374,14 @@ public sealed class PlanExportFidelityTests
 
         await File.WriteAllTextAsync(plan, About(""), Ct);
         var export = (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
-        Assert.Contains($"names the asset {asset}", export.Out, StringComparison.Ordinal);
-        Assert.DoesNotContain(asset, await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain($"names the asset {asset}", export.Out, StringComparison.Ordinal);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
 
-        // An article that isn't exported names it by its id: the step stays.
+        // An article that isn't exported names it by its id: both the step and the image stay.
         await File.WriteAllTextAsync(plan, About($", hero: {asset}"), Ct);
         (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
         Assert.Contains("visibility: [members]", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
     }
 
     /// <summary>The sample model whose image type refers to another image: its poster.</summary>
@@ -1762,13 +1763,23 @@ public sealed class PlanExportFidelityTests
             "  - create: image\n    key: draft\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Draft }\n"));
         (await cli.RunAsync("apply", plan)).Ok();
         await ConfirmedAsync(cli, "unpublish", Id("draft"));
-        var export = (await cli.RunAsync("export", Id("draft"), "--into", plan)).Ok();
-        var warning = Assert.Single(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("isn't published", StringComparison.Ordinal));
-        Assert.Contains(Id("draft"), warning, StringComparison.Ordinal);
+        // Into the plan the file is already there under the same hash, so it stays and needs no warning.
+        var reused = (await cli.RunAsync("export", Id("draft"), "--into", plan)).Ok();
+        Assert.DoesNotContain(reused.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("isn't published", StringComparison.Ordinal));
         var merged = await ReadPlanAsync(plan);
         var blob = merged["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "draft")["fields"]!["blob"]!;
         Assert.Equal("@files/dot.png", (string?)blob["$blob"]);
         await NothingChangesAsync(cli, plan);
+
+        // An export to a new folder can't reuse it, so it says why the file wasn't exported and names its blob.
+        var output = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+        var export = (await cli.RunAsync("export", Id("draft"), "-o", output)).Ok();
+        var warning = Assert.Single(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("isn't published", StringComparison.Ordinal));
+        Assert.Contains(Id("draft"), warning, StringComparison.Ordinal);
+        var exportedBlob = (await ReadPlanAsync(Path.Combine(output, "plan.yaml")))["steps"]!.AsArray().OfType<JsonObject>()
+            .Single(s => (string?)s["create"] == "image")["fields"]!["blob"]!;
+        Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)exportedBlob["sha256"]);
+        Assert.Null(exportedBlob["$blob"]);
     }
 
     [Fact]
@@ -1787,14 +1798,25 @@ public sealed class PlanExportFidelityTests
                 "  - create: image\n    key: closed\n    visibility: [members]\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Closed }\n"));
             (await cli.RunAsync("apply", plan)).Ok();
             cli.WrapHandler = inner => new RefusingUploads(inner, status, detail);
-            var export = await cli.RunAsync("export", Id("closed"), "--into", plan);
+            // Into the plan the file is already there under the same hash, so it stays and needs no warning.
+            var reused = await cli.RunAsync("export", Id("closed"), "--into", plan);
+            Assert.True(reused.Exit == 0, reused.Out + reused.Error);
+            Assert.DoesNotContain(reused.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains(Id("closed"), StringComparison.Ordinal));
+            var blob = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "closed")["fields"]!["blob"]!;
+            Assert.Equal("@files/dot.png", (string?)blob["$blob"]);
+            await NothingChangesAsync(cli, plan);
+
+            // An export to a new folder can't reuse it, so it says why the file wasn't exported and names its blob.
+            var output = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+            var export = await cli.RunAsync("export", Id("closed"), "-o", output);
             Assert.True(export.Exit == 0, export.Out + export.Error);
             var warning = export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!).Single(w => w.Contains(Id("closed"), StringComparison.Ordinal));
             Assert.Contains(detail, warning, StringComparison.Ordinal);
             Assert.DoesNotContain("isn't published", warning, StringComparison.Ordinal);
-            var blob = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "closed")["fields"]!["blob"]!;
-            Assert.Equal("@files/dot.png", (string?)blob["$blob"]);
-            await NothingChangesAsync(cli, plan);
+            var exportedBlob = (await ReadPlanAsync(Path.Combine(output, "plan.yaml")))["steps"]!.AsArray().OfType<JsonObject>()
+                .Single(s => (string?)s["create"] == "image")["fields"]!["blob"]!;
+            Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)exportedBlob["sha256"]);
+            Assert.Null(exportedBlob["$blob"]);
         }
     }
 

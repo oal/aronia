@@ -22,6 +22,7 @@ internal sealed class PlanValueMapper
     private readonly string _display;
     private readonly PlanLinks _links;
     private readonly Dictionary<string, List<JsonObject>> _assetValues;
+    private readonly IReadOnlyDictionary<JsonObject, string?> _assetValueLocales;
     private readonly Dictionary<JsonObject, List<string>> _assetIds;
     private readonly Dictionary<string, List<string>> _assetIdsByDirective = new(StringComparer.Ordinal);
     private readonly HashSet<JsonNode> _referenceNodes;
@@ -30,6 +31,7 @@ internal sealed class PlanValueMapper
     private readonly Dictionary<string, string> _keyOf;
     private readonly Connection _connection;
     private readonly HashSet<string> _sharedTextFiles;
+    private readonly FileBatch? _files;
     private readonly PlanValues _values;
     private readonly Dictionary<JsonNode, JsonNode> _origin = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<JsonNode> _storedRefs = new(ReferenceEqualityComparer.Instance);
@@ -39,21 +41,26 @@ internal sealed class PlanValueMapper
     private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
+
+    // Merging compares with the files as they are; the check after it needs them as they will be.
+    private bool _readPendingWrites;
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
+    private string? _locale;
 
     private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "HH:mm:ss.FFFFFFF"];
     private static readonly ManifestField RefField = new() { Kind = "ref" };
 
     /// <summary>Creates the mapper for one plan folder and its keys, assets and file hashes.</summary>
     public PlanValueMapper(SchemaManifest schema, string folder, string display, PlanLinks links, Dictionary<string, List<JsonObject>> assetValues,
-        Dictionary<JsonObject, List<string>> assetIds, HashSet<JsonNode> referenceNodes, Dictionary<string, List<string>> fileShas,
-        Func<string, string> idOfKey, Dictionary<string, string> keyOf, Connection connection, HashSet<string> sharedTextFiles)
+        IReadOnlyDictionary<JsonObject, string?> assetValueLocales, Dictionary<JsonObject, List<string>> assetIds, HashSet<JsonNode> referenceNodes, Dictionary<string, List<string>> fileShas,
+        Func<string, string> idOfKey, Dictionary<string, string> keyOf, Connection connection, HashSet<string> sharedTextFiles, FileBatch? files = null)
     {
         _schema = schema;
         _folder = folder;
         _display = display;
         _links = links;
         _assetValues = assetValues;
+        _assetValueLocales = assetValueLocales;
         _assetIds = assetIds;
         foreach (var (node, ids) in assetIds)
         {
@@ -68,6 +75,7 @@ internal sealed class PlanValueMapper
         _keyOf = keyOf;
         _connection = connection;
         _sharedTextFiles = sharedTextFiles;
+        _files = files;
         _values = new PlanValues(schema);
     }
 
@@ -90,9 +98,34 @@ internal sealed class PlanValueMapper
         return beforePresent && !richText && Equal(normalizedStored, expanded);
     }
 
-    /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
-    public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where)
+    /// <summary>
+    /// Whether a value, the plan's or with <paramref name="fromPlan"/> false the host's, is what the field has when nothing
+    /// is written. Rich text counts by its document, a text file by what this run writes to it.
+    /// </summary>
+    public bool IsDefault(JsonNode? node, ManifestField field, bool fromPlan = true)
     {
+        _json.Clear();
+        _readPendingWrites = true;
+        try
+        {
+            var value = Expand(node, field, fromPlan, record: false);
+            if (value is null && field.Kind == "richText")
+            {
+                return true;
+            }
+            var fill = Expand(PlanValues.Fill(field), field, !fromPlan, record: false);
+            return fromPlan ? Equal(fill, value) : Equal(value, fill);
+        }
+        finally
+        {
+            _readPendingWrites = false;
+        }
+    }
+
+    /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
+    public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where, string? locale = null)
+    {
+        _locale = locale;
         _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
         var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
         var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
@@ -589,7 +622,7 @@ internal sealed class PlanValueMapper
         var path = PathOf(reference);
         var shas = fromPlan && _fileShas.TryGetValue(reference, out var known) && known.Count > 0
             ? known
-            : LocalSha(path) is { } sha ? [sha] : null;
+            : LocalSha(_files?.StagedPath(path) ?? path) is { } sha ? [sha] : null;
         if (shas is null)
         {
             return NormalizeGeneric(obj, fromPlan, record);
@@ -1029,9 +1062,17 @@ internal sealed class PlanValueMapper
         if (stored is JsonValue value && value.TryGetValue<string>(out var id)
             && (_referenceNodes.Contains(value) || _storedRefs.Contains(value)))
         {
-            return _assetValues.TryGetValue(id, out var uses) && uses.Count > 0
-                ? uses[0].DeepClone()
-                : _keyOf.TryGetValue(id, out var key) ? new JsonObject { ["$key"] = key } : JsonValue.Create(id);
+            if (_assetValues.TryGetValue(id, out var uses) && uses.Count > 0)
+            {
+                var copy = uses[0].DeepClone();
+                if (_locale is not null && copy is JsonObject assetValue
+                    && _assetValueLocales.TryGetValue(uses[0], out var sourceLocale))
+                {
+                    StripOtherLocales(assetValue, sourceLocale, _locale);
+                }
+                return copy;
+            }
+            return _keyOf.TryGetValue(id, out var key) ? new JsonObject { ["$key"] = key } : JsonValue.Create(id);
         }
         if (stored is JsonObject obj)
         {
@@ -1042,6 +1083,39 @@ internal sealed class PlanValueMapper
             return new JsonArray([.. array.Select(WriteMain)]);
         }
         return stored.DeepClone();
+    }
+
+    /// <summary>
+    /// Removes from a copied <c>$asset</c> value the fields that are localized when it is written in another locale than the
+    /// value it was copied from: the fields describe the image in that value's locale, not the step's.
+    /// </summary>
+    private void StripOtherLocales(JsonObject value, string? sourceLocale, string targetLocale)
+    {
+        var defaultLocale = _schema.Sites.FirstOrDefault()?.DefaultLocale ?? "en";
+        if (string.Equals(sourceLocale ?? defaultLocale, targetLocale, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        var typeKey = Text(value["type"]) ?? "image";
+        var type = _schema.Types.FirstOrDefault(t => t.Key == typeKey);
+        if (type is null)
+        {
+            return;
+        }
+        foreach (var name in value.Select(p => p.Key).ToList())
+        {
+            if (name is "$asset" or "type")
+            {
+                continue;
+            }
+            var head = name.Split('.', '[')[0];
+            var field = type.Fields.FirstOrDefault(f => f.Key == head)
+                ?? type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true);
+            if (field?.Localized == true)
+            {
+                value.Remove(name);
+            }
+        }
     }
 
     private JsonNode? MapRichTextField(JsonObject storedDoc, JsonNode? expanded, JsonNode? before, ManifestField field, string where)
@@ -1216,6 +1290,14 @@ internal sealed class PlanValueMapper
 
     private string? ReadReference(string reference)
     {
+        if (_readPendingWrites && _pendingWrites.Count > 0)
+        {
+            var target = Path.GetFullPath(PathOf(reference));
+            if (_pendingWrites.FirstOrDefault(w => Path.GetFullPath(w.Path) == target).Text is { } pending)
+            {
+                return pending;
+            }
+        }
         try
         {
             var path = PlanFile.ResolveReference(reference, _folder, _display);
