@@ -624,6 +624,7 @@ internal static class Publisher
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
+        await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
     }
@@ -659,10 +660,74 @@ internal static class Publisher
         {
             return;
         }
-        ctx.Observe("widens", string.Join(";", widening.OrderBy(w => w.Entry).Select(w => $"{w.Entry}:{w.Before.Encoded}>{w.After.Encoded}")));
+        ctx.ObservePlanned("widens", string.Join(";", widening.OrderBy(w => w.Entry).Select(w => $"{w.Entry}:{w.Before.Encoded}>{w.After.Encoded}")));
         Visibilities.RequirePermissionToWiden(ctx, "Publishing it", widening.Count);
         // Grant limits: content.visibility where each widening entry will be (ADR 0033).
         await EntryLimits.RequireWideningAsync(ctx, widened, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Observes what the publish does to where entries are, as validation planned it, so a confirm token binds to it and not only to
+    /// the entries' revisions, which don't change when a page, or one above it, is moved, or when one above it changes its address or
+    /// visibility. An entry that goes live: its parent and its own key among its siblings, its addresses, and its effective visibility.
+    /// An entry that is taken down: its parent and the addresses that go. A sibling's move changes none of it. Pages of which only the
+    /// routes are recomputed (a schema plan) are left out. Validation has read all of this, so it adds no read per entry.
+    /// </summary>
+    public static async ValueTask ObservePlacesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        foreach (var outcome in outcomes.Where(o => o.Plan.Unpublish.Count > 0 || o.Plan.Lifecycle == "deleted"))
+        {
+            var id = outcome.After.Entry.Id;
+            var kept = outcome.Routes.Select(r => (r.SiteId, r.Locale, r.Path)).ToHashSet();
+            IReadOnlyList<RouteRow> stored = outcome.Before.Type.IsPage ? await state.StoredRoutesAsync(id, ct).ConfigureAwait(false) : [];
+            ctx.ObservePlanned($"gone:{id}", string.Join(";", stored.Where(r => !kept.Contains((r.SiteId, r.Locale, r.Path)))
+                .Select(r => $"{r.SiteId}:{r.Locale}:{r.Kind}:{r.Path}").Order(StringComparer.Ordinal)
+                .Prepend(outcome.Before.Type.IsTreePage ? $"{outcome.Before.CurrentParent}" : "")));
+        }
+        // What only loses a locale stays where it is.
+        var placed = outcomes.Where(o => !o.Plan.OnlyReroutes && state.LiveKeys(o.After).Count > 0 &&
+            (o.Plan.Unpublish.Count == 0 || o.Plan.Publish.Count > 0 || o.Plan.Move is not null || o.Plan.Visibility is not null)).ToList();
+        var effective = new Dictionary<Guid, string>();
+        foreach (var after in placed.Select(o => o.After))
+        {
+            // Up to the first page that isn't published here, then down. FutureState.EffectiveVisibilityAsync climbs placements alone,
+            // and a page that goes live for the first time has only its drafted place yet.
+            var climbed = new Stack<LoadedEntry>();
+            var met = new HashSet<Guid>();
+            string? above = null;
+            for (LoadedEntry? at = after; at is not null && met.Add(at.Entry.Id);)
+            {
+                if (effective.TryGetValue(at.Entry.Id, out above))
+                {
+                    break;
+                }
+                climbed.Push(at);
+                if (!at.Type.IsTreePage || at.CurrentParent is not { } parent)
+                {
+                    break;
+                }
+                at = state.Get(parent);
+                if (at is null)
+                {
+                    above = (await state.EffectiveVisibilityAsync(parent, ct).ConfigureAwait(false)).Encoded;
+                }
+            }
+            while (climbed.TryPop(out var page))
+            {
+                above = effective[page.Entry.Id] = Visibilities.Effective(page.Type, page.Visibility, above).Encoded;
+            }
+        }
+        foreach (var outcome in placed)
+        {
+            var after = outcome.After;
+            // A plan that publishes chose the keys of the pages it creates and moves in this call, from the siblings there are now (and the
+            // time, for one placed last): the token binds to its steps instead, and to the content of a changeset that was there before.
+            var key = ctx.ObservationsSealed && (outcome.Plan.Create || outcome.Plan.Move is not null) ? null
+                : after.Placement?.SortKey ?? after.Created?.SortKey ?? after.Created?.Order;
+            ctx.ObservePlanned($"place:{after.Entry.Id}", string.Join(";",
+                outcome.Routes.Select(r => $"{r.SiteId}:{r.Locale}:{r.Kind}:{r.Path}").Order(StringComparer.Ordinal)
+                    .Prepend($"{(after.Type.IsTreePage ? $"{after.CurrentParent}:{key}" : "")}:{effective[after.Entry.Id]}")));
+        }
     }
 
     /// <summary>A publish with unresolved conflict markers fails: someone must decide which value to keep.</summary>

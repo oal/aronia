@@ -396,6 +396,14 @@ internal static partial class TypeScriptGenerator
         {
             parts.Add("Localized.");
         }
+        if (field.Matched)
+        {
+            parts.Add("Matched across languages: the items are the same in every language, each with its own texts.");
+        }
+        if (field.MatchedInvariant)
+        {
+            parts.Add("The same in every language of its matched list.");
+        }
         if (field.Default is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } def && field.Kind is not ("richText" or "object" or "objects" or "refs" or "components" or "list"))
         {
             parts.Add("Default: `" + def.GetRawText().Replace("*/", "*\\/", StringComparison.Ordinal).Replace("`", "\\`", StringComparison.Ordinal) + "`.");
@@ -490,6 +498,14 @@ internal static partial class TypeScriptGenerator
             if (field.Localized)
             {
                 w.Append(", localized: true");
+            }
+            if (field.Matched)
+            {
+                w.Append(", matched: true");
+            }
+            if (field.MatchedInvariant)
+            {
+                w.Append(", matchedInvariant: true");
             }
             if (field.Filterable)
             {

@@ -1295,7 +1295,7 @@ project folder, the file-reference rule applied: uploaded unless the host has it
 alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
 rules below plus the actor, the environment and what its token may do.
 
-To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.md): `{ "mcpServers": { "aronia": {
+To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aronia.Cli/AGENTS.md`): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
 
 ## The admin assistant (M22)

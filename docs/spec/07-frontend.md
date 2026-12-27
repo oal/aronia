@@ -677,7 +677,7 @@ except that Astro, with `contentSecurity`, writes its own over one in `Astro.res
 
 ## The Razor front end (M19)
 
-[ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19). A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+[ADR 0031](../adr/0031-razor-front-end-reads-in-process.md). A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
 host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
 change, and Razor can do nothing the Query API can't.
 
@@ -2214,8 +2214,7 @@ so published HTML is unchanged and carries no attribute, element or inline style
 ### Comparing two frames (M24)
 
 *M24.* The admin's compare route (planned, M24-A2) shows a changeset's page before and after in two frames side by side
-([13](13-admin.md#comparing-on-the-pages-m24), [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24),
-[plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
+([13](13-admin.md#comparing-on-the-pages-m24)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
 The admin's compare links carry `compare=1` in the fragment beside `static=1` for pictures, which the bootstrap keeps
 in the slot state; a comparison overlay hides field hints ([above](#field-hints)).

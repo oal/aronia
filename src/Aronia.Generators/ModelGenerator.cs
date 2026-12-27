@@ -265,6 +265,13 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             context.ReportDiagnostic(diagnostic);
         }
+        var packageObjects = declared.SelectMany(t => t.Objects).GroupBy(o => o.FullName, StringComparer.Ordinal).Select(g => g.First()).ToList();
+        var matchedDiagnostics = new List<Diagnostic>();
+        ModelResolver.CheckMatched(declared.Items, packageObjects, matchedDiagnostics, package.AssemblyName, packageBuild: true);
+        foreach (var diagnostic in matchedDiagnostics)
+        {
+            context.ReportDiagnostic(diagnostic);
+        }
         foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {
             foreach (var type in group)
@@ -644,7 +651,16 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Add("format", field.Format)
             .Add("required", field.Required)
             .Add("nullable", field.Nullable)
-            .Add("localized", field.Localized)
+            .Add("localized", field.Localized);
+        if (field.Matched)
+        {
+            node.Add("matched", true);
+        }
+        if (field.MatchedInvariant)
+        {
+            node.Add("matchedInvariant", true);
+        }
+        node
             .Add("default", DefaultJson(field.Default, objects))
             .Add("constraints", constraints)
             .Add("builtIn", field.BuiltIn);

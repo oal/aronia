@@ -176,7 +176,7 @@ internal sealed class AdoptEnvironmentHandler(Hosting.EnvironmentState? environm
                 : await ctx.Session.Identity.RevokeAllCredentialsAsync(ctx.Now, ctx.Actor.TokenId, ctx.Actor.SessionId, ct).ConfigureAwait(false);
             if (op.KeepCredentials != true)
             {
-                // Approvals given with a revoked token are voided for good (AGENTS.md: every revoking path).
+                // Approvals given with a revoked token are voided for good (Users/AGENTS.md: every revoking path).
                 await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct).ConfigureAwait(false);
                 ctx.OnCommitted(() =>
                 {

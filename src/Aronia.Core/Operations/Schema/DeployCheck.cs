@@ -235,7 +235,7 @@ public sealed class DeployCheck(IServiceProvider services)
                 // Startup applies nothing for a build the database has moved past: it follows the applied model, or refuses.
                 var applied = ContentSchema.Parse(latest.ManifestJson);
                 var (history, revisions) = await SchemaHistories.LoadAsync(read.Schema, latest, ct).ConfigureAwait(false);
-                code = ContentSchema.Parse(context.Schema.Json);
+                code = ContentSchema.Parse(context.Schema.Json, context.Schema.PackageTypes, context.Schema.PackageObjectNames);
                 applied.AttachHistory(new SchemaHistory(history, revisions));
                 code.AttachHistory(new SchemaHistory(history, revisions));
                 var since = SchemaPlanner.Plan(code, applied);

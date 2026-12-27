@@ -780,7 +780,6 @@ public sealed class CompleteModelGeneratorTests
     [InlineData("ARN0020", """[Component("c")] public sealed partial record C : IComponent; [Entry("e")] public sealed partial record E : IEntry { public Ref<C>? Other { get; init; } }""")]
     // ARN0021: only entry types and standalone component types are localized.
     [InlineData("ARN0021", """[Component("c"), Localized] public sealed partial record C : IComponent;""")]
-    [InlineData("ARN0021", """[Component("c")] public sealed partial record C : IComponent { [Invariant] public string? Text { get; init; } }""")]
     [InlineData("ARN0021", """public sealed record O { [Localized] public string? Text { get; init; } } [Entry("e")] public sealed partial record E : IEntry { public O Inner { get; init; } = new(); }""")]
     // ARN0022: plain objects must be constructible and uniquely named.
     [InlineData("ARN0022", """public sealed record O(string Text); [Entry("e")] public sealed partial record E : IEntry { public O? Inner { get; init; } }""")]
@@ -861,6 +860,7 @@ public sealed class CompleteModelGeneratorTests
         ["Unique"] = ("ARN0025", "[Computed, Unique] public string? N => null;"),
         ["Localized"] = ("ARN0025", "[Computed, Localized] public string? N => null;"),
         ["Invariant"] = ("ARN0025", "[Computed, Invariant] public string? N => null;"),
+        ["Matched"] = ("ARN0025", "[Computed, Matched] public string? N => null;"),
         ["Searchable"] = ("ARN0025", "[Computed, Searchable] public string? N => null;"),
         ["Filterable"] = ("ARN0025", "[Computed, Filterable] public string? N => null;"),
         ["Sortable"] = ("ARN0025", "[Computed, Sortable] public string? N => null;"),

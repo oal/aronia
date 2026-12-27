@@ -75,7 +75,7 @@ was the fallback had validation needed the executor; it has no validator, so we 
   types (the shaper picks a referenced entry's by its type). The engine also takes a parsed `Selection` beside `select`
   text.
 - Cost: about 46 µs at the median for parse, validation, binding and compiling the ArticlePage document, on a 2.3 ms
-  request; end to end, within noise of REST ([docs/perf/m9-graphql.md](../perf/m9-graphql.md)).
+  request; end to end, within noise of REST.
 
 **What didn't, and what M9-B must do about it.**
 

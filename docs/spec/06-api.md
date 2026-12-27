@@ -239,7 +239,7 @@ the actor doesn't read is `not_found`/`changeset`, as an unknown id, from every 
 bound to the changeset and checked, otherwise `usage`/`badCursor`) and `total` (how many entries the diff covers: the
 changeset's entries, 0 once it is published or abandoned, when its drafts are gone and the diff is empty).
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
-computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
+computing it still reads every draft in it), so a reader of several pages
 (the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid`,
 the `problem` publishing would raise first, every problem as `problems` (each `{ entry, problem }`, at most 100; the
 entry is null when the problem names none) and `problemCount`, the full number. Validation runs in phases (entries,
@@ -278,8 +278,7 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 
 ### Comparing a changeset (M24)
 
-([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
-[plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
+([13](13-admin.md#comparing-on-the-pages-m24)). The admin compares a changeset on its pages, before and after, in two preview frames.
 Published-only tokens are built (M24-A1), and version overlays and `changesets.compare` (M24-B1).
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
@@ -597,7 +596,17 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   changeset publishes nothing, so its dry run has no token and its real call needs none. It is bound to a
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
-  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
+  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown.
+  **Confirm tokens bind to where a page is placed.** The token of a publish (`entries.publish`, `changesets.publish`, a
+  `plans.apply` or `migrations.run` that publishes, a sync's publish) also binds to where each entry is placed once it is live: its
+  parent and place there, its addresses and its effective visibility. A page moved after the dry run, or a page above it
+  moved, renamed or given another visibility, makes the token stale. The move or creation of a sibling doesn't, and neither does
+  another publish elsewhere, a scheduled changeset's included. A plan chooses the places among the siblings of the pages it creates and moves when it
+  is applied, so its token binds to its steps for those, not to the place they got in the dry run.
+  `changesets.schedule` binds to where a publish now would put the entries; when only the changesets scheduled before it make
+  that possible, to where it puts them after those. `entries.unpublish` and `entries.delete` bind to what goes: the page's parent and the addresses it
+  loses, and for a delete the unpublished pages under it that its warning names, in no order. A plan over the dry-run limit
+  shows no places, so its token binds to the plan and to the content of a changeset it goes on with. The same pattern covers plan tokens, seals and drift fingerprints.
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
@@ -1165,8 +1174,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
-  full, so its cost is the page plus the rows it steps over, not the type's entries ([docs/perf/v2.md](../perf/v2.md):
-  about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
+  full, so its cost is the page plus the rows it steps over, not the type's entries (about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
   (`changeset`) the entries the changeset doesn't touch are read from the published view the same way, and the
   changeset's own entries (its drafts, structural changes and draft documents, and the entries made in it) are walked
   with their sort keys computed as the changeset has them, so the cost is bounded by the page plus the changeset's
@@ -1188,7 +1196,7 @@ a draft write becomes searchable after the indexer's interval, as publishing doe
 layer's drafted documents from them and every other entry's from `search_documents`; each lookup is cut at the newest
 1 000 matches per locale before ranking, so ranking, snippets and summaries cost a bounded number of rows. The index
 lookup itself still grows with the matches: a word every page has costs about 42 ms at 100 000 pages, a rare one
-3–5 ms ([docs/perf/v2.md](../perf/v2.md)). The cursor is the last match's rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
+3–5 ms. The cursor is the last match's rank and id. *M15-A*: in a changeset's view an entry the changeset holds no draft of and
 never published is searched in its shared draft's search documents (a third side per locale, cut the same way), and
 its summary carries `layer: "shared"` ([Finding entries](#finding-entries)).
 
@@ -1728,7 +1736,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   budget runs out first: each page steps over at most `Aronia:Query:TreeBudget` pages (2 000 by default) that the
   reader can't see, and probes at most that many children for `hasChildren`. Pages not live in the locale cost
   nothing: they have no row in the tree index. So a page's cost follows the page and the budget, never the size or
-  shape of the tree (docs/perf/v1-readiness.md, finding 3: about 1–4 ms of statement for a page of 500 on a site of
+  shape of the tree (about 1–4 ms of statement for a page of 500 on a site of
   100 000 or 960 000 pages, at any position in the walk).
 - **Cursors** are sealed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
   path of (sort key, id) pairs from the root down to where the page ended, up to 64 levels: about 140 characters one
@@ -1751,8 +1759,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
-  any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows; docs/perf/v1-readiness.md, the paged
-  tree). Layers can together put a page under its own descendant (a changeset's move against a later publish,
+  any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows). Layers can together put a page under its own descendant (a changeset's move against a later publish,
   [03](03-content-model.md#entries)): a child already on the walk's path is left out, so a `root` inside such a loop lists
   each page at most once, and from the top the loop's pages are in no tree.
 - **Cache tags:** `r:{site}:{locale}` and `e:{id}` for each page returned.
@@ -1854,7 +1861,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   a type asked for and admits the reader, by what the document says now. (On Postgres a published search without `where` sorts its
   matches newest first, of the types asked for by their search documents, and looks them up in the documents only until it has
   1 000; with `where` it joins them all first, since the filter's index may find the few documents at once. The
-  result is the same; [numbers](../perf/search-cut.md).) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
+  result is the same.) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
   match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before at most
@@ -1992,8 +1999,7 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
 
 ### GraphQL
 
-[ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md). **GraphQL ships in v1**; the v0 dogfood cut serves
-REST only ([12 Roadmap](12-roadmap.md#left-out-of-v0)). GraphQL and REST are two syntaxes for the same **query
+[ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md). GraphQL and REST are two syntaxes for the same **query
 engine**. A GraphQL selection set and a REST `select` compile to the same query plan, run as the same batched SQL over
 published documents, pass the same visibility check and produce the same cache tags.
 

@@ -157,7 +157,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             if ((bool?)token.Details["published"] == true)
             {
                 // What is published now, read as a preview (M24): the published source itself, not a stack with no layers,
-                // which reads the same but costs a stack's statement (docs/plans/m24-compare.md).
+                // which reads the same but costs a stack's statement.
                 return new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true) { Preview = true, PreviewToken = grant, PreviewLanguage = language };
             }
             if (token.Details["versions"] is JsonObject versions)

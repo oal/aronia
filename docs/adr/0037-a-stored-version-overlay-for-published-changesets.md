@@ -1,6 +1,6 @@
 # A stored version overlay, to compare a published changeset on its pages
 
-M24 compares a changeset on its pages, before and after ([plan](../plans/m24-compare.md), [13](../spec/13-admin.md#comparing-on-the-pages-m24)).
+M24 compares a changeset on its pages, before and after ([13](../spec/13-admin.md#comparing-on-the-pages-m24)).
 An open changeset is easy: its after side is its preview stack, and its before side is what is published now. A **published**
 changeset has neither: its drafts are gone, and what it replaced is no longer published. What is left are its versions. So a
 preview token can read a **version overlay** ([GLOSSARY](../../GLOSSARY.md)): what is published now, except the changeset's
@@ -85,5 +85,5 @@ just before the publish: `VersionOverlayTests` and the property in `QueryPropert
 
 - A system-schema change in both providers: after it, older versions refuse the database (`NewerDatabase`).
 - A published changeset's comparison costs a stack's read, as a preview of an open changeset does (the published branch's
-  anti-join keeps listings off their sorted index): numbers in [docs/perf/m24-overlay.md](../perf/m24-overlay.md).
+  anti-join keeps listings off their sorted index).
 - The stored rows are derived: backups may carry them, environment sync doesn't, and dropping them loses nothing.
