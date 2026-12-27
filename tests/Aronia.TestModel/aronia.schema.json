@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3f64a69ec585b4dabc0b74bf295ef1760117afdb4cc87b66a0038ee87f2735c9",
+  "hash": "sha256:6909e53b2136e8a59813aa4f402e02ecf199575967ab8041d1afcf7f5a315907",
   "sites": [
     {
       "id": "canonical",
@@ -724,6 +724,17 @@
           "constraints": {},
           "builtIn": false,
           "targets": ["image"]
+        },
+        {
+          "key": "raw",
+          "kind": "json",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
         }
       ]
     },
@@ -1170,74 +1181,6 @@
           "default": null,
           "constraints": {},
           "builtIn": false
-        }
-      ]
-    },
-    {
-      "key": "linkedNote",
-      "name": "LinkedNote",
-      "kind": "entry",
-      "localized": true,
-      "titleField": "heading",
-      "route": null,
-      "fields": [
-        {
-          "key": "heading",
-          "kind": "text",
-          "format": null,
-          "required": true,
-          "nullable": false,
-          "localized": true,
-          "default": null,
-          "constraints": {},
-          "builtIn": false
-        },
-        {
-          "key": "summary",
-          "kind": "text",
-          "format": null,
-          "required": false,
-          "nullable": true,
-          "localized": true,
-          "default": null,
-          "constraints": {},
-          "builtIn": false
-        },
-        {
-          "key": "tagline",
-          "kind": "text",
-          "format": null,
-          "required": false,
-          "nullable": false,
-          "localized": false,
-          "default": "Welcome",
-          "constraints": {},
-          "builtIn": false
-        },
-        {
-          "key": "sections",
-          "kind": "components",
-          "format": null,
-          "required": false,
-          "nullable": false,
-          "localized": false,
-          "default": [],
-          "constraints": {},
-          "builtIn": false,
-          "components": ["faq", "hero"],
-          "interface": "ISection"
-        },
-        {
-          "key": "target",
-          "kind": "ref",
-          "format": null,
-          "required": true,
-          "nullable": false,
-          "localized": false,
-          "default": null,
-          "constraints": {},
-          "builtIn": false,
-          "targets": ["linkedNote"]
         }
       ]
     },

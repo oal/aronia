@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Aronia.AspNetCore;
+using Aronia.Events;
 using Aronia.Hosting;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
@@ -54,7 +55,7 @@ public sealed class SiteOnlyDatabaseTests
 
     /// <summary>The docs' example app as a site-only host, over a host's content.</summary>
     private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development", bool newer = false,
-        IReadOnlyDictionary<string, string?>? extra = null, ILoggerProvider? logs = null)
+        IReadOnlyDictionary<string, string?>? extra = null, ILoggerProvider? logs = null, Action<AroniaBuilder>? more = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
@@ -80,7 +81,8 @@ public sealed class SiteOnlyDatabaseTests
                 cms.AddStatistics();
             }
             ExampleApp.Cms(cms.UsePostgres(connectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
-            .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests")));
+                .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests")));
+            more?.Invoke(cms);
         });
         var app = builder.Build();
         app.MapAronia();
@@ -108,6 +110,18 @@ public sealed class SiteOnlyDatabaseTests
         var reply = await SendAsync(app, path, headers: headers);
         Assert.True(reply.Status == HttpStatusCode.OK, $"{path}: {reply.Status}\n{reply.Text}");
         return reply;
+    }
+
+    [Fact]
+    public async Task A_module_event_type_on_a_site_only_host_starts_and_serves_the_site()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        await using var app = await StartAsync(host, await ReadOnlyUserAsync(host), more: cms =>
+            cms.AddEventTypes(new ModuleEventType("form.submitted", EventRetention.Audit, "Form submitted", "Skjema sendt")));
+        Assert.Equal("Healthy", (await OkAsync(app, "/__aronia/health/ready")).Text);
+        Assert.Contains("Jam", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+        Assert.True(app.Services.GetRequiredService<EventCatalog>().Knows("form.submitted"));
     }
 
     [Fact]

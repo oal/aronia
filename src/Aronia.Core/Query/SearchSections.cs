@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Reading;
 
 namespace Aronia.Query;
@@ -248,7 +249,7 @@ public sealed record SnippetSource(string Text, IReadOnlyList<SnippetMark> Outli
         {
             return new SnippetSource(text, []);
         }
-        using var outline = JsonDocument.Parse(outlineJson);
+        using var outline = JsonDocument.Parse(outlineJson, StoredJson.Options);
         return new SnippetSource(text, [.. outline.RootElement.EnumerateArray().Select(m => new SnippetMark(m[0].GetInt32(), m.GetArrayLength() == 1 ? null
             : new SnippetSection(m[1].GetString()!, m[2].GetInt32(), m[3].GetString()!, m[4].GetInt32(), m.GetArrayLength() > 5 ? m[5].GetString() : null)))]);
     }

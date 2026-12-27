@@ -6,6 +6,7 @@ using Aronia.Content;
 using Aronia.EntityFrameworkCore;
 using Aronia.IntegrationTests.GraphQL;
 using Aronia.IntegrationTests.Reading;
+using Aronia.Json;
 using Aronia.Query;
 using Aronia.Schema;
 using Aronia.Testing;
@@ -146,6 +147,68 @@ public sealed partial class EntityFrameworkBridgeTests
         var author = await db.Published<Author>(MainSite.Definition, "en").SingleAsync(Ct);
         Assert.Equal("Ingrid Haugland", author.Entry.Name);
         Assert.Null(author.SiteId);
+    }
+
+    [Fact]
+    public async Task A_component_raw_json_field_deeper_than_the_default_reader_is_stored_and_materialized()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAsync(host, Entries.Article("raw-component", "Raw component", author, parent: root,
+            extra: new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["key"] = "a", ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Deep" } }) }));
+        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["set"] = new JsonObject { ["sections[k:a].raw"] = DeepJson(62) },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+
+        await using var db = TestModelDb(host);
+        var document = await db.Published<Model.Article>(Model.DocsSite.Definition, "en")
+            .SingleAsync(d => d.Id == new Ref<Model.Article>(Guid.Parse(article)), Ct);
+        var hero = Assert.IsType<Model.Hero>(document.Entry.Sections.Single().Value);
+        Assert.NotNull(hero.Raw);
+        Assert.Equal(62, JsonDepth(StoredJson.Parse(hero.Raw.Value.GetRawText())));
+    }
+
+    private static JsonObject DeepJson(int depth)
+    {
+        JsonNode node = JsonValue.Create("leaf");
+        for (var i = 0; i < depth; i++)
+        {
+            node = new JsonObject { ["a"] = node };
+        }
+        return (JsonObject)node;
+    }
+
+    private static int JsonDepth(JsonNode? root)
+    {
+        var deepest = 0;
+        var stack = new Stack<(JsonNode? Node, int Depth)>();
+        stack.Push((root, 0));
+        while (stack.Count > 0)
+        {
+            var (node, depth) = stack.Pop();
+            switch (node)
+            {
+                case JsonObject obj:
+                    depth++;
+                    foreach (var (_, child) in obj)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+                case JsonArray array:
+                    depth++;
+                    foreach (var child in array)
+                    {
+                        stack.Push((child, depth));
+                    }
+                    break;
+            }
+            deepest = Math.Max(deepest, depth);
+        }
+        return deepest;
     }
 
     [Fact]

@@ -268,9 +268,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
 
     private static JobRunRow MapRun(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetActor(5), r.GetInt32(6), r.GetTime(7),
-        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : JsonNode.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14))
+        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : StoredJson.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14))
     {
-        Input = r.IsDBNull(15) ? null : JsonNode.Parse(r.GetString(15)),
+        Input = r.IsDBNull(15) ? null : StoredJson.Parse(r.GetString(15)),
         Key = r.GetText(16),
     };
 
@@ -733,7 +733,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         // The strictest document first: a file is never served plainly while any of its entry's documents says otherwise.
         var files = await ListAsync(
             "SELECT type, head -> 'fields' -> 'blob', visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
-            r => (r.GetString(0), r.IsDBNull(1) ? null : JsonNode.Parse(r.GetString(1)) as JsonObject, r.GetBoolean(2)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+            r => (r.GetString(0), r.IsDBNull(1) ? null : StoredJson.Parse(r.GetString(1)) as JsonObject, r.GetBoolean(2)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
         return files.Count == 0 ? null : files[0];
     }
 

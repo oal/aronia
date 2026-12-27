@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Schema;
 
 namespace Aronia.Content;
@@ -129,7 +130,7 @@ public static class DocumentSortKeys
         {
             return fields;
         }
-        if (JsonNode.Parse(extractedFieldsJson) is not JsonObject raw)
+        if (StoredJson.Parse(extractedFieldsJson) is not JsonObject raw)
         {
             return fields;
         }

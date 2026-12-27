@@ -38,6 +38,21 @@ describe("the System section", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows a module's event type and keeps a stored type whose module is gone by its name", async () => {
+    renderAt("/system/webhooks", fakeHost(systemHost()));
+    fireEvent.click(await screen.findByTestId("webhook-new"));
+    const newDialog = await screen.findByTestId("webhook-dialog");
+    expect(await within(newDialog).findByRole("checkbox", { name: /Form submitted/ })).toBeTruthy();
+    cleanup();
+
+    renderAt(`/system/webhooks/${webhooks.legacy.id}`, fakeHost(systemHost()));
+    const facts = await screen.findByTestId("webhook-facts");
+    expect(within(facts).getByText("gone.submitted")).toBeTruthy();
+    fireEvent.click(await screen.findByTestId("webhook-edit"));
+    const editDialog = await screen.findByTestId("webhook-dialog");
+    expect(await within(editDialog).findByRole("checkbox", { name: /gone\.submitted/ })).toBeTruthy();
+  });
+
   it("offers documents only for entry events, and shows the core's refusal under the field it points at", async () => {
     const host = fakeHost(systemHost());
     renderAt("/system/webhooks", host);

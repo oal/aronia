@@ -267,7 +267,7 @@ internal static class TokenSites
         {
             try
             {
-                if (JsonNode.Parse(latest.ManifestJson) is JsonObject manifest && manifest["sites"] is JsonArray sites)
+                if (StoredJson.Parse(latest.ManifestJson) is JsonObject manifest && manifest["sites"] is JsonArray sites)
                 {
                     return sites.Any(s => string.Equals((string?)s?["id"], site, StringComparison.Ordinal));
                 }

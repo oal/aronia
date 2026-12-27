@@ -157,7 +157,7 @@ public static class InputBinding
             return;
         }
         if (schema.TryGetProperty("enum", out var allowed) && allowed.ValueKind == JsonValueKind.Array &&
-            !allowed.EnumerateArray().Any(a => JsonNode.DeepEquals(JsonNode.Parse(a.GetRawText()), value)))
+            !allowed.EnumerateArray().Any(a => JsonNode.DeepEquals(StoredJson.Parse(a.GetRawText()), value)))
         {
             errors.Add(new ProblemError("", "badInput", $"must be one of {string.Join(", ", allowed.EnumerateArray().Select(a => a.GetRawText()))}"));
             return;

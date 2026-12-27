@@ -248,17 +248,23 @@ public static class EventFilters
         {
             return false;
         }
-        var site = e.Payload["site"] is JsonValue s && s.GetValueKind() == JsonValueKind.String ? s.GetValue<string>() : null;
+        var site = EventPayloads.Text(e.Payload["site"]);
         if (sites.Count > 0 && site is not null && !sites.Contains(site))
         {
             return false;
         }
         var entryTypes = new List<string>();
-        if (e.Payload["type"] is JsonValue t && t.GetValueKind() == JsonValueKind.String)
+        if (EventPayloads.Text(e.Payload["type"]) is { } attempt)
         {
-            entryTypes.Add(t.GetValue<string>());
+            entryTypes.Add(attempt);
         }
-        entryTypes.AddRange((e.Payload["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(x => (string?)x["type"]).OfType<string>());
+        foreach (var entry in EventPayloads.Items(e.Payload["entries"]).OfType<JsonObject>())
+        {
+            if (EventPayloads.Text(entry["type"]) is { } key)
+            {
+                entryTypes.Add(key);
+            }
+        }
         if ((types.Count > 0 || kinds is { Count: > 0 }) && entryTypes.Count > 0)
         {
             var filteredKinds = kinds is { Count: > 0 };
@@ -268,10 +274,10 @@ public static class EventFilters
                 return false;
             }
         }
-        var eventLocales = (e.Payload["locales"] as JsonArray ?? []).Select(l => (string?)l).OfType<string>().ToList();
-        if (e.Payload["locale"] is JsonValue l && l.GetValueKind() == JsonValueKind.String)
+        var eventLocales = new List<string>(EventPayloads.Texts(e.Payload["locales"]));
+        if (EventPayloads.Text(e.Payload["locale"]) is { } eventLocale)
         {
-            eventLocales.Add(l.GetValue<string>());
+            eventLocales.Add(eventLocale);
         }
         return locales.Count == 0 || eventLocales.Count == 0 || eventLocales.Any(locales.Contains);
     }

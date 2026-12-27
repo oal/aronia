@@ -17,6 +17,12 @@ internal sealed record HostResponse(int Status, JsonNode? Json, HttpResponseHead
 /// </summary>
 internal sealed class HostClient : IDisposable
 {
+    /// <summary>
+    /// The host sends JSON as deep as its writer wrote it (stored documents, drafts, history and events). Read its
+    /// answers at the same depth so a nested result isn't mistaken for something that isn't JSON.
+    /// </summary>
+    private static readonly JsonDocumentOptions HostJson = new() { MaxDepth = 1000 };
+
     public const string AuthoringBase = "api/authoring/v1/";
 
     private readonly HttpClient _http;
@@ -117,7 +123,7 @@ internal sealed class HostClient : IDisposable
             {
                 try
                 {
-                    json = JsonNode.Parse(text);
+                    json = JsonNode.Parse(text, documentOptions: HostJson);
                 }
                 catch (JsonException e)
                 {
@@ -188,7 +194,7 @@ internal sealed class HostClient : IDisposable
             {
                 throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, HttpMethod.Post, url));
             }
-            return new HostResponse((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text) : null, response.Headers);
+            return new HostResponse((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text, documentOptions: HostJson) : null, response.Headers);
         }
     }
 
@@ -205,7 +211,7 @@ internal sealed class HostClient : IDisposable
         JsonObject? problem = null;
         try
         {
-            problem = JsonNode.Parse(body) as JsonObject;
+            problem = JsonNode.Parse(body, documentOptions: HostJson) as JsonObject;
         }
         catch (JsonException)
         {

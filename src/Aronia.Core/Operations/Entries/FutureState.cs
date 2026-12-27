@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -1371,7 +1372,7 @@ internal sealed class FutureState
             {
                 RememberTimes(row.Id, row.PublishUntilTimes);
             }
-            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[field]?.DeepClone() : null;
+            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? StoredJson.Parse(json)?["fields"]?[field]?.DeepClone() : null;
             _stored.Values[(entryId, site.Id, locale, field)] = stored;
         }
         return stored?.DeepClone();

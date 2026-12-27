@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A content model that brings the survey package's types into one model with the site's own. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.TestPackage/Aronia.TestPackage.csproj" />
+  </ItemGroup>
+</Project>

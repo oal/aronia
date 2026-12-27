@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
@@ -953,7 +954,7 @@ internal static class SchemaAnalysis
             foreach (var entry in page.GroupBy(p => p.Entry))
             {
                 Read(found, entry.Key, [.. entry.Where(p => p.SchemaHash is not null)
-                    .Select(p => (p.Locale!, code.History.Rekey(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
+                    .Select(p => (p.Locale!, code.History.Rekey(type, p.ValuesJson is { } json ? StoredJson.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
             }
             yield return found;
             after = page[^1].Entry;
@@ -1005,7 +1006,7 @@ internal static class SchemaAnalysis
         var revision = code.History.RevisionOf(applied?.Hash ?? "");
         return [.. rows.Select(r =>
         {
-            var values = r.ValuesJson is null ? new JsonObject() : JsonNode.Parse(r.ValuesJson)!.AsObject();
+            var values = r.ValuesJson is null ? new JsonObject() : StoredJson.Parse(r.ValuesJson)!.AsObject();
             values = r.SchemaHash is { } hash ? code.History.Rekey(type, values, hash) : code.History.Rekey(type, values, revision);
             return (r.Entry, r.Site, field.TryRead(values, out var value) && value is not null ? value.ToString().Trim() : null);
         })];

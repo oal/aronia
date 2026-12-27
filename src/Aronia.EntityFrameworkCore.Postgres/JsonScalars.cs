@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Serialization;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
@@ -38,7 +39,7 @@ internal static class JsonScalars
     public static string Text(JsonNode? node) => node?.ToJsonString() ?? "null";
 
     public static JsonNode Parse(string json) =>
-        JsonNode.Parse(json) ?? throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"Expected a JSON value, got {json}."));
+        StoredJson.Parse(json) ?? throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"Expected a JSON value, got {json}."));
 }
 
 /// <summary>A decimal as the stored JSON has it; the class is how <see cref="DecimalGuard"/> knows one from a column of the app's own.</summary>

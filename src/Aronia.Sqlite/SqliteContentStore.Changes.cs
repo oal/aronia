@@ -317,7 +317,7 @@ internal sealed partial class SqliteContentStore
             "SELECT doc -> 'fields' -> $5 FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND (site_id = $3 OR site_id IS NULL) AND locale = $4 AND NOT tombstone " +
             "ORDER BY site_id NULLS LAST LIMIT 1",
             r => r.GetText(0), ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field)).ConfigureAwait(false)) is [{ } json]
-            ? JsonNode.Parse(json) : null;
+            ? StoredJson.Parse(json) : null;
 
     public ValueTask<bool> HasLayerDocumentAsync(Guid layerId, Guid entryId, CancellationToken ct) =>
         ExistsAsync("EXISTS (SELECT 1 FROM draft_documents WHERE layer_id = $1 AND entry_id = $2)", ct, Sql.Uuid(layerId), Sql.Uuid(entryId));

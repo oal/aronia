@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -543,7 +544,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 ReferenceChain = scope.Schema.ReadingChain(site, locale),
                 AppliedKeysByType = by.AppliedKeysByType,
             }, ct).ConfigureAwait(false);
-        var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
+        var page = rows.Take(limit).Select(r => (Value: StoredJson.Parse(r.ValueJson)!, r.Count)).ToList();
 
         var tags = types.Select(t => $"l:{site.Id}:{t.Key}:{locale}").ToList();
         var restricted = UsesRestrictedField(where, [], types, by);
@@ -923,10 +924,23 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// live with. An explicit null is an entry that never was live; without the property (an older host wrote the event) it can't be
     /// told, and the remove is kept.
     /// </summary>
-    private static bool CouldReadBefore(EventRecord logged, Reader reader) =>
-        !logged.Payload.TryGetPropertyValue("previous", out var previous) ||
-        (previous is JsonArray requirements &&
-         reader.Sees(VisibilityRule.Parse(string.Join('&', requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(n => (string?)n))))).Encoded));
+    private static bool CouldReadBefore(EventRecord logged, Reader reader)
+    {
+        if (!logged.Payload.TryGetPropertyValue("previous", out var previous))
+        {
+            return true;
+        }
+        if (previous is null)
+        {
+            return false;
+        }
+        if (previous is not JsonArray requirements)
+        {
+            return true;
+        }
+        var names = requirements.OfType<JsonArray>().Select(r => string.Join('|', r.Select(EventPayloads.Text).OfType<string>()));
+        return reader.Sees(VisibilityRule.Parse(string.Join('&', names)).Encoded);
+    }
 
     /// <summary>
     /// Whether a locale's variant (or, for a type without variants, its invariant part) was ever published: a remove is
@@ -953,9 +967,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var named = new SortedSet<Guid>();
         if (logged.Type == EventTypes.ChangesetPublished.Name)
         {
-            foreach (var entry in logged.Payload["entries"]?.AsArray().OfType<JsonObject>() ?? [])
+            foreach (var entry in EventPayloads.Items(logged.Payload["entries"]).OfType<JsonObject>())
             {
-                if (Guid.TryParse((string?)entry["entry"], out var id))
+                if (EventPayloads.Id(entry["entry"]) is { } id)
                 {
                     named.Add(id);
                 }
@@ -965,9 +979,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             named.Add(entryId);
             // A tree page's descendants whose URLs moved with it (a parent's slug changed, or it moved).
-            foreach (var descendant in logged.Payload["moved"] as JsonArray ?? [])
+            foreach (var descendant in EventPayloads.Items(logged.Payload["moved"]))
             {
-                if (Guid.TryParse((string?)descendant, out var id))
+                if (EventPayloads.Id(descendant) is { } id)
                 {
                     named.Add(id);
                 }
@@ -2273,7 +2287,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var shaped = await shaper.ShapeAsync([.. chosen.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
         for (var i = 0; i < chosen.Count; i++)
         {
-            var version = JsonNode.Parse(chosen[i].DocumentJson)?["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+            var version = StoredJson.Parse(chosen[i].DocumentJson)?["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
             result[chosen[i].EntryId] = (shaped[i], version);
         }
         return (existing, result, withheld);

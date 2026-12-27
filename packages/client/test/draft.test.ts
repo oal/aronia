@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { AssetStub, Component, Draft, DraftFields, Entry, IsoDate, Link, RefStub } from "../src/index.js";
+import type { AssetStub, Component, Draft, DraftFields, Entry, IsoDate, JsonValue, Link, RefStub } from "../src/index.js";
 // A real authoring read of the test model's article, kept by the .NET integration tests
 // (CompleteModelTests.An_authoring_read_matches_the_shared_draft_fixture).
 import wire from "../../../tests/fixtures/authoring/article-draft.json" with { type: "json" };
@@ -15,6 +15,7 @@ interface HeroFields {
   headline: string;
   background: AssetStub<"image"> | null;
   callToAction: Link | null;
+  raw: JsonValue | null;
 }
 type Hero = Component<"hero", HeroFields>;
 type FaqItem = Component<"faqItem", { question: string; answer: RichTextDoc }>;
@@ -95,7 +96,7 @@ const draft: Draft<Article> = {
       // A shared component whose entry isn't published comes back without fields.
       { key: "s1", type: "hero", sys: { ref: "00000000-0000-7000-8000-000000000004" }, fields: null },
       // An embedded component missing a required field.
-      { key: "e1", type: "hero", sys: { ref: null }, fields: { kicker: null, headline: null, background: null, callToAction: null } },
+      { key: "e1", type: "hero", sys: { ref: null }, fields: { raw: null, kicker: null, headline: null, background: null, callToAction: null } },
     ],
     seo: { title: null, noIndex: false, robots: null },
     social: null,

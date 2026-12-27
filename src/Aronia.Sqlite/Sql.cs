@@ -45,7 +45,7 @@ internal static class Sql
     /// JSON with its keys in the order Postgres's <c>jsonb</c> keeps them (shorter first, then by their bytes): readers see
     /// one order on both, and equal content has one text, so one ETag.
     /// </summary>
-    public static SqliteParameter Jsonb(string json) => Of(Ordered(JsonNode.Parse(json)));
+    public static SqliteParameter Jsonb(string json) => Of(Ordered(StoredJson.Parse(json)));
 
     public static SqliteParameter Jsonb(JsonNode node) => Of(Ordered(node));
 
@@ -115,9 +115,9 @@ internal static class Sql
 
     public static DateTimeOffset? GetTimeOrNull(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetTime(ordinal);
 
-    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsObject();
+    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetString(ordinal))!.AsObject();
 
-    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsArray();
+    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetString(ordinal))!.AsArray();
 
     public static string[] GetTexts(this SqliteDataReader reader, int ordinal) => [.. reader.GetArray(ordinal).Select(v => (string)v!)];
 

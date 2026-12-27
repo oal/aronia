@@ -306,7 +306,7 @@ public sealed class EditorMetadataTests
     [Fact]
     public void A_site_takes_a_name_only()
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+        var run = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), """
             using Aronia;
             namespace Sample.Model;
             public sealed partial class SampleModel : IContentModel;

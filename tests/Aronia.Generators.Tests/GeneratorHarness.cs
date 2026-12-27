@@ -29,20 +29,97 @@ internal static class GeneratorHarness
         public IReadOnlyList<string> HintNames => [.. Result.Results.SelectMany(r => r.GeneratedSources).Select(s => s.HintName).Order(StringComparer.Ordinal)];
     }
 
-    public static Run RunGenerator(IIncrementalGenerator generator, params string[] sources) => RunGenerator(generator, [], sources);
+    public static Run RunGenerator(IIncrementalGenerator generator, params string[] sources) =>
+        RunGeneratorCore("Sample.Model", generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
+
+    /// <summary>Runs the generator over source text compiled as an assembly of the given name (such as a package or its site).</summary>
+    public static Run RunGeneratorInAssembly(string assemblyName, IIncrementalGenerator generator, params string[] sources) =>
+        RunGeneratorCore(assemblyName, generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
+
+    /// <summary>Runs the generator for a test that expects the model's C# itself not to compile (an error the C# compiler leaves).</summary>
+    public static Run RunGeneratorAllowingCompileErrors(IIncrementalGenerator generator, params string[] sources) =>
+        RunGenerator(generator, Array.Empty<(string Path, string Text)>(), Array.Empty<MetadataReference>(), allowCompileErrors: true, sources);
+
+    /// <summary>Runs the generator with additional metadata references, allowing compile errors (a refused package read from raw metadata).</summary>
+    public static Run RunGeneratorAllowingCompileErrors(IIncrementalGenerator generator, IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
+        RunGeneratorCore("Sample.Model", generator, Array.Empty<(string Path, string Text)>(), extraReferences, allowCompileErrors: true, sources);
 
     /// <summary>Runs the generator with additional files (a model's <c>Labels.{language}.resx</c>), each a path and its text.</summary>
-    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources) =>
+        RunGenerator(generator, additionalFiles, Array.Empty<MetadataReference>(), allowCompileErrors: false, sources);
+
+    /// <summary>Runs the generator with additional metadata references (a compiled package assembly).</summary>
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
+        RunGenerator(generator, Array.Empty<(string Path, string Text)>(), extraReferences, allowCompileErrors: false, sources);
+
+    private static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
+        IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, params string[] sources) =>
+        RunGeneratorCore("Sample.Model", generator, additionalFiles, extraReferences, allowCompileErrors, sources);
+
+    private static Run RunGeneratorCore(string assemblyName, IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
+        IReadOnlyList<MetadataReference> extraReferences, bool allowCompileErrors, params string[] sources)
     {
         var compilation = CSharpCompilation.Create(
-            "Sample.Model",
+            assemblyName,
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"Source{i}.cs")),
-            References,
+            [.. References, .. extraReferences],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()],
             additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: ParseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
-        return new Run(driver.GetRunResult(), output);
+        var run = new Run(driver.GetRunResult(), output);
+        if (!allowCompileErrors)
+        {
+            Assert.Empty(run.CompileErrors);
+        }
+        return run;
+    }
+
+    /// <summary>A compiled assembly's bytes and the metadata reference a model uses to name it.</summary>
+    public sealed record CompiledAssembly(MetadataReference Reference, byte[] Image, CSharpCompilation Compilation)
+    {
+        /// <summary>An IDE-style compilation reference, whose package symbols still carry their source syntax.</summary>
+        public MetadataReference CompilationReference => Compilation.ToMetadataReference();
+
+        /// <summary>A separate reference assembly emitted with metadata only, as a reference output is.</summary>
+        public MetadataReference ReferenceAssemblyReference { get; init; } = null!;
+
+        /// <summary>The three references a site's model can use for the package: the emitted assembly, a reference assembly and ToMetadataReference().</summary>
+        public (string Kind, MetadataReference Reference)[] AllReferences()
+        {
+            var toMetadata = Compilation.ToMetadataReference();
+            return
+            [
+                ("emitted", Reference),
+                ("reference", ReferenceAssemblyReference),
+                ("ToMetadataReference", toMetadata),
+            ];
+        }
+    }
+
+    /// <summary>Compiles an assembly to reference from a model (such as a content package built separately).</summary>
+    public static MetadataReference CompileAssembly(string name, params string[] sources) =>
+        CompileAssemblyImage(name, sources).Reference;
+
+    public static CompiledAssembly CompileAssemblyImage(string name, params string[] sources)
+    {
+        var compilation = CSharpCompilation.Create(
+            name,
+            sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"{name}{i}.cs")),
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        var emit = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        var image = stream.ToArray();
+        using var referenceStream = new MemoryStream();
+        var referenceEmit = compilation.Emit(referenceStream, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(referenceEmit.Success, string.Join("\n", referenceEmit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        return new CompiledAssembly(MetadataReference.CreateFromImage(image), image, compilation)
+        {
+            ReferenceAssemblyReference = MetadataReference.CreateFromImage(referenceStream.ToArray()),
+        };
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText

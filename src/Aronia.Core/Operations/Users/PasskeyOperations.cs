@@ -179,7 +179,7 @@ internal sealed class BeginPasskeyRegistrationHandler(IPasskeyCeremonies? ceremo
         var (options, state) = await passkeys.CreationOptionsAsync(ctx.Session, user, ct).ConfigureAwait(false);
         // Kept on the session (never in the browser) until the answer comes, and used once.
         await ctx.Session.Identity.SetSessionCeremonyAsync(session.Id, PasskeyRules.State(state), ct).ConfigureAwait(false);
-        return new PasskeyCreationOptions(JsonNode.Parse(options) as JsonObject ?? []);
+        return new PasskeyCreationOptions(StoredJson.Parse(options) as JsonObject ?? []);
     }
 }
 

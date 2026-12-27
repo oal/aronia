@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -122,7 +123,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var kept = KeptKeys(type, selection);
         if (kept is null)
         {
-            return JsonNode.Parse(json)!.AsObject();
+            return StoredJson.Parse(json)!.AsObject();
         }
         var max = Encoding.UTF8.GetMaxByteCount(json.Length);
         var buffer = ArrayPool<byte>.Shared.Rent(max);
@@ -130,10 +131,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             var length = Encoding.UTF8.GetBytes(json, buffer);
             size = length;
-            var reader = new Utf8JsonReader(buffer.AsSpan(0, length), default);
+            var reader = new Utf8JsonReader(buffer.AsSpan(0, length), new JsonReaderOptions { MaxDepth = StoredJson.MaxDepth });
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
-                return JsonNode.Parse(json)!.AsObject();
+                return StoredJson.Parse(json)!.AsObject();
             }
             var document = new JsonObject();
             while (reader.Read())
@@ -476,7 +477,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             {
                 // The document is the same whichever locale's URL the row carries.
                 loaded[(readLocale, row.Id)] = row;
-                if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
+                if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && StoredJson.Parse(referenced) is JsonObject target)
                 {
                     if (target["fields"] is JsonObject targetFields)
                     {

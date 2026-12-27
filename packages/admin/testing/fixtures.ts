@@ -1587,6 +1587,7 @@ export const eventTypes: Json = {
     ["changeset.published", "none", false, "Changeset published", "Endringssett publisert"],
     ["schema.planApproved", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
     ["user.invited", "none", false, "Person invited", "Person invitert"],
+    ["form.submitted", "none", false, "Form submitted", "Skjema sendt"],
   ].map(([name, document, entry, en, nb]) => ({ name: name as string, retention: "30 days", document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
 };
 
@@ -1614,6 +1615,7 @@ export const webhooks = {
   frontend: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000002", name: "front-end", kind: "revalidate", source: "config", url: "https://www.example.com/api/revalidate", events: ["*"], headers: ["X-Api-Key"] },
   slack: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000003", name: "chat-notices", kind: "events", source: "api", url: "https://chat.example.com/hooks/T0001", events: ["changeset.*"], headers: ["X-Channel-Key"], failures: 4, failingSince: ago(90) },
   old: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000004", name: "old-archive", kind: "events", source: "api", url: "https://archive.example.org/in", events: ["*"], enabled: false, failures: 20, disabledReason: "Disabled after 20 failed deliveries in a row (the last: HTTP 410)." },
+  legacy: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000005", name: "old-form-hook", kind: "events", source: "api", url: "https://forms.example.org/hooks/aronia", events: ["gone.submitted"] },
 } satisfies { [name: string]: Json };
 
 /** A webhook as `webhooks.update` leaves it, or its refusal to take the headers along to another server. */

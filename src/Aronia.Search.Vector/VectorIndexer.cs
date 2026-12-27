@@ -92,9 +92,9 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
                     {
                         ids.Add(id);
                     }
-                    foreach (var entry in logged.Event.Payload["entries"] is JsonArray entries ? entries.OfType<JsonObject>() : [])
+                    foreach (var entry in EventPayloads.Items(logged.Event.Payload["entries"]).OfType<JsonObject>())
                     {
-                        if (Guid.TryParse((string?)entry["entry"], out var named))
+                        if (EventPayloads.Id(entry["entry"]) is { } named)
                         {
                             ids.Add(named);
                         }

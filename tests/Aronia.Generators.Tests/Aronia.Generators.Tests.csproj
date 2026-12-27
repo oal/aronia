@@ -17,5 +17,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <None Remove="Snapshots/**" />
+    <!-- The package defaults backstop lives in Aronia.Testing for packages' own test suites; compiling its source
+         here reuses it without pulling the host stack into the generator tests. -->
+    <Compile Include="../../src/Aronia.Testing/ContentPackageDefaults.cs" Link="ContentPackageDefaults.cs" />
   </ItemGroup>
 </Project>
