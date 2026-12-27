@@ -855,6 +855,59 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   its own fields' localization doesn't apply there. A standalone component type follows `[Localized]`/`[Invariant]`
   like an entry type, so a shared component entry has an invariant part and variants, and an entry that uses it gets
   the first live variant in the reading chain of the locale being read.
+- **Matched lists.** A localized `Components<T>` field marked `[Matched]` is a **matched list**: its items have the same
+  keys in the same order in every language an entry has, while each language keeps its whole list in its own variant.
+  A field of a component or of a plain object in a list, or of a plain object reachable from a component type, marked
+  `[Invariant]` is an **invariant item field**, the same value in every language and carried like a move
+  (`fields[].matchedInvariant` in the manifest, distinct from `localized: false` on a standalone component's field).
+  Every other item field is per language. Component lists and lists of plain objects inside a matched item are matched
+  too, and a single component or plain object inside one stays in that item; components inside rich text are not
+  matched. Which entry a shared component refers to is the same in every language. The core's schema answers both
+  questions in one place, carrying one of four contexts through the walk: the entry's own fields, embedded (an ordinary
+  list, a single component or rich text), inside a matched item, and inside an invariant value. A field is a matched
+  list when it is `[Matched]` on the entry's own fields or sits, without `[Invariant]`, inside a matched item. An item
+  field is invariant only inside a matched item (so outside a matched list `[Invariant]` on an item's field does nothing). `[Invariant]` on a nested list,
+  single component or plain object inside a matched item makes the whole value the same in every language, everything in
+  it included, texts too: inside an invariant value every field is invariant, and `[Matched]` or `[Invariant]` further
+  in adds nothing.
+
+  ```csharp
+  [Component("input")]
+  public sealed partial record Input : IComponent
+  {
+      [Invariant] public IReadOnlyList<Choice> Choices { get; init; } = [];
+      public string? Label { get; init; }
+  }
+
+  public sealed record Choice
+  {
+      public string? Text { get; init; }
+  }
+  ```
+
+  In a matched item, `Choices` is the same whole list in every language, each `Choice.Text` included, even though
+  `Text` has no `[Invariant]`; `Label` is per language. `[Matched]` is allowed on a localized `Components<T>` field of
+  a type whose entries have languages: a page, an entry, an asset with such a field, or a localized standalone component.
+  On a component type or plain object that is only ever embedded it is `ARN0046`: a list inside a matched item is
+  matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to
+  pair. A standalone component that is also embedded keeps `[Matched]`, which then counts for its own entries.
+  `[Matched]` on a field that isn't a localized `Components<T>` field or on a type whose entries have no languages is
+  also `ARN0046`. A component or plain object type used in a matched item anywhere in the model is used correctly, so
+  it is not warned about when it is also used in an ordinary list; a site's own component or plain object type reachable from a component or
+  in a list and never used in a matched item is warned about with `ARN0047`. A plain object field held only directly
+  by an entry, page or asset, in no list and reachable from no component type, is still `ARN0021`. A package's own
+  build never reports `ARN0047`, and a site never reports it about a type that comes from a package, since neither can
+  change the other's model. Turning `[Matched]` on for a field in an applied manifest is an `unsupported` schema plan
+  step, because existing languages may differ and `entries.alignList` is not built yet; the plan refuses it rather than
+  treating the lists as aligned (a field that becomes localized and matched in one deploy is refused with `unsupported`
+  and a hint to leave it invariant or put `[Matched]` on a new field). Turning an item field's `[Invariant]` on is refused only when matched
+  lists in both the applied and new model reach it, directly or through nested lists: only then may its languages
+  already differ. A new matched field, a component type newly allowed in a matched list, and an `[Invariant]` added to
+  a component held only by ordinary lists are allowed; replacing a plain object's field with a new one that holds the
+  same class starts that field empty, and a matched list replaced by a new matched field has no stored items. Turning
+  either off is an `alterField` step that changes no stored data. The step says to take the attribute away again, or
+  put it on a new field and move the content there; when the attribute comes from a package, it says to go back to the
+  package's earlier version.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within

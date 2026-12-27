@@ -90,9 +90,21 @@ public sealed class AssetAttribute(string key) : Attribute
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = false)]
 public sealed class LocalizedAttribute : Attribute;
 
-/// <summary>The field has one value shared by all locales, on a type whose fields are localized by default.</summary>
+/// <summary>
+/// On a field of an embedded component type or a plain object in a list: the value is an item field, the same in every
+/// language of its matched list and carried like a move. Outside a matched list it does nothing and the build warns.
+/// On a type's own field: the field has one value shared by all locales, on a type whose fields are localized by default.
+/// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class InvariantAttribute : Attribute;
+
+/// <summary>
+/// On a localized <c>Components&lt;T&gt;</c> field: its items are a matched list, kept the same in every language an
+/// entry has, each with its own texts (docs/spec/03-content-model.md#components). Nested component lists and lists of
+/// plain objects inside a matched item are matched too; components inside rich text are not.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class MatchedAttribute : Attribute;
 
 /// <summary>
 /// The maximum number of items in a list field (references or components), enforced when a publish is validated. On an operation's

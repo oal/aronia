@@ -102,7 +102,7 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
         // Planned without a history of its own, as applying plans it: the steps, and the hash a person approves, are the same.
-        var code = ContentSchema.Parse(ctx.Schema.Json);
+        var code = ContentSchema.Parse(ctx.Schema.Json, ctx.Schema.PackageTypes, ctx.Schema.PackageObjectNames);
         var bare = code;
         if (applied is not null)
         {
@@ -153,7 +153,7 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
     public async ValueTask<SchemaApplyResult> Handle(ApplySchema op, OperationContext ctx, CancellationToken ct)
     {
         // A copy: the key history and a plan's renames are attached to it, while others go on reading with the schema in the registry.
-        var code = ContentSchema.Parse(ctx.Schema.Json);
+        var code = ContentSchema.Parse(ctx.Schema.Json, ctx.Schema.PackageTypes, ctx.Schema.PackageObjectNames);
         ctx.Schema = code;
         if (op.ExpectedHash is { } expected && expected != code.Hash)
         {
@@ -243,12 +243,16 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         {
             // What the model's code threw may quote values: an error marked as a computed field's says so to whoever withholds them.
             var thrown = blocked.Where(s => s.Thrown is not null).ToList();
+            var ownHints = blocked.Select(s => s.UnsupportedHint).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            const string ExpandContract = "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.";
             throw Fail.Usage(UsageReason.NotSupported,
                 "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + "." +
                     string.Concat(thrown.Select(s => $" {s.Thrown}")),
                 thrown.Count == blocked.Count
                     ? "Nothing was changed. The plan applies once the getters can compute every published entry."
-                    : "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
+                    : ownHints.Count == 0
+                        ? ExpandContract
+                        : string.Join(" ", ownHints) + (blocked.Any(s => s.UnsupportedHint is null) ? " " + ExpandContract : ""),
                 [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description)),
                     .. thrown.SelectMany(s => s.Affected.Select(entry =>
                         new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "fieldInvalid", ComputedValues.NotComputed) { Entry = entry }))]);

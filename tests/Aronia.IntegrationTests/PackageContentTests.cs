@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.PackageModel;
 using Aronia.Reading;
+using Aronia.Schema;
 using Aronia.TestPackage;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,6 +54,15 @@ public sealed class PackageContentTests
     {
         var differences = ContentPackageDefaults.Compare(typeof(SurveyForm).Assembly, PackageSiteModel.Model);
         Assert.Empty(differences);
+    }
+
+    [Fact]
+    public void The_schema_knows_which_types_come_from_a_package()
+    {
+        var schema = ContentSchema.From(PackageSiteModel.Model);
+        Assert.Contains("surveyForm", schema.PackageTypes);
+        Assert.Contains("SurveyMeta", schema.PackageObjectNames);
+        Assert.DoesNotContain("surveyNote", schema.PackageTypes);
     }
 
     [Fact]
