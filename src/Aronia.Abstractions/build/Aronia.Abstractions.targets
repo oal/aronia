@@ -27,112 +27,39 @@
 
   <!--
     A content package (AroniaContentPackage=true) packs its labels under its assembly's name. A site build, and a
-    package project that references one, copies labels from referenced packages and projects into
-    obj/aronia-package-labels/<AssemblyName>/ so the generator can tell which package each file belongs to.
+    package project that references one, adds the label files from referenced packages and projects to AdditionalFiles
+    directly, with the package assembly's name in AroniaPackageAssembly metadata. The source generator reads that
+    metadata instead of the folder path.
   -->
+  <ItemGroup>
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="AroniaPackageAssembly" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(AroniaContentPackage)' == 'true'">
     <None Include="$(MSBuildProjectDirectory)/Labels.*.resx" Pack="true" PackagePath="buildTransitive/labels/$(AssemblyName)" />
   </ItemGroup>
 
-  <UsingTask TaskName="AroniaCopyPackageLabels" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <ProjectAssetsFile ParameterType="System.String" />
-      <PackageFolders ParameterType="System.String" />
-      <ProjectDirectory ParameterType="System.String" Required="true" />
-      <IntermediateOutputPath ParameterType="System.String" Required="true" />
-      <ProjectReferences ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
-      <Files ParameterType="System.String[]" Output="true" />
-    </ParameterGroup>
-    <Task>
-      <Using Namespace="System" />
-      <Using Namespace="System.Collections.Generic" />
-      <Using Namespace="System.IO" />
-      <Using Namespace="System.Linq" />
-      <Using Namespace="Microsoft.Build.Framework" />
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var output = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var root = Path.GetFullPath(Path.Combine(ProjectDirectory, IntermediateOutputPath ?? "", "aronia-package-labels"));
-        void Copy(string labelFile, string assemblyName)
-        {
-            if (string.IsNullOrEmpty(assemblyName) || !File.Exists(labelFile)) return;
-            var directory = Path.Combine(root, assemblyName);
-            Directory.CreateDirectory(directory);
-            var destination = Path.Combine(directory, Path.GetFileName(labelFile));
-            if (!seen.Add(destination)) return;
-            if (!File.Exists(destination) || !File.ReadAllBytes(labelFile).SequenceEqual(File.ReadAllBytes(destination)))
-            {
-                File.Copy(labelFile, destination, overwrite: true);
-            }
-            output.Add(destination);
-        }
-        if (!string.IsNullOrEmpty(ProjectAssetsFile) && File.Exists(ProjectAssetsFile))
-        {
-            var folders = (PackageFolders ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(f => f.Trim().TrimEnd('/', '\\')).Where(f => f.Length > 0).ToList();
-            foreach (var line in File.ReadLines(ProjectAssetsFile))
-            {
-                var trimmed = line.Trim();
-                if (!trimmed.StartsWith("\"path\"", StringComparison.Ordinal)) continue;
-                var colon = trimmed.IndexOf(':');
-                if (colon < 0) continue;
-                var first = trimmed.IndexOf('"', colon + 1);
-                if (first < 0) continue;
-                var last = trimmed.LastIndexOf('"');
-                if (last <= first) continue;
-                var relative = trimmed.Substring(first + 1, last - first - 1);
-                foreach (var folder in folders)
-                {
-                    var package = Path.Combine(folder, relative.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar));
-                    var labels = Path.Combine(package, "buildTransitive", "labels");
-                    if (!Directory.Exists(labels)) continue;
-                    foreach (var assemblyDirectory in Directory.GetDirectories(labels))
-                    {
-                        var assemblyName = Path.GetFileName(assemblyDirectory);
-                        foreach (var label in Directory.GetFiles(assemblyDirectory, "Labels.*.resx"))
-                        {
-                            var name = Path.GetFileName(label);
-                            if (name.StartsWith("Labels.", StringComparison.Ordinal) && name.EndsWith(".resx", StringComparison.OrdinalIgnoreCase))
-                            {
-                                Copy(label, assemblyName);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        foreach (ITaskItem reference in ProjectReferences ?? Array.Empty<ITaskItem>())
-        {
-            var sourceProject = reference.GetMetadata("MSBuildSourceProjectFile");
-            if (string.IsNullOrEmpty(sourceProject)) continue;
-            var projectDirectory = Path.GetDirectoryName(sourceProject);
-            if (string.IsNullOrEmpty(projectDirectory) || !Directory.Exists(projectDirectory)) continue;
-            var assemblyName = reference.GetMetadata("Filename");
-            if (string.IsNullOrEmpty(assemblyName)) assemblyName = Path.GetFileNameWithoutExtension(sourceProject);
-            foreach (var label in Directory.GetFiles(projectDirectory, "Labels.*.resx"))
-            {
-                var name = Path.GetFileName(label);
-                if (name.StartsWith("Labels.", StringComparison.Ordinal) && name.EndsWith(".resx", StringComparison.OrdinalIgnoreCase))
-                {
-                    Copy(label, assemblyName);
-                }
-            }
-        }
-        Files = output.ToArray();
-      ]]></Code>
-    </Task>
-  </UsingTask>
-
-  <Target Name="AroniaPackageLabels" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences">
-    <AroniaCopyPackageLabels ProjectAssetsFile="$(ProjectAssetsFile)" PackageFolders="$(NuGetPackageFolders)"
-                             ProjectDirectory="$(MSBuildProjectDirectory)" IntermediateOutputPath="$(IntermediateOutputPath)"
-                             ProjectReferences="@(_ResolvedProjectReferencePaths)">
-      <Output TaskParameter="Files" ItemName="_AroniaPackageLabelFiles" />
-    </AroniaCopyPackageLabels>
+  <Target Name="AroniaPackageLabels" AfterTargets="ResolveReferences">
     <ItemGroup>
-      <AdditionalFiles Include="@(_AroniaPackageLabelFiles)" Visible="false" />
-      <EmbeddedResource Remove="@(_AroniaPackageLabelFiles)" />
+      <_AroniaPackageReference Include="@(ReferencePath)" Condition="'%(ReferencePath.NuGetPackageId)' != '' and '%(ReferencePath.PathInPackage)' != ''">
+        <!-- A package's root is the reference's full path without its path inside the package. -->
+        <AroniaPackageRoot>$([System.IO.Path]::GetDirectoryName($([System.String]::Copy('%(ReferencePath.FullPath)').Replace($([System.String]::Copy('%(ReferencePath.PathInPackage)').Replace('/', $([System.IO.Path]::DirectorySeparatorChar.ToString()))), ''))))</AroniaPackageRoot>
+        <AroniaAssemblyName>%(ReferencePath.Filename)</AroniaAssemblyName>
+      </_AroniaPackageReference>
+      <_AroniaProjectReference Include="@(ReferencePath)" Condition="'%(ReferencePath.MSBuildSourceProjectFile)' != ''">
+        <AroniaProjectDirectory>$([System.IO.Path]::GetDirectoryName('%(ReferencePath.MSBuildSourceProjectFile)'))</AroniaProjectDirectory>
+        <AroniaAssemblyName>%(ReferencePath.Filename)</AroniaAssemblyName>
+      </_AroniaProjectReference>
+      <_AroniaPackageLabel Include="%(_AroniaPackageReference.AroniaPackageRoot)/buildTransitive/labels/%(_AroniaPackageReference.AroniaAssemblyName)/Labels.*.resx"
+                            Condition="'@(_AroniaPackageReference)' != ''">
+        <AroniaPackageAssembly>%(_AroniaPackageReference.AroniaAssemblyName)</AroniaPackageAssembly>
+      </_AroniaPackageLabel>
+      <_AroniaPackageLabel Include="%(_AroniaProjectReference.AroniaProjectDirectory)/Labels.*.resx"
+                            Condition="'@(_AroniaProjectReference)' != ''">
+        <AroniaPackageAssembly>%(_AroniaProjectReference.AroniaAssemblyName)</AroniaPackageAssembly>
+      </_AroniaPackageLabel>
+      <AdditionalFiles Include="@(_AroniaPackageLabel)" Visible="false" />
+      <EmbeddedResource Remove="@(_AroniaPackageLabel)" />
     </ItemGroup>
   </Target>
 

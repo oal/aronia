@@ -420,25 +420,25 @@ public sealed class PackageSettingsTests
         foreach (var name in PackageNames)
         {
             var package = BuildPackage(name);
-            var files = new (string Path, string Text)[]
+            var files = new (string Path, string Text, string? Package)[]
             {
-                ($"/obj/aronia-package-labels/{name}/Labels.en.resx", """
+                ($"/package/{name}/Labels.en.resx", """
                     <root>
                       <data name="formEntry"><value>Form</value></data>
                       <data name="formEntry.name"><value>Name</value></data>
                     </root>
-                    """),
-                ($"/obj/aronia-package-labels/{name}/Labels.nb.resx", """
+                    """, name),
+                ($"/package/{name}/Labels.nb.resx", """
                     <root>
                       <data name="formEntry"><value>Søknad</value></data>
                       <data name="formEntry.name"><value>Navn</value></data>
                     </root>
-                    """),
+                    """, name),
                 ("/model/Labels.nb.resx", """
                     <root>
                       <data name="formEntry"><value>Skjema</value></data>
                     </root>
-                    """),
+                    """, null),
             };
             foreach (var (kind, reference) in package.AllReferences())
             {
@@ -458,14 +458,14 @@ public sealed class PackageSettingsTests
     {
         var name = PackageNames[0];
         var package = BuildPackage(name);
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text)[]
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text, string? Package)[]
         {
-            ($"/obj/aronia-package-labels/Not.Included/Labels.nb.resx", """
+            ("/package/Not.Included/Labels.nb.resx", """
                 <root><data name="notIncluded"><value>x</value></data></root>
-                """),
-            ($"/obj/aronia-package-labels/{name}/Labels.en.resx", """
+                """, "Not.Included"),
+            ($"/package/{name}/Labels.en.resx", """
                 <root><data name="formEntry"><value>Form</value></data></root>
-                """),
+                """, name),
         }, [package.Reference], SiteSource(name, ""));
         AssertNoErrors(run, name);
         var labels = Manifest(run)["labels"]!.AsObject();
@@ -507,25 +507,25 @@ public sealed class PackageSettingsTests
                 """;
             var first = GeneratorHarness.CompileAssemblyImage(firstName, firstSource);
             var secondCompiled = GeneratorHarness.CompileAssemblyImage(secondName, [first.Reference], secondSource);
-            var files = new (string Path, string Text)[]
+            var files = new (string Path, string Text, string? Package)[]
             {
-                ($"/obj/aronia-package-labels/{firstName}/Labels.en.resx", """
+                ($"/package/{firstName}/Labels.en.resx", """
                     <root>
                       <data name="formEntry"><value>Form</value></data>
                       <data name="formEntry.name"><value>Name</value></data>
                       <data name="formText.prompt"><value>Prompt</value></data>
                       <data name="group:Shared"><value>First</value></data>
                     </root>
-                    """),
-                ($"/obj/aronia-package-labels/{secondName}/Labels.en.resx", """
+                    """, firstName),
+                ($"/package/{secondName}/Labels.en.resx", """
                     <root>
                       <data name="extraInput.extra"><value>Extra</value></data>
                       <data name="group:Shared"><value>Second</value></data>
                     </root>
-                    """),
+                    """, secondName),
                 ("/model/Labels.en.resx", """
                     <root><data name="formEntry"><value>Form</value></data></root>
-                    """),
+                    """, null),
             };
             var site = $$"""
                 using Aronia;
@@ -546,7 +546,7 @@ public sealed class PackageSettingsTests
 
             var chosen = GeneratorHarness.RunGenerator(new ModelGenerator(), [files[0], files[1], ("/model/Labels.en.resx", """
                 <root><data name="group:Shared"><value>Chosen</value></data></root>
-                """)], [first.Reference, secondCompiled.Reference], site);
+                """, null)], [first.Reference, secondCompiled.Reference], site);
             AssertNoErrors(chosen, firstName + " chosen");
             Assert.Equal("Chosen", (string?)Manifest(chosen)["labels"]!["en"]!["group:Shared"]);
         }
@@ -612,16 +612,16 @@ public sealed class PackageSettingsTests
             var package = BuildPackage(name);
             foreach (var (kind, reference) in package.AllReferences())
             {
-                var files = new (string Path, string Text)[]
+                var files = new (string Path, string Text, string? Package)[]
                 {
-                    ($"/obj/aronia-package-labels/{name}/Labels.en.resx", """
+                    ($"/package/{name}/Labels.en.resx", """
                         <root>
                           <data name="formEntry"><value>Form</value></data>
                           <data name="formText"><value>Text</value></data>
                           <data name="formEmail"><value>Left out</value></data>
                           <data name="formEntry.nope"><value>Unknown</value></data>
                         </root>
-                        """),
+                        """, name),
                 };
                 var run = GeneratorHarness.RunGenerator(new ModelGenerator(), files, [reference],
                     SiteSource(name, "").Replace("[ContentModel(Include = typeof(IInput))]", "[ContentModel(Include = typeof(IInput), Except = [typeof(EmailInput)])]", StringComparison.Ordinal));
@@ -640,10 +640,10 @@ public sealed class PackageSettingsTests
     {
         var name = PackageNames[0];
         var package = BuildPackage(name);
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text)[]
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text, string? Package)[]
         {
-            ($"/obj/aronia-package-labels/{name}/Labels.en.resx", "<root>"),
-            ($"/obj/aronia-package-labels/{name}/Labels.nope.resx", "<root/>"),
+            ($"/package/{name}/Labels.en.resx", "<root>", name),
+            ($"/package/{name}/Labels.nope.resx", "<root/>", name),
         }, [package.Reference], SiteSource(name, ""));
         AssertNoErrors(run, name);
         Assert.Null(Manifest(run)["labels"]);
@@ -652,29 +652,29 @@ public sealed class PackageSettingsTests
     [Fact]
     public void A_package_build_reads_only_its_own_label_files()
     {
-        var files = new (string Path, string Text)[]
+        var files = new (string Path, string Text, string? Package)[]
         {
             ("/package/Labels.en.resx", """
                 <root><data name="formEntry"><value>Form</value></data></root>
-                """),
-            ("/obj/aronia-package-labels/Acme.Other/Labels.en.resx", """
+                """, null),
+            ("/dependency/Labels.en.resx", """
                 <root><data name="otherEntry"><value>Other</value></data></root>
-                """),
+                """, "Acme.Other"),
         };
         var run = GeneratorHarness.RunGeneratorInAssembly(PackageNames[0], new ModelGenerator(), files, PackageSource(PackageNames[0]));
         AssertNoErrors(run, PackageNames[0] + " package build");
     }
 
     [Fact]
-    public void A_package_label_folder_is_matched_by_its_assembly_name_case_sensitively()
+    public void A_package_label_assembly_name_is_matched_case_sensitively()
     {
         var name = PackageNames[0];
         var package = BuildPackage(name);
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text)[]
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), new (string Path, string Text, string? Package)[]
         {
-            ($"/obj/aronia-package-labels/{name.ToLowerInvariant()}/Labels.en.resx", """
+            ($"/package/{name}/Labels.en.resx", """
                 <root><data name="formEntry"><value>Form</value></data></root>
-                """),
+                """, name.ToLowerInvariant()),
         }, [package.Reference], SiteSource(name, ""));
         AssertNoErrors(run, name);
         Assert.Null(Manifest(run)["labels"]);

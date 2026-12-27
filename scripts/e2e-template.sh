@@ -452,13 +452,13 @@ path_without_node() {
 }
 
 pass_package() {
-  step "dotnet new aronia: two packed content packages' labels in the model, one replaced by the site, then only the first included"
+  step "dotnet new aronia: two packed content packages' labels in the model (the first through the second package), one replaced by the site, then only the first included"
   local project="$WORK/Acme.Package" schema
   dotnet new aronia -n Acme.Package --frontend none --storage sqlite --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-package.log" 2>&1 \
     || { cat "$WORK/new-package.log" >&2; fail "dotnet new aronia for the content package failed"; }
   cp "$WORK/nuget.config" "$project/nuget.config"
-  sed -i 's|<PackageVersion Include="Aronia.Testing" |<PackageVersion Include="Aronia.TestPackage" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.TestPackage.Dependent" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.Testing" |' "$project/Directory.Packages.props"
-  sed -i 's|<PackageReference Include="Aronia.Abstractions" />|<PackageReference Include="Aronia.Abstractions" />\n    <PackageReference Include="Aronia.TestPackage" />\n    <PackageReference Include="Aronia.TestPackage.Dependent" />|' "$project/Acme.Package.Model/Acme.Package.Model.csproj"
+  sed -i 's|<PackageVersion Include="Aronia.Testing" |<PackageVersion Include="Aronia.TestPackage.Dependent" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Aronia.Testing" |' "$project/Directory.Packages.props"
+  sed -i 's|<PackageReference Include="Aronia.Abstractions" />|<PackageReference Include="Aronia.Abstractions" />\n    <PackageReference Include="Aronia.TestPackage.Dependent" />|' "$project/Acme.Package.Model/Acme.Package.Model.csproj"
   python3 - "$project/Acme.Package.Model/StarterModel.cs" <<'PY'
 import sys
 from pathlib import Path
@@ -485,7 +485,7 @@ XML
   grep -q '"surveyForm.name": "Navn"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the package's Norwegian label isn't in the manifest"
   grep -q '"extraNotice": "Extra notice"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the dependent package's English label isn't in the manifest despite its assembly name differing from its package id"
   grep -q '"extraNotice": "Ekstra varsel"' "$project/Acme.Package.Model/aronia.schema.json" || fail "the dependent package's Norwegian label isn't in the manifest"
-  ok "both packed content packages' labels reach the site's manifest, and the site replaced the survey's English name"
+  ok "both packed content packages' labels reach the site's manifest, including the dependency's labels and the site's replacement of the survey's English name"
 
   (cd "$project/Acme.Package.Cms" && exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="http://localhost:$CMS_PORT" dotnet bin/Debug/net10.0/Acme.Package.Cms.dll) >"$WORK/package-host.log" 2>&1 &
   DEV_PID=$!

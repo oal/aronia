@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Aronia.Generators;
 
@@ -68,7 +69,13 @@ public sealed class ModelGenerator : IIncrementalGenerator
         // Label translations: Labels.{language}.resx files the Aronia build passes as additional files.
         var labels = context.AdditionalTextsProvider
             .Where(static f => LabelFiles.IsLabelFile(f.Path))
-            .Select(static (f, ct) => LabelFiles.Parse(f, ct))
+            .Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, ct) =>
+            {
+                var file = pair.Left;
+                var package = pair.Right.GetOptions(file).TryGetValue(LabelFiles.PackageAssemblyOption, out var assembly) && assembly.Length > 0 ? assembly : null;
+                return LabelFiles.Parse(file, package, ct);
+            })
             .Collect()
             .Select(static (l, _) => l.OrderBy(x => x.Path, StringComparer.Ordinal).ToEquatableArray());
 
@@ -208,7 +215,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             return;
         }
 
-        // The folder carries the package assembly's name, compared case-sensitively as assembly names are.
+        // A referenced package's label file carries its assembly name in build metadata, compared case-sensitively.
         var siteLabelFiles = labelFiles.Where(f => f.Package is null || packages.Assemblies.Items.Contains(f.Package, StringComparer.Ordinal));
         var labelList = siteLabelFiles.ToList();
         // A package's own label file is checked in the package's build; nothing in it is an error at the site.

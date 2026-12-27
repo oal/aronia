@@ -60,21 +60,10 @@ internal static class LabelFiles
         return slash < 0 ? path : path.Substring(slash + 1);
     }
 
-    /// <summary>The package whose build files copied the file into the model project's intermediate folder, or null for the model's own file.</summary>
-    public static string? PackageOf(string path)
-    {
-        var segments = path.Replace('\\', '/').Split('/');
-        for (var i = 0; i + 1 < segments.Length; i++)
-        {
-            if (segments[i] == "aronia-package-labels" && segments[i + 1].Length > 0)
-            {
-                return segments[i + 1];
-            }
-        }
-        return null;
-    }
+    /// <summary>The compiler option carrying the assembly name of a referenced package or project whose label file this is.</summary>
+    public const string PackageAssemblyOption = "build_metadata.AdditionalFiles.AroniaPackageAssembly";
 
-    public static LabelFile Parse(AdditionalText file, CancellationToken cancellationToken)
+    public static LabelFile Parse(AdditionalText file, string? package, CancellationToken cancellationToken)
     {
         var name = FileName(file.Path);
         var language = name.Substring(Prefix.Length, name.Length - Prefix.Length - Suffix.Length);
@@ -85,13 +74,13 @@ internal static class LabelFiles
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, fileLocation,
                 new[] { name, $"'{language}' isn't a language code (such as nb or pt-BR); name the file Labels.{{language}}.resx" }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), package);
         }
         var text = file.GetText(cancellationToken);
         if (text is null)
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, fileLocation, new[] { name, "the file can't be read" }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), package);
         }
         XDocument document;
         try
@@ -102,7 +91,7 @@ internal static class LabelFiles
         {
             diagnostics.Add(new DiagnosticInfo(Diagnostics.InvalidLabels, At(file.Path, text, ex.LineNumber, ex.LinePosition) ?? fileLocation,
                 new[] { name, "it isn't a valid .resx file: " + ex.Message }.ToEquatableArray()));
-            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), PackageOf(file.Path));
+            return new LabelFile(language, file.Path, default, diagnostics.ToEquatableArray(), package);
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -135,7 +124,7 @@ internal static class LabelFiles
             }
             entries.Add(new LabelEntry(key, value, location));
         }
-        return new LabelFile(language, file.Path, entries.ToEquatableArray(), diagnostics.ToEquatableArray(), PackageOf(file.Path));
+        return new LabelFile(language, file.Path, entries.ToEquatableArray(), diagnostics.ToEquatableArray(), package);
     }
 
     private static string UnknownKeyMessage(string key) =>

@@ -1181,16 +1181,17 @@ package's types. It can:
 
 **Labels.** The package ships `Labels.{language}.resx` files beside its types, in the model's key form (`{type}`,
 `{type}.{field}`, `group:{name}`, and so on, [13](13-admin.md#languages)). With `AroniaContentPackage=true`,
-`Aronia.Abstractions` packs them into `buildTransitive/labels/<AssemblyName>/` whatever the package id is, and a site
-build, or a project referencing a package project, copies the labels it finds there into
-`obj/aronia-package-labels/<AssemblyName>/` as additional files for the generator. The folder carries the assembly's
-name, compared case-sensitively.
+`Aronia.Abstractions` packs them into `buildTransitive/labels/<AssemblyName>/` whatever the package id is. A site
+build, or a project referencing a package project, adds the label files of its package and project references
+directly to `AdditionalFiles`, with the referenced assembly's name in `AroniaPackageAssembly` metadata that
+`CompilerVisibleItemMetadata` exposes to the generator. The generator compares that assembly name with the included
+package assemblies case-sensitively.
 
 The site's own label for the same key wins, key by key and language by language. Two packages giving one key different
 text in a language is an error until the site's own file chooses. A language the package has no file for falls back to
 the default text. A package's file is checked in the package's own build: a key the package doesn't have is `ARN0031`
 there. At a site, nothing in a package's file is an error: keys of types the site left out, and any key the model
-doesn't have, are ignored. A package's own build reads only its own label files, not labels copied from a package it
+doesn't have, are ignored. A package's own build reads only its own label files, not label files of a package it
 depends on. Labels of a package a model doesn't include are ignored, and installing a package without naming it changes
 nothing.
 

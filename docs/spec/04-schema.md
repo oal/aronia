@@ -338,15 +338,17 @@ public sealed partial class SiteModel : IContentModel;
   with stored content is what removing the site's own type is in the schema plan below.
 - **Labels.** A package ships `Labels.{language}.resx` files and sets `AroniaContentPackage=true`; the
   `Aronia.Abstractions` build targets pack them under `buildTransitive/labels/<AssemblyName>/` (whatever the package
-  id is) and copy the labels of a site's package and project references into `obj/aronia-package-labels/<AssemblyName>/`
-  as additional files for the generator, the folder compared case-sensitively. The site's own label for a key wins,
-  key by key and language by language; two packages translating the same key differently in a language are `ARN0031`
-  unless the site gives its own label for it. A language the package has no file for simply gets no package
-  translations, and labels of packages the model doesn't include are ignored: installing a package changes nothing by
-  itself. A package's label file is checked in the package's own build only: a key the package doesn't have is
-  `ARN0031` there, and a package's build reads only its own label files, not labels copied from a package it depends
-  on. At a site, nothing in a package's label file is an error: keys of types the site left out, and any key the
-  model doesn't have, are ignored. See [10](10-platform.md#writing-a-content-package).
+  id is). A site build, or a project referencing a package project, adds the label files of its package and project
+  references directly to `AdditionalFiles`, with the referenced assembly's name in `AroniaPackageAssembly` metadata
+  that `CompilerVisibleItemMetadata` exposes to the generator; the generator compares that assembly name with the
+  included package assemblies case-sensitively. The site's own label for a key wins, key by key and language by
+  language; two packages translating the same key differently in a language are `ARN0031` unless the site gives its
+  own label for it. A language the package has no file for simply gets no package translations, and labels of packages
+  the model doesn't include are ignored: installing a package changes nothing by itself. A package's label file is
+  checked in the package's own build only: a key the package doesn't have is `ARN0031` there, and a package's build
+  reads only its own label files, not label files of a package it depends on. At a site, nothing in a package's label
+  file is an error: keys of types the site left out, and any key the model doesn't have, are ignored. See
+  [10](10-platform.md#writing-a-content-package).
 - **One model.** Package types go through the same path as types the site declares, into one manifest alongside the
   site's own. Schema plans, GraphQL, typed reads and the generated TypeScript treat them as any other type. Updating a
   package can change the model, which is an ordinary schema plan: renaming a field with `[RenamedFrom]`, retiring one
