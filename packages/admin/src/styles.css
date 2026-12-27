@@ -2390,10 +2390,6 @@ table.list tbody tr:hover td {
   align-items: center;
   gap: var(--space-2);
 }
-.history-card {
-  display: grid;
-  gap: var(--space-3);
-}
 .decide {
   display: grid;
   gap: var(--space-3);
