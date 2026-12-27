@@ -369,7 +369,7 @@ two can never collide:
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
   type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
-  entry ([07](07-frontend.md#stega)).
+  entry ([07](07-frontend.md#visual-editing)).
 - An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `focalPoint` and `placeholder` to the stub.
   As built (M6-A): they come from the asset's published `blob` field (`null` while it has none, or isn't published);
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
@@ -1653,7 +1653,7 @@ restart with new configuration; so may an alias's redirect from `resolve?url=`, 
 The client keeps a `site()` or `sites()` answer for 60 seconds itself, and answers `cms.site()` from a kept `cms.sites()`
 answer when it holds the site (so a front end serving several sites reads one request for both). That includes another
 public site a read token for one site sees in the list, where `GET /sites/{site}` with that token answers 403. The client
-reads it with `cms.site()` and `cms.sites()` ([07](07-frontend.md#seo-and-i18n-helpers)).
+reads it with `cms.site()` and `cms.sites()` ([07](07-frontend.md#the-client-and-the-typed-query-builder)).
 
 ### Counts
 
