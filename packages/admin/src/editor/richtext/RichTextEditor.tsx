@@ -9,7 +9,7 @@
 // alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, type Transaction } from "@tiptap/pm/state";
 import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -40,6 +40,13 @@ import { PLACE_BACK_EVENT } from "./events.js";
 
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
+/** Marks a change that came from outside this editor (a colleague's save, the same field open over the page). */
+const TAKEN_IN = "aroniaTakenIn";
+
+/** Whether a change may open a menu: what comes from outside only leaves an open one open, as the person isn't typing here. */
+function opensHere(editor: Editor, transaction: Transaction, menu: PluginKey): boolean {
+  return transaction.getMeta(TAKEN_IN) !== true || (menu.getState(editor.state) as { active?: boolean } | undefined)?.active === true;
+}
 
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
@@ -241,7 +248,8 @@ export default function RichTextEditor(p: FieldEditorProps) {
         ];
       },
     });
-    // The `/` menu (docs/spec/13-admin.md#the--menu), before the other keys: its arrows and Enter go to the menu.
+    // The `/` menu (docs/spec/13-admin.md#the--menu), before the other keys: its arrows and Enter go to the menu. Both menus
+    // open only where the person types (`opensHere`).
     const slashMenu = Extension.create({
       name: "aroniaSlash",
       priority: 1000,
@@ -254,6 +262,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             allowedPrefixes: [" "],
             items: ({ query }) => slashApi.current.items(query),
             command: ({ editor: e, range, props: item }) => item.run(e, range),
+            shouldShow: ({ editor: e, transaction }) => opensHere(e, transaction, SLASH),
             render: () => ({
               onStart: (props) => slashApi.current.show(props),
               onUpdate: (props) => slashApi.current.show(props),
@@ -281,7 +290,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             items: ({ query, signal }) => entryLinks.api.current.items(query, signal),
             command: ({ editor: e, range, props: item }) => item.run(e, range),
             allow: ({ editor: e }) => entryLinks.api.current.allow({ editor: e }),
-            shouldShow: ({ query, range, transaction }) => entryLinks.api.current.shouldShow({ query, range, transaction }),
+            shouldShow: ({ editor: e, query, range, transaction }) => opensHere(e, transaction, ENTRY_LINK) && entryLinks.api.current.shouldShow({ query, range, transaction }),
             render: () => ({
               onStart: (props) => entryLinks.api.current.onStart(props),
               onUpdate: (props) => entryLinks.api.current.onUpdate(props),
@@ -405,7 +414,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
     const incoming = identityKey(editor.schema, p.value, allowed);
     if (incoming === canonical(identityOf(fromEditorNode(editor.state.doc)))) return;
     const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))));
-    if (tr) editor.view.dispatch(tr);
+    if (tr) editor.view.dispatch(tr.setMeta(TAKEN_IN, true));
   }, [editor, p.value, allowed]);
 
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);

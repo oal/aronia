@@ -415,6 +415,22 @@ describe("a field open over the page (M23)", () => {
     expect(screen.getByTestId("field-surface")).toBeTruthy();
   });
 
+  it("opens the / menu only where the person types, not in the form's own editor of the same text behind", async () => {
+    const { ask } = await open();
+    ask("body");
+    const both = () => [...document.querySelectorAll<HTMLElement & { editor?: Editor }>(".ProseMirror")];
+    await waitFor(() => expect(both()).toHaveLength(2));
+    const typing = both().find((pm) => surface().contains(pm))!;
+    const behind = both().find((pm) => pm !== typing)!;
+    act(() => {
+      typing.editor!.commands.focus("end");
+      typing.editor!.commands.insertContent(" /");
+    });
+    await waitFor(() => expect(behind.editor!.getText()).toBe("Body text. /"));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getAllByTestId("slash-menu")).toHaveLength(1);
+  });
+
   it("asks for an Escape pressed on the page too", async () => {
     const { ask, say } = await open();
     ask("sections[k:a].headline");

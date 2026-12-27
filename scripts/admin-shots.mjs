@@ -2393,7 +2393,7 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
   await u.context.close();
   ok("an author showed the pages that use it, and opened the article's page");
 
-  // 8. At 1024 px: the drawer beside the page, a region clicked opens it at its field, and Browse follows links instead.
+  // 8. At 1024 px: a region clicked opens its field over the page, All fields goes on in the drawer, and Browse follows links instead.
   const tb = await open({ device: "tablet" });
   await tb.page.goto(editorUrl(article));
   const tbSite = await frameReady(tb.page, "the page at 1024 px");
@@ -2401,7 +2401,10 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
   await tb.page.getByTestId("editor-drawer-close").click();
   await until("closing the drawer didn't put the focus on its button", async () => tb.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "editor-drawer-toggle"), 20);
   await tbSite.locator("h1").first().click();
-  await until("clicking the heading on the page didn't open its field in the drawer", async () => (await focusedPath(tb.page)) === "heading");
+  await tb.page.getByTestId("field-surface").waitFor({ timeout: 10_000 }).catch(() => fail("clicking the heading on the page didn't open its field over the page"));
+  if ((await focusedPath(tb.page)) !== "heading") fail(`the field over the page has the focus in ${await focusedPath(tb.page)}`);
+  await tb.page.getByTestId("field-surface-fields").click();
+  await until("All fields didn't go on to the heading in the drawer", async () => (await tb.page.getByTestId("field-surface").count()) === 0 && (await focusedPath(tb.page)) === "heading", 20);
   await check(tb.page, tb.errors, "the page beside the drawer (en, light, tablet)");
   await shoot(tb.page, "preview-drawer-en-light-tablet");
   await tb.page.getByTestId("editor-drawer-close").click();
@@ -5932,12 +5935,10 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   // The browser logs the refused writes' 422 itself.
   a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !/status of 422/.test(e)));
   await a.page.getByTestId("editor-mode-edit").click();
-  await a.page.getByTestId("editor-drawer-toggle").click();
   const unsaved = a.page.getByTestId("unsaved-changes");
   await unsaved.waitFor({ timeout: 10_000 }).catch(() => fail("the form doesn't show the refused edit"));
   await unsaved.getByRole("button", { name: "Try again" }).first().click();
   await until(async () => `Try again didn't save the edit (the draft has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === refused, 40);
-  await a.page.getByTestId("editor-drawer-close").click();
   ok("a refused edit stopped the link followed and closing the tab; staying took the page back with its text, and Try again saved it");
 
   // 6. An address that has no entry: it shows, the bar says so, and a link from it leads on to an entry.
@@ -6077,7 +6078,10 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page on the stage didn't load"));
     const site = a.page.frameLocator('[data-testid="preview-frame"]');
     await site.locator("html[data-aronia-overlay]").waitFor({ timeout: 15_000 }).catch(() => undefined);
-    await a.page.getByTestId("editor-drawer-toggle").waitFor({ timeout: 15_000 }).catch(() => fail("the page's entry never opened"));
+    // Closed, whatever an earlier flow left: with the fields beside the page, a press goes to the field there.
+    const fields = a.page.getByTestId("editor-drawer-toggle");
+    await fields.waitFor({ timeout: 15_000 }).catch(() => fail("the page's entry never opened"));
+    if ((await fields.getAttribute("aria-expanded")) === "true") await fields.click();
     const surface = a.page.getByTestId("field-surface");
     const named = async (name) => (await a.page.getByRole("dialog", { name }).count()) === 1;
     const kind = () => surface.getAttribute("data-surface");
