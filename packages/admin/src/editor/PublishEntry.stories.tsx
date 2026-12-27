@@ -77,6 +77,7 @@ function publishHost({ opened, leased, fails }: Options = {}): Handler {
     }
     if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }] } };
     if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }] } };
+    if (path === `/entries/${ids.news}`) return { status: 200, body: { id: ids.news, type: "landingPage", locale: "en", sys: { site: "main", title: "News", status: "published", url: null, locales: ["en"], leases: [] }, fields: { title: "News" } } };
     const read = rows.find((r) => path === `/entries/${r.id}`);
     if (read && call.method === "GET")
       return { status: 200, body: { id: read.id, type: read.type, locale: "en", sys: { site: "main", version: null, revision: 1, status: read.status, title: read.title, url: null, locales: ["en"], createdAt: ago(9000), updatedAt: ago(read.minutes), publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { title: read.title } } };

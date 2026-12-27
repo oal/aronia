@@ -1425,7 +1425,7 @@ export const nb: Catalog = {
   "publish.needs.changeset": "Det som får den på plass, ligger i endringssettet {changeset}, så publiser det først.",
   "publish.needs.stopped": "Den har upubliserte endringer, men de kan ikke gå ut: {problem}",
   "publish.needs.nothing": "Den har ingen upubliserte endringer som får den på plass.",
-  "publish.away": "Endringene er ikke i det delte utkastet lenger. De ligger i {list}.",
+  "publish.away": "Endringene er ikke i felles utkast lenger. De ligger i {list}.",
   "publish.stopped": "Dette kan ikke gå ut ennå",
   "publish.untick": "Fjern krysset for å publisere resten.",
   "publish.untick.ask": "Fjern krysset for å be om godkjenning av resten.",
