@@ -11,7 +11,7 @@ import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
-import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
+import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useApp } from "../../app.js";
@@ -24,14 +24,14 @@ import { defaultsOf, newItemKey } from "../lists.js";
 import type { FieldEditorProps } from "../registry.js";
 import { componentKeys, fixPastedComponents, insertComponent, moveComponent } from "./commands.js";
 import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
-import { useEntryTitle } from "../entryTitle.js";
-import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
+import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, withStylesRenamed, type ComponentShape } from "./convert.js";
 import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
-import { RichIcon } from "./icons.js";
-import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
+import { chosenBox, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
+import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
+import { useTextTools } from "./toolsSlot.js";
 import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
@@ -111,12 +111,15 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const editorRef = useRef<Editor | null>(null);
   const allowKey = `${canonical((p.field.allow as unknown as JsonValue) ?? null)}|${p.field.components.join(",")}`;
   const allowed = useMemo(() => allowedOf(p.field.allow, p.field.components), [allowKey]);
-  // The entry types an internal link may point at: those with an address (the link dialog's picker and `@` use these).
+  // The entry types an internal link may point at: those with an address (the link picker and `@` use these).
   const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
   // The `@` menu: its search, dismissal and pending choice (entryLinkMenu.tsx).
   const entryLinks = useEntryLinkMenu({ editorRef, api, ctx, i18n, targets, allowsLinks: allowed.marks.has("link") });
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [link, setLink] = useState<{ open: boolean; current: LinkAttrs | null; needsText: boolean }>({ open: false, current: null, needsText: false });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const tools = useTextTools(rootRef);
+  // What the link picker is open for (LinkPicker.tsx); null while it is closed.
+  const [linking, setLinking] = useState<ChosenWords | null>(null);
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
   const latest = useRef({ p, ctx, allowed });
   latest.current = { p, ctx, allowed };
@@ -233,6 +236,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
                 return true;
               },
+              transformPastedHTML: withStylesRenamed,
               transformPasted: (slice, view) => fixPastedComponents(slice, view, latest.current.allowed.components, newItemKey),
             },
           }),
@@ -294,7 +298,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       allowed,
       componentView: allowed.components.length > 0 ? ReactNodeViewRenderer(ComponentView, { stopEvent, className: "rt-component-view" }) : null,
       placeholder: () => latest.current.p.placeholder ?? t("rt.placeholder"),
-      extra: [keys, paste, slashMenu, atMenu],
+      extra: [keys, paste, slashMenu, atMenu, ChosenWordsMark],
     });
   }, [allowed, t]);
 
@@ -324,7 +328,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
         // Focus going to the toolbar or into a component's form stays in the field: written when it leaves.
         const next = event.relatedTarget;
         const root = (event.currentTarget as Element | null)?.closest(".rt");
-        if (next instanceof Node && root?.contains(next)) return;
+        if (next instanceof Node && (root?.contains(next) || toolbarRef.current?.contains(next))) return;
         latest.current.p.onBlur();
       },
     },
@@ -333,9 +337,26 @@ export default function RichTextEditor(p: FieldEditorProps) {
   editorRef.current = editor;
 
   openLinkRef.current = () => {
-    const current = editor.isActive("link") ? (editor.getAttributes("link") as LinkAttrs) : null;
-    setLink({ open: true, current, needsText: current === null && editor.state.selection.empty });
+    const words = wordsToLink(editor.state);
+    if (!words) return;
+    markChosen(editor, words);
+    setLinking(words);
   };
+  // However the picker closes, the text has the caret or the selection it had. It takes the focus itself, at once: a
+  // focus given back by the overlay a frame later has the caret at the start until ProseMirror puts it right.
+  const linkClosed = () => {
+    if (!editor.isDestroyed && editor.view.dom.isConnected) editor.view.focus();
+  };
+  const applyLink = (attrs: LinkAttrs, text: string) => {
+    ctx.announce(t(linkChosen(editor, attrs, text) ? "rt.link.applied" : "at.notInserted"));
+  };
+  const removeLink = () => {
+    if (unlinkChosen(editor)) ctx.announce(t("rt.link.removed"));
+  };
+  // The marks go with the picker, after what it did to the words they mark.
+  useEffect(() => {
+    if (linking === null) markChosen(editor, null);
+  }, [editor, linking]);
 
   // The editor's element: labelled by the field's label, described by its help and problems.
   const labelId = `${p.id}-label`;
@@ -389,12 +410,6 @@ export default function RichTextEditor(p: FieldEditorProps) {
     editor.view.dispatch(tr);
   }, [editor, p.value, allowed]);
 
-  const linkState = useEditorState({
-    editor,
-    selector: ({ editor: e }) => (e.isActive("link") ? (e.getAttributes("link") as LinkAttrs) : null),
-    equalityFn: (a, b) => canonical((a as unknown as JsonValue) ?? null) === canonical((b as unknown as JsonValue) ?? null),
-  });
-
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);
 
   const insert = (type: string) => {
@@ -411,50 +426,30 @@ export default function RichTextEditor(p: FieldEditorProps) {
   };
   insertRef.current = insert;
 
-  const untitled = t("entry.untitled");
   return (
     <RichTextFieldContext.Provider value={fieldInfo}>
       <div
+        ref={rootRef}
+        onFocus={tools.onFocus}
         className={`rt${p.readOnly ? " rt-readonly" : ""}${p.invalid ? " rt-invalid" : ""}${p.appearance ? ` rt-${p.appearance}` : ""}`}
         data-testid="rich-text"
         data-path={p.path}
         data-slash-open={menuOpen ? "" : undefined}
       >
-        {p.readOnly ? null : (
-          <Toolbar
-            editor={editor}
-            allowed={allowed}
-            model={ctx.model}
-            label={p.label}
-            editorId={p.id}
-            toolbarRef={toolbarRef}
-            onLink={() => openLinkRef.current()}
-            onInsertComponent={insert}
-          />
-        )}
-        {linkState && !p.readOnly ? (
-          <div className="rt-linkbar" data-testid="rt-linkbar">
-            <RichIcon name="link" />
-            <span className="rt-linkbar-target">
-              {linkState.kind === "internal" ? <InternalTarget link={linkState} untitled={untitled} /> : t("rt.link.toAddress", { href: linkName(linkState, untitled) })}
-            </span>
-            {linkState.newTab === true ? <span className="rt-linkbar-note muted">{t("rt.link.opensInNewTab")}</span> : null}
-            <button type="button" className="button button-quiet button-sm" onClick={() => openLinkRef.current()}>
-              {t("rt.link.edit")}
-            </button>
-            <button
-              type="button"
-              className="button button-quiet button-sm"
-              onClick={() => {
-                editor.chain().focus().extendMarkRange("link").unsetMark("link").run();
-                ctx.announce(t("rt.link.removed"));
-              }}
-            >
-              <RichIcon name="unlink" />
-              {t("rt.link.remove")}
-            </button>
-          </div>
-        ) : null}
+        {p.readOnly
+          ? null
+          : tools.place(
+              <Toolbar
+                editor={editor}
+                allowed={allowed}
+                model={ctx.model}
+                label={p.label}
+                editorId={p.id}
+                toolbarRef={toolbarRef}
+                onLink={() => openLinkRef.current()}
+                onInsertComponent={insert}
+              />,
+            )}
         <EditorContent editor={editor} className="rt-content" />
         {p.readOnly ? null : (
           <p
@@ -501,27 +496,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             onPick={(item) => entryLinks.menu?.choose(item)}
           />
         ) : null}
-        <LinkDialog
-          isOpen={link.open}
-          onOpenChange={(open) => {
-            setLink((l) => ({ ...l, open }));
-            if (!open) requestAnimationFrame(() => editor.commands.focus());
-          }}
-          current={link.current}
-          needsText={link.needsText}
-          targets={targets}
-          onApply={(attrs, text) => {
-            const chain = editor.chain().focus();
-            if (text) chain.insertContent({ type: "text", text, marks: [{ type: "link", attrs }] }).run();
-            else if (editor.isActive("link")) chain.extendMarkRange("link").setMark("link", attrs).run();
-            else chain.setMark("link", attrs).run();
-            ctx.announce(t("rt.link.applied"));
-          }}
-          onRemove={() => {
-            editor.chain().focus().extendMarkRange("link").unsetMark("link").run();
-            ctx.announce(t("rt.link.removed"));
-          }}
-        />
+        <LinkPicker words={linking} targets={targets} anchor={() => chosenBox(editor)} onClose={() => setLinking(null)} onClosed={linkClosed} onApply={applyLink} onRemove={removeLink} />
       </div>
     </RichTextFieldContext.Provider>
   );
@@ -532,17 +507,4 @@ function moveSelected(editor: Editor, direction: -1 | 1): boolean {
   const sel = editor.state.selection;
   if (!(sel instanceof NodeSelection) || sel.node.type.name !== "component") return false;
   return moveComponent(editor, sel.from, direction) !== null;
-}
-
-
-/**
- * An internal link's target in the link bar: the title a read gave the link, else the entry's title read by its id (a
- * link pasted from HTML carries no title of its own: one there could say anything), else Untitled.
- */
-function InternalTarget({ link, untitled }: { link: Extract<LinkAttrs, { kind: "internal" }>; untitled: string }) {
-  const { t } = useI18n();
-  const read = useEntryTitle(link.ref.sys?.title ? null : link.ref.id);
-  const query = typeof link.query === "string" && link.query.length > 0 ? `?${link.query}` : "";
-  const anchor = typeof link.anchor === "string" && link.anchor.length > 0 ? `#${link.anchor}` : "";
-  return <>{t("rt.link.toEntry", { title: (link.ref.sys?.title ?? read ?? untitled) + query + anchor })}</>;
 }

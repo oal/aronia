@@ -1,12 +1,13 @@
 // The rich-text field editor (M13-A) in the entry editor against the fake host: the toolbar offers only what the field
 // allows (a roving tabindex, aria-pressed), the field is written whole as a `set` of its path, components are inserted,
-// filled, moved and removed with stable keys, links go through the dialog (an entry from the picker, or an address the
+// filled, moved and removed with stable keys, links go through the picker (an entry, or an address the
 // core would accept), Markdown pastes become nodes, a refusal is held with the text kept, a conflict renders both sides,
 // and translation mode shows the other locale's text beside it. The editor holds no rules: the core's answers are shown.
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { typedAddress } from "../src/editor/richtext/LinkPicker.js";
 import { EXTERNAL_CHANGE } from "../src/editor/richtext/entryLinks.js";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
@@ -311,7 +312,22 @@ describe("the rich-text editor", () => {
     expect(order()).toEqual([key]);
   });
 
-  it("links selected text to an entry chosen in the picker", async () => {
+  const linkMarks = (fake: ReturnType<typeof host>, n: number) => {
+    const body = (patches(fake)[n]!.body as { set: Fields }).set["note"] as { content: { content: { text: string; marks?: { type: string; attrs: { [key: string]: Json } }[] }[] }[] };
+    return body.content[0]!.content;
+  };
+  const pressLink = async () => {
+    // The focus the test asked of the editor comes a frame later: before the picker opens, as a person's does.
+    await act(() => new Promise<number>((resolve) => requestAnimationFrame(resolve)));
+    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
+    return within(await screen.findByTestId("link-picker"));
+  };
+  const gone = () => waitFor(() => expect(screen.queryByTestId("link-picker")).toBeNull());
+  const marked = (dom: HTMLElement) => [...dom.querySelectorAll(".rt-chosen")].map((el) => el.textContent).join("");
+  const withNote = (note: Json) => host({ read: (locale) => (locale === "en" ? entryBody("en", { ...start(), note }, 3) : undefined) });
+  const toOther = (more: { [key: string]: Json } = {}) => ({ type: "link", attrs: { kind: "internal", ref: { id: OTHER, type: "article", sys: { title: "Another article", url: null } }, ...more } });
+
+  it("links the chosen words to a page picked in the link picker, and marks them meanwhile", async () => {
     const fake = host();
     await open(fake);
     const { editor, dom } = editorOf("note");
@@ -319,69 +335,108 @@ describe("the rich-text editor", () => {
       editor.commands.focus();
       editor.commands.setTextSelection({ from: 3, to: 7 });
     });
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    const dialog = await screen.findByTestId("link-dialog");
-    expect(within(dialog).getByRole("radio", { name: /entry/i })).toHaveProperty("checked", true);
-    expect(within(dialog).getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
-    fireEvent.click(within(dialog).getByRole("button", { name: /Choose/ }));
-    const choice = await screen.findByRole("button", { name: /Another article/ });
-    expect(screen.getByRole("button", { name: /Create new/ })).toBeTruthy();
-    // The picker searches the entry's site, as the @ menu does.
+    const picker = await pressLink();
+    expect(picker.getByRole("heading").textContent).toBe("Link “note”");
+    expect(marked(dom)).toBe("note");
+    // That the box has the focus is the browser's to show (`stageFlow`): in happy-dom react-aria doesn't see it there.
+    expect(picker.getByRole("button", { name: /Create new/ })).toBeTruthy();
+    const choice = await picker.findByRole("option", { name: /Another article/ });
+    // It searches the entry's site, as the @ menu does.
     const find = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries`).at(-1)!;
     expect(new URL(find.path, "https://cms.example.com").searchParams.get("site")).toBe("main");
-    fireEvent.click(choice);
-    await waitFor(() => expect(within(dialog).getByText("Another article")).toBeTruthy());
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
-    expect(screen.getByTestId("rt-linkbar").textContent).toContain("Another article");
+    // Enter with nothing typed and nothing chosen links nothing.
+    fireEvent.submit(picker.getByRole("combobox"));
+    expect(screen.queryByTestId("link-picker")).not.toBeNull();
+    fireEvent.click(choice);
+    await gone();
+    expect(marked(dom)).toBe("");
+    expect(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }).getAttribute("aria-pressed")).toBe("true");
+    // The words stay chosen.
+    expect([editor.state.selection.from, editor.state.selection.to]).toEqual([3, 7]);
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(1));
-    const link = { type: "link", attrs: { kind: "internal", ref: { id: OTHER, type: "article", sys: { title: "Another article", url: null } } } };
-    expect((patches(fake)[0]!.body as { set: Fields }).set["note"]).toEqual(doc(p(text("A "), text("note", [link]), text("."))));
+    expect((patches(fake)[0]!.body as { set: Fields }).set["note"]).toEqual(doc(p(text("A "), text("note", [toOther()]), text("."))));
   });
 
+  it("puts the page's title in where no words are chosen, or a text of one's own, and typing on isn't linked", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(3);
+    });
+    let picker = await pressLink();
+    expect(picker.getByText(/No words are chosen/)).toBeTruthy();
+    fireEvent.click(await picker.findByRole("option", { name: /Another article/ }));
+    await gone();
+    expect(editor.getText()).toBe("A Another articlenote.");
+    act(() => void editor.commands.insertContent("!"));
+    const run = (value: string) => editor.getJSON().content![0]!.content!.find((n) => (n as { text?: string }).text?.includes(value));
+    expect(run("!note.")?.marks ?? []).toEqual([]);
+    picker = await pressLink();
+    fireEvent.change(picker.getByRole("textbox", { name: "Text", hidden: true }), { target: { value: "our site" } });
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "www.example.com" } });
+    fireEvent.submit(picker.getByRole("combobox"));
+    await gone();
+    expect(run("our site")?.marks).toMatchObject([{ type: "link", attrs: { kind: "external", href: "https://www.example.com" } }]);
+  });
 
-  it("sets and clears an anchor in the link dialog and keeps a query it doesn't show", async () => {
-    const linked = doc(p(text("A "), text("note", [{ type: "link", attrs: { kind: "internal", ref: { id: OTHER, type: "article", sys: { title: "Another article", url: null } }, query: "tab=news" } }]), text(".")));
-    const fake = host({ read: (locale) => (locale === "en" ? entryBody("en", { ...start(), note: linked }, 3) : undefined) });
+  it("gives the caret back however it is closed, and changes nothing", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    for (const close of [(picker: ReturnType<typeof within>) => fireEvent.keyDown(picker.getByRole("combobox"), { key: "Escape" }), (picker: ReturnType<typeof within>) => fireEvent.click(picker.getByRole("button", { name: "Close" }))]) {
+      act(() => {
+        editor.commands.focus();
+        editor.commands.setTextSelection({ from: 3, to: 7 });
+      });
+      close(await pressLink());
+      await gone();
+      await waitFor(() => expect(document.activeElement).toBe(dom));
+      expect([editor.state.selection.from, editor.state.selection.to]).toEqual([3, 7]);
+      expect(marked(dom)).toBe("");
+    }
+    fireEvent.blur(dom);
+    expect(patches(fake)).toHaveLength(0);
+  });
+
+  it("says where a link leads, sets and clears its anchor, and keeps a query it doesn't show as a field", async () => {
+    const fake = withNote(doc(p(text("A "), text("no", [toOther({ query: "tab=news" })]), text("te", [toOther({ query: "tab=news" }), { type: "bold" }]), text("."))));
     await open(fake);
     const { editor, dom } = editorOf("note");
     act(() => {
       editor.commands.focus();
       editor.commands.setTextSelection(4);
     });
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    let dialog = await screen.findByTestId("link-dialog");
-    expect(within(dialog).queryByRole("textbox", { name: /query/i })).toBeNull();
-    const anchor = within(dialog).getByRole("textbox", { name: /Anchor/ });
-    fireEvent.change(anchor, { target: { value: "section" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    let picker = await pressLink();
+    expect(picker.getByRole("heading").textContent).toBe("“note” leads to Another article?tab=news");
+    // The whole link, whatever other marks its words have.
+    expect(marked(dom)).toBe("note");
+    expect(picker.queryByRole("textbox", { name: /query/i, hidden: true })).toBeNull();
+    fireEvent.change(picker.getByRole("textbox", { name: /Anchor/, hidden: true }), { target: { value: "section" } });
+    fireEvent.click(picker.getByRole("button", { name: "Save options", hidden: true }));
+    await gone();
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(1));
-    const linkAttrs = (n: number) => {
-      const body = (patches(fake)[n]!.body as { set: Fields }).set["note"] as { content: { content: { marks: { attrs: Json }[] }[] }[] };
-      return body.content[0]!.content[1]!.marks[0]!.attrs;
-    };
-    expect(linkAttrs(0)).toMatchObject({ kind: "internal", anchor: "section", query: "tab=news" });
+    for (const run of linkMarks(fake, 0).slice(1, 3)) expect(run.marks![0]!.attrs).toMatchObject({ kind: "internal", anchor: "section", query: "tab=news" });
     // Opening it again shows the anchor; clearing it leaves the query alone.
-    act(() => editor.commands.setTextSelection(4));
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    dialog = await screen.findByTestId("link-dialog");
-    const again = within(dialog).getByRole("textbox", { name: /Anchor/ });
+    act(() => void editor.commands.setTextSelection(4));
+    picker = await pressLink();
+    const again = picker.getByRole("textbox", { name: /Anchor/ });
     expect(again).toHaveProperty("value", "section");
     fireEvent.change(again, { target: { value: "" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.submit(again);
+    await gone();
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(2));
-    const attrs = linkAttrs(1) as { [key: string]: Json };
+    const attrs = linkMarks(fake, 1)[1]!.marks![0]!.attrs;
     expect(attrs["query"]).toBe("tab=news");
     expect(attrs).not.toHaveProperty("anchor");
   });
 
-  it("refuses an address the core wouldn't accept, and edits and removes a link from the bar under the toolbar", async () => {
+  it("refuses an address the core wouldn't accept, takes one it would, and removes the link with its words kept", async () => {
     const fake = host();
     await open(fake);
     const { editor } = editorOf("note");
@@ -389,26 +444,30 @@ describe("the rich-text editor", () => {
       editor.commands.focus();
       editor.commands.setTextSelection({ from: 3, to: 7 });
     });
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    const dialog = await screen.findByTestId("link-dialog");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /address/i }));
-    const address = within(dialog).getByRole("textbox", { name: /Address/ });
-    fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
-    expect(within(dialog).getByRole("alert").textContent).toBeTruthy();
-    expect(address.getAttribute("aria-invalid")).toBe("true");
-    expect(within(dialog).getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
-    fireEvent.change(address, { target: { value: "https://example.com/more" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
-    act(() => editor.commands.setTextSelection(5));
-    const bar = await screen.findByTestId("rt-linkbar");
-    expect(bar.textContent).toContain("https://example.com/more");
-    fireEvent.click(within(bar).getByRole("button", { name: /Remove link/ }));
-    await waitFor(() => expect(screen.queryByTestId("rt-linkbar")).toBeNull());
+    let picker = await pressLink();
+    const box = picker.getByRole("combobox");
+    fireEvent.change(box, { target: { value: "javascript:alert(1)" } });
+    expect(picker.getByRole("alert").textContent).toBeTruthy();
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(picker.queryAllByRole("option")).toEqual([]);
+    fireEvent.submit(box);
+    expect(screen.queryByTestId("link-picker")).not.toBeNull();
+    fireEvent.change(box, { target: { value: "https://example.com/more" } });
+    expect(picker.getAllByRole("option").map((o) => o.textContent)).toEqual(["Link to https://example.com/more"]);
+    fireEvent.submit(box);
+    await gone();
+    act(() => void editor.commands.setTextSelection(5));
+    picker = await pressLink();
+    expect(picker.getByRole("heading").textContent).toBe("“note” leads to https://example.com/more");
+    // Its address is in the box, to correct.
+    expect(picker.getByRole("combobox")).toHaveProperty("value", "https://example.com/more");
+    fireEvent.click(picker.getByRole("button", { name: /Remove link/ }));
+    await gone();
+    expect(editor.getText()).toBe("A note.");
     expect(editor.getJSON().content?.[0]?.content?.some((n) => (n.marks ?? []).length > 0) ?? false).toBe(false);
   });
 
-  it("sets and clears the new-tab choice in the link dialog", async () => {
+  it("sets and clears the new-tab choice in the link picker", async () => {
     const fake = host();
     await open(fake);
     const { editor, dom } = editorOf("note");
@@ -416,37 +475,44 @@ describe("the rich-text editor", () => {
       editor.commands.focus();
       editor.commands.setTextSelection({ from: 3, to: 7 });
     });
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    let dialog = await screen.findByTestId("link-dialog");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /address/i }));
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /Address/ }), { target: { value: "https://example.com/more" } });
-    const check = within(dialog).getByRole("checkbox", { name: "Open in a new tab" });
+    let picker = await pressLink();
+    const check = picker.getByRole("checkbox", { name: "Open in a new tab", hidden: true });
     expect(check).toHaveProperty("checked", false);
     fireEvent.click(check);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: "https://example.com/more" } });
+    fireEvent.submit(picker.getByRole("combobox"));
+    await gone();
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(1));
-    const linkAttrs = (n: number) => {
-      const body = (patches(fake)[n]!.body as { set: Fields }).set["note"] as { content: { content: { marks: { attrs: Json }[] }[] }[] };
-      return body.content[0]!.content[1]!.marks[0]!.attrs;
-    };
-    expect(linkAttrs(0)).toMatchObject({ kind: "external", href: "https://example.com/more", newTab: true });
-    act(() => editor.commands.setTextSelection(5));
-    expect(screen.getByTestId("rt-linkbar").textContent).toContain("Opens in a new tab");
-    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
-    dialog = await screen.findByTestId("link-dialog");
-    const again = within(dialog).getByRole("checkbox", { name: "Open in a new tab" });
+    expect(linkMarks(fake, 0)[1]!.marks![0]!.attrs).toMatchObject({ kind: "external", href: "https://example.com/more", newTab: true });
+    act(() => void editor.commands.setTextSelection(5));
+    picker = await pressLink();
+    const again = picker.getByRole("checkbox", { name: "Open in a new tab" });
     expect(again).toHaveProperty("checked", true);
     fireEvent.click(again);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.click(picker.getByRole("button", { name: "Save options" }));
+    await gone();
     fireEvent.blur(dom);
     await waitFor(() => expect(patches(fake)).toHaveLength(2));
-    const attrs = linkAttrs(1) as { [key: string]: Json };
-    expect(attrs["newTab"]).toBeUndefined();
+    expect(linkMarks(fake, 1)[1]!.marks![0]!.attrs["newTab"]).toBeUndefined();
   });
 
+  it("links nothing, and says so, when an outside change takes the chosen words away meanwhile", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection({ from: 3, to: 7 });
+    });
+    const picker = await pressLink();
+    const choice = await picker.findByRole("option", { name: /Another article/ });
+    act(() => editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, editor.schema.nodes["paragraph"]!.create(null, editor.schema.text("Theirs."))).setMeta(EXTERNAL_CHANGE, true)));
+    fireEvent.click(choice);
+    await gone();
+    expect(editor.getText()).toBe("Theirs.");
+    expect(editor.getJSON().content?.[0]?.content?.some((n) => (n.marks ?? []).length > 0) ?? false).toBe(false);
+  });
 
   it("reads pasted Markdown into nodes (a directive becomes a component), and reduces it to what a field allows", async () => {
     const fake = host();
@@ -488,6 +554,22 @@ describe("the rich-text editor", () => {
     expect([...types].sort()).toEqual(["paragraph", "text"]);
     expect(note.editor.state.doc.textContent).toContain("Steps");
     expect(note.editor.state.doc.textContent).toContain("two");
+  });
+
+  it("reads a word processor's HTML: its paragraphs, and bold and italic it writes as styles", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    act(() => void editor.commands.setContent("<p></p>"));
+    const data = new DataTransfer();
+    data.setData("text/plain", "Plain bold slanted link\n\nSecond.");
+    data.setData(
+      "text/html",
+      `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr" style="line-height:1.38"><span style="font-weight:400">Plain </span><span style='font-weight:700;color:#000'>bold</span><span style="font-style:italic;font-weight:400"> slanted</span></p><p dir="ltr"><span style="font-weight:400">Second, where style="x" is text.</span></p></b>`,
+    );
+    fireEvent.paste(dom, { clipboardData: data });
+    const kept = editor.getJSON().content!.map((block) => (block.content ?? []).map((n) => [(n as { text?: string }).text, (n.marks ?? []).map((m) => m.type)]));
+    expect(kept).toEqual([[["Plain ", []], ["bold", ["bold"]], [" slanted", ["italic"]]], [['Second, where style="x" is text.', []]]]);
   });
 
   it("holds a refused write with what the core said, keeping the text as typed", async () => {
@@ -1584,4 +1666,22 @@ describe("the @ menu", () => {
     expect(last.content.child(0).marks.find((m) => m.type.name === "link")).toBeTruthy();
   });
 
+});
+
+describe("what is typed in the link picker's box", () => {
+  it("is an address only when it can be one", () => {
+    const cases: [string, string | null, boolean?][] = [
+      ["https://example.com/a", "https://example.com/a", true],
+      ["/about", "/about", true],
+      ["#top", "#top", true],
+      ["ola@example.com", "mailto:ola@example.com", true],
+      ["www.example.com", "https://www.example.com", true],
+      ["example.org/a?b", "https://example.org/a?b", false],
+      ["opening hours", null],
+      ["Bread: a guide", null],
+      ["bread", null],
+      ["  ", null],
+    ];
+    for (const [typed, href, sure] of cases) expect([typed, typedAddress(typed)]).toEqual([typed, href === null ? null : { href, sure }]);
+  });
 });

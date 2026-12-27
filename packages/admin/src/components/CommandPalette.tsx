@@ -90,7 +90,7 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
   const opener = useRef<HTMLButtonElement>(null);
   const mac = isMac();
   useEffect(() => {
-    // A shortcut handled below it wins: Mod-K in the rich-text editor is its link dialog (ProseMirror prevents the
+    // A shortcut handled below it wins: Mod-K in the rich-text editor is its link picker (ProseMirror prevents the
     // default when its keymap takes a key).
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
