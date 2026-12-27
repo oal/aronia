@@ -3867,12 +3867,12 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await s.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
   await s.page.keyboard.press("Control+k");
   const palette = s.page.getByTestId("palette");
-  const field = palette.getByRole("combobox");
-  await field.waitFor({ timeout: 5_000 }).catch(() => fail("Ctrl-K didn't open the palette"));
+  const field = s.page.getByTestId("palette-input");
+  await palette.waitFor({ timeout: 5_000 }).catch(() => fail("Ctrl-K didn't open the palette"));
   await until("the palette's field isn't focused", async () => (await s.page.evaluate(() => document.activeElement?.getAttribute("role"))) === "combobox", 20);
   const word = articleTitle.split(/\s+/).find((w) => w.length >= 4) ?? articleTitle;
   await field.fill(word);
-  const hit = palette.getByRole("group", { name: "Other entries" }).getByRole("option").filter({ hasText: articleTitle });
+  const hit = palette.getByRole("option").filter({ hasText: articleTitle });
   await hit.first().waitFor({ timeout: 15_000 }).catch(() => fail(`searching for ${word} didn't find ${articleTitle}`));
   if (!(await hit.first().textContent()).includes("Article")) fail("the result doesn't show its type");
   await check(s.page, s.errors, "palette with results (en, light, desktop)");
@@ -3950,10 +3950,12 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await ph.page.getByTestId("panel-toggle").click();
   await ph.page.getByTestId("palette-input").click();
   await ph.page.getByTestId("palette-input").fill(word);
-  await ph.page.getByTestId("palette").getByRole("group", { name: "Other entries" }).getByRole("option").first().waitFor({ timeout: 15_000 });
+  await ph.page.getByTestId("palette").getByRole("option").filter({ hasText: articleTitle }).first().waitFor({ timeout: 15_000 });
   await check(ph.page, ph.errors, "palette (en, light, phone)");
   await shoot(ph.page, "palette-en-light-phone");
   // A phone has no Escape key: Find's own button.
+  // It clears the text first, then leaves Find.
+  await ph.page.getByTestId("palette-close").click();
   await ph.page.getByTestId("palette-close").click();
   await ph.page.getByTestId("palette").waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the palette's close button didn't close it on a phone"));
   await ph.context.close();
