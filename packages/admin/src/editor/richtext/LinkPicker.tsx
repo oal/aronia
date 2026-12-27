@@ -14,9 +14,9 @@ import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../../components/
 import { Button, EntryStatusBadge } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
-import { useDrawer } from "../../pages/preview/FieldSurface.js";
-import { EDGE, GAP, type Box } from "../../pages/preview/fieldPlacement.js";
-import { useVisible, type Visible } from "../../pages/preview/useVisible.js";
+import { useFieldDrawer } from "../surface/FieldSurface.js";
+import { EDGE, GAP, type Box } from "../surface/fieldPlacement.js";
+import { useVisible, type Visible } from "../surface/useVisible.js";
 import { creatableTypes } from "../CreateEntry.js";
 import { useForm } from "../context.js";
 import { useEntryTitle } from "../entryTitle.js";
@@ -78,7 +78,7 @@ export interface LinkPickerProps {
 }
 
 export function LinkPicker({ words, targets, anchor, onClose, onClosed, onApply, onRemove }: LinkPickerProps) {
-  const sheet = useDrawer();
+  const sheet = useFieldDrawer();
   // Its last words stay on it while it closes.
   const last = useRef(words);
   if (words !== null) last.current = words;

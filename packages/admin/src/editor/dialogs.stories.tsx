@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Handler, Json } from "../../testing/fakeHost.js";
 import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
 import { ago, people } from "../../testing/fixtures.js";
@@ -7,7 +7,7 @@ import { StoryRouter } from "../../testing/StoryRouter.js";
 import { DiscardDialog } from "./Discard.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { HistoryPanel } from "./History.js";
-import { LeaveDialog, WaitingNotice, type OpenForm } from "./leave.js";
+import { LeaveDialog } from "./leave.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -65,14 +65,7 @@ function dialogHost(): Handler {
   };
 }
 
-type Which = "discard" | "history" | "checkpoint" | "leave" | "waiting";
-
-/** The notice over a form that has typing the host hasn't taken. */
-function Waits({ form }: { form: OpenForm }) {
-  const { session } = form;
-  useEffect(() => session.set("summary", "Bring your questions about pruning."), [session]);
-  return <WaitingNotice form={form} />;
-}
+type Which = "discard" | "history" | "checkpoint" | "leave";
 
 function Dialog({ which }: { which: Which }) {
   const [open, setOpen] = useState(true);
@@ -84,8 +77,6 @@ function Dialog({ which }: { which: Which }) {
             <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} onDiscarded={() => setOpen(false)} />
           ) : which === "leave" ? (
             <LeaveDialog isOpen={open} kind="leave" forms={[{ session, model, type }]} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
-          ) : which === "waiting" ? (
-            <Waits form={{ session, model, type, title: "Garden talk in April" }} />
           ) : which === "history" ? (
             <div className="editor-drawer-panel" data-testid="history">
               <HistoryPanel target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
@@ -122,6 +113,3 @@ export const SaveAVersion: Story = { args: { which: "checkpoint" } };
 
 /** Leaving with typing the host hasn't taken: Keep editing (the default), or copy what was typed and leave. */
 export const Leave: Story = { args: { which: "leave" } };
-
-/** An edit handed over from the full-screen preview that no form could take: what it holds, to copy or discard. */
-export const Waiting: Story = { args: { which: "waiting" } };

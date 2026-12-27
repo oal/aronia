@@ -1,6 +1,5 @@
 // How the stage shows the page (docs/spec/13-admin.md#preview): one button in the bar, whose menu has the width the page is
-// drawn at, the pages that use an entry without one of its own, and the page itself: loaded again, in a new tab, or in the
-// full screen.
+// drawn at, the pages that use an entry without one of its own, and the page itself: loaded again, or in a new tab.
 import { Button as AriaButton, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator, type Selection } from "react-aria-components";
 import { Icon, type IconName } from "../../components/icons.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -23,10 +22,9 @@ export interface ViewMenuProps {
   /** What can be done with the page shown; each null while there is no page to do it with. */
   onReload: (() => void) | null;
   onOpenTab: (() => void) | null;
-  onFullScreen: (() => void) | null;
 }
 
-export function ViewMenu({ device, onDevice, small = false, scale, pages = [], chosen = null, onPage, onReload, onOpenTab, onFullScreen }: ViewMenuProps) {
+export function ViewMenu({ device, onDevice, small = false, scale, pages = [], chosen = null, onPage, onReload, onOpenTab }: ViewMenuProps) {
   const { t } = useI18n();
   const names: Record<DeviceWidth, string> = { desktop: small ? t("preview.device.window") : t("preview.device.desktop"), tablet: t("preview.device.tablet"), phone: t("preview.device.phone") };
   const icon = small && device === "desktop" ? "phone" : ICONS[device];
@@ -43,7 +41,6 @@ export function ViewMenu({ device, onDevice, small = false, scale, pages = [], c
           onAction={(key) => {
             if (key === "reload") onReload?.();
             else if (key === "tab") onOpenTab?.();
-            else if (key === "full") onFullScreen?.();
           }}
         >
           <MenuSection
@@ -109,10 +106,6 @@ export function ViewMenu({ device, onDevice, small = false, scale, pages = [], c
           <MenuItem id="tab" className="menu-item" textValue={t("preview.openTab")} isDisabled={onOpenTab === null} data-testid="preview-open-tab">
             <Icon name="external" />
             <span className="menu-item-text">{t("preview.openTab")}</span>
-          </MenuItem>
-          <MenuItem id="full" className="menu-item" textValue={t("preview.fullScreen")} isDisabled={onFullScreen === null} data-testid="preview-full-screen">
-            <Icon name="fullScreen" />
-            <span className="menu-item-text">{t("preview.fullScreen")}</span>
           </MenuItem>
         </Menu>
       </Popover>

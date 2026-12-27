@@ -647,7 +647,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
 
   const handler = (call: Call): Answer => {
     const url = new URL(call.path, "https://journal.example.com");
-    // The Query API resolving a page the full-screen preview shows (M22-A): the journal's one article, in its locale.
+    // The Query API resolving a page's address (`/admin/preview`, a link followed on the page): the journal's one article, in its locale.
     if (url.pathname === `/api/query/v1/sites/${SITE}/resolve`) {
       const at = url.searchParams.get("path") ?? "/";
       const locale = at.startsWith("/nb/") ? "nb" : "en";

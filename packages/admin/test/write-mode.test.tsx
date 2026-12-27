@@ -599,6 +599,7 @@ describe("an entry opened at a field (?field=)", () => {
       iframe.focus();
       say({ type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
     });
+    fireEvent.click(await screen.findByTestId("editor-edit-other"));
     // Its form shows on the stage the article had until the pages that use it are read.
     await waitFor(() => expect(focused()).toBe("name"));
     expect(stageOf()).toBe("page");

@@ -174,6 +174,12 @@ export interface ChangedFields {
   fields: ReadonlySet<string>;
 }
 
+/**
+ * What the ids of the rows drawn here start with: a field open over the page is in the entry's form too, and each of the
+ * two has its own label.
+ */
+export const RowIds = createContext("f");
+
 export const FormContext = createContext<FormContextValue | null>(null);
 
 export function useForm(): FormContextValue {

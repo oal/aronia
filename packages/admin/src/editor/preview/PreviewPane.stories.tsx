@@ -85,7 +85,7 @@ function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean })
 /**
  * The page on the stage: the site in a frame through a preview token for the form's layer, at the stage's own width where
  * that is a desktop's, else drawn at a real device width (Desktop 1280, Tablet 768, Phone 390) and scaled to fit. The bar's
- * button has the width, Reload, open in a new tab, the full screen, and for an entry without a page of its own, the pages
+ * button has the width, Reload, open in a new tab, and for an entry without a page of its own, the pages
  * that use it. The frame here is a static sample page, which never answers: the stage says it is opening.
  */
 const meta = {

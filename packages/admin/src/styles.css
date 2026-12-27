@@ -3095,7 +3095,7 @@ table.list tbody tr:hover td {
   max-width: 60ch;
   padding-top: var(--space-7);
 }
-/* On a route without the frame (the full-screen preview, comparing), whose main has the page's own padding. */
+/* Outside the frame, whose main has the page's own padding. */
 .not-found:not(main *) {
   padding-inline: var(--space-5);
 }
@@ -6060,56 +6060,6 @@ img.ProseMirror-separator {
   min-width: 0;
   min-height: 0;
 }
-/* The path gives way first, then a changeset's long name: the header and the bar have it whole. */
-.preview-layer {
-  flex-shrink: 0;
-}
-.preview-layer-name {
-  min-width: 0;
-  overflow: hidden;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-}
-.preview-devices {
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-.preview-device {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.preview-device + .preview-device {
-  border-left: 1px solid var(--border-strong);
-}
-.preview-device .icon {
-  width: 16px;
-  height: 16px;
-}
-.preview-device[data-hovered]:not([data-selected]) {
-  background: var(--hover);
-  color: var(--text);
-}
-.preview-device[data-selected] {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: var(--weight-semibold);
-}
-.preview-device[data-focus-visible] {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
 .preview-scale {
   color: var(--text-2);
   font-size: var(--text-sm);
@@ -6246,173 +6196,8 @@ img.ProseMirror-separator {
   font-size: var(--text-sm);
 }
 @container (max-width: 700px) {
-  .preview-device {
-    padding: 0 8px;
-  }
-  .preview-device-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
 }
 
-/* The full-screen preview (M22-A): the site at the whole window, the bar along the bottom edge. The bar comes first in
-   the document (first in the tab order) and is drawn last; Desktop is the window's own width, unscaled, Tablet and
-   Phone their width, centred (scaled down only when the window is narrower). Folded, the bar is a small handle in the
-   corner the site's own preview badge doesn't use. */
-.fs {
-  position: fixed;
-  inset: 0;
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-left: env(safe-area-inset-left, 0px);
-  display: flex;
-  flex-direction: column;
-  background: var(--canvas);
-}
-.fs > .preview-stage,
-.fs > .fs-state {
-  order: 1;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.fs .preview-stage {
-  padding: 0;
-}
-.fs .preview-stage-tablet,
-.fs .preview-stage-phone {
-  padding: var(--space-4);
-}
-.fs .preview-stage-desktop .preview-viewport {
-  border-radius: 0;
-  box-shadow: none;
-}
-.fs-bar {
-  order: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
-.fs-where {
-  display: flex;
-  flex-wrap: wrap;
-  flex: 1 1 260px;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-.fs-locale {
-  flex-shrink: 0;
-}
-.fs-page {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
-}
-.fs-title {
-  overflow: hidden;
-  font-weight: var(--weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fs-path {
-  overflow: hidden;
-  color: var(--text-2);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fs-editing {
-  flex-shrink: 0;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface-3);
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.fs-saving {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
-}
-.fs-trouble {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--danger);
-  font-weight: var(--weight-medium);
-}
-.fs-kept {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-size: var(--text-sm);
-}
-.fs-kept .icon {
-  flex-shrink: 0;
-  color: var(--danger);
-}
-.fs-kept-text {
-  overflow: hidden;
-  min-width: 0;
-  font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fs-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-.fs-handle {
-  position: fixed;
-  left: var(--space-3);
-  bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  cursor: pointer;
-}
-.fs-handle:hover {
-  background: var(--surface-2);
-}
-.fs-handle:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.fs-handle[data-waiting] {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.fs-handle-mark {
-  width: 18px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--text-2);
-}
-.fs-state {
-  display: grid;
-  place-items: center;
-}
 /* ---------- A changeset under review (docs/spec/13-admin.md#comparing-on-the-pages-m24) ----------
    The page fills the stage from the window's top to the bar, as an entry does: a strip while the panel doesn't show the
    review, what the person must know now, and the page, two of them, or its text. Before is marked in the attention amber,
@@ -7107,27 +6892,16 @@ img.ProseMirror-separator {
     padding-inline: var(--space-3);
   }
 }
-.fs-missing {
+.address-nothing {
   display: grid;
   min-height: 100vh;
   place-items: center;
   padding: var(--space-6);
 }
-@media (max-width: 759px) {
-  .fs-bar {
-    padding-inline: var(--space-3);
-  }
-  .fs-path {
-    display: none;
-  }
-  .fs-controls {
-    margin-left: 0;
-  }
-}
 
-/* A field open over the full-screen preview (M23): the form's rows in a popover beside the region, a dialog where the
-   popover would cover it, or on a phone a drawer the page gives way to. Above the assistant's window, under what they
-   open themselves (pickers, menus). Positions and heights are set through the DOM (the CSP allows no style attribute). */
+/* A field open over the page on the stage (M23): the form's rows in a popover beside the region, a dialog where the
+   popover would cover it, or on a phone a drawer the page gives way to. Above the bar, under what they open
+   themselves (pickers, menus). Positions and heights are set through the DOM (the CSP allows no style attribute). */
 .field-surface {
   display: flex;
   flex-direction: column;
@@ -7190,7 +6964,7 @@ img.ProseMirror-separator {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.field-surface-editor {
+.field-surface-fields {
   flex: none;
   margin-block: -5px;
 }
@@ -7276,7 +7050,7 @@ img.ProseMirror-separator {
   color: var(--text-2);
   font-size: var(--text-sm);
 }
-.field-surface-saving.fs-trouble {
+.field-surface-trouble {
   color: var(--danger);
 }
 .field-surface-question {
@@ -7354,13 +7128,17 @@ img.ProseMirror-separator {
 }
 
 /* The page ends where the drawer starts, and the bar, under it, waits. */
-:root[data-field-drawer] .fs {
+:root[data-field-drawer] .editor {
+  position: fixed;
+  z-index: 31;
   top: var(--field-drawer-top, 0px);
+  right: 0;
   bottom: var(--field-drawer, 0px);
+  left: 0;
+  background: var(--canvas);
 }
-:root[data-field-drawer] :is(.fs-bar, .fs-handle),
-:root[data-field-drawer] .assistant[data-variant="window"] {
-  display: none;
+:root[data-field-drawer] .bar {
+  visibility: hidden;
 }
 .field-drawer {
   position: fixed;
@@ -7419,7 +7197,7 @@ img.ProseMirror-separator {
 .field-drawer .field-surface-crumb {
   min-height: 32px;
 }
-.field-drawer .field-surface-editor {
+.field-drawer .field-surface-fields {
   margin-block: 0;
 }
 .field-drawer .field-surface-saving {
@@ -9823,64 +9601,31 @@ table.list tbody tr:hover th {
   padding: var(--space-1);
 }
 
-/* The assistant (M22, docs/spec/13-admin.md#the-assistant-m22): the full screen's button, and the panel, in the frame's
-   Assistant tab or as a window over the full screen. The assistant is an agent: it is named with the spark, never given a
+/* The assistant (M22, docs/spec/13-admin.md#the-assistant-m22): the panel in the frame's Assistant tab. The assistant
+   is an agent: it is named with the spark, never given a
    colour of its own (The Named Agent Rule). */
-.assistant-button {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  cursor: pointer;
-}
-.assistant-button .icon {
-  color: var(--agent);
-}
-.assistant-button:hover {
-  border-color: var(--control-border);
-}
-.assistant-button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.assistant-button[aria-expanded="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-}
 .assistant {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  padding: 0 var(--space-1);
   background: var(--surface);
 }
 /* In the panel it fills the tab: the conversation scrolls and the box stays under it. The conversation keeps some height
    whatever is around it; the tab scrolls when that doesn't fit. */
-.assistant[data-variant="tab"] {
-  flex: 1 0 auto;
-  padding: 0 var(--space-1);
-}
-.assistant[data-variant="tab"] .assistant-log {
+.assistant .assistant-log {
   flex: 1 0 180px;
 }
 /* In a low window the whole tab scrolls as one, the conversation with it. */
 @media (max-height: 560px) {
-  .assistant[data-variant="tab"] .assistant-log {
+  .assistant .assistant-log {
     flex: 1 0 auto;
     overflow: visible;
   }
 }
-.assistant[data-variant="tab"] .assistant-head {
+.assistant .assistant-head {
   justify-content: flex-end;
 }
 .assistant-head {
@@ -9888,19 +9633,6 @@ table.list tbody tr:hover th {
   align-items: center;
   gap: var(--space-2);
   min-height: 40px;
-}
-.assistant-title {
-  white-space: nowrap;
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  margin: 0;
-  font-size: var(--text-lg);
-}
-.assistant-title .icon {
-  color: var(--agent);
 }
 .assistant-head-actions {
   display: flex;
@@ -10141,59 +9873,9 @@ table.list tbody tr:hover th {
   color: var(--text-3);
   font-size: var(--text-xs);
 }
-@media (max-width: 820px) {
-  .assistant-button {
-    width: 40px;
-    justify-content: center;
-    padding: 0;
-  }
-  .assistant-button-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
 
-/* The assistant in the full-screen preview (M22-C): a small window over the site's corner (top right, or top left when
-   moved), above the bar, folded to its head on demand; a sheet above the bar on a phone, which shrinks to its head
-   and the pointing line while the person points, so the page shows. Pointing: the Point button and the pointed
-   element's chip above the box, the person's message saying what it was sent pointing at. */
-.assistant[data-variant="window"] {
-  position: fixed;
-  top: var(--space-3);
-  right: var(--space-3);
-  bottom: auto;
-  z-index: 30;
-  width: min(380px, calc(100vw - 2 * var(--space-3)));
-  height: min(620px, calc(100dvh - 120px));
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-}
-.assistant[data-variant="window"][data-side="left"] {
-  right: auto;
-  left: var(--space-3);
-}
-.assistant[data-variant="window"][data-folded="true"] {
-  height: auto;
-}
-.assistant-folded-note {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.assistant-folded-note .icon {
-  flex: none;
-  color: var(--danger);
-}
+/* Pointing (M22-C): the Point button and the pointed element's chip above the box, the person's message saying what it was
+   sent pointing at. */
 .assistant-point-row {
   display: flex;
   flex-wrap: wrap;
@@ -10280,30 +9962,6 @@ table.list tbody tr:hover th {
 .assistant-work-in-note {
   color: var(--text-2);
   font-size: var(--text-xs);
-}
-@media (max-width: 759px) {
-  .assistant[data-variant="window"],
-  .assistant[data-variant="window"][data-side="left"] {
-    top: auto;
-    right: 0;
-    bottom: var(--fs-bar-height, 0px);
-    left: 0;
-    width: auto;
-    height: min(56dvh, calc(100dvh - var(--fs-bar-height, 0px) - 48px));
-    border-width: 1px 0 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  }
-  .assistant[data-variant="window"] .assistant-window-side {
-    display: none;
-  }
-  .assistant[data-variant="window"][data-folded="true"],
-  .assistant[data-variant="window"][data-pointing="true"] {
-    height: auto;
-  }
-  .assistant[data-variant="window"][data-pointing="true"] > :not(.assistant-head, .assistant-compose, .assistant-status),
-  .assistant[data-variant="window"][data-pointing="true"] .assistant-compose > :not(.assistant-pointing) {
-    display: none;
-  }
 }
 
 /* A file or an asset in a diff: a small thumbnail beside what it is (name, size). */

@@ -1,11 +1,11 @@
-// The tab's assistant (docs/spec/13-admin.md#the-assistant-m22): one conversation per tab, the same wherever the panel
-// is drawn (in the panel's Assistant tab, or as a window over the full-screen preview, M22-C). It holds the conversation and the
+// The tab's assistant (docs/spec/13-admin.md#the-assistant-m22): one conversation per tab, drawn in the
+// panel's Assistant tab. It holds the conversation and the
 // turn on its way, runs turns through the wire module, and tells whoever listens about the assistant's writes (an open
-// form reads its draft again, the full-screen preview follows the changeset). Since M22-C it also holds the pointer a
+// form reads its draft again). Since M22-C it also holds the pointer a
 // page with a preview offers (pointing.ts) and what was pointed at, which goes with the next message. No rule lives
 // here: what it shows is what the turns' events say.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
 import {
@@ -60,11 +60,9 @@ export interface AssistantApi {
   open: boolean;
   /** `quietly`: without the focus going to it (its tab shown as the person left it, or passed with the arrow keys). */
   setOpen: (open: boolean, quietly?: boolean) => void;
-  /** The button that opens the panel: focus goes back to it when the panel closes. */
-  opener: RefObject<HTMLButtonElement | null>;
   /**
    * Whether the person opened it and it hasn't been drawn since: then it takes the focus, and says so here. Drawn anew
-   * while it was open (the full-screen preview opened with it open), it leaves the focus where the page puts it.
+   * while it was open, it leaves the focus where the page puts it.
    */
   opened: { current: boolean };
   /** What the person hasn't seen of the assistant, null once they have opened it. */
@@ -201,7 +199,6 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const [unsavedFor, setUnsavedFor] = useState<Pointed | null>(null);
   const unsaved = unsavedFor !== null && unsavedFor === pointed;
   pointedNow.current = pointed;
-  const opener = useRef<HTMLButtonElement | null>(null);
   const current = useRef(conversation);
   current.current = conversation;
   const abort = useRef<AbortController | null>(null);
@@ -317,7 +314,6 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const setOpen = useCallback((next: boolean, quietly = false) => {
     opened.current = next && !quietly;
     setOpenState(next);
-    if (!next) requestAnimationFrame(() => opener.current?.focus());
   }, []);
 
   // A turn that ends while the panel is out of sight leaves something to see, and so does a question or a broken-off turn
@@ -577,7 +573,6 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       stateError: state.error,
       open: open && available,
       setOpen,
-      opener,
       opened,
       waits,
       conversation,

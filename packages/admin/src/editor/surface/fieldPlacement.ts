@@ -1,6 +1,5 @@
 // Where the popover of a field open over the page goes (M23): beside its region (right, left, below, above, the first
-// side that has room without covering it), inside the window and above the bar, clear of the assistant's window where it
-// can be. No side: `null`, and the field opens in a dialog instead.
+// side that has room without covering it), inside the stage. No side: `null`, and the field opens in a dialog instead.
 
 export interface Box {
   left: number;
@@ -36,9 +35,7 @@ export function placeOn(side: Side, region: Box, size: { width: number; height: 
   return { side, left, top, covers: overlaps({ left, top, right: left + size.width, bottom: top + size.height }, region) };
 }
 
-/** The first side with room beside the region, away from `avoid` if any side is; null when there is none. */
-export function placeBeside(region: Box, size: { width: number; height: number }, within: Box, avoid: Box | null): Placement | null {
-  const places = (["right", "left", "below", "above"] as const).map((side) => placeOn(side, region, size, within)).filter((p) => !p.covers);
-  const clear = avoid === null ? undefined : places.find((p) => !overlaps({ left: p.left, top: p.top, right: p.left + size.width, bottom: p.top + size.height }, avoid));
-  return clear ?? places[0] ?? null;
+/** The first side with room beside the region; null when there is none. */
+export function placeBeside(region: Box, size: { width: number; height: number }, within: Box): Placement | null {
+  return (["right", "left", "below", "above"] as const).map((side) => placeOn(side, region, size, within)).find((p) => !p.covers) ?? null;
 }

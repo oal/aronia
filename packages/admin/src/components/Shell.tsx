@@ -22,15 +22,7 @@ function sectionOf(pathname: string) {
   return [...SECTIONS].sort((a, b) => b.to.length - a.to.length).find((s) => (s.to === "/" ? path === "/" : path === s.to || path.startsWith(`${s.to}/`)));
 }
 
-/** The routes drawn without the admin's frame. */
-const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview"]);
-
 export function Shell() {
-  // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
-  // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
-  // drawn, and putting the shell around it then would mount it a second time.
-  const bare = useRouterState({ select: (s) => BARE_ROUTES.has(s.matches.at(-1)?.routeId ?? "") });
-  if (bare) return <Outlet />;
   return (
     <Frame>
       <Outlet />

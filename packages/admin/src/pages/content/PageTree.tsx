@@ -31,7 +31,6 @@ import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placeme
 import { TOP, treeStoreFor, type TreeNode, type TreeScope } from "./treeStore.js";
 import { RestrictedMark } from "../../editor/VisibilityPanel.js";
 import { restricted } from "../../model/visibility.js";
-import { fullScreenSearch, hereInAdmin } from "../../editor/preview/fullScreen.js";
 import { sitePath } from "../../editor/preview/link.js";
 import { rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
 
@@ -223,14 +222,14 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
     void navigate({ to: "/entries/$id", params: { id: node.id }, search: { ...(locale ? { locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) } });
     onPick?.();
   };
-  // Preview (M22-A): the page full screen, in this view's layer and locale; Exit comes back to the tree.
+  // Preview: the page on the stage, to look at and go around from, in this view's layer and locale.
   const template = usePreviewTemplate(scope.site, scope.locale);
-  const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
   const canPreview = template !== null && mayRun(access.data, "preview.createToken");
   const previewPage = (node: TreeNode) => {
     if (!node.url) return;
     onPick?.();
-    void navigate({ to: "/preview", search: fullScreenSearch({ site: scope.site, changeset: scope.changeset, path: sitePath(node.url), locale: node.locale ?? scope.locale, from: here }) });
+    const locale = node.locale ?? scope.locale;
+    void navigate({ to: "/entries/$id", params: { id: node.id }, search: { ...(locale ? { locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}), mode: "browse" } });
   };
 
   const expand = async (id: string) => {
@@ -1038,7 +1037,7 @@ function RowMenu({
   last: boolean;
   pasteUnder: boolean;
   pasteAfter: boolean;
-  /** The page has an address in this view's layer, and the admin can preview it (full screen, M22-A). */
+  /** The page has an address in this view's layer, and the admin can preview it. */
   canPreview?: boolean;
 }) {
   const { t } = useI18n();
@@ -1060,7 +1059,7 @@ function RowMenu({
           </MenuItem>
           {canPreview ? (
             <MenuItem id="preview" className="menu-item" textValue={t("content.tree.preview")}>
-              <Icon name="fullScreen" />
+              <Icon name="preview" />
               {t("content.tree.preview")}
             </MenuItem>
           ) : null}

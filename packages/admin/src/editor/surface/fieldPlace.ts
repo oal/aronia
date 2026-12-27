@@ -1,11 +1,13 @@
-// What to edit for a region's path on the page (M23, docs/spec/13-admin.md#editing-fields-in-full-screen): one field, or
+// What to edit for a region's path on the page (M23, docs/spec/13-admin.md#on-the-page): one field, or
 // every field of the list item it names, with the form's own labels, and the list or object it sits in, to widen to.
 // Null where this entry's form has no field there: a hidden or unknown field, an item that is gone, or a shared
 // component, whose fields are its own entry's.
 import type { JsonValue } from "@aronia-cms/client";
-import { summaryOf, objectOwner, visible } from "../../editor/lists.js";
+import { summaryOf, objectOwner, visible } from "../lists.js";
 import { isObject } from "../../model/diff.js";
-import { typeLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../../model/form.js";
+import { builtInLabel } from "../../components/fieldLabels.js";
+import type { I18n } from "../../i18n/i18n.js";
+import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../../model/form.js";
 import { childPath, itemPath, parsePath } from "../../model/patch.js";
 
 /** A field's row, as the form draws it. */
@@ -34,6 +36,11 @@ export interface FieldWords {
   label: (owner: FieldOwner, field: FieldDef) => string;
   /** An item without a type of its own (`Item 2`). */
   item: (position: number) => string;
+}
+
+/** The names the admin's form has for them. */
+export function fieldWords(model: FormModel, t: I18n["t"]): FieldWords {
+  return { label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)), item: (position) => t("editor.item.numbered", { position }) };
 }
 
 function isShared(value: JsonValue | undefined): boolean {

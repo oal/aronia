@@ -1,8 +1,9 @@
 // What the person must know about the open entry (docs/spec/13-admin.md#notes). Over the bar, whatever has the stage: someone
 // else's edits here, conflicts, and what isn't saved. At the top of the form, what is
 // always so of the entry: that it can only be read, or that its site has no preview.
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { throughAgent, useAdminClient, useSite } from "../app.js";
+import { throughAgent, useAdminClient, useApp, useSite } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -11,6 +12,7 @@ import { siteLabelOf } from "../model/site.js";
 import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
 import { MarkersNotice } from "./markers.js";
+import type { FocusRequest } from "./preview/link.js";
 import type { EditorSession } from "./session.js";
 
 export function StripNotices({
@@ -98,6 +100,50 @@ export function FormNotices({ reads, noPreviewOn }: { reads: "shared" | "outside
         </Notice>
       ) : null}
     </>
+  );
+}
+
+/**
+ * A region of another entry was pressed on the page (a shared author, a card, the menu): whose it is, that it isn't only
+ * here, and the way to edit it, saved to that entry.
+ */
+export function OtherEntryNote({ region, changeset, onEdit, onClose }: { region: FocusRequest; changeset: string | null; onEdit: () => void; onClose: () => void }) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const other = useQuery({
+    queryKey: ["editor-other-entry", region.entry, region.locale, changeset],
+    retry: false,
+    queryFn: () => api.call("entries.get", { entry: region.entry, locale: region.locale, changeset }),
+  });
+  const title = other.data ? (other.data.sys.title ?? t("entry.untitled")) : null;
+  return (
+    <div role="status">
+      {other.isError ? (
+        <div className="editor-note" data-testid="editor-other-closed">
+          <Icon name="lock" />
+          <p className="editor-note-text">{t("preview.other.closed")}</p>
+          <Button size="sm" variant="quiet" onPress={onClose}>
+            {t("common.close")}
+          </Button>
+        </div>
+      ) : title === null ? null : (
+        <div className="editor-note" data-testid="editor-other-entry">
+          <Icon name="link" />
+          <div className="editor-note-text">
+            <p className="editor-note-title">{t("preview.other.title", { title })}</p>
+            <p>{t("preview.other.text")}</p>
+          </div>
+          <div className="buttons">
+            <Button size="sm" variant="primary" onPress={onEdit} data-testid="editor-edit-other">
+              {t("preview.other.edit", { title })}
+            </Button>
+            <Button size="sm" variant="quiet" onPress={onClose}>
+              {t("common.close")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

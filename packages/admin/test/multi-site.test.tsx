@@ -181,9 +181,9 @@ describe("preview per site", () => {
     expect((screen.getAllByTestId("changeset-sites")[0])?.textContent).toContain("Touches Events and Library");
   });
 
-  it("says in full screen that a site has no preview address", async () => {
+  it("says at a page's address that its site has no preview address", async () => {
     renderAt("/admin/preview?site=events&layer=shared&path=/garden-party&locale=en", fakeHost(editorHost({ site: "events" })), { previewUrl: PREVIEW });
-    expect((await screen.findByTestId("fs-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
+    expect((await screen.findByTestId("address-no-preview"))?.textContent).toContain("Events doesn't have a preview URL or origin configured in this environment");
   });
 
   it("shows each site's preview address, or why there is none, in Settings → Sites", async () => {
