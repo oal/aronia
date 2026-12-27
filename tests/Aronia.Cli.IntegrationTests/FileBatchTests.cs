@@ -50,6 +50,69 @@ public sealed class FileBatchTests
 
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Staging_one_path_twice_commits_the_last_content_once(bool existed)
+    {
+        var folder = TempDirectory();
+        var path = Path.Combine(folder, "same.txt");
+        if (existed)
+        {
+            await File.WriteAllTextAsync(path, "old", Ct);
+        }
+        using var batch = new FileBatch();
+        var first = batch.StagePath(path);
+        await File.WriteAllTextAsync(first, "first", Ct);
+        var second = batch.StagePath(path);
+        Assert.False(File.Exists(first));
+        await File.WriteAllTextAsync(second, "second", Ct);
+
+        batch.Commit(Ct);
+
+        Assert.Equal("second", await File.ReadAllTextAsync(path, Ct));
+        Assert.Equal([], Leftovers(folder));
+        Assert.Single(Directory.GetFiles(folder, "*", SearchOption.TopDirectoryOnly));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_commit_after_staging_one_path_twice_restores_it_once(bool existed)
+    {
+        var folder = TempDirectory();
+        var duplicate = Path.Combine(folder, "same.txt");
+        if (existed)
+        {
+            await File.WriteAllTextAsync(duplicate, "old", Ct);
+        }
+        var blocked = Path.Combine(folder, "blocked.txt");
+        using var batch = new FileBatch();
+        var first = batch.StagePath(duplicate);
+        await File.WriteAllTextAsync(first, "first", Ct);
+        var second = batch.StagePath(duplicate);
+        await File.WriteAllTextAsync(second, "second", Ct);
+        var blockedTemp = batch.StagePath(blocked);
+        await File.WriteAllTextAsync(blockedTemp, "blocked", Ct);
+        Directory.CreateDirectory(blocked);
+        var marker = Path.Combine(blocked, "keep.txt");
+        await File.WriteAllTextAsync(marker, "keep", Ct);
+
+        Assert.ThrowsAny<IOException>(() => batch.Commit(Ct));
+        batch.Dispose();
+
+        if (existed)
+        {
+            Assert.Equal("old", await File.ReadAllTextAsync(duplicate, Ct));
+        }
+        else
+        {
+            Assert.False(File.Exists(duplicate));
+        }
+        Assert.Equal("keep", await File.ReadAllTextAsync(marker, Ct));
+        Assert.Equal([], Leftovers(folder));
+    }
+
+    [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]

@@ -255,6 +255,29 @@ public sealed class PlanExportFaultTests
     }
 
     [Fact]
+    public async Task Two_image_entries_with_the_same_blob_export_without_leaving_a_backup()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: one\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: One }\n"
+            + "  - create: image\n    key: two\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Two }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        var outFolder = Directory.CreateDirectory(Path.Combine(folder, "out")).FullName;
+        Directory.CreateDirectory(Path.Combine(outFolder, "files"));
+        var sha = Sha(Convert.FromBase64String(Png));
+        var file = Path.Combine(outFolder, "files", $"{sha[..8]}-dot.png");
+        await File.WriteAllTextAsync(file, "old", Ct);
+
+        (await cli.RunAsync("export", "-o", outFolder)).Ok();
+
+        Assert.Equal(Convert.FromBase64String(Png), await File.ReadAllBytesAsync(file, Ct));
+        Assert.DoesNotContain(Directory.GetFiles(outFolder, "*", SearchOption.AllDirectories),
+            f => f.Contains(".partial", StringComparison.Ordinal) || f.Contains(".backup", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_failed_move_of_a_text_file_restores_the_plan_and_leaves_no_backup()
     {
         await using var host = await SampleHost.StartAsync();

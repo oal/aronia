@@ -13,17 +13,28 @@ internal sealed class FileBatch : IDisposable
     private readonly List<string> _madeDirectories = [];
     private bool _committed;
 
-    /// <summary>A temporary path beside <paramref name="final"/> to write before <see cref="Commit"/>; null while <paramref name="path"/> already exists.</summary>
+    /// <summary>
+    /// A temporary path beside <paramref name="final"/> to write before <see cref="Commit"/>. A path is staged once: staging
+    /// it again replaces what was staged for it, and the replaced temporary file is deleted.
+    /// </summary>
     public string StagePath(string final)
     {
-        if (File.Exists(final) && (File.GetAttributes(final) & FileAttributes.ReadOnly) != 0)
+        var full = Path.GetFullPath(final);
+        if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0)
         {
             throw new UnauthorizedAccessException($"Access to the path '{final}' is denied.");
         }
-        var directory = Path.GetDirectoryName(final)!;
+        var directory = Path.GetDirectoryName(full)!;
         EnsureDirectory(directory);
-        var temporary = Path.Combine(directory, $".{Path.GetFileName(final)}.{Guid.NewGuid():N}.partial");
-        _staged.Add((final, temporary));
+        var temporary = Path.Combine(directory, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.partial");
+        var replaced = _staged.FindIndex(s => SamePath(s.Final, full));
+        if (replaced >= 0)
+        {
+            var replacedTemporary = _staged[replaced].Temporary;
+            _staged.RemoveAt(replaced);
+            File.Delete(replacedTemporary);
+        }
+        _staged.Add((full, temporary));
         return temporary;
     }
 
@@ -59,8 +70,7 @@ internal sealed class FileBatch : IDisposable
                 File.Move(temporary, final);
                 if (backup is not null)
                 {
-                    var at = moved.FindIndex(m => string.Equals(m.Final, final, StringComparison.Ordinal));
-                    moved[at] = (final, backup, Replaced: true);
+                    moved[^1] = (final, backup, Replaced: true);
                 }
                 else
                 {
@@ -116,13 +126,16 @@ internal sealed class FileBatch : IDisposable
         var full = Path.GetFullPath(path);
         foreach (var (final, temporary) in _staged)
         {
-            if (string.Equals(Path.GetFullPath(final), full, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            if (SamePath(final, full))
             {
                 return temporary;
             }
         }
         return path;
     }
+
+    private static bool SamePath(string first, string second) =>
+        string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private void EnsureDirectory(string directory)
     {
