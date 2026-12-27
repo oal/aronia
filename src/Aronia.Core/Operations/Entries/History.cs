@@ -40,6 +40,7 @@ public static class CheckpointReasons
     /// with <c>move</c>): the work stays in the history, so entries.restoreVersion can bring it back.
     /// </summary>
     public const string Discard = "discard";
+
 }
 
 /// <summary>
@@ -104,6 +105,25 @@ internal static class Checkpoints
             return;
         }
         await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Saves a checkpoint before a matched list removes or replaces content in one language, whatever the autosave
+    /// interval: the draft as it stood becomes a checkpoint with reason <see cref="CheckpointReasons.Autosave"/>, unless
+    /// a checkpoint already holds it. A part with nothing yet (no published version or draft) has nothing to keep.
+    /// </summary>
+    public static async ValueTask RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct)
+    {
+        if (part.Draft is null && part.Published is null)
+        {
+            return;
+        }
+        var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+        if (part.Draft is { } draft && latest is not null && latest.CreatedAt >= draft.UpdatedAt)
+        {
+            return;
+        }
+        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : part.Draft?.ParentId ?? parentId, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
     }
 
     /// <summary>

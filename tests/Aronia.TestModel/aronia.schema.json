@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:6909e53b2136e8a59813aa4f402e02ecf199575967ab8041d1afcf7f5a315907",
+  "hash": "sha256:3a792bde0d6f2b43fd75daff9ab81d332322443891861444eccdc9ccc808c23b",
   "sites": [
     {
       "id": "canonical",
@@ -662,6 +662,251 @@
           "format": null,
           "required": true,
           "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "form",
+      "name": "Form",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "inputs",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "matched": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formInput"]
+        },
+        {
+          "key": "ordinary",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formInput"]
+        }
+      ]
+    },
+    {
+      "key": "formExtra",
+      "name": "FormExtra",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "note",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "code",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "formInput",
+      "name": "FormInput",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "options",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formOption"]
+        },
+        {
+          "key": "choices",
+          "kind": "objects",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "object": "FormChoice"
+        },
+        {
+          "key": "extra",
+          "kind": "component",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "components": ["formExtra"]
+        },
+        {
+          "key": "tag",
+          "kind": "ref",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["tag"]
+        },
+        {
+          "key": "fixedTag",
+          "kind": "ref",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["tag"]
+        },
+        {
+          "key": "fixed",
+          "kind": "objects",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "object": "FormChoice"
+        },
+        {
+          "key": "shared",
+          "kind": "component",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "components": ["hero"]
+        }
+      ]
+    },
+    {
+      "key": "formOption",
+      "name": "FormOption",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "value",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
           "localized": false,
           "default": null,
           "constraints": {},
@@ -1796,6 +2041,34 @@
     }
   ],
   "objects": [
+    {
+      "name": "FormChoice",
+      "fields": [
+        {
+          "key": "value",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
     {
       "name": "LinkItem",
       "fields": [

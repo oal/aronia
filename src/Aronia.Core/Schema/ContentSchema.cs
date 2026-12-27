@@ -887,6 +887,7 @@ public sealed class ContentTypeSchema : IFieldSet
         Applied = applied;
         FieldSchema.FollowRules(DocumentFields, applied?.DocumentFields);
         _titleFields = null;
+        _hasMatchedList = null;
         _newerPersonalKeys = [.. (applied?.DocumentFields ?? []).Where(f => f.Manifest.PersonalData).SelectMany(f => f.ReadKeys).Where(k => DocumentFields.All(f => f.Key != k))];
     }
 
@@ -929,6 +930,15 @@ public sealed class ContentTypeSchema : IFieldSet
 
     /// <summary>Whether the type has variants: some of its fields are localized.</summary>
     public bool HasVariants => Variant.Fields.Count > 0;
+
+    private bool? _hasMatchedList;
+
+    /// <summary>
+    /// Whether the type has a matched list of its own, a localized <c>Components&lt;T&gt;</c> field marked <c>[Matched]</c>
+    /// (on an older host, in either model): the only shape that starts a matched item, so a type without it pays nothing
+    /// for matched lists. Nested lists inside a matched item are reached from one of these.
+    /// </summary>
+    public bool HasMatchedList => _hasMatchedList ??= Fields.Any(f => f.IsMatchedList(MatchedContext.Entry));
 
     /// <summary>The invariant part's fields: every field that isn't localized.</summary>
     public PartSchema Invariant { get; }

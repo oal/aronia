@@ -454,7 +454,7 @@ internal static class EntryWrites
     /// </remarks>
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
-        IEnumerable<string>? viewChanged = null, bool autosave = true)
+        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false)
     {
         if (autosave)
         {
@@ -462,7 +462,14 @@ internal static class EntryWrites
             await CheckLimitsAsync(ctx, part, view, ct).ConfigureAwait(false);
             // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases).
             await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
-            await Checkpoints.AutosaveAsync(ctx, part, parentId, ct).ConfigureAwait(false);
+            if (checkpointBeforeRemoval)
+            {
+                await Checkpoints.RemovalAsync(ctx, part, parentId, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await Checkpoints.AutosaveAsync(ctx, part, parentId, ct).ConfigureAwait(false);
+            }
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);

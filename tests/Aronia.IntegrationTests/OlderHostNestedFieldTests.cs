@@ -68,6 +68,7 @@ public sealed class OlderHostNestedFieldTests
         {
             Fields(manifest, type).Add((JsonNode)Extra(manifest, "strap"));
         }
+        Fields(manifest, "formInput").Add((JsonNode)Extra(manifest, "hint"));
         Fields(manifest, "hero").Add((JsonNode)Extra(manifest, "campaign", "SeoPermission"));
         ObjectFields(manifest, "Card").Add((JsonNode)Extra(manifest, "badge", "SeoPermission"));
     }
@@ -319,6 +320,48 @@ public sealed class OlderHostNestedFieldTests
         await AsAsync(host, Kari, new ResolveConflicts { Entry = article, Locale = "en", Changeset = changeset, Resolutions = [new ConflictResolution("sections", "theirs")] });
         var resolved = await newer.ExecuteAsync(new GetEntry { Entry = article, Locale = "en", Changeset = changeset });
         Assert.Equal("Theirs", At(resolved.Fields, "sections", 0, "fields", "strap"));
+    }
+
+    [Fact]
+    public async Task A_matched_list_carry_keeps_the_nested_fields_only_the_applied_model_knows()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var hosts = await StartAsync();
+        var (_, host, newer) = hosts;
+        static JsonObject Input(string key, string label, string? hint) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key, ["hint"] = hint },
+        };
+        var created = (await newer.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en", "Hint en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await newer.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb", "Hint nb")) },
+        })).Expect(HttpStatusCode.Created);
+
+        // The older host adds an item and changes an invariant value; the newer model's field keeps each language's value.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs[k:a].name"] = "inv-a2" },
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = JsonNode.Parse("""{ "key": "b", "type": "formInput", "fields": { "label": "B en", "name": "inv-b" } }""") }),
+        })).Expect(HttpStatusCode.OK);
+
+        var nb = (await newer.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        var nbKeys = nb["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"]).ToArray();
+        Assert.Equal(new string?[] { "a", "b" }, nbKeys);
+        Assert.Equal(("A nb", "inv-a2", "Hint nb"), (At(nb["fields"], "inputs", 0, "fields", "label"), At(nb["fields"], "inputs", 0, "fields", "name"), At(nb["fields"], "inputs", 0, "fields", "hint")));
+        Assert.Equal((null, "inv-b", null), (At(nb["fields"], "inputs", 1, "fields", "label"), At(nb["fields"], "inputs", 1, "fields", "name"), At(nb["fields"], "inputs", 1, "fields", "hint")));
+        var en = (await newer.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Hint en", At(en["fields"], "inputs", 0, "fields", "hint"));
+        Assert.Null(At(en["fields"], "inputs", 1, "fields", "hint"));
     }
 
     [Fact]

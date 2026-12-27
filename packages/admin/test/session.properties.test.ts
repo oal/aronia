@@ -249,6 +249,8 @@ interface Violation {
 class Host {
   /** The draft as stored. */
   fields = start();
+  /** The draft of the entry's other language, whose matched lists carry with this language's writes. */
+  other = start();
   revision = 3;
   fieldRevision = new Map<string, number>();
   history: { revision: number; fields: JsonObject }[] = [{ revision: 3, fields: start() }];
@@ -305,6 +307,52 @@ class Host {
     this.history.push({ revision: this.revision, fields: clone(fields) });
   }
 
+  /**
+   * A write carries a matched list's structural change (items added, removed or reordered) to the other language's
+   * draft, keeping that language's own texts, as the core does. Here the fake entry's sections and the facts in its
+   * single component are the matched lists; their keys and order in both languages must stay the same.
+   */
+  private carryToOther(after: JsonObject): void {
+    const next = this.other;
+    const mirror = (list: JsonValue | undefined, previous: JsonValue | undefined): JsonValue => {
+      if (!Array.isArray(list)) return clone(previous ?? []);
+      const old = Array.isArray(previous) ? previous : [];
+      return list.map((item, index) => {
+        if (!isObject(item)) return item;
+        const key = typeof item["key"] === "string" ? item["key"] : String(index);
+        const found = old.find((other) => isObject(other) && other["key"] === key);
+        if (found && isObject(found)) return { ...clone(found), key, type: item["type"] ?? found["type"] ?? null };
+        return { key: item["key"] ?? null, type: item["type"] ?? null, fields: item["type"] === "factBox" ? clone(item["fields"] ?? {}) : {} };
+      });
+    };
+    if (Array.isArray(after["sections"])) next["sections"] = mirror(after["sections"], next["sections"]);
+    if (isObject(after["box"])) {
+      const box = isObject(next["box"]) ? (clone(next["box"]) as JsonObject) : ({ key: after["box"]["key"] ?? null, type: after["box"]["type"] ?? null, fields: {} } as JsonObject);
+      const fields = isObject(box["fields"]) ? (box["fields"] as JsonObject) : {};
+      const afterFields = isObject(after["box"]["fields"]) ? after["box"]["fields"] : {};
+      if (Array.isArray(afterFields["facts"])) fields["facts"] = mirror(afterFields["facts"], fields["facts"] ?? []);
+      box["key"] = after["box"]["key"] ?? box["key"] ?? null;
+      box["type"] = after["box"]["type"] ?? box["type"] ?? null;
+      box["fields"] = fields;
+      next["box"] = box;
+    } else if (after["box"] === null) {
+      next["box"] = null;
+    }
+    this.other = next;
+    // The invariant: every list both languages share has the same item keys in the same order.
+    const lists: [string, string][] = [["sections", "sections"]];
+    if (isObject(this.fields["box"])) lists.push(["box.facts", "box.facts"]);
+    for (const [here, there] of lists) {
+      const [a, b] = [keysAt(this.fields, here), keysAt(this.other, there)];
+      if (a.join() !== b.join()) this.violations.push({ kind: "carriedKeys", detail: `${here}: ${a.join()} ≠ ${b.join()}` });
+    }
+  }
+
+  /** The other languages a write changed, as the result names them. */
+  carried(changed: readonly string[]): { locale: string; revision: number; changedFields: string[] }[] {
+    return changed.length > 0 ? [{ locale: "nb", revision: this.revision, changedFields: [...changed] }] : [];
+  }
+
   /** A write from outside the form's buffer (Kari's, or the form's own other operations): applied, committed, and its places noted. */
   external(patch: Patch): void {
     const before = this.fields;
@@ -314,6 +362,8 @@ class Host {
       const b = hostGet(fields, path);
       if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
     }
+    this.fields = fields;
+    this.carryToOther(fields);
     this.commit(fields, changed);
     if (changed.length > 0) this.othersRevisions.push(this.revision);
   }
@@ -479,6 +529,8 @@ class Host {
         this.violations.push({ kind: "unseenOnPage", detail: `${path}: ${canonical(before ?? null)}, never shown on the page, written over from it` });
       }
     }
+    this.fields = fields;
+    this.carryToOther(fields);
     this.commit(fields, changed);
     this.stored.set(key, { fields: clone(this.fields), revision: this.revision });
     return this.entry(this.fields, this.revision);
@@ -936,7 +988,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
       for (const [path, value] of Object.entries(set ?? {})) accepted.set(path, (accepted.get(path) ?? new Set()).add(canonical(value)));
       markSaved();
       if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
-      else next.resolve({ entry, warnings: [] });
+      else next.resolve({ entry, warnings: [], otherLocales: host.carried(next.batch.map(pathOf).filter((p): p is string => typeof p === "string")) });
       // Written with nobody else's change in between: the lists are saved in the order the form shows them in.
       const { buffer } = session;
       if (alone && buffer.pending.length === 0 && buffer.held.length === 0 && buffer.conflicts.size === 0) {
@@ -1407,6 +1459,13 @@ describe("saving under concurrent edits (property)", () => {
     },
     Math.max(120_000, iterations * 5),
   );
+
+  it("undo and autosave hold when a write is carried to another language", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), (commands) => run(commands)),
+      { numRuns: Math.max(25, Math.min(200, Math.floor(iterations / 20))), ...(seed !== undefined ? { seed } : {}) },
+    );
+  });
 
   it("makes what is typed on the page a conflict once the form reads someone else's change there", async () => {
     // The page keeps "Hello" while it is edited; Kari's heading is read by the form in between (nothing typed yet).

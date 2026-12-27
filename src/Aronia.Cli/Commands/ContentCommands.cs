@@ -757,6 +757,11 @@ internal static class ContentCommands
         {
             text.Append($"\n  {change!["path"]}");
         }
+        foreach (var language in data?["otherLocales"]?.AsArray() ?? [])
+        {
+            var fields = language!["changedFields"]?.AsArray().Select(f => (string?)f).OfType<string>().ToList() ?? [];
+            text.Append($"\n  also changed: {language["locale"]} (revision {language["revision"]}, {fields.Count switch { 0 => "no changed fields", _ => string.Join(", ", fields) }})");
+        }
         return text.ToString();
     }
 
