@@ -1,0 +1,35 @@
+// What the page says after the publish dialog did something: that it is live, or which changeset it went into and where
+// to find it.
+import { useCallback, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import type { ToastMessage } from "../../components/Toast.js";
+import { useI18n } from "../../i18n/i18n.js";
+import type { Released } from "../PublishEntry.js";
+
+export function useReleasedToast(): { message: ToastMessage | null; say: (released: Released) => void; close: () => void } {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [message, setMessage] = useState<ToastMessage | null>(null);
+  const messages = useRef(0);
+  const close = useCallback(() => setMessage(null), []);
+  const say = (released: Released) => {
+    const id = ++messages.current;
+    if (released.kind === "published") {
+      setMessage({ id, text: t(released.pages ? "publish.toast.pages" : "publish.toast.entries", { count: released.entries.length }) });
+      return;
+    }
+    const { changeset } = released;
+    const text =
+      released.kind === "asked"
+        ? t("publish.toast.asked", { title: changeset.title })
+        : released.kind === "scheduled"
+          ? t("publish.toast.scheduled", { title: changeset.title, when: released.when })
+          : t("publish.toast.moved", { title: changeset.title });
+    const open = () => {
+      close();
+      void navigate({ to: "/changesets/$id", params: { id: changeset.id }, search: {} });
+    };
+    setMessage({ id, text, action: { label: t("publish.toast.open"), run: open } });
+  };
+  return { message, say, close };
+}

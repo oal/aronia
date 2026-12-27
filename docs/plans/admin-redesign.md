@@ -122,7 +122,7 @@ time once what they need is in.
 
 | Step | What | Needs |
 |---|---|---|
-| **C1** | The publish dialog with ticks, **Schedule…** and **Ask for approval…**. The page stays on the stage after asking, and the bar says who has it | B1 |
+| **C1** | The publish dialog with ticks, **Schedule…** and **Ask for approval…**. The page stays on the stage after asking, and the bar says who has it (the dialog is built, on the editor as it is until B1) | B1 |
 | **C2** | The review on the stage: the changeset's page and compare as one, with its entries and changes in the panel and its actions in the bar | B1, A3 |
 | **C3** | History on the stage, with all of it or one field brought back. A conflict decided at its field on the page. One entry out of a scheduled changeset | B2, C2 |
 

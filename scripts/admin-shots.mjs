@@ -4173,30 +4173,109 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   ok("an agent's changeset was reviewed, worked in and edited, approved, dropped live by its next edit, approved again and published");
   await b.context.close();
 
-  // 6. Request review from the shared draft where the type needs approval (tags here): the draft moves into a new
-  // changeset sent for review, approved and published from its page.
+  // 6. Ask for approval from the shared draft where the type needs one (tags here): the draft moves into a new changeset
+  // that waits for approval, the tag stays open as that changeset has it, and a toast leads there.
   const tag = (await asOla("POST", "entries", { type: "tag", locale: "en", target: "shared", fields: { label: "Pruning" } })).entry.id;
   const directly = await fetch(`${host}/api/authoring/v1/entries/${tag}/publish?dryRun=true`, { method: "POST", headers: { Authorization: `Bearer ${olaToken}`, "Content-Type": "application/json" }, body: "{}" });
   if (directly.status !== 403 || (await directly.json()).reason !== "approvalRequired") fail(`publishing the tag directly isn't refused for approval (${directly.status})`);
   const c = await open({ authenticator: true });
   await c.page.goto(`${host}/admin/entries/${tag}?locale=en`);
   const request = c.page.getByTestId("editor-publish");
-  await request.filter({ hasText: "Request review" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Request review: ${await request.textContent().catch(() => "none")}`));
+  await request.filter({ hasText: "Ask for approval" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Ask for approval: ${await request.textContent().catch(() => "none")}`));
   await request.click();
   const dialog = c.page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-needs-approval").waitFor({ timeout: 10_000 });
-  await check(c.page, c.errors, "request review from the shared draft");
-  await shoot(c.page, "request-review-shared-draft-en-light-desktop");
+  await check(c.page, c.errors, "ask for approval from the shared draft");
+  await shoot(c.page, "ask-for-approval-en-light-desktop");
   await dialog.getByTestId("publish-request-confirm").click();
-  await c.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
-  const tagCs = c.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  const asked = c.page.getByTestId("toast");
+  await asked.filter({ hasText: "is waiting for approval. You find it under Changesets." }).waitFor({ timeout: 15_000 }).catch(() => fail("no toast says that the tag waits for approval"));
+  await c.page.waitForURL(new RegExp(`/admin/entries/${tag}\\?.*changeset=[0-9a-f-]{36}`), { timeout: 15_000 }).catch(() => fail(`the tag isn't open in its changeset after asking: ${c.page.url()}`));
+  const tagCs = c.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
+  await c.page.getByRole("textbox", { name: "Label" }).waitFor({ timeout: 15_000 });
+  await check(c.page, c.errors, "the tag in its changeset after asking for approval");
+  await shoot(c.page, "asked-for-approval-en-light-desktop");
+  await asked.getByRole("button", { name: "Open the changeset" }).click();
+  await c.page.waitForURL(new RegExp(`/admin/changesets/${tagCs}`), { timeout: 15_000 });
   const requested = await changesetOf(tagCs);
   if (requested.state !== "in_review" || !requested.entries.some((e) => e.id === tag)) fail(`the tag's changeset is ${requested.state} with ${JSON.stringify(requested.entries.map((e) => e.id))}`);
   await approve(c.page, tagCs);
   await publish(c.page, tagCs);
   if ((await asDev("GET", `entries/${tag}?locale=en`)).sys.status !== "published") fail("the tag isn't published after its changeset");
-  ok("Request review moved the tag's shared draft into a changeset in review; approved, it published");
+  ok("asking for approval moved the tag's shared draft into a changeset in review, with the tag still open there; approved, it published");
   await c.context.close();
+
+  // 6b. The publish dialog with several edits: a page with a problem doesn't hold the others back, two pages go out
+  // together through one changeset, a page that is live as it is says so, and one is scheduled.
+  const paths = await page("garden-paths", "Garden paths", "Which paths are open in winter.");
+  const orchardPage = await page("orchard-in-winter", "The orchard in winter", "Forty trees and a bench.");
+  // Its address is another live page's.
+  const taken = await page("visiting", "Visiting in winter", "Shorter days, warmer gloves.");
+  const states = async (...entries) => Promise.all(entries.map(async (e) => (await asDev("GET", `entries/${e}?locale=en`)).sys.status));
+  const before = (await asDev("GET", "changesets?state=published&limit=100")).items.map((x) => x.id);
+  const openDialog = async (p, entry) => {
+    await p.goto(`${host}/admin/entries/${entry}?locale=en`);
+    await p.getByTestId("editor-publish").click({ timeout: 15_000 });
+    const shown = p.getByTestId("publish-entry");
+    await shown.waitFor({ timeout: 10_000 });
+    return shown;
+  };
+  const rowOf = (shown, entry) => shown.locator(`[data-testid="publish-row"][data-entry="${entry}"]`);
+  const tick = async (shown, entry, state) => {
+    await rowOf(shown, entry).locator("label").click({ timeout: 15_000 });
+    await shown.locator(`[data-entry="${entry}"][data-state="${state}"]`).waitFor({ timeout: 15_000 }).catch(async () => fail(`the row is ${await rowOf(shown, entry).getAttribute("data-state")}, not ${state}: ${await rowOf(shown, entry).innerText()}`));
+  };
+  const e = await open();
+  const several = await openDialog(e.page, paths);
+  await several.locator(`[data-testid="publish-here"] [data-entry="${paths}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await several.getByRole("button", { name: "Publish this page", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish this page"));
+  await tick(several, taken, "refused");
+  if ((await rowOf(several, taken).getByTestId("publish-problems").getByRole("link").count()) === 0) fail("the refused page's problem has no link");
+  if (await rowOf(several, taken).locator("input").isChecked()) fail("a refused page stayed ticked");
+  await tick(several, orchardPage, "ready");
+  if (/aronia-admin/.test(await several.innerText())) fail("the dialog names the admin as the client of an edit");
+  await check(e.page, e.errors, "publish dialog with several pages");
+  await shoot(e.page, "publish-several-en-light-desktop");
+  await several.getByRole("button", { name: "Publish 2 pages", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish 2 pages"));
+  await e.page.keyboard.press("Control+Enter");
+  await e.page.getByTestId("toast").filter({ hasText: "2 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the two pages weren't published: ${await several.innerText().catch(() => "")}`));
+  if ((await states(paths, orchardPage, taken)).join() !== "published,published,unpublished") fail(`after publishing two pages: ${await states(paths, orchardPage, taken)}`);
+  const together = (await asDev("GET", "changesets?state=published&limit=100")).items.filter((x) => !before.includes(x.id));
+  if (together.length !== 1 || together[0].title !== "Publish Garden paths and 1 more") fail(`the two pages went out through ${JSON.stringify(together.map((x) => x.title))}`);
+  await shoot(e.page, "published-several-en-light-desktop");
+  const same = await openDialog(e.page, paths);
+  await same.getByTestId("publish-nothing").filter({ hasText: "is the same as on the site" }).waitFor({ timeout: 15_000 });
+  await check(e.page, e.errors, "publish dialog with nothing to publish");
+  await e.context.close();
+  ok("two pages were published together with Ctrl+Enter, past one with a problem; a page live as it is says so");
+
+  const later = await page("winter-hours", "Winter hours", "Open ten to three.");
+  const f = await open({ lang: "nb", theme: "dark", device: "phone" });
+  const small = await openDialog(f.page, later);
+  await small.locator(`[data-entry="${later}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
+  await check(f.page, f.errors, "publish dialog (nb, dark, phone)");
+  await shoot(f.page, "publish-dialog-nb-dark-phone");
+  await small.getByTestId("publish-schedule").click();
+  await small.getByTestId("schedule-date").fill("2030-12-02");
+  await small.getByTestId("schedule-time").fill("09:00");
+  await small.getByTestId("schedule-weekday").filter({ hasText: "mandag" }).waitFor({ timeout: 5_000 }).catch(() => fail("the date doesn't name its weekday"));
+  await check(f.page, f.errors, "publish dialog, schedule (nb, dark, phone)");
+  await shoot(f.page, "publish-schedule-nb-dark-phone");
+  await small.getByTestId("publish-schedule-confirm").click();
+  await f.page.waitForURL(/changeset=[0-9a-f-]{36}/, { timeout: 15_000 });
+  const laterCs = f.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
+  const scheduled = await changesetOf(laterCs);
+  if (scheduled.state !== "scheduled" || Date.parse(scheduled.publishAt) !== Date.parse("2030-12-02T08:00:00Z")) fail(`the page's changeset is ${scheduled.state} for ${scheduled.publishAt}`);
+  await f.page.getByTestId("toast").waitFor({ timeout: 10_000 });
+  await check(f.page, f.errors, "the page in its scheduled changeset (nb, dark, phone)");
+  await shoot(f.page, "scheduled-nb-dark-phone");
+  await f.page.setViewportSize({ width: 320, height: 640 });
+  const sideways = await f.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (sideways > 1) fail(`the entry scrolls sideways at 320 px with the toast (${sideways}px)`);
+  await f.context.close();
+  await asDev("POST", `changesets/${laterCs}/unschedule`, {});
+  await asDev("POST", `changesets/${laterCs}/abandon`, {});
+  ok("a page was scheduled from the publish dialog on a phone, in Norwegian and dark, and stayed open in its changeset");
 
   // 7. Entries that exist only as a shared draft, seen from a changeset: marked in the library and the tree, and added
   // there.

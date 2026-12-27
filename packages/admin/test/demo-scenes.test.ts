@@ -118,6 +118,39 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(host, "GET", at))["sys"] as Body)["status"]).toBe("published");
   });
 
+  it.each([
+    ["the journal", () => demoHost().handler],
+    ["the library", libraryWorld],
+  ])("publishes several of %s's edits together, sends one for approval and schedules one", async (_, world) => {
+    const host = world();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"]));
+    const edits = async () => (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const before = await edits();
+    expect(before.length).toBeGreaterThan(1);
+    const [first, second] = before.map((e) => String(e["id"]));
+    const make = async (entries: string[]) => {
+      const { body } = await send(host, "POST", "/changesets", { title: "Together" });
+      const id = String(body["id"]);
+      for (const entry of entries) {
+        expect(((await ask(host, "POST", `/entries/${entry}/publish?dryRun=true`, {}))["changes"] as Json[]).length).toBeGreaterThan(0);
+        await ask(host, "POST", `/changesets/${id}/entries?dryRun=true`, { entry, move: true });
+        await ask(host, "POST", `/changesets/${id}/entries`, { entry, move: true });
+      }
+      expect(((await ask(host, "GET", `/changesets/${id}`))["entries"] as Body[]).map((e) => e["id"]).sort()).toEqual([...entries].sort());
+      return id;
+    };
+    const asked = await make([first!]);
+    expect((await edits()).map((e) => e["id"])).not.toContain(first);
+    expect((await ask(host, "POST", `/changesets/${asked}/request-review`, {}))["state"]).toBe("in_review");
+    const both = await make([second!]);
+    await ask(host, "POST", `/changesets/${both}/schedule?dryRun=true`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["state"]).toBe("scheduled");
+    await ask(host, "POST", `/changesets/${both}/unschedule`, {});
+    expect(((await ask(host, "POST", `/changesets/${both}/publish`, {}))["changeset"] as Body)["state"]).toBe("published");
+    expect(((await ask(host, "GET", `/entries/${second}`))["sys"] as Body)["status"]).toBe("published");
+    expect((await ask(host, "POST", `/entries/${second}/publish?dryRun=true`, {}))["warnings"]).toMatchObject([{ code: "nothingToPublish" }]);
+  });
+
   it("names the section a grant is limited to", async () => {
     expect(((await ask(libraryWorld(), "GET", `/entries/${ids.news}`))["sys"] as Body)["title"]).toBe("News");
   });

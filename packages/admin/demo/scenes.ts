@@ -104,9 +104,22 @@ const changesBetween = (before: Body, after: Body): Body[] =>
     .map((path) => ({ path, before: before[path] ?? null, after: after[path] ?? null }));
 
 /** A fixture entry's host, with what the visitor changes and publishes kept in memory (the fixtures answer reads only). */
-function editable(host: Handler, id: string): (call: Call) => Answer | Promise<Answer> {
+interface Editable {
+  (call: Call): Answer | Promise<Answer>;
+  /** Moves what was typed in the shared draft into a changeset. */
+  moveInto: (changeset: string) => void;
+}
+
+function editable(host: Handler, id: string, onChange?: (what: "saved" | "published") => void): Editable {
   const parts = new Map<string, { fields: Body; published: Body; revision: number; at: string; status: string }>();
-  return async (call) => {
+  const moveInto = (changeset: string) => {
+    for (const [key, part] of [...parts]) {
+      if (!key.startsWith("null|")) continue;
+      parts.set(`${changeset}${key.slice(4)}`, part);
+      parts.delete(key);
+    }
+  };
+  const answer = async (call: Call): Promise<Answer> => {
     const url = new URL(call.path, "https://library.example.com");
     const rest = url.pathname.slice(`${BASE}/entries/${id}`.length);
     const reads = call.method === "GET";
@@ -126,11 +139,21 @@ function editable(host: Handler, id: string): (call: Call) => Answer | Promise<A
     if (rest === "/diff") return ok({ entry: id, type: entry["type"] ?? null, from: "published", to: "draft", parts: [{ locale, before: true, after: true, changes: changesBetween(now.published, now.fields) }] });
 
     const dryRun = url.searchParams.get("dryRun") === "true";
-    const changes = changesBetween(now.published, now.fields);
+    const typed = changesBetween(now.published, now.fields);
+    // A fixture with an unpublished edit says so only by its status: one never published publishes everything it has, a
+    // changed one its first text beside the address.
+    const status = part === undefined ? (entry["sys"] as Body)["status"] : null;
+    const texts = Object.keys(now.fields).filter((f) => f !== "slug");
+    const pending = status === "unpublished" ? texts : status === "changed" ? texts.slice(0, 1) : [];
+    const changes = typed.length > 0 ? typed : pending.map((path): Body => ({ path, before: null, after: now.fields[path] ?? null }));
     if (rest === "/publish") {
       const next = { ...now, published: now.fields, at: ago(0), status: "published" };
-      if (!dryRun) parts.set(key, next);
-      return ok({ entry: view(next), draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? "ct_publish" : undefined);
+      if (!dryRun) {
+        parts.set(key, next);
+        onChange?.("published");
+      }
+      const warnings: Json = changes.length === 0 ? [{ code: "nothingToPublish", path: null, message: "The entry is published as it is.", count: null, entries: null }] : [];
+      return ok({ entry: view(next), draft: null, changes, sideEffects: [], warnings, links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? "ct_publish" : undefined);
     }
     const patch = body as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[] };
     const edits: Change[] = [
@@ -139,13 +162,21 @@ function editable(host: Handler, id: string): (call: Call) => Answer | Promise<A
       ...(patch.ops ?? []).map((op): Change => ({ kind: "op", op })),
     ];
     const next = { ...now, fields: applyAsPatch(now.fields as JsonObject, edits) as Body, revision: now.revision + 1, at: ago(0), status: "changed" };
-    if (!dryRun) parts.set(key, next);
+    if (!dryRun) {
+      parts.set(key, next);
+      if (changeset === null) onChange?.("saved");
+    }
     return ok({ entry: view(next), draft: { revision: next.revision, changedFields: changesBetween(next.published, next.fields).map((c) => c["path"] ?? null), conflicts: [] }, warnings: [] });
   };
+  return Object.assign(answer, { moveInto });
 }
 
 /** Every changeset the fixtures know (and any made here), each with its own page, and what the visitor decides about them kept in memory. */
-function changesetPages(): (call: Call) => Promise<Answer> {
+function changesetPages(shared: { find: (entry: string) => ListedRow | undefined; moveInto: (entry: string, changeset: string) => void; published: (entry: string) => void }): (call: Call) => Promise<Answer> {
+  /** The entries moved into the changesets made here. */
+  const moved = new Map<string, { row: ListedRow; created: boolean }[]>();
+  const movedEntries = (id: string): Json[] =>
+    (moved.get(id) ?? []).map(({ row, created }) => ({ id: row.id, type: row.type, title: row.title, created, parts: [{ locale: row.locale, revision: 1, changedFields: [], conflicts: [] }], changes: [] }));
   const decided = new Map<string, { options: ChangesetOptions; comment: string | null; at: string }>();
   const created = new Map<string, Row>();
   const overrides = new Map<string, { title?: string; description?: string | null }>();
@@ -196,7 +227,7 @@ function changesetPages(): (call: Call) => Promise<Answer> {
         ...(over?.description !== undefined ? { description: over.description } : {}),
         state,
         failure: null,
-        entries: [],
+        entries: movedEntries(id),
         conflicts: 0,
         review: emptyReview(id, state, decision),
       };
@@ -269,7 +300,7 @@ function changesetPages(): (call: Call) => Promise<Answer> {
 
     if (action === "" && call.method === "GET") return { status: 200, body: viewOf(id) as Json };
     if (action === "diff") {
-      if (isCreated) return { status: 200, body: { changeset: id, contentHash: "c0ffee", state: viewOf(id)["state"] ?? "open", review: viewOf(id)["review"] ?? null, total: 0, next: null, entries: [] } as Json };
+      if (isCreated) return { status: 200, body: { changeset: id, contentHash: "c0ffee", state: viewOf(id)["state"] ?? "open", review: viewOf(id)["review"] ?? null, total: movedEntries(id).length, next: null, entries: (moved.get(id) ?? []).map(({ row, created }) => ({ entry: row.id, type: row.type, title: row.title, created, parts: [{ locale: row.locale, changes: [], conflicts: [] }], changes: [] })) } as Json };
       const answer = base ? await base(call) : undefined;
       const diff = bodyOf(answer);
       return action === "diff" && diff !== null ? { ...answer!, body: { ...diff, review: viewOf(id)["review"] ?? null } } : answer;
@@ -283,6 +314,15 @@ function changesetPages(): (call: Call) => Promise<Answer> {
       else if (body["description"] === null) next.description = null;
       if (!dry) overrides.set(id, next);
       return { status: 200, body: (dry ? { ...viewOf(id), ...(next.title !== undefined ? { title: next.title } : {}), ...(next.description !== undefined ? { description: next.description } : {}) } : viewOf(id)) as Json };
+    }
+    if (isCreated && action === "entries" && call.method === "POST") {
+      const row = shared.find(String(body["entry"] ?? ""));
+      if (row === undefined) return undefined;
+      if (!dry) {
+        moved.set(id, [...(moved.get(id) ?? []).filter((e) => e.row.id !== row.id), { row, created: row.status === "unpublished" }]);
+        if (body["move"] === true) shared.moveInto(row.id, id);
+      }
+      return ok({ ...viewOf(id), warnings: [] } as Json, dry ? "ct_add" : undefined);
     }
     const next = Object.hasOwn(after, action) && call.method === "POST" ? after[action] : undefined;
     if (next === undefined) {
@@ -307,6 +347,7 @@ function changesetPages(): (call: Call) => Promise<Answer> {
     if (isCreated && action === "unschedule") created.get(id)!["publishAt"] = null;
     if (plan !== null) return { status: 200, body: { ...plan, changeset: viewOf(id) } as Json };
     const view = viewOf(id);
+    if (isCreated && action === "publish") for (const { row } of moved.get(id) ?? []) shared.published(row.id);
     if (isCreated && action === "publish") return { status: 200, body: { changeset: view, entries: [], dryRun: false, warnings: [] } as Json };
     if (isCreated && action === "request-review") return { status: 200, body: view as Json };
     return ok(view as Json);
@@ -342,6 +383,8 @@ type ListedRow = {
   locales: string[];
   parent: string | null;
   updatedAt: string;
+  /** Who edited it last (Ola when left out). */
+  by?: Json;
   deleted?: boolean;
   asset?: Json;
   fields?: { [key: string]: Json };
@@ -463,6 +506,7 @@ function libraryDirectory(): Map<string, ListedRow> {
       parent: typeof row["parent"] === "string" ? row["parent"] : null,
       updatedAt: typeof row["updatedAt"] === "string" ? row["updatedAt"] : ago(120),
       deleted: row["deleted"] === true,
+      ...(row["lastEdit"] !== undefined && row["lastEdit"] !== null ? { by: (row["lastEdit"] as Body)["by"] ?? null } : {}),
       ...(row["asset"] !== undefined && row["asset"] !== null ? { asset: row["asset"] } : {}),
     };
     if (!directory.has(id)) directory.set(id, entry);
@@ -583,16 +627,58 @@ export function libraryWorld(): Handler {
   });
   const statistics = createDemoStatistics("library");
   const review = changesetHost(changesets.newsletter);
-  const blossom = editable(assets, assetIds.blossom);
-  const gardenTalk = editable(editor, ids.gardenTalk);
-  const decisions = changesetPages();
   const assetIdSet = new Set<string>(Object.values(assetIds));
   const directory = libraryDirectory();
   const redirectStore = createRedirectStore({ titleOf: (id) => directory.get(id)?.title ?? null });
   for (const row of redirectStore.rows())
     directory.set(row.id, { id: row.id, type: "redirect", locale: null, title: row.title, status: row.status, site: "main", url: null, locales: [], parent: null, updatedAt: row.updatedAt, deleted: row.deleted, fields: row.fields });
   const directoryBase = directoryHost(directory);
-  const editableById = new Map<string, Handler>();
+  const editableById = new Map<string, Editable>();
+  /** Whose shared draft went into a changeset: not among the shared draft's edits any more. */
+  const inChangeset = new Set<string>();
+  const settle = (id: string, status: ListedRow["status"]) => {
+    const row = directory.get(id);
+    if (row === undefined) return;
+    row.status = status;
+    row.updatedAt = new Date().toISOString();
+    row.by = people.ola;
+    inChangeset.delete(id);
+  };
+  const follow = (id: string) => (what: "saved" | "published") => {
+    if (what === "published") settle(id, "published");
+    else settle(id, directory.get(id)?.status === "unpublished" ? "unpublished" : "changed");
+  };
+  const blossom = editable(assets, assetIds.blossom, follow(assetIds.blossom));
+  const gardenTalk = editable(editor, ids.gardenTalk, follow(ids.gardenTalk));
+  const decisions = changesetPages({
+    find: (id) => directory.get(id),
+    moveInto: (id, changeset) => {
+      const host = id === assetIds.blossom ? blossom : id === ids.gardenTalk ? gardenTalk : editableEntry(id);
+      host.moveInto(changeset);
+      inChangeset.add(id);
+    },
+    published: (id) => settle(id, "published"),
+  });
+  /** The shared draft's edits (entries.find by status, over every type), newest first. */
+  const editsOf = (status: string, mine: boolean): Json[] =>
+    [...directory.values()]
+      .filter((row) => !row.deleted && !inChangeset.has(row.id) && (status === "draft" ? row.status === "unpublished" : row.status === status))
+      .map((row): Body => ({
+        id: row.id,
+        type: row.type,
+        locale: row.locale,
+        title: row.title,
+        status: row.status,
+        site: row.site,
+        url: row.url,
+        locales: row.locales,
+        parent: row.parent,
+        updatedAt: row.updatedAt,
+        lastEdit: { at: row.updatedAt, by: row.by ?? people.ola },
+        leases: [],
+      }))
+      .filter((row) => !mine || ((row["lastEdit"] as Body)["by"] as Body)["id"] === people.ola.id)
+      .sort((a, b) => String(b["updatedAt"]).localeCompare(String(a["updatedAt"])));
   const uploads = new Map<string, Row>();
   const createdIds = new Set<string>();
   const treeRows = new Map<string, Row>();
@@ -845,10 +931,10 @@ export function libraryWorld(): Handler {
     const children = (childOrder.get(root) ?? []).map((nodeId) => nodeJson(nodeId, 1));
     return { status: 200, body: { site: "main", changeset: layer, items: [nodeJson(root, 0), ...children] as Json[], next: null } };
   };
-  const editableEntry = (id: string): Handler => {
+  const editableEntry = (id: string): Editable => {
     let host = editableById.get(id);
     if (!host) {
-      host = editable(directoryBase, id);
+      host = editable(directoryBase, id, follow(id));
       editableById.set(id, host);
     }
     return host;
@@ -972,6 +1058,9 @@ export function libraryWorld(): Handler {
         }));
       return { status: 200, body: { items: items as Json[], next: null } };
     }
+    const status = url.searchParams.get("status");
+    if (path === "/entries" && call.method === "GET" && (status === "draft" || status === "changed") && url.searchParams.getAll("type").length === 0 && !url.searchParams.get("changeset"))
+      return { status: 200, body: { items: editsOf(status, url.searchParams.get("editedBy") === "me"), next: null } };
     if (path === "/entries" && call.method === "GET") {
       const base = (await tree(call)) ?? { status: 200, body: { items: [], next: null } };
       const list = bodyOf(base) as Body | null;

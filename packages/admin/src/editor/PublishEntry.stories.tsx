@@ -1,0 +1,174 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useMemo, useState } from "react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
+import type { Answer, Handler, Json } from "../../testing/fakeHost.js";
+import { accessOf } from "../../testing/fakeHost.js";
+import { ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
+import { useI18n } from "../i18n/i18n.js";
+import { readForm } from "../model/form.js";
+import { PublishEntryDialog } from "./PublishEntry.js";
+
+const BASE = "/api/authoring/v1";
+const CHANGESET = "0195f3b0-1a2b-7c3d-8e4f-00000000c0a1";
+const INGRID = "0195f3b0-0000-7000-8000-0000000000a2";
+
+type Row = { id: string; type: string; title: string; status: string; minutes: number; by: Json; mine: boolean };
+const rows: Row[] = [
+  { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", status: "changed", minutes: 5, by: people.ola, mine: true },
+  { id: ids.hours, type: "landingPage", title: "Opening hours", status: "changed", minutes: 40, by: people.ola, mine: true },
+  { id: INGRID, type: "author", title: "Ingrid Berg", status: "unpublished", minutes: 60 * 20, by: people.ola, mine: true },
+  { id: ids.about, type: "landingPage", title: "About us", status: "changed", minutes: 18, by: people.nora, mine: false },
+  { id: ids.volunteer, type: "landingPage", title: "Volunteer with us", status: "unpublished", minutes: 60 * 3, by: people.claude, mine: false },
+];
+const changed: { [entry: string]: string[] } = { [ids.gardenTalk]: ["summary", "starts"], [ids.hours]: ["title"], [INGRID]: ["name"], [ids.about]: ["title"], [ids.volunteer]: ["title"] };
+
+const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"];
+
+const refusal = (reason: string, title: string, detail: string, errors: Json = []): Answer => ({ status: reason === "approvalRequired" ? 403 : 422, body: { type: "about:blank", title, status: 422, code: "refused", reason, detail, hint: null, errors } });
+
+interface Options {
+  /** The opened entry's dry run. */
+  opened?: "approval" | "nothing" | "refused";
+  /** Someone holds an edit lease on it. */
+  leased?: boolean;
+  /** Moving the second entry fails. */
+  fails?: boolean;
+}
+
+/** The library with unpublished edits by Ola and by others, and a changeset that takes what is ticked. */
+function publishHost({ opened, leased, fails }: Options = {}): Handler {
+  const library = libraryHost();
+  let title = "";
+  const view = (): Json => ({ id: CHANGESET, title, description: null, kind: "named", state: "open", owner: people.ola, publishAt: null, version: 1, contentHash: "sha256:1", createdAt: ago(0), updatedAt: ago(0), publishedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [] });
+  return (call) => {
+    const url = new URL(call.path, "https://library.example.com");
+    const path = url.pathname.slice(BASE.length);
+    if (path === "/access") return { status: 200, body: accessOf({ operations }) };
+    if (path === "/entries" && call.method === "GET") {
+      const status = url.searchParams.get("status") === "draft" ? "unpublished" : "changed";
+      const items = rows
+        .filter((r) => r.status === status && (url.searchParams.get("editedBy") !== "me" || r.mine))
+        .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [] }));
+      return { status: 200, body: { items, next: null } };
+    }
+    const entry = /^\/entries\/([^/]+)\/publish$/.exec(path)?.[1];
+    if (entry !== undefined) {
+      const first = entry === ids.gardenTalk;
+      if (first && opened === "approval") return refusal("approvalRequired", "Approval required", "Publishing on this site needs an approved changeset.");
+      if (first && opened === "refused")
+        return refusal("validationFailed", "The entry can't be published", "One field needs a value.", [{ pointer: "/fields/place", code: "required", message: "Place is required.", entry, locale: "en" }]);
+      const nothing = first && opened === "nothing";
+      return {
+        status: 200,
+        headers: { "aronia-confirm-token": "ct_1" },
+        body: {
+          entry: null,
+          changes: nothing ? [] : (changed[entry] ?? []).map((at) => ({ path: at, before: null, after: "New" })),
+          warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : [],
+          published: { version: "v2", number: 2, locales: ["en"], parts: [{ locale: "en", version: "v2", number: 2 }], routes: first ? [{ site: "main", locale: "en", path: "/garden-talk-in-april" }] : [] },
+        },
+      };
+    }
+    const read = rows.find((r) => path === `/entries/${r.id}`);
+    if (read && call.method === "GET")
+      return { status: 200, body: { id: read.id, type: read.type, locale: "en", sys: { site: "main", version: null, revision: 1, status: read.status, title: read.title, url: null, locales: ["en"], createdAt: ago(9000), updatedAt: ago(read.minutes), publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { title: read.title } } };
+    if (path === "/changesets" && call.method === "POST") {
+      title = String((call.body as { title: string }).title);
+      return { status: 201, body: view() };
+    }
+    if (path === `/changesets/${CHANGESET}/entries`) {
+      const dry = url.searchParams.get("dryRun") === "true";
+      const own = (call.body as { entry: string }).entry;
+      if (fails && !dry && own !== ids.gardenTalk) return refusal("entriesBusy", "The entries are busy", "Someone else is publishing many entries.");
+      const warnings: Json = leased && own === ids.gardenTalk ? [{ code: "leasedBy", path: null, message: "Nora Berg is editing the shared draft (English).", count: null, entries: null }] : [];
+      return { status: 200, headers: { "aronia-confirm-token": "ct_2" }, body: { ...(view() as { [key: string]: Json }), warnings } };
+    }
+    return library(call);
+  };
+}
+
+function PublishPage() {
+  const [open, setOpen] = useState(true);
+  const { lang } = useI18n();
+  const model = useMemo(() => readForm(manifest as Parameters<typeof readForm>[0], lang), [lang]);
+  return (
+    <StoryRouter path={`/entries/${ids.gardenTalk}`}>
+      <PublishEntryDialog isOpen={open} onOpenChange={setOpen} target={{ entry: ids.gardenTalk }} site="main" model={model} type={model.types.get("eventPage")!} title="Garden talk in April" onReleased={() => undefined} />
+    </StoryRouter>
+  );
+}
+
+const dialog = () => within(document.body);
+async function press(testId: string) {
+  const button = await dialog().findByTestId<HTMLButtonElement>(testId);
+  await waitFor(() => expect(button.disabled).toBe(false));
+  await userEvent.click(button);
+}
+async function tick(entry: string) {
+  const row = await waitFor(() => {
+    const found = dialog().getAllByTestId("publish-row").find((r) => r.dataset["entry"] === entry);
+    if (!found) throw new Error("It isn't listed yet.");
+    return found;
+  });
+  await userEvent.click(within(row).getByRole("checkbox"));
+  await waitFor(() => expect(row.dataset["state"]).toBe("ready"));
+}
+
+/**
+ * Publishing from the entry editor: the opened entry ticked, the person's other unpublished edits and others' under it,
+ * and for each ticked one what publishing it does or why it can't. Several go out together through a changeset, which is
+ * also how they are scheduled and sent for approval.
+ */
+const meta = {
+  title: "Editor/Publish",
+  component: PublishPage,
+  parameters: { fakeHost: publishHost() },
+} satisfies Meta<typeof PublishPage>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const OnePage: Story = {};
+
+export const Several: Story = {
+  play: async () => {
+    await tick(ids.hours);
+    await tick(INGRID);
+  },
+};
+
+export const NothingToPublish: Story = { parameters: { fakeHost: publishHost({ opened: "nothing" }) } };
+
+/** A problem, linked to its field: the entry comes unticked, and the others can still go. */
+export const Refused: Story = { parameters: { fakeHost: publishHost({ opened: "refused" }) } };
+
+/** Where the person may not publish directly, asking for approval is the main action. */
+export const NeedsApproval: Story = { parameters: { fakeHost: publishHost({ opened: "approval" }) } };
+
+export const AskForApproval: Story = { play: () => press("publish-ask") };
+
+export const Schedule: Story = {
+  play: async () => {
+    await tick(ids.hours);
+    await press("publish-schedule");
+  },
+};
+
+/** Someone else is editing what would move. */
+export const Leased: Story = {
+  parameters: { fakeHost: publishHost({ leased: true }) },
+  play: async () => {
+    await tick(ids.hours);
+    await press("publish-confirm");
+  },
+};
+
+/** A step failed: what was made stays, and trying again goes on from there. */
+export const StoppedHalfway: Story = {
+  parameters: { fakeHost: publishHost({ fails: true }) },
+  play: async () => {
+    await tick(ids.hours);
+    await press("publish-confirm");
+  },
+};

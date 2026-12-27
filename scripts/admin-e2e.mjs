@@ -394,8 +394,8 @@ try {
   // under a deleted one, phone width; screenshots in m14-b.
   if (runs("m14b")) files.push(...(await m14bFlow({ browser, host, storageState: state, out: m14bOut, dev: devToken, work, article: editor.article })));
   // 9j. M15-A: the Changesets section (create, add and remove, schedule in a time zone and unschedule, publish after a
-  // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, Request review from the
-  // shared draft where approval is needed, shared-draft-only entries in the library and the tree; screenshots in m15-a.
+  // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, approval asked for from
+  // the shared draft, several pages published together, shared-draft-only entries in the library and the tree; screenshots in m15-a.
   if (runs("m15a")) files.push(...(await m15aFlow({ browser, host, storageState: state, out: m15aOut, dev: devToken, passkeys: olaPasskeys })));
   // 9k. M15-B: People (list, invite in Norwegian, roles with configuration's read-only, a refusal, disable and enable),
   // the whole way in Norwegian as the person invited, reviewed and published in English, the schedule's zone names,

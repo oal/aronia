@@ -141,3 +141,10 @@ export function formatInZone(instant: Date | string, zone: string, lang: string)
     timeZoneName: "short",
   }).format(date);
 }
+
+/** The weekday of a date input's value ("Monday"), or "" when it isn't a date. */
+export function weekdayOf(date: string, lang: string): string {
+  const clock = parseWallClock(date, "12:00");
+  if (clock === null) return "";
+  return new Intl.DateTimeFormat(lang === "nb" ? "nb-NO" : "en-GB", { timeZone: "UTC", weekday: "long" }).format(Date.UTC(clock.year, clock.month - 1, clock.day, 12));
+}

@@ -9030,6 +9030,105 @@ select.input.native-select {
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* The entry's publish dialog: one column inside the dialog, which takes its keys. */
+.publish-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.publish-dialog .dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  outline: none;
+}
+.publish-dialog .dialog-body > * {
+  margin: 0;
+}
+.publish-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--space-2);
+}
+.publish-group > :is(ul, .notice) {
+  width: 100%;
+}
+.publish-group-title {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
+}
+.publish-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+.publish-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+}
+.publish-row + .publish-row {
+  border-top: 1px solid var(--border);
+}
+.publish-row .checkbox {
+  align-items: flex-start;
+  color: var(--text);
+}
+.publish-row .checkbox-box {
+  margin-top: 2px;
+}
+.publish-row-title {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+/* Under the title, past the tick. */
+.publish-row > :not(.checkbox) {
+  margin-left: calc(18px + var(--space-2));
+}
+.publish-row-about {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.publish-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+.publish-names {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--text);
+}
+.publish-stopped {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.publish-stopped > * {
+  margin: 0;
+}
+.publish-failed-at {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.schedule-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.schedule-date .input {
+  flex: 1 1 150px;
+}
+.schedule-weekday {
+  color: var(--text-2);
+}
 .publish-list {
   display: grid;
   gap: var(--space-2);
@@ -9089,6 +9188,9 @@ select.input.native-select {
 @media (max-width: 759px) {
   .schedule-fields {
     grid-template-columns: 1fr;
+  }
+  .publish-dialog .dialog-actions .button {
+    flex: 1 1 auto;
   }
   .publish-route {
     margin-left: 0;
