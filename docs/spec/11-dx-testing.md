@@ -500,6 +500,10 @@ makes its own gate script or lock.
   the defaults in the site model's manifest. It throws when the model has no content type or plain object from that
   assembly. `ContentModel.PackageObjects` gives it only the plain objects that come from packages, through their
   generated serializers.
+- `ContentPackageReleases.Compare(releasedManifest, currentManifest)` is the release check for a content package
+  ([10](10-platform.md#writing-a-content-package)): it reports changes a site's schema plan can't safely apply, and
+  refuses an empty baseline or current manifest. A test model that includes only the package writes its manifest; keep
+  the manifest of the latest release beside it as the baseline and move the baseline at a release, never before.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
