@@ -339,7 +339,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
         const genuine = await base(call);
         if (genuine !== undefined) return genuine;
       }
-      return ok(isCreated && action === "publish" ? ({ changeset: viewOf(id), entries: liveOf(id), dryRun: true, warnings: [] } as Json) : viewOf(id), token);
+      return ok(isCreated && action === "publish" ? ({ changeset: viewOf(id), entries: liveOf(id), dryRun: true, warnings: [] } as Json) : action === "schedule" ? ({ changeset: viewOf(id), warnings: [] } as Json) : viewOf(id), token);
     }
     const comment = typeof body["comment"] === "string" && body["comment"].length > 0 ? body["comment"] : null;
     const plan = base !== null && action === "publish" ? bodyOf(await base(call)) : null;
@@ -354,7 +354,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
     if (isCreated && action === "publish") for (const { row } of moved.get(id) ?? []) shared.published(row.id);
     if (isCreated && action === "publish") return { status: 200, body: { changeset: view, entries: liveOf(id), dryRun: false, warnings: [] } as Json };
     if (isCreated && action === "request-review") return { status: 200, body: view as Json };
-    return ok(view as Json);
+    return ok((action === "schedule" ? { changeset: view, warnings: [] } : view) as Json);
   };
 }
 

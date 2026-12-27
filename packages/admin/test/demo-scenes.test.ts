@@ -145,11 +145,24 @@ describe("the demonstration's scenes", () => {
     expect((await ask(host, "POST", `/changesets/${asked}/request-review`, {}))["state"]).toBe("in_review");
     const both = await make([second!]);
     await ask(host, "POST", `/changesets/${both}/schedule?dryRun=true`, { publishAt: "2027-03-01T08:00:00Z" });
-    expect((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["state"]).toBe("scheduled");
+    expect(((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["state"]).toBe("scheduled");
     await ask(host, "POST", `/changesets/${both}/unschedule`, {});
     expect(((await ask(host, "POST", `/changesets/${both}/publish`, {}))["changeset"] as Body)["state"]).toBe("published");
     expect(((await ask(host, "GET", `/entries/${second}`))["sys"] as Body)["status"]).toBe("published");
     expect((await ask(host, "POST", `/entries/${second}/publish?dryRun=true`, {}))["warnings"]).toMatchObject([{ code: "nothingToPublish" }]);
+  });
+
+  it("takes one of the journal's entries out of a scheduled changeset", async () => {
+    const host = demoHost().handler;
+    const edits = (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const id = String((await send(host, "POST", "/changesets", { title: "Together" })).body["id"]);
+    const [first, second] = edits.map((e) => String(e["id"]));
+    for (const entry of [first, second]) await ask(host, "POST", `/changesets/${id}/entries`, { entry: entry!, move: true });
+    await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect((await ask(host, "POST", `/changesets/${id}/unschedule`, {}))["state"]).toBe("open");
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove?dryRun=true`, {}))["entries"] as Body[]).length).toBe(1);
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove`, {}))["entries"] as Body[]).map((e) => e["id"])).toEqual([second]);
+    expect(((await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["entries"]).toHaveLength(1);
   });
 
   it("names the section a grant is limited to", async () => {

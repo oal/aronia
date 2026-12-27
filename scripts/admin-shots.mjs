@@ -37,8 +37,8 @@ export const E2E_FLOWS = {
   m16: { fns: ["tour", "identityShots", "editorTour", "sectionsTour"], article: true },
   editor: { fns: ["editorFlow"], article: true, always: true },
   "first-click": { fns: ["firstClickFlow"], news: true },
-  m12b: { fns: ["m12bFlow"], article: true, only: [] },
-  m12b2: { fns: ["m12b2Flow"], article: true, only: [] },
+  m12b: { fns: ["m12bFlow"], article: true },
+  m12b2: { fns: ["m12b2Flow"], article: true },
   m13a: { fns: ["m13aFlow"], article: true, only: [] },
   m13b: { fns: ["m13bFlow"], article: true, only: [] },
   m14a: { fns: ["m14aFlow"], article: true },
@@ -1639,33 +1639,36 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const versions = drawer.getByTestId("history-versions");
   await versions.locator("li").first().waitFor({ timeout: 15_000 });
   await drawer.getByText("Ola Nordmann").first().waitFor({ timeout: 5_000 });
-  const pick = (label) => drawer.locator(".select-field", { has: h.page.getByText(label, { exact: true }) }).locator(".select-button");
-  await pick("From").click();
-  await h.page.getByRole("option", { name: /^Published #\d+ \(English\)/ }).last().click();
-  await pick("To").click();
-  await h.page.getByRole("option", { name: /^Saved version #\d+ \(English\)/ }).first().click();
-  const diff = drawer.getByTestId("history-diff");
-  await diff.locator(".part").first().waitFor({ timeout: 15_000 });
-  await check(h.page, h.errors, "history (en, light, desktop)");
-  await shoot(h.page, "history-diff-en-light-desktop");
-  ok("the history listed versions with names, and showed the diff between two versions");
+  const oldest = versions.locator('li[data-kind="published"]').filter({ hasText: "English" }).last();
+  await oldest.getByTestId("history-pick").click();
+  await h.page.getByTestId("version-stage").waitFor({ timeout: 15_000 });
+  await h.page.getByTestId("version-note").getByText("Published").waitFor({ timeout: 5_000 });
+  await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).waitFor({ timeout: 15_000 });
+  const differs = oldest.getByTestId("history-differs");
+  await differs.getByTestId("history-bring-back").first().waitFor({ timeout: 15_000 });
+  await check(h.page, h.errors, "an earlier version (en, light, desktop)");
+  await shoot(h.page, "earlier-version-en-light-desktop");
+  ok("the history listed versions with names, and showed the first one on the stage with what differs from the draft");
 
-  // 4. Restore the published English version: a dry run first, then the draft has its values and the form re-reads.
+  // 4. Bring back the published English version: one field with Undo, then all of it; the draft has its values and the form re-reads.
   const published = await asDev("GET", `entries/${article}/versions?limit=100`);
   const first = published.items.filter((v) => v.kind === "published" && v.locale === "en").at(-1) ?? fail("no published English version");
   const wanted = (await asDev("GET", `entries/${article}/versions/${first.id}`)).fields.summary;
-  await versions.locator('li[data-kind="published"]').filter({ hasText: "English" }).last().getByRole("button", { name: "Restore…" }).click();
-  const restore = h.page.getByTestId("restore-dialog");
-  await restore.getByTestId("restore-changes").waitFor({ timeout: 15_000 });
-  await check(h.page, h.errors, "restore (en, light, desktop)");
-  await shoot(h.page, "restore-en-light-desktop");
-  await restore.getByRole("button", { name: "Restore" }).click();
-  await restore.waitFor({ state: "detached", timeout: 15_000 });
-  await until("the restored summary isn't in the draft", async () => (await read(article)).summary === wanted);
+  // One field first, undone, and then all of it.
+  const draftSummary = (await read(article)).summary;
+  if (draftSummary === wanted) fail("the draft's summary is the published version's already, so bringing it back shows nothing");
+  await differs.getByRole("button", { name: "Bring back Summary" }).click();
+  await until("the summary alone wasn't brought back", async () => (await read(article)).summary === wanted);
+  await h.page.getByRole("button", { name: "Undo", exact: true }).click();
+  await until("undoing didn't put the draft's summary back", async () => (await read(article)).summary === draftSummary);
+  await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
+  await until("the version isn't in the draft", async () => (await read(article)).summary === wanted);
+  await h.page.getByTestId("version-stage").waitFor({ state: "detached", timeout: 15_000 });
+  await shoot(h.page, "brought-back-en-light-desktop");
   await openDrawer(h.page);
   await until("the form didn't re-read after restoring", async () => (await h.page.locator('[data-path="summary"] textarea').inputValue()) === wanted);
   await h.context.close();
-  ok("Restore showed what the published version changes, then wrote it into the draft; the form re-read it");
+  ok("Bring back wrote one field into the draft, Undo put it back, and then the whole version came back; the form re-read it");
 
   // 5. Discard the about page's English draft: the dry run lists what goes; then the form shows what is published.
   await a.refreshes.settled("the about page's preview before opening it again");
@@ -1843,10 +1846,10 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
     ops: [{ op: "insert", path: "sections", value: { type: "quote", fields: { text: "Prune for light and air.", attribution: "Ingrid Berg" } } }],
   });
 
-  // 1. The history's diff against that version, in English and in Norwegian (light): labelled, no keys.
+  // 1. What differs from that version, in English and in Norwegian (light): labelled, no keys.
   const labels = {
-    en: { compare: "Compare with this draft", expect: ["Search engines", "Hide from search engines", "Banner", "Quote", "Book a winter pruning course"] },
-    nb: { compare: "Sammenlign med utkastet", expect: ["Søkemotorer", "Skjul for søkemotorer", "Banner", "Sitat", "Book a winter pruning course"] },
+    en: { expect: ["Search engines", "Hide from search engines", "Banner", "Quote", "Book a winter pruning course"] },
+    nb: { expect: ["Søkemotorer", "Skjul for søkemotorer", "Banner", "Sitat", "Book a winter pruning course"] },
   };
   for (const lang of ["en", "nb"]) {
     const h = await open({ lang, device: "tall" });
@@ -1856,30 +1859,26 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
     const drawer = h.page.getByTestId("history");
     const row = drawer.getByTestId("history-versions").locator("li").filter({ hasText: note }).first();
     await row.waitFor({ timeout: 15_000 });
-    await row.getByRole("button", { name: labels[lang].compare }).click();
-    const diff = drawer.getByTestId("history-diff");
+    await row.getByTestId("history-pick").click();
+    // A saved draft has no page, so the stage shows its text.
+    const diff = h.page.getByTestId("version-text");
     await diff.locator(".part").first().waitFor({ timeout: 15_000 });
-    for (const text of labels[lang].expect) await diff.getByText(text, { exact: false }).first().waitFor({ timeout: 10_000 }).catch(() => fail(`the history's diff (${lang}) doesn't show "${text}"`));
-    await noKeys(diff, `the history's diff (${lang})`);
+    for (const text of labels[lang].expect) await diff.getByText(text, { exact: false }).first().waitFor({ timeout: 10_000 }).catch(() => fail(`the version's differences (${lang}) don't show "${text}"`));
+    await noKeys(diff, `the version's differences (${lang})`);
+    await noKeys(row.getByTestId("history-differs"), `the list of what differs (${lang})`);
     await diff.locator('[data-field="seo"]').first().scrollIntoViewIfNeeded();
     await check(h.page, h.errors, `history diff (${lang}, light, desktop)`);
     await shoot(h.page, `history-diff-components-${lang}-light-desktop`);
 
-    // 2. The restore confirmation (English): what restoring that version changes, by the same labels. Cancelled.
+    // 2. The way back to the draft changes nothing.
     if (lang === "en") {
-      await row.getByRole("button", { name: "Restore…" }).click();
-      const restore = h.page.getByTestId("restore-dialog");
-      await restore.getByTestId("restore-changes").waitFor({ timeout: 15_000 });
-      await restore.getByText("Search engines").first().waitFor({ timeout: 10_000 });
-      await noKeys(restore, "the restore confirmation");
-      await check(h.page, h.errors, "restore confirmation (en, light, desktop)");
-      await shoot(h.page, "restore-components-en-light-desktop");
-      await restore.getByRole("button", { name: "Cancel" }).click();
-      await restore.waitFor({ state: "detached", timeout: 10_000 });
+      await h.page.getByTestId("version-close").click();
+      await h.page.getByTestId("version-stage").waitFor({ state: "detached", timeout: 10_000 });
+      if ((await read(article)).seo?.title !== "Winter pruning, step by step") fail("looking at a version changed the draft");
     }
     await h.context.close();
   }
-  ok("the history's diff and the restore confirmation named components, the object's fields and places by their labels, in English and Norwegian");
+  ok("an earlier version's differences and their list named components, the object's fields and places by their labels, in English and Norwegian");
 
   // 3. The review page's diff of a component change: Kari's changeset changes the banner's text and headline.
   const course = (await asKari("POST", "changesets", { title: "Course banner", description: "A clearer banner for the pruning course." })).id;
@@ -4279,6 +4278,9 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // 3. Scheduled in New York's time (shown in the browser's Oslo time too), then unscheduled.
   const when = new Date(Date.now() + 10 * 24 * 3600_000);
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(when);
+  await asOla("POST", `changesets/${spring}/entries`, { entry: hours, from: "published" });
+  await asOla("PATCH", `entries/${hours}`, { changeset: spring, locale: "en", set: { heading: "Spring opening hours, extended" } });
+  await a.page.reload();
   await reviewAct(a.page, "manage-schedule");
   const schedule = a.page.getByTestId("schedule-dialog");
   await schedule.getByTestId("schedule-zone").selectOption("America/New_York");
@@ -4294,6 +4296,20 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const inNewYork = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
   if (inNewYork !== `${day}, 09:00`) fail(`the changeset is scheduled for ${at} (${inNewYork} in New York), not ${day} 09:00 there`);
   await a.page.getByTestId("publish-at").waitFor({ timeout: 15_000 });
+
+  // One entry taken out while it is scheduled: what will happen first, then off the schedule, out, and scheduled for the same time.
+  await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours, extended" }).click();
+  await a.page.getByRole("button", { name: "Take Spring opening hours, extended out of the schedule" }).click();
+  const takeOut = a.page.getByTestId("take-out-dialog");
+  await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
+  await check(a.page, a.errors, "take out of the schedule");
+  await shoot(a.page, "take-out-en-light-desktop");
+  await takeOut.getByTestId("take-out-confirm").click();
+  await takeOut.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`taking the entry out stopped: ${await takeOut.innerText()}`));
+  const after = await changesetOf(spring);
+  if (after.state !== "scheduled" || after.publishAt !== at || after.entries.some((e) => e.id === hours)) fail(`after taking the entry out, the changeset is ${after.state} for ${after.publishAt} with ${after.entries.length} entries`);
+  await a.page.getByTestId("compare-done").waitFor({ timeout: 10_000 });
+  ok("one entry came out of the scheduled changeset, and the rest is scheduled for the same time");
   await reviewAct(a.page, "manage-unschedule");
   await waitState(spring, "open", "after unscheduling");
   ok(`scheduled for 09:00 in New York (${at}), shown in Oslo time too, then unscheduled`);
