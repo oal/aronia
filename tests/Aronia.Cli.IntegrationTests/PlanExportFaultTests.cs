@@ -852,7 +852,7 @@ public sealed class PlanExportFaultTests
             ["nb"] = (await GetAsync(cli, id, "nb"))["fields"]!.ToJsonString(),
             ["de"] = (await GetAsync(cli, id, "de"))["fields"]!.ToJsonString(),
         };
-        (await cli.RunAsync("apply", plan)).Ok();
+        await NothingChangesAsync(cli, plan);
         Assert.Equal("[\"de\",\"nb\"]", (await GetAsync(cli, id))["sys"]!["locales"]!.ToJsonString());
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;

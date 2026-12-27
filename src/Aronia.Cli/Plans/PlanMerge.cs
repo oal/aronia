@@ -324,6 +324,7 @@ internal static class PlanMerge
                     }
                 }
             }
+            var localeChanged = false;
             if (before is not null)
             {
                 var planned = before.TryGetPropertyValue("locale", out var plannedLocale) ? PlanWriters.Text(plannedLocale) : null;
@@ -340,6 +341,7 @@ internal static class PlanMerge
                         if (chosen is not null)
                         {
                             step["locale"] = chosen;
+                            localeChanged = !string.Equals(chosen, planWriters.LocaleOf(planned), StringComparison.OrdinalIgnoreCase);
                         }
                     }
                 }
@@ -512,6 +514,23 @@ internal static class PlanMerge
                 field.Kind == "blob" && PlanWriters.BlobShaWithoutName(node) is { } sha
                     ? PlanWriters.WithBlobName(node, blobNames.GetValueOrDefault(sha))
                     : node;
+            if (localeChanged)
+            {
+                // The plan's create step names another locale now: take the site's values for that locale, keeping the
+                // plan's own form for fields that still say the same.
+                foreach (var (name, hostValue) in hostCreateFields)
+                {
+                    if (entry.Type.Fields.FirstOrDefault(f => f.Key == name) is not { } field)
+                    {
+                        continue;
+                    }
+                    var rawKey = createFields.Select(p => p.Key)
+                        .FirstOrDefault(key => planWriters.ReadKey(key) is { Whole: true } known && known.Field.Key == field.Key) ?? name;
+                    var had = createFields.ContainsKey(rawKey);
+                    createFields[rawKey] = mapper.MapField(hostValue, had ? createFields[rawKey] : null, had, field,
+                        $"{id}.create.{rawKey}", hostCreateLocale);
+                }
+            }
             planWriters.Merge(writers, hostValues, mapper, id, Fallback, NormalizeBlob);
 
             if (createHadFields || createFields.Count > 0)
