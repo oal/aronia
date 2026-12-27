@@ -624,8 +624,8 @@ public sealed class PlanExportFaultTests
 
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
-        Assert.Contains(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!),
-            w => w.Contains(asset, StringComparison.Ordinal) && w.Contains("nb", StringComparison.Ordinal));
+        Assert.Contains($"The asset {asset} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.",
+            export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!));
         Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
     }
 
@@ -852,14 +852,12 @@ public sealed class PlanExportFaultTests
         var export = (await cli.RunAsync("export", "--into", plan)).Ok();
 
         var warnings = export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!).ToList() ?? [];
+        Assert.Contains($"The asset {asset} has a 'nb' translation with no text, which a plan only creates with a value, so the plan leaves it out.", warnings);
         var sourceLocales = (await GetAsync(cli, asset))["sys"]!["locales"]!.ToJsonString();
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
         await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
-        var targetLocales = (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString();
-        Assert.True(
-            sourceLocales == targetLocales || warnings.Any(w => w.Contains("nb", StringComparison.Ordinal) || w.Contains("imag", StringComparison.OrdinalIgnoreCase)),
-            $"source locales {sourceLocales}, target locales {targetLocales}; warnings: {string.Join(" | ", warnings)}\nplan:\n{await File.ReadAllTextAsync(plan, Ct)}");
+        Assert.NotEqual(sourceLocales, (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
     }
 }
