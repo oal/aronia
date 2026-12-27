@@ -16,6 +16,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
 import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Stream } from "../../model/today.js";
+import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
 import type { FormModel } from "../../model/form.js";
@@ -312,13 +313,14 @@ function EntryRow({ entry }: { entry: Entry }) {
   const { sites, scope } = useSite();
   const { locale, status } = editedIn(entry);
   const pick = (event: MouseEvent) => {
-    if (changeset === null || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    toSharedDraft();
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    askForCaret(entry.id, "end");
+    if (changeset !== null) toSharedDraft();
   };
   const where = sites.length > 1 && (scope === null || entry.site === null) ? (entry.site === null ? t("site.shared") : siteLabelOf(sites, entry.site, lang)) : null;
   return (
     <li className="today-row">
-      <Link to="/entries/$id" params={{ id: entry.id }} search={locale ? { locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick}>
+      <Link to="/entries/$id" params={{ id: entry.id }} search={{ ...(locale ? { locale } : {}), mode: "edit" }} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick}>
         <Face icon="pencil" />
         <RowText title={entry.title ?? t("entry.untitled")}>
           <span>{t(status === "unpublished" ? "today.notPublished" : "today.unpublishedEdits")}</span>

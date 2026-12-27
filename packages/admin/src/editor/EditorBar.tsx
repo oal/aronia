@@ -1,6 +1,7 @@
 // What an entry puts in the bar (docs/spec/13-admin.md#the-bar): its modes as one joined control, who else is editing it and
 // its save state, the button for the drawer, the main action, and the rest in the "…" menu. Presentational: the editor
 // gives each what to show and what it does.
+import { Link } from "@tanstack/react-router";
 import type { Ref } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { Icon, type IconName } from "../components/icons.js";
@@ -107,7 +108,9 @@ export type MainAction =
   | { kind: "publish"; label: string; /** What a phone has room for. */ short: string; icon: IconName; disabled?: boolean }
   /** Something stops it: how much, and the press goes to it. */
   | { kind: "fix"; count: number }
-  | { kind: "nothing" };
+  | { kind: "nothing" }
+  /** Someone else has it now, for approval: the way to what was asked. */
+  | { kind: "request"; changeset: string };
 
 export function EntryActions({
   drawer,
@@ -164,6 +167,13 @@ export function EntryActions({
             {t("bar.nothing.short")}
           </span>
         </span>
+      ) : main.kind === "request" ? (
+        <Link to="/changesets/$id" params={{ id: main.changeset }} className="button button-secondary" data-testid="editor-request">
+          <span className="bar-long">{t("approval.seeRequest")}</span>
+          <span className="bar-short" aria-hidden="true">
+            {t("approval.seeRequest.short")}
+          </span>
+        </Link>
       ) : main.kind === "fix" ? (
         <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
           {t("bar.fix", { count: main.count })}

@@ -33,6 +33,7 @@ import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
 import { useTextTools } from "./toolsSlot.js";
+import { OnSite } from "../onSite.js";
 import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
@@ -446,6 +447,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 toolbarRef={toolbarRef}
                 onLink={() => openLinkRef.current()}
                 onInsertComponent={insert}
+                aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
               />,
             )}
         <EditorContent editor={editor} className="rt-content" />

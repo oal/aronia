@@ -22,9 +22,11 @@ import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form
 import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, pathOf } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
+import { hasRichText, placeToWrite } from "../model/writing.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
+import { useCaretWish, writeAt } from "./caret.js";
 import { takeCreated } from "./created.js";
 import { DiscardDialog } from "./Discard.js";
 import { EntryActions, Holders, SaveIndicator, type BarMenuItem, type MainAction } from "./EditorBar.js";
@@ -44,7 +46,9 @@ import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
 import { usePreviewPages } from "./preview/PreviewPane.js";
+import { PublishedValues } from "./onSite.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
+import { ToolsInField } from "./richtext/toolsSlot.js";
 import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import { handedOver, partKey, received, waitingFor } from "./handOver.js";
@@ -52,9 +56,10 @@ import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedPr
 import { UnfinishedContext, useUnfinishedIn } from "./unfinished.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
+import { ApprovalNote, useApproval } from "./WaitingForApproval.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
-import { PublishEntryDialog, publishActionFor, type Released } from "./PublishEntry.js";
+import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
 import { useReleasedToast } from "./publish/released.js";
 import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
@@ -132,7 +137,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     toast.say(released);
     if (!released.entries.includes(entry.data?.id ?? id)) return;
     if (released.kind === "published") await reload();
-    else await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id } });
+    // Asked for approval, there is nothing more to do here: the page as it will be.
+    else await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id, ...(released.kind === "asked" ? { mode: "browse" as const } : {}) } });
   });
   useDocumentTitle(entry.data?.sys.title ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
@@ -512,6 +518,17 @@ function Editor({
     revealPath(path);
   };
 
+  // Asked to go on writing here, or just made: the caret goes where the writing does.
+  const startWriting = useLatest((where: "end" | "empty") => {
+    const place = placeToWrite(model, type, session.values, where, ctx.readOnlyFields);
+    if (place === null) return;
+    writeAt(place, (path) => {
+      if (!formOnStage) drawer.show("fields");
+      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
+    });
+  });
+  useCaretWish(target.entry, ownStage !== null && mode === "edit" && !readOnly && !frame.pending && focusField === null, startWriting);
+
   // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
   const onFollow = (to: URL) => {
     const locale = to.searchParams.get("locale");
@@ -643,7 +660,8 @@ function Editor({
         : null,
     [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
   );
-  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane }), [setChrome, ownStage, mode, modes, pane]);
+  const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly;
+  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, tools }), [setChrome, ownStage, mode, modes, pane, tools]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const mayHistory = mayRun(access.data, "entries.versions");
@@ -665,9 +683,22 @@ function Editor({
   const toFix = waits.length + (checkCurrent ? problems.length : 0);
   const nothing =
     target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
+  // With an editor: what the person asked is a step from here, unless they can publish without being approved.
+  const approval = useApproval(target.changeset);
+  const theirRequest = approval?.mine === true && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
+  // An edit after the approval drops it (the core's rule): the changeset is read again once, rather than half a minute later.
+  const approvedAt = useRef<number | null>(null);
+  const isApproved = approval?.state === "approved";
+  useEffect(() => {
+    const before = approvedAt.current;
+    approvedAt.current = isApproved ? sys.revision : null;
+    if (isApproved && before !== null && before !== sys.revision) void queries.invalidateQueries({ queryKey: ["changeset", target.changeset, "get"] });
+  }, [isApproved, sys.revision, queries, target.changeset]);
   const main: MainAction | null =
     toFix > 0 && !readOnly
       ? { kind: "fix", count: toFix }
+      : theirRequest && target.changeset
+        ? { kind: "request", changeset: target.changeset }
       : publishAction === null
         ? null
         : nothing
@@ -731,6 +762,7 @@ function Editor({
             />
           </BarSlot>
           {createPortal(<StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} model={model} type={type} />, frame.strip)}
+          {target.changeset === null ? null : createPortal(<ApprovalNote changeset={target.changeset} canWrite={canWrite} link={main?.kind !== "request"} />, frame.strip)}
         </>
       )}
       {createPortal(
@@ -757,7 +789,9 @@ function Editor({
               }}
             >
               <UnfinishedContext.Provider value={addUnfinished}>
-                {ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
+                <PublishedValues on={tools && formOnStage} target={target} sys={sys} type={type} shape={session.buffer.shape}>
+                  <ToolsInField when={!formOnStage}>{ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}</ToolsInField>
+                </PublishedValues>
               </UnfinishedContext.Provider>
             </form>
           </div>

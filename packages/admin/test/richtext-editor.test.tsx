@@ -197,7 +197,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const toolbarOf = (name: RegExp) => screen.getByRole("toolbar", { name });
+/** A text's tools, which stand in the strip over the bar while it has the caret. */
+function toolbarOf(name: RegExp): HTMLElement {
+  const there = screen.queryByRole("toolbar", { name });
+  if (there) return there;
+  const text = screen.getAllByRole("textbox", { name }).find((el) => el.classList.contains("ProseMirror"))!;
+  act(() => text.focus());
+  return within(screen.getByTestId("text-tools")).getByRole("toolbar", { name });
+}
 
 describe("the rich-text editor", () => {
   it("shows the stored text, labelled and described by its field, with a toolbar of only what the field allows", async () => {

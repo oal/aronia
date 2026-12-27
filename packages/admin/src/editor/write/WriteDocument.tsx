@@ -483,7 +483,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     // A click outside (not on its chip, nor in a menu or picker the editor opened) closes it, focus staying where it went.
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target || el?.contains(target) || anchorOf.current()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover")) return;
+      if (!target || el?.contains(target) || anchorOf.current()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover, .editor-tools")) return;
       close.current(false);
     };
     document.addEventListener("pointerdown", onDown, true);

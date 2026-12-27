@@ -104,7 +104,7 @@ export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean
         >
           {working.agent ? <Icon name="spark" className="working-spark" /> : working.writable ? null : <Icon name="alert" />}
           <span className="working-label">
-            <span className="working-goes">{t("working.goesTo")}</span> <span className="working-name">{working.title}</span>
+            <span className="working-goes">{t(working.state === "in_review" ? "working.withEditor" : working.state === "approved" ? "working.approved" : "working.goesTo")}</span> <span className="working-name">{working.title}</span>
           </span>
           <Icon name="chevronDown" className="working-chevron" />
         </AriaButton>
