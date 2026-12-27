@@ -51,3 +51,4 @@
 - **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
   or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
   in the tree and visibility notes of [Query](../../Query/AGENTS.md).
+- Matched-list writes settle keys for a whole list before carrying in `MatchedLists.PrepareKeys` (called from `Drafts.Prepare`), and a new item reuses the texts of an item with the same key and type in the other language before the write. Change both together when adding a write path.
