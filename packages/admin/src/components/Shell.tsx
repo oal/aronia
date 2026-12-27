@@ -44,7 +44,8 @@ export function Frame({ children }: { children: ReactNode }) {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   const { slots, slotRef } = useSlots();
-  const waits = useAssistantIfAny()?.waits ?? null;
+  const assistant = useAssistantIfAny();
+  const waits = assistant?.waits ?? null;
   const waitsWords = useWaitsWords(waits);
   const [searching, setSearching] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -66,8 +67,10 @@ export function Frame({ children }: { children: ReactNode }) {
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
   // changeset no longer takes edits (its alert over the bar says so).
   const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";
-  // Over the page: nothing behind the panel takes the focus or a press until it closes.
-  const covers = panel.open && !panel.beside;
+  // Over the page: nothing behind the panel takes the focus or a press until it closes. While the person points at the page
+  // for the assistant, the panel gives way to its one line at the bottom, and the page takes the press.
+  const pointing = panel.open && panel.tab === "assistant" && assistant?.pointer?.pointing === true;
+  const covers = panel.open && !panel.beside && !pointing;
   const { setOpen } = panel;
   const close = useCallback(() => {
     setOpen(false);
@@ -102,7 +105,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked } }), [slots, shownTab, lend, show, picked]);
   return (
     <ShellContext.Provider value={controls}>
-      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"}>
+      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
         <a className="skip-link" href="#main" inert={covers}>
           {t("shell.skip")}
         </a>

@@ -523,6 +523,18 @@ html:has(.bar) {
     display: none;
   }
 }
+/* Pointing at the page for the assistant: where the panel lies over the page, only its line on how stays, over the bar. */
+@media (max-width: 1179.98px) {
+  .app[data-pointing] .side-panel {
+    top: auto;
+    width: 100%;
+    border-top: 1px solid var(--border-strong);
+    border-right: 0;
+  }
+  .app[data-pointing] :is(.panel-tabs, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
+    display: none;
+  }
+}
 /* The tabs as one control: the chosen one raised on its ground. */
 .split-tabs.panel-tabs {
   flex: none;

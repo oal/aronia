@@ -459,6 +459,28 @@ describe("pointing beside the editor's pane", () => {
   });
 });
 
+describe("pointing where the panel lies over the page", () => {
+  it("gives way to the page while the person points, and covers it again after", async () => {
+    (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 390, height: 844 });
+    const { fake } = host();
+    open(fake, at(null));
+    await screen.findByTestId("editor-drawer-toggle");
+    const iframe = await frame();
+    fromSite(iframe, ready());
+    fireEvent.click(screen.getByTestId("panel-toggle"));
+    fireEvent.click(await screen.findByTestId("panel-tab-assistant"));
+    const stage = () => iframe.closest("[inert]");
+    expect(stage()).not.toBeNull();
+    fireEvent.click(await screen.findByTestId("assistant-point"));
+    await screen.findByTestId("assistant-pointing");
+    expect(stage()).toBeNull();
+    expect(screen.getByTestId("panel").hidden).toBe(false);
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" }, false);
+    expect((await screen.findByTestId("assistant-pointed")).textContent).toContain("Heading on Hello");
+    expect(stage()).not.toBeNull();
+  });
+});
+
 describe("pointing's helpers", () => {
   const model = readForm(manifest, "en");
   it("finds a field by its path, into components and lists by key", () => {
