@@ -87,8 +87,6 @@ function slashEntries(own: readonly SlashEntry[], elsewhere: Elsewhere | null, p
   ];
 }
 
-/** A transaction that puts a value from outside into the editor (not the person's edit: not written back, not undone). */
-
 /**
  * Which events a component's node view keeps from the editor: everything in its form (inputs, pickers, a rich-text
  * field of its own) and its buttons. A drag from its handle (or its header) is the editor's: ProseMirror moves the node

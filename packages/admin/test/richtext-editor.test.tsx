@@ -526,8 +526,8 @@ describe("the rich-text editor", () => {
   });
 
   /** Another person's change to the text, which comes with the answer to a save of the heading, once `arrive` is called. */
-  const others = (after: Json) => {
-    let note: Json = doc(p(text("A note.")));
+  const others = (after: Json, before: Json = doc(p(text("A note.")))) => {
+    let note = before;
     const saved = deferred<void>();
     const fake = host({
       read: (locale) => (locale === "en" ? entryBody("en", { ...start(), note }, 3) : undefined),
@@ -588,6 +588,49 @@ describe("the rich-text editor", () => {
     fireEvent.click(picker.getByRole("button", { name: "Close" }));
     await gone();
     expect(editor.getJSON().content).toEqual([p(text("Theirs."))]);
+  });
+
+  const leads = (href: string): Json => ({ type: "link", attrs: { kind: "external", href } });
+  const linkedTo = (...marks: Json[]) => doc(p(text("A "), marks.length > 0 ? text("note", marks) : text("note"), text(".")));
+  it.each([
+    ["changed the address", linkedTo(leads("https://a.example")), 5, linkedTo(leads("https://b.example"))],
+    ["removed the link", linkedTo(leads("https://a.example")), 5, doc(p(text("A note.")))],
+    ["linked the chosen words", doc(p(text("A note."))), { from: 3, to: 7 }, linkedTo(leads("https://b.example"))],
+    ["linked one of them", doc(p(text("A note."))), { from: 1, to: 7 }, linkedTo(leads("https://b.example"))],
+  ] as const)("takes the words for changed when someone else %s, and keeps their change", async (_what, before, selection, after) => {
+    const { fake, typeHeading, arrive } = others(after, before);
+    await open(fake);
+    const { editor } = editorOf("note");
+    typeHeading();
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(selection);
+    });
+    const picker = await pressLink();
+    await arrive();
+    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else changed the text here/);
+    expect(picker.queryByRole("button", { name: "Save options", hidden: true })).toBeNull();
+    fireEvent.click(picker.getByRole("button", { name: "Close" }));
+    await gone();
+    const link = JSON.stringify(editor.getJSON()).match(/https:[^"]*/g);
+    expect(link).toEqual(JSON.stringify(after).match(/https:[^"]*/g));
+  });
+
+  it("keeps the words when only the title of the page they lead to is read again", async () => {
+    await open(withNote(linkedTo(toOther())));
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(5);
+    });
+    const picker = await pressLink();
+    act(() => {
+      const mark = editor.state.doc.nodeAt(3)!.marks[0]!;
+      const title = mark.type.create({ ...mark.attrs, ref: { ...(mark.attrs["ref"] as object), sys: { title: "A new title", url: null } } });
+      editor.view.dispatch(editor.state.tr.addMark(3, 7, title).setMeta(EXTERNAL_CHANGE, true));
+    });
+    expect(JSON.stringify(editor.getJSON())).toContain("A new title");
+    expect(picker.queryByRole("alert")).toBeNull();
   });
 
   it("links nothing when the words go while the chosen page is being read, and says so in the picker", async () => {

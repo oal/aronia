@@ -28,5 +28,6 @@ export function takeIn(state: EditorState, next: PMNode): Transaction | null {
   return outside(tr);
 }
 
+// Without `preventClearDocument` TipTap makes an empty heading that comes while the whole text is selected a paragraph.
 // `rebased` with a count over every item empties the history (`Branch.rebased`); typing after it starts a step of its own.
-const outside = (tr: Transaction) => closeHistory(tr).setMeta(EXTERNAL_CHANGE, true).setMeta("addToHistory", false).setMeta("rebased", Number.MAX_SAFE_INTEGER);
+const outside = (tr: Transaction) => closeHistory(tr).setMeta(EXTERNAL_CHANGE, true).setMeta("addToHistory", false).setMeta("preventClearDocument", true).setMeta("rebased", Number.MAX_SAFE_INTEGER);

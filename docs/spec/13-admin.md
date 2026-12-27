@@ -607,7 +607,7 @@ Decisions the bullets above leave open:
   existing query is kept, not shown. However it closes, the text has its caret or selection back. A link chosen with the
   space after it is that link, and only spaces are no words: the title goes in after them. Enter pressed while it searches
   takes the first page found when the answer comes, unless the box has changed since. The words follow
-  another person's change that arrives meanwhile. If it changed the words, or the caret's place, the picker says so and
+  another person's change that arrives meanwhile. If it changed the words, a link on them, or the caret's place, the picker says so and
   links nothing. It closes when the field turns read-only, as the `/` menu does. On a phone it is a sheet from the bottom, above the
   keyboard, no higher than leaves the words in view over it. A field's drawer is lifted over the sheet. Nothing is added under the toolbar while the caret is in a link: a line there moved
   the text under the mouse. Copying and pasting links in the editor keeps their anchor, query and `newTab` (`data-aronia-anchor`/

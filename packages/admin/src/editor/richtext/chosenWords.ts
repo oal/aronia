@@ -8,6 +8,9 @@ import type { Mark, MarkType, Node as PMNode, ResolvedPos } from "@tiptap/pm/mod
 import { CellSelection } from "@tiptap/pm/tables";
 import { AllSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { JsonValue } from "@aronia-cms/client";
+import { canonical } from "../../model/diff.js";
+import { identityOf } from "../../model/patch.js";
 import type { Box } from "../../pages/preview/fieldPlacement.js";
 import type { LinkAttrs } from "./LinkPicker.js";
 
@@ -106,7 +109,22 @@ function stillChosen(editor: Editor): ChosenWords | null {
   return words !== null && !words.gone && editor.isEditable ? words : null;
 }
 
-/** The words after a change to the text. Changed words are gone; so is the caret's place when the text on both sides of it is. */
+/** The links on some words, each with how much of them it covers. A page's title in one, read again, is no change to it. */
+function linksOn(doc: PMNode, spans: readonly Span[]): string {
+  const runs: { link: string; length: number }[] = [];
+  for (const { from, to } of spans)
+    doc.nodesBetween(from, to, (node, pos) => {
+      if (!node.isInline) return;
+      const link = canonical(identityOf((linkOf(node.marks)?.attrs ?? null) as JsonValue) ?? null);
+      const length = Math.min(to, pos + node.nodeSize) - Math.max(from, pos);
+      const last = runs.at(-1);
+      if (last?.link === link) last.length += length;
+      else runs.push({ link, length });
+    });
+  return JSON.stringify(runs);
+}
+
+/** The words after a change to the text. Words are gone when they, or the links on them, changed; so is the caret's place when the text on both sides of it is. */
 function follow(words: ChosenWords, tr: Transaction): ChosenWords {
   if (words.gone) return words;
   if (words.text.length === 0) {
@@ -117,7 +135,7 @@ function follow(words: ChosenWords, tr: Transaction): ChosenWords {
     const from = tr.mapping.map(s.from, 1);
     return { from, to: Math.max(from, tr.mapping.map(s.to, -1)) };
   });
-  return { ...words, spans, gone: textOf(tr.doc, spans) !== words.text };
+  return { ...words, spans, gone: textOf(tr.doc, spans) !== words.text || linksOn(tr.doc, spans) !== linksOn(tr.before, words.spans) };
 }
 
 /** Links the marked words, or puts `text` in as a link where nothing was chosen. False when they are gone, or read-only. */

@@ -5,7 +5,8 @@ import { expect, it } from "vitest";
 import { allowedOf, richTextExtensions } from "../src/editor/richtext/schema.js";
 import { takeIn } from "../src/editor/richtext/takeIn.js";
 
-const editor = new Editor({ injectCSS: false, extensions: richTextExtensions({ allowed: allowedOf(null, ["quote"]), componentView: null, placeholder: () => "", extra: [] }) });
+// On an element: an editor without one has no plugins.
+const editor = new Editor({ element: document.createElement("div"), injectCSS: false, extensions: richTextExtensions({ allowed: allowedOf(null, ["quote"]), componentView: null, placeholder: () => "", extra: [] }) });
 const { schema } = editor;
 
 const inline = fc.array(fc.tuple(fc.stringMatching(/^[ab 😀]{1,4}$/u), fc.boolean()), { maxLength: 3 }).map((runs) => runs.map(([text, bold]) => ({ type: "text", text, ...(bold ? { marks: [{ type: "bold" }] } : {}) })));
@@ -35,4 +36,11 @@ it("gives the text that came, in one step, and keeps every place outside what di
     }),
     { numRuns: 1000 },
   );
+});
+
+it("shows an empty heading that came as it is, with the whole text selected", () => {
+  editor.commands.setContent({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A note." }] }] });
+  editor.commands.setTextSelection({ from: 1, to: 8 });
+  editor.view.dispatch(takeIn(editor.state, schema.nodeFromJSON({ type: "doc", content: [{ type: "heading", attrs: { level: 2 } }] }))!);
+  expect(editor.state.doc.firstChild!.type.name).toBe("heading");
 });
