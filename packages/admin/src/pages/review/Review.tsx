@@ -19,10 +19,10 @@ import { PreviewChannel, samePath, type FocusRequest, type ScrollPosition } from
 import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { defaultCompareView, listEntryChanges } from "../../model/changes.js";
+import { topField } from "../../model/diff.js";
 import type { FormModel } from "../../model/form.js";
 import { actorName, changesetOffers, changesetTitle, reviewActions, reviewMain } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
-import { usePublishBlocked } from "../changeset/ChangesetActions.js";
 import { openLocale, summaryOf, type Held } from "../changeset/ChangesetEntries.js";
 import type { LoadedDiff } from "../changeset/decision.js";
 import { EntryChanges } from "../changeset/EntryChanges.js";
@@ -31,7 +31,7 @@ import { CompareNotes } from "../compare/CompareNotes.js";
 import { usePublishedDiff, type Comparison } from "../compare/published.js";
 import { relayScroll, type CompareSide } from "../compare/scroll.js";
 import type { CompareDevice, CompareSearch, CompareView } from "../compare/search.js";
-import { useReviewRows, useTicks } from "./entries.js";
+import { useReviewRows, useTicks, type ReviewRow } from "./entries.js";
 import { useReviewPages, type ReviewPage } from "./pages.js";
 import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
 import { ChangeSteps, DisplayMenu, ViewControl } from "./ReviewBar.js";
@@ -75,6 +75,8 @@ export interface ReviewProps {
   fetching: boolean;
   /** Why the rest of the changes couldn't be read. */
   error: Error | null;
+  /** Reads the changes again. */
+  onRetry: () => void;
   validation: { result: Parameters<typeof ReviewProblems>[0]["result"]; error: Error | null; pending: boolean };
   model: FormModel;
   decision: Decision;
@@ -82,7 +84,7 @@ export interface ReviewProps {
   onSearch: (next: CompareSearch) => void;
 }
 
-export function Review({ view, published, loaded, complete, fetching, error, validation, model, decision, search, onSearch }: ReviewProps) {
+export function Review({ view, published, loaded, complete, fetching, error, onRetry, validation, model, decision, search, onSearch }: ReviewProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -118,9 +120,10 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const selected = row?.id ?? "";
   const at = rows.findIndex((r) => r.id === selected);
   const publishedDiff = usePublishedDiff(row?.compared ?? null);
-  const heldDiff = useMemo(() => loaded.entries.find((e) => e.entry === selected), [loaded, selected]);
-  const diffPending = published ? row !== null && publishedDiff.pending : heldDiff === undefined && !complete && error === null;
-  const diff = diffPending ? undefined : published ? (publishedDiff.diff ?? undefined) : heldDiff;
+  // An entry whose changes couldn't be read has some, which nothing here says are none.
+  const retry = published ? publishedDiff.retry : row !== null && row.diff === null && error !== null ? onRetry : null;
+  const diffPending = retry === null && row !== null && (published ? publishedDiff.pending : row.diff === null);
+  const diff = diffPending || retry !== null ? undefined : ((published ? publishedDiff.diff : row?.diff) ?? undefined);
   const changes = useMemo(() => (diff ? listEntryChanges(diff, model) : []), [diff, model]);
   const values = useMemo(() => (diff?.parts ?? []).flatMap((part) => part.changes.flatMap((c) => [c.before, c.after])), [diff]);
   const titles = useReferenceTitles(values, id);
@@ -133,12 +136,12 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const support = usePreviewSupport(page ? supportKey(page.template, page.site ?? "") : null);
   const older = support === "older";
   const roomForSides = !narrow && !older;
-  const viewEntry = row === null || diffPending ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
+  const viewEntry = row === null || diffPending || retry !== null ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
   // A page that is new has nothing to stand beside.
-  const fallbackView: CompareView | null = viewEntry === null ? null : viewEntry.created ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
+  const fallbackView: CompareView | null = retry !== null ? "text" : viewEntry === null ? null : viewEntry.created ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
   const lastView = useRef<CompareView | null>(null);
   const wanted = search.view ?? fallbackView ?? lastView.current;
-  if (wanted !== null && pages.none === null) lastView.current = wanted;
+  if (wanted !== null && pages.none === null && retry === null) lastView.current = wanted;
   const fits = (v: CompareView): CompareView => (v === "pages" && !roomForSides ? "page" : v === "both" && phone ? "text" : v);
   const shows: CompareView | null = pages.none !== null ? "text" : wanted === null ? null : fits(wanted);
   const showsText = shows === "text" || shows === "both";
@@ -279,9 +282,8 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const canApprove = actions.canApprove && mayApprove;
   const canReject = actions.canReject && mayRun(access.data, "changesets.reject");
   const offers = changesetOffers(view.state, (op) => mayRun(access.data, op), view.mayRename);
-  const { blocked, checking } = usePublishBlocked(view, offers.publish);
   const busy = decision.approve.isPending || decision.reject.isPending || fetching || !complete;
-  const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result), blocked: blocked !== null });
+  const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   const [removing, setRemoving] = useState<Held | null>(null);
   const touched = view.sites ?? [];
@@ -293,7 +295,7 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}) };
   const toEditor = (to: { changeset?: string; locale?: string }) => {
     void (async () => {
-      await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(shows ? { view: search.view ?? shows } : {}), ...(current ? { change: current } : {}) }, replace: true });
+      await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(current ? { change: current } : {}) }, replace: true });
       await navigate({ to: "/entries/$id", params: { id: selected }, search: to });
     })();
   };
@@ -306,8 +308,23 @@ export function Review({ view, published, loaded, complete, fetching, error, val
   const conflictSearch = { changeset: id, ...(conflicts[0]?.locale ? { locale: conflicts[0].locale } : {}) };
 
   const builtIn = builtInLabel(t);
+  const summaryLine = (r: ReviewRow) => {
+    const parts = r.diff ? r.diff.parts.map((p) => ({ locale: p.locale, changedFields: [...new Set(p.changes.map((c) => topField(c.path)))] })) : (r.held?.parts ?? null);
+    return parts === null ? null : summaryOf({ type: r.type, parts }, model, builtIn, i18n);
+  };
+  const unread =
+    retry === null ? null : (
+      <div className="review-unread" data-testid="review-unread">
+        <p>{t("review.unread")}</p>
+        <Button size="sm" onPress={retry} isDisabled={fetching}>
+          {t("common.retry")}
+        </Button>
+      </div>
+    );
   const entryChanges = (level: 3 | 4) =>
-    diff ? (
+    unread ? (
+      unread
+    ) : diff ? (
       <EntryChanges entry={diff} changeset={id} model={model} titles={titles} currentChange={current} level={level} />
     ) : diffPending ? (
       <Loading label={t("review.entryLoading")} />
@@ -353,8 +370,6 @@ export function Review({ view, published, loaded, complete, fetching, error, val
           canReject={canReject}
           decision={decision}
           busy={busy}
-          checking={checking}
-          blocked={blocked !== null}
           previewable={previewable}
           unticked={rows.filter((r) => !ticked.has(r.id)).map((r) => r.name)}
           dialog={dialog}
@@ -373,7 +388,6 @@ export function Review({ view, published, loaded, complete, fetching, error, val
           published={published}
           contentHash={loaded.contentHash}
           notes={why}
-          blocked={blocked}
           progress={!published && !complete && loaded.consistent ? { loaded: loaded.entries.length, total: loaded.total } : null}
           problems={published || view.state === "abandoned" ? null : <ReviewProblems changeset={id} rows={rows} conflicts={view.conflicts} {...validation} />}
           history={loaded.review ? <ReviewHistory review={loaded.review} /> : null}
@@ -385,11 +399,13 @@ export function Review({ view, published, loaded, complete, fetching, error, val
           showsWording={showsText ? null : showsWording}
           onShowWording={onShowWording}
           entries={
-            <ReviewEntries rows={rows} selected={selected} onSelect={pick} ticked={ticked} wording={wording} onTick={tick} summary={(r) => (r.held ? summaryOf(r.held, model, builtIn, i18n) : null)}>
+            <ReviewEntries rows={rows} selected={selected} onSelect={pick} ticked={ticked} wording={wording} onTick={tick} summary={summaryLine}>
               {wordingInPanel ? (
                 <div className="review-wording" data-testid="review-wording">
                   {entryChanges(4)}
                 </div>
+              ) : unread ? (
+                unread
               ) : diff ? (
                 <ReviewChanges diff={diff} changes={changes} current={current} model={model} onGo={go} />
               ) : diffPending ? (

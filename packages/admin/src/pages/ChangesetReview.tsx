@@ -71,6 +71,15 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
     void client.invalidateQueries({ queryKey: ["changeset", id, "diff"] });
     void client.invalidateQueries({ queryKey: ["changeset", id, "validate"] });
   }, [currentHash, loaded?.contentHash, client, id, setDone]);
+  // The other way: the changes are newer than the changeset beside them. What is ticked and approved comes from the changes
+  // alone; its state, conflicts and what can be done with its entries follow. Asked once for each reading.
+  const asked = useRef<string | null>(null);
+  const readHash = pages.isFetching ? undefined : complete?.contentHash;
+  useEffect(() => {
+    if (readHash === undefined || currentHash === undefined || readHash === currentHash || asked.current === readHash) return;
+    asked.current = readHash;
+    void client.invalidateQueries({ queryKey: ["changeset", id, "get"] });
+  }, [readHash, currentHash, client, id]);
   const state = changeset.data?.state;
   const published = state === "published";
   // Whether it would publish: nothing to say of one that has, or that never will.
@@ -103,6 +112,7 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
       complete={complete !== undefined}
       fetching={pages.isFetching}
       error={pages.error}
+      onRetry={() => void pages.refetch()}
       validation={{ result: validation.data, error: validation.error, pending: validation.isPending && validation.fetchStatus !== "idle" }}
       model={model}
       decision={decision}
