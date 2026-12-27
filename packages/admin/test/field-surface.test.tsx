@@ -835,7 +835,7 @@ describe("something typed that isn't finished (M23)", () => {
     fireEvent.change(minutes(), { target: { value: "12x" } });
     say({ type: "aronia:ready", path: "/search", features: FEATURES });
     await screen.findByTestId("no-entry");
-    expect(asks()).toBeTruthy();
+    await waitFor(() => expect(asks()).toBeTruthy());
     expect(minutes().value).toBe("12x");
     fireEvent.click(screen.getByTestId("field-surface-go-on"));
     fireEvent.change(minutes(), { target: { value: "15" } });
