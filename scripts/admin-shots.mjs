@@ -4697,7 +4697,8 @@ async function tabStops(page, steps, label) {
       // The preview's frame: its own outline is cut off by the viewport, which draws the ring over it (M15-B2).
       const viewport = el.tagName === "IFRAME" ? el.closest(".preview-viewport") : null;
       // The slug's input sits in a box with the page's place before it; the box draws the ring (M16-C).
-      const box = el.matches(".slug-input") ? el.closest(".slug-box") : null;
+      // Find's box does the same.
+      const box = el.matches(".slug-input") ? el.closest(".slug-box") : el.matches(".find-field") ? el.closest(".find-box") : null;
       const boxStyle = box ? getComputedStyle(box) : null;
       const ring = boxStyle
         ? boxStyle.outlineStyle !== "none" && parseFloat(boxStyle.outlineWidth) > 0
