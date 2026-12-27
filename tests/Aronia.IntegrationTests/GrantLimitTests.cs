@@ -1104,4 +1104,22 @@ public sealed class GrantLimitTests
         (await blogger.PostConfirmed($"changesets/{toBlog}/publish")).Expect(HttpStatusCode.OK);
         Assert.Equal("public", (await Database.ScalarTextAsync(host, "SELECT effective_visibility FROM aronia.entries WHERE id = $1::uuid", hidden))!);
     }
+
+    [Fact]
+    public async Task Entries_published_together_each_need_the_grant_and_the_refusal_names_the_one_outside()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        foreach (var id in new[] { site.Post, site.About })
+        {
+            (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        }
+        // About has something to publish, home has nothing: both are outside /blog.
+        var refused = (await blogger.PostJson($"entries/{site.Post}/publish", new JsonObject { ["with"] = new JsonArray(site.About, site.Home) }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Equal([(site.About, "missingPermission"), (site.Home, "missingPermission")], refused["errors"]!.AsArray().Select(e => ((string)e!["entry"]!, (string)e["code"]!)));
+        (await blogger.PostJson($"entries/{site.Post}/publish", new JsonObject { ["with"] = new JsonArray(site.Blog) })).Expect(HttpStatusCode.OK);
+        Assert.Single((await host.Authoring.GetJson($"entries/{site.About}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+    }
 }

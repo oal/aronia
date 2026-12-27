@@ -143,7 +143,15 @@ internal static partial class EntryLoader
             };
         }
 
-        EntryWriteResult Write(EntryWriteResult write) => Hidden(write.Entry.Type) is not { } hidden ? write : write with
+        EntryWriteResult Write(EntryWriteResult write)
+        {
+            var own = WriteOne(write);
+            return own.With is { } with
+                ? own with { With = [.. with.Select(w => Hidden(w.Type) is { } hidden ? w with { Changes = WithholdChanges(hidden, w.Changes) } : w)] }
+                : own;
+        }
+
+        EntryWriteResult WriteOne(EntryWriteResult write) => Hidden(write.Entry.Type) is not { } hidden ? write : write with
         {
             Entry = View(write.Entry),
             Changes = WithholdChanges(hidden, write.Changes),

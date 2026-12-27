@@ -54,7 +54,9 @@ import { editorRegistry, sessionOptions, useFormValue } from "./useFormValue.js"
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
-import { PublishEntryDialog, publishActionFor } from "./PublishEntry.js";
+import { PublishEntryDialog, publishActionFor, type Released } from "./PublishEntry.js";
+import { useReleasedToast } from "./publish/released.js";
+import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
 import { focusTarget } from "./focusTarget.js";
@@ -115,6 +117,17 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     await queries.invalidateQueries({ queryKey: ["editor", id] });
     setGeneration((g) => g + 1);
   }, [api, queries, navigate, id, search.locale, changeset]);
+  // After the publish dialog: an entry that went into a changeset (to wait for approval, or to go live later) stays open,
+  // there, where its work now is; a toast says which changeset and where to find it.
+  const toast = useReleasedToast();
+  const { close: closeToast } = toast;
+  useEffect(closeToast, [id, closeToast]);
+  const onReleased = useLatest(async (released: Released) => {
+    toast.say(released);
+    if (!released.entries.includes(entry.data?.id ?? id)) return;
+    if (released.kind === "published") await reload();
+    else await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id } });
+  });
   useDocumentTitle(entry.data?.sys.title ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
   const opened = entry.data;
@@ -155,8 +168,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
         ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
         : null}
       <EditorLayout pending={!loaded} editorKey={shown.key}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} onReleased={onReleased} />
       </EditorLayout>
+      <Toast message={toast.message} onClose={toast.close} />
     </>
   );
 }
@@ -511,6 +525,7 @@ function Editor({
   focusField,
   openedIn,
   onReload,
+  onReleased,
 }: {
   initial: Entry;
   type: TypeDef;
@@ -520,6 +535,8 @@ function Editor({
   /** The locale the address names, which an entry without locales keeps only for the pages it is shown on. */
   openedIn: string | null;
   onReload: () => Promise<void>;
+  /** Told what the publish dialog did. */
+  onReleased: (released: Released) => Promise<void>;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -556,10 +573,6 @@ function Editor({
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  // A review request that moved the shared draft into a changeset and then stopped (its review not sent, the dialog
-  // closed): the form shows the shared draft, which no longer has that work, so a notice links to where it is.
-  const [movedTo, setMovedTo] = useState<{ id: string; title: string } | null>(null);
-  useEffect(() => setMovedTo(null), [target.entry, target.changeset]);
   const { site: chosenSite, scope, sites } = useSite();
   const anyPreview = useAnyPreview();
   const hasPreview = useHasPreview();
@@ -789,6 +802,12 @@ function Editor({
     channel?.highlight({ entry: target.entry, path: focusField });
     openAtField(focusField);
   }, [focusField, channel, target.entry, openAtField]);
+
+  // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
+  const onFollow = (to: URL) => {
+    const locale = to.searchParams.get("locale");
+    if (focusField !== null && to.searchParams.get("field") === focusField && to.pathname.endsWith(`/entries/${target.entry}`) && (locale === null || locale === target.locale)) openAtField(focusField);
+  };
 
   // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
   const focusFromPreview = useLatest((focus: FocusRequest) => {
@@ -1101,24 +1120,6 @@ function Editor({
                 }
               />
             ) : null}
-            {movedTo ? (
-              <Notice tone="info" role="status" testId="editor-moved" title={t("editor.moved.title")}>
-                <p>
-                  {i18n.rich("editor.moved.text", {
-                    changeset: (
-                      <Link to="/changesets/$id" params={{ id: movedTo.id }} search={{}}>
-                        {movedTo.title}
-                      </Link>
-                    ),
-                  })}
-                </p>
-                <div className="buttons">
-                  <Button onPress={() => setMovedTo(null)} data-testid="editor-moved-dismiss">
-                    {t("editor.moved.dismiss")}
-                  </Button>
-                </div>
-              </Notice>
-            ) : null}
             {outsideLimits && sys.site === null ? (
               // A shared entry the person's grants don't cover (a grant limited to a site never does): sys.rights says so.
               <Notice tone="info" title={t("editor.sharedReadOnly")} testId="editor-shared-read-only">
@@ -1269,14 +1270,9 @@ function Editor({
           model={model}
           type={type}
           title={title}
-          onPublished={() => {
-            announce(t("publish.entry.done"));
-            void onReload();
-          }}
-          onMoved={(changeset) => {
-            setMovedTo(changeset);
-            void onReload();
-          }}
+          site={sys.site}
+          onReleased={onReleased}
+          onFollow={onFollow}
         />
       ) : null}
       {leaving}
@@ -1298,12 +1294,13 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.target.changeset === b.target.changeset &&
     a.focusField === b.focusField &&
     a.openedIn === b.openedIn &&
-    a.onReload === b.onReload
+    a.onReload === b.onReload &&
+    a.onReleased === b.onReleased
   );
 });
 
 /** A stable callback that always runs the latest `fn` (what the frame holds keeps working as the form re-renders). */
-function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
   const ref = useRef(fn);
   useLayoutEffect(() => {
     ref.current = fn;

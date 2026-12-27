@@ -265,11 +265,7 @@ internal static partial class EntryLoader
     /// </summary>
     public static async ValueTask<LoadedEntry> LoadAsync(OperationContext ctx, EntryRef reference, bool lockEntry, CancellationToken ct, bool includeDeleted = false, Guid? layer = null)
     {
-        if (reference.Version is not null)
-        {
-            throw Fail.Usage(UsageReason.BadRef, "A specific version (id@version) can only be read with entries.get.", "Use the entry's plain id.");
-        }
-
+        RefuseVersion(reference);
         var entry = lockEntry
             ? await ctx.Content.LockEntryAsync(reference.Id, ct).ConfigureAwait(false)
             : await ctx.Content.GetEntryAsync(reference.Id, ct).ConfigureAwait(false);
@@ -279,7 +275,7 @@ internal static partial class EntryLoader
             // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
             || !(ctx.ReadsEverySite || ctx.Actor.ReadsSite(entry.SiteId)))
         {
-            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
+            throw NoEntry(reference.Id);
         }
         var type = TypeOf(ctx, entry);
         var parts = await ctx.Content.GetPartsAsync(entry.Id, ct).ConfigureAwait(false);
@@ -293,6 +289,29 @@ internal static partial class EntryLoader
         var place = type.IsTreePage && placement is null && entry.CreatedIn is null ? await ctx.Content.GetDraftPlaceAsync(entry.Id, ct).ConfigureAwait(false) : null;
         var changes = layer is not null ? await ctx.Content.GetEntryChangesAsync(entry.Id, ct).ConfigureAwait(false) : [];
         return Build(ctx, new EntryInputs(entry, parts, allDrafts, versions, lastVersions, placement, changes) { Place = place }, layer);
+    }
+
+    internal static void RefuseVersion(EntryRef reference)
+    {
+        if (reference.Version is not null)
+        {
+            throw Fail.Usage(UsageReason.BadRef, "A specific version (id@version) can only be read with entries.get.", "Use the entry's plain id.");
+        }
+    }
+
+    internal static ProblemException NoEntry(Guid id) => Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
+
+    /// <summary>
+    /// The entries as the shared draft has them, as <see cref="LoadAsync"/> loads each, locked together and read in bulk. One that
+    /// isn't there for the actor (as there) is left out.
+    /// </summary>
+    public static async ValueTask<IReadOnlyDictionary<Guid, LoadedEntry>> LoadSharedAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        await ctx.Content.LockEntriesAsync([.. ids.Order()], ct).ConfigureAwait(false);
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        return inputs.Values
+            .Where(i => i.Entry.CreatedIn is null && i.Entry.Lifecycle == "active" && (ctx.ReadsEverySite || ctx.Actor.ReadsSite(i.Entry.SiteId)))
+            .ToDictionary(i => i.Entry.Id, i => Load(ctx, i, null));
     }
 
     /// <summary>

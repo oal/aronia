@@ -629,10 +629,10 @@ describe("publishing from the editor", () => {
     });
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     fireEvent.click(await screen.findByTestId("editor-publish"));
-    const problems = await screen.findByTestId("publish-problems");
-    const link = await within(problems).findByRole("link", { name: "Ada Lovelace" });
+    const needs = await screen.findByTestId("publish-needs");
+    const link = await within(needs).findByRole("link", { name: "Ada Lovelace" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${E3}`);
-    expect(problems.textContent).toContain("Publish that first");
+    expect(needs.textContent).toContain("which isn't on the site yet");
   });
 
   it("says in the page's words that an address belongs to the CMS", async () => {
@@ -654,7 +654,7 @@ describe("publishing from the editor", () => {
     expect(within(dialog).getByText(/one of the CMS's own addresses on www\.example\.com/)).toBeTruthy();
   });
 
-  it("where publishing needs approval, moves the shared draft into a new changeset sent for review and opens it", async () => {
+  it("where publishing needs approval, moves the shared draft into a new changeset that waits for approval, and stays on the entry there", async () => {
     const fake = editorHost(
       (call) => {
         const path = pathOf(call);
@@ -669,24 +669,31 @@ describe("publishing from the editor", () => {
     );
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     const button = await screen.findByTestId("editor-publish");
-    expect(button.textContent).toContain("Request review");
+    expect(button.textContent).toContain("Ask for approval");
     fireEvent.click(button);
     const dialog = await screen.findByTestId("publish-entry");
-    expect(((await within(dialog).findByRole("textbox", { name: "Changeset title" })) as HTMLInputElement).value).toBe("Publish Planning a spring garden");
+    expect(((await within(dialog).findByRole("textbox", { name: "Title" })) as HTMLInputElement).value).toBe("Publish Planning a spring garden");
     fireEvent.click(within(dialog).getByTestId("publish-request-confirm"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Spring campaign" })).toBeTruthy();
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("“Publish Planning a spring garden” is waiting for approval. You find it under Changesets.");
+    // Still the entry, now as the changeset has it.
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "GET" && pathOf(c) === `${BASE}/entries/${E1}` && c.path.includes(`changeset=${CS}`))).toBe(true));
+    expect(await screen.findByTestId("editor-publish")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
     const posts = fake.calls.filter((c) => c.method === "POST").map((c) => [pathOf(c), c.body]);
     expect(posts).toContainEqual([`${BASE}/changesets`, { title: "Publish Planning a spring garden" }]);
     expect(posts).toContainEqual([`${BASE}/changesets/${CS}/entries`, { entry: E1, move: true }]);
     expect(posts).toContainEqual([`${BASE}/changesets/${CS}/request-review`, {}]);
-    // The move runs as a dry run first; the real one carries its token. Every write has its own idempotency key.
+    // Dry runs come first: one for others' leases, and one right before the move, which carries its token. Every write has its own idempotency key.
     const moves = fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries`);
-    expect(moves.map(isDry)).toEqual([true, false]);
-    expect(moves[1]!.confirmToken).toBe("tok-move");
+    expect(moves.map(isDry)).toEqual([true, true, false]);
+    expect(moves[2]!.confirmToken).toBe("tok-move");
     const writes = fake.calls.filter((c) => c.method === "POST" && !isDry(c) && [`${BASE}/changesets`, `${BASE}/changesets/${CS}/entries`, `${BASE}/changesets/${CS}/request-review`].includes(pathOf(c)));
     expect(writes.every((c) => c.idempotencyKey !== null)).toBe(true);
     expect(new Set(writes.map((c) => c.idempotencyKey)).size).toBe(3);
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
+    fireEvent.click(within(toast).getByRole("button", { name: "Open the changeset" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Spring campaign" })).toBeTruthy();
   });
 
   it("goes on from the step that failed, with the changeset it made linked, and shows another editor's lease before moving", async () => {
@@ -717,11 +724,11 @@ describe("publishing from the editor", () => {
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries` && !isDry(c))).toBe(false);
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     const made = await within(dialog).findByTestId("publish-request-made");
-    expect(made.textContent).toContain("hasn't been sent for review yet");
+    expect(made.textContent).toContain("nobody is asked to approve it yet");
     expect(within(made).getByRole("link", { name: "Publish Planning a spring garden" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(dialog).getByTestId("publish-request-confirm").textContent).toBe("Try again");
     fireEvent.click(within(dialog).getByTestId("publish-request-confirm"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Spring campaign" })).toBeTruthy();
+    expect((await screen.findByTestId("toast")).textContent).toContain("is waiting for approval");
     // Made once, moved once; only the review request ran again, with the same idempotency key.
     expect(fake.calls.filter((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets`)).toHaveLength(1);
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries` && !isDry(c))).toHaveLength(1);
@@ -737,6 +744,8 @@ describe("publishing from the editor", () => {
       if (path === `${BASE}/changesets` && call.method === "POST") return { status: 201, body: { ...(view("open") as { [key: string]: Json }), entries: [] } };
       if (path === `${BASE}/changesets/${CS}/entries`) return { status: 200, body: view("open") };
       if (path === `${BASE}/changesets/${CS}/request-review`) return problem(409, "conflict", "changesetEmpty", "There is nothing to review.", "Try again.");
+      // Read when the dialog closes: the request didn't go through.
+      if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("open") };
       return undefined;
     });
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
@@ -744,14 +753,13 @@ describe("publishing from the editor", () => {
     const dialog = await screen.findByTestId("publish-entry");
     fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
     await within(dialog).findByTestId("publish-request-made");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    const notice = await screen.findByTestId("editor-moved");
-    expect(notice.textContent).toContain("Your work is in a changeset now");
-    expect(notice.textContent).toContain("hasn't been sent for review yet");
-    expect(within(notice).getByRole("link", { name: "Publish Planning a spring garden" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("Your work is in the changeset “Publish Planning a spring garden” now. It isn't published or waiting for approval yet.");
+    expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(notice).getByTestId("editor-moved-dismiss"));
-    await waitFor(() => expect(screen.queryByTestId("editor-moved")).toBeNull());
+    fireEvent.click(within(toast).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("toast")).toBeNull());
   });
 
   it("checks again when what the dry run showed changed before publishing", async () => {
@@ -762,6 +770,7 @@ describe("publishing from the editor", () => {
         dryRuns++;
         return { status: 200, body: { entry: E1, published: { parts: [{ locale: "en" }], routes: [] }, changes: [], warnings: [] }, headers: { "aronia-confirm-token": `tok-${dryRuns}` } };
       }
+      // Changed between the dry run and the publish.
       if (call.confirmToken === "tok-1") return problem(409, "conflict", "badConfirmToken", "It changed since the dry run.", "Run the dry run again.");
       return { status: 200, body: { entry: E1, published: { parts: [{ locale: "en" }], routes: [] }, changes: [], warnings: [] } };
     });
@@ -770,7 +779,9 @@ describe("publishing from the editor", () => {
     const dialog = await screen.findByTestId("publish-entry");
     fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
     await waitFor(() => expect(dryRuns).toBe(2));
-    fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
+    await within(dialog).findByTestId("publish-changed");
+    await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(false));
+    fireEvent.click(within(dialog).getByTestId("publish-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${E1}/publish` && !isDry(c)).map((c) => c.confirmToken)).toEqual(["tok-1", "tok-2"]));
   });
 

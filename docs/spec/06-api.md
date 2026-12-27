@@ -134,7 +134,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.publish` | Publish | `POST /entries/{entry}/publish` |
+| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
 | `entries.delete` | Publish | `POST /entries/{entry}/delete` |
@@ -148,7 +148,7 @@ The catalog today:
 | `changesets.get` | Read | `GET /changesets/{changeset}` |
 | `changesets.list` | Read | `GET /changesets` (with a site limit, leaves out changesets whose entries are all in sites the actor doesn't read before paging, [09](09-security.md#changesets-and-sites); `state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. M22-B: `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client). `site`: the changesets that touch an entry of the site (a draft, a structural change or a published version of one, which a published changeset leaves; checkpoints don't count, so an entry taken out of a changeset no longer ties it to the site; a published or abandoned changeset's recorded sites count too; shared entries belong to no site, so a changeset of shared entries alone matches none), refused for a site the model doesn't have; every item, and `changesets.get`, names the sites its entries belong to in `sites` (a finished changeset's recorded sites; sorted, empty for shared entries only) |
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`; needs the actor to own it or a grant that may change content in one of its sites, else `refused`/`missingPermission`, [09](09-security.md#changesets-and-sites)) |
-| `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
+| `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` (`move` moves the shared draft instead of copying it; with it, `baseRevision` is the shared draft's revision the caller read, and a shared draft written since is refused, `conflict`/`revisionMismatch`) |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
 | `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (M24-B1: what the admin's compare route reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
@@ -538,7 +538,8 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   refused publish) also name the `entry` the field belongs to and, for a variant's field, its `locale`, so the
   admin's problems panel links each to its field in the right locale. Since M15-A a `requiredRefNotLive` error also
   names its `target`, the referenced entry that must be live first, so a publish dialog can list what must publish
-  with it.
+  with it. A `parentNotLive` error names its `target` too, the page above, and its `locale` is the language that page isn't
+  live in. When `entries.publish` has `with`, every error names its `entry`.
 - A `treeCycle` names the pages involved in `pages` (#222): each `{ entry, type, title }`, the page that would move first, each
   under the next and the last under the first (at most 100). When a changeset can't publish because its moves and the tree it
   publishes into make the loop together, `acrossLayers` is true and the hint says to move one of them out of it in the
@@ -597,7 +598,10 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   changeset publishes nothing, so its dry run has no token and its real call needs none. It is bound to a
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
-  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
+  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown.
+  The token of a publish (`entries.publish`, `changesets.publish`) also binds to where each entry is placed once it is live: its
+  parent and place there, its addresses and its effective visibility. A page moved after the dry run, or a page above it
+  moved, renamed or given another visibility, makes the token stale, and the move of a sibling doesn't. The same pattern covers plan tokens, seals and drift fingerprints.
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
@@ -1094,6 +1098,28 @@ the actor may not change that has another value, so send it back; a field missin
 markers follow the same rules. Computed values in input are ignored, in `PATCH` too: everything returned is accepted
 back.
 
+### Publishing entries together
+
+`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path. It
+is for work that only holds as a whole: a new page under a new section, or settings that require a page which isn't live.
+
+- **One transaction, judged together.** Each entry goes through the checks it would alone (rights, approvals, grant limits,
+  fields, routes, scheduled changesets), against a site where all of them are published. A parent or a required reference in
+  the list counts as live if publishing it puts it there. Either all of it goes live or none of it.
+- **One dry run, one confirm token.** The token binds to every entry named, so an edit to any of them after the dry run makes it
+  stale.
+- **The result** describes the first entry as before. Its `with` has one item for each other entry, in the order given: `entry`,
+  `type`, `changes`, `published` and `unchanged`. An entry that is the same as on the site has `published: null` and
+  `unchanged: true`, and doesn't stop the others. An entry named twice counts once.
+- **Problems are collected** over all the entries, and each error names its `entry`. Checks of rights and fields come first, then
+  routes, so an address problem may show only once the fields are right. A scheduled changeset that the publish would break is
+  refused as a whole, since it may be no single entry's doing.
+- **`locales`** is about the first entry. The others publish everything they have in the shared draft.
+- **An empty list** publishes the entry alone, with `with: []` in the result and `entry` on each error. Without `with`, nothing is
+  different from before.
+
+Each entry gets its own version and `entry.published` event. The command line has it as `aronia publish <entry> --with <entry>`.
+
 ### Finding entries
 
 `entries.find` (`GET /entries`) is the Authoring API's listing: entries as a layer has them (the shared drafts, or a
@@ -1135,6 +1161,9 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   the layer has it: `sha256`, `name`, `mediaType`, `size`, `width`, `height`, `focalPoint`; `null` without a file), so
   a media library needs no read per asset, and a deleted tree page's row `unplacedChildren` (how many pages that aren't
   published name it as their parent, which it hides; counted for the page's deleted rows in one statement).
+  `hasDraftChanges` is true when a draft of the entry in the layer changes a field. It is false for an entry that isn't
+  live and has nothing drafted there: its shared draft moved into a changeset (`changesets.addEntry` with `move`) or was
+  discarded, which leaves an empty one, or it was unpublished as it was. `status` alone can't tell these from a draft.
 - **Shared drafts in a changeset's view** (*M15-A*). A changeset's view of an entry it holds no draft of is the
   published one, so an entry that was never published (its invariant part has no published version, now or before)
   has nothing there. Its row is read from its shared draft instead, marked `layer: "shared"`: its title, file

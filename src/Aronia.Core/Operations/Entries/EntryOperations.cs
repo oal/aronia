@@ -205,14 +205,17 @@ public sealed record GetEntry : IOperation<EntryView>
 }
 
 [Operation("entries.publish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
-    Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed.")]
+    Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together.")]
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
+[OperationExample("Publish a new page together with its new parent", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "with": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"] }""")]
 [OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record PublishEntry : IOperation<EntryWriteResult>
+public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {
+    internal const int MaxWith = 100;
+
     public required EntryRef Entry { get; init; }
 
     /// <summary>
@@ -223,6 +226,27 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>
 
     /// <summary>Whether to publish the invariant part's draft too (default true). Without it, a variant can go live only when the invariant part already is.</summary>
     public bool? Invariant { get; init; }
+
+    /// <summary>
+    /// More entries to publish from the shared draft in the same transaction: all of them go live, or none does. They are judged
+    /// together, so a page can go live with its new parent, or an entry with one it requires. Each publishes everything its shared
+    /// draft changes (<c>locales</c> and <c>invariant</c> are about <c>entry</c> alone). One with nothing to publish doesn't stop the
+    /// others, and a refusal lists every entry's problems, each error naming its <c>entry</c>. An empty
+    /// list publishes the entry alone and answers in the same way.
+    /// </summary>
+    [MaxItems(MaxWith)]
+    public IReadOnlyList<EntryRef>? With { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        for (var i = 0; i < (With?.Count ?? 0); i++)
+        {
+            if (With![i] is { Version: not null } or { Locale: not null })
+            {
+                yield return new ProblemError($"/with/{i}", "badRef", "'with' takes plain entries: each publishes everything its shared draft changes, not a version or one locale of it");
+            }
+        }
+    }
 }
 
 [McpTool("add_locale", Assistant = true, Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]

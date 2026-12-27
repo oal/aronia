@@ -811,6 +811,25 @@ public sealed class NoteModel
     public string? PublishEntry(int entry) =>
         Entries[entry].Deleted ? "entry" : Foreign.Contains(entry) ? Limited : Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)), m => m.Apply(entry, m.SharedPending(entry), null));
 
+    /// <summary>
+    /// <c>entries.publish</c> with others: each entry has the refusal it would have alone, the first of them in the order given is the
+    /// answer's reason, and only without any do they all go live.
+    /// </summary>
+    public string? PublishTogether(int entry, params int[] with)
+    {
+        int[] all = [entry, .. with.Where(e => e != entry).Distinct()];
+        return Change(
+            m => all.Select(e => m.Entries[e].Deleted ? "entry" : Foreign.Contains(e) ? Limited : Validate(m.Entries[e], false, m.SharedPending(e), p => m.View(e, p, null)))
+                .FirstOrDefault(p => p is not null),
+            m =>
+            {
+                foreach (var e in all)
+                {
+                    m.Apply(e, m.SharedPending(e), null);
+                }
+            });
+    }
+
     public string? PublishChangeset(int slot) =>
         Slots[slot].State != SlotState.Open ? "changesetNotOpen"
         : Change(m => m.ValidateChangeset(slot), m => m.ApplyChangeset(slot), [.. ScheduledInOrder().Where(s => s != slot)],
