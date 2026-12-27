@@ -468,8 +468,8 @@ export interface PageFields {
    * that holds a field (a plain click follows the link; Alt-click reaches the field). */
   messages: { start: string; startMultiLine: string; commit: string; cancel: string; linkHint: string; followHint?: string };
   /**
-   * The admin opens fields over the page (the full-screen preview, M23): `double`, on a double-click, Enter or Alt-click;
-   * `tap`, on a phone, where a tap selects and nothing is edited in place. An overlay that doesn't do it (`features`
+   * The admin opens fields over the page (M23), and is told where their regions are: `double`, where text is edited in
+   * place on a double-click; `tap`, on a phone, where a tap opens its field and nothing is edited in place. An overlay that doesn't do it (`features`
    * without `open`) is sent the fields without this, and edits plain text in place on a phone as before.
    */
   open?: "double" | "tap";

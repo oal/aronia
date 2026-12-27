@@ -20,7 +20,7 @@ import type { PlainKey } from "../i18n/types.js";
 import { fieldLabel } from "../model/form.js";
 import { useFormModel } from "../pages/changeset/PublishProblems.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
-import { fullScreenSearch } from "../editor/preview/fullScreen.js";
+import { previewSearch } from "../editor/preview/address.js";
 import { entryOf, textOf, type Item, type PendingConfirm, type PointedLabel, type StoppedTurn, type ToolOutcome, type TurnEnd } from "./conversation.js";
 import type { Pointed } from "./pointing.js";
 import type { JsonObject } from "./wire.js";
@@ -375,7 +375,7 @@ function ValueList({ title, lines }: { title: string; lines: readonly string[] }
   );
 }
 
-/** The conversation's changeset: its title, how many entries it changes, Open (its page) and Preview (full screen). */
+/** The conversation's changeset: its title, how many entries it changes, Open (its page) and Preview (its first page on the stage). */
 export function ChangesetCard({ id, title, onNavigate }: { id: string; title: string; onNavigate?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -397,7 +397,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
     },
     onSuccess: (page) => {
       onNavigate?.();
-      void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale, from: `/changesets/${id}` }) });
+      void navigate({ to: "/preview", search: previewSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale }) });
     },
   });
   const touched = read.data?.sites ?? [];
@@ -419,7 +419,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
           {t("assistant.changeset.open")}
         </Link>
         {canPreview ? (
-          <Button size="sm" icon="fullScreen" onPress={() => preview.mutate()} isPending={preview.isPending} data-testid="assistant-changeset-preview">
+          <Button size="sm" icon="preview" onPress={() => preview.mutate()} isPending={preview.isPending} data-testid="assistant-changeset-preview">
             {t("assistant.changeset.preview")}
           </Button>
         ) : null}

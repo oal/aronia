@@ -11,7 +11,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical } from "../../model/diff.js";
 import { identityOf } from "../../model/patch.js";
-import type { Box } from "../../pages/preview/fieldPlacement.js";
+import type { Box } from "../surface/fieldPlacement.js";
 import type { LinkAttrs } from "./LinkPicker.js";
 
 export interface Span {

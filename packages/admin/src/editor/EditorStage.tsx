@@ -14,7 +14,7 @@ import type { DrawerTab } from "../model/drawer.js";
 import type { FormModel } from "../model/form.js";
 import { ModeControl } from "./EditorBar.js";
 import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
-import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
+import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
 import { PreviewPane, type Away } from "./preview/PreviewPane.js";
 import type { EditorMode } from "./search.js";
@@ -45,12 +45,16 @@ export interface PaneSpec {
   url: string | null;
   title: string;
   onFocus: (focus: FocusRequest) => void;
-  onFollow: (place: PreviewPlace) => void;
+  onFollow: (place: PreviewPlace, back: () => void) => void;
   /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
   fields: PageFields | null;
   onEdit: (edit: PageEdit, active: boolean) => void;
   /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
   onPageLoad: () => void;
+  /** Where the region of the field open over the page is, or how the person left it on the page. */
+  onRegion: (region: RegionUpdate) => void;
+  /** The page showed, again after each load; `walked`: another one, which the person went to. */
+  onShown: (walked: boolean) => void;
   /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
   pointValues: (entry: string, locale: string | null) => PointedSession | null;
 }
@@ -73,6 +77,8 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.fields === b.fields &&
     a.onEdit === b.onEdit &&
     a.onPageLoad === b.onPageLoad &&
+    a.onRegion === b.onRegion &&
+    a.onShown === b.onShown &&
     a.pointValues === b.pointValues
   );
 }
@@ -96,7 +102,7 @@ export interface EditorFrame extends Places {
   stage: StageView | null;
   /** The next entry is being read: the form shows that instead of its fields. */
   pending: boolean;
-  /** Browse stands on a page that is no entry's: nothing is offered for the entry before it, whose form is kept. */
+  /** The person went to a page that is no entry's: nothing is offered for the entry before it, whose form is kept. */
   away: Away | null;
   drawer: DrawerState;
   /** The tab the drawer shows: Fields only where the form isn't on the stage. */
@@ -109,6 +115,8 @@ export interface EditorFrame extends Places {
   drawerButton: RefObject<HTMLButtonElement | null>;
   /** The bar's place for the language, after the modes. */
   localeSlot: HTMLElement | null;
+  /** A region pressed on the page whose field another entry's form (or language's) opens over it. */
+  arriving: RefObject<FocusRequest | null>;
   announce: (message: string) => void;
   setChrome: (chrome: EditorChrome) => void;
 }
@@ -128,7 +136,7 @@ interface Chrome {
   pane: PaneSpec | null;
 }
 
-export function EditorLayout({ pending, editorKey, onMode, notes, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; notes?: ReactNode; children: ReactNode }) {
+export function EditorLayout({ pending, editorKey, onMode, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; children: ReactNode }) {
   const { t } = useI18n();
   const [chrome, setChromeState] = useState<Chrome>({ stage: null, mode: "browse", modes: [], pane: null });
   // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
@@ -145,7 +153,7 @@ export function EditorLayout({ pending, editorKey, onMode, notes, children }: { 
   const { stage, pane } = chrome;
   const page = stage === "page";
   const [strayed, setAway] = useState<Away | null>(null);
-  const away = page && chrome.mode === "browse" ? strayed : null;
+  const away = page ? strayed : null;
   const drawer = useDrawer();
   const { beside, show, choose, uncover } = drawer;
   const open = drawer.open && away === null;
@@ -157,6 +165,7 @@ export function EditorLayout({ pending, editorKey, onMode, notes, children }: { 
   // The page is made the first time it has the stage, then kept: hidden while the form or the document has it.
   const [paneMade, setPaneMade] = useState(false);
   if (page && pane !== null && !paneMade) setPaneMade(true);
+  const arriving = useRef<FocusRequest | null>(null);
   // Browse: the page's links lead on, and nothing in it opens a field.
   useEffect(() => channel.browse(page && chrome.mode === "browse"), [channel, page, chrome.mode]);
 
@@ -235,7 +244,7 @@ export function EditorLayout({ pending, editorKey, onMode, notes, children }: { 
   const value = useMemo(
     (): EditorFrame | null =>
       heading && drawerHead && drawerPanels && strip
-        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, announce, setChrome }
+        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
     [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, localeSlot, announce, setChrome],
@@ -269,6 +278,8 @@ export function EditorLayout({ pending, editorKey, onMode, notes, children }: { 
                     fields={pane.fields}
                     onEdit={pane.onEdit}
                     onPageLoad={pane.onPageLoad}
+                    onRegion={pane.onRegion}
+                    onShown={pane.onShown}
                     pointValues={pane.pointValues}
                     visible={page && !covers}
                     viewSlot={page ? viewSlot : null}
@@ -285,7 +296,6 @@ export function EditorLayout({ pending, editorKey, onMode, notes, children }: { 
           </aside>
         </div>
         <div className="editor-strip" data-testid="editor-strip">
-          {notes}
           <div className="editor-slot" ref={setStrip} />
         </div>
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

@@ -94,6 +94,20 @@ describe("fields opened over the page (M23)", () => {
     expect(of("aronia:focus").at(-1)).not.toHaveProperty("open");
   });
 
+  it("asks for nothing at the end of a drag over the region, and for the field on a press that hardly moves", () => {
+    const { figure } = page();
+    fields("double");
+    const down = (x: number) => figure.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x, clientY: 30 }));
+    down(20);
+    expect(click(figure, { clientX: 90, clientY: 30 }).defaultPrevented).toBe(true);
+    expect(of("aronia:focus")).toEqual([]);
+    down(20);
+    click(figure, { clientX: 23, clientY: 30 });
+    // Chosen without a pointer (a screen reader): no press before it.
+    click(figure, { clientX: 90, clientY: 30 });
+    expect(of("aronia:focus")).toHaveLength(2);
+  });
+
   it("says where the open field's region is as it moves, and nothing while it stays", () => {
     const { figure } = page();
     const box = at(figure, 10, 20);

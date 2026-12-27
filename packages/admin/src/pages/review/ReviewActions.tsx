@@ -12,7 +12,7 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField } from "../../components/ui.js";
 import { changesetPreviewPage } from "../../editor/preview/changesetPage.js";
-import { fullScreenSearch } from "../../editor/preview/fullScreen.js";
+import { previewSearch } from "../../editor/preview/address.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { changesetTitle, type ChangesetOffers, type ReviewMain, type ReviewStep } from "../../model/review.js";
 import { AbandonDialog, EditDetailsDialog, RequestReviewDialog, ScheduleDialog } from "../changeset/ChangesetActions.js";
@@ -35,7 +35,7 @@ export interface ReviewActionsProps {
   decision: Decision;
   /** Approve and Send back wait while the changes are read or a decision is on its way. */
   busy: boolean;
-  /** The entries of the full-screen preview's first page, or null where there is no preview of this changeset. */
+  /** The entries Preview looks for a first page among, or null where there is no preview of this changeset. */
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
@@ -88,7 +88,7 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
     },
   });
 
-  // The full-screen preview at the changeset's first page; its Exit comes back here.
+  // The changeset's first page on the stage.
   const preview = useMutation({
     mutationFn: async () => {
       const page = await changesetPreviewPage(api, view.id, [...(previewable ?? [])], hasPreview);
@@ -96,7 +96,7 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;
     },
-    onSuccess: (page) => void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: view.id, path: page.path, locale: page.locale, from: `/changesets/${view.id}` }) }),
+    onSuccess: (page) => void navigate({ to: "/preview", search: previewSearch({ site: page.site, changeset: view.id, path: page.path, locale: page.locale }) }),
     onError: (error) => setProblem(describeProblem(error, i18n)),
   });
 
@@ -118,7 +118,7 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   const offered: Record<ReviewStep, boolean> = { publish: offers.publish, schedule: offers.schedule, unschedule: offers.unschedule, requestReview: offers.requestReview, approve: canApprove, reject: canReject, addEntry: offers.addEntry, fix: false };
   const first: Item[] = (["approve", "reject", "publish", "schedule", "unschedule", "requestReview", "addEntry"] as const).filter((step) => offered[step] && !shown.has(step)).map((step) => steps[step]);
   if (onEdit) first.push({ id: "editEntry", testId: "review-edit-page", label: t("review.edit"), icon: "pencil", act: onEdit });
-  if (previewable) first.push({ id: "preview", testId: "changeset-preview", label: preview.isPending ? t("review.preview.opening") : t("review.preview.open"), icon: "fullScreen", disabled: preview.isPending, act: () => preview.mutate() });
+  if (previewable) first.push({ id: "preview", testId: "changeset-preview", label: preview.isPending ? t("review.preview.opening") : t("review.preview.open"), icon: "preview", disabled: preview.isPending, act: () => preview.mutate() });
   if (offers.workIn && workingIn !== view.id) first.push({ id: "workIn", testId: "manage-work-in", label: t("manage.workIn"), icon: "changesets", act: () => void setChangeset(view.id) });
   if (offers.edit) first.push({ id: "edit", testId: "manage-edit", label: t("manage.edit"), icon: "settings", act: () => onDialog("edit") });
   const last: Item[] = offers.abandon ? [{ id: "abandon", testId: "manage-abandon", label: t("manage.abandon"), icon: "trash", danger: true, act: () => onDialog("abandon") }] : [];

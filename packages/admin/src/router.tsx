@@ -4,7 +4,7 @@ import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
-import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
+import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
 import { lazyPage } from "./lazyPage.js";
@@ -158,19 +158,19 @@ const entry = createRoute({
   },
 });
 
-/** The full-screen preview loads when first opened (its own chunk). */
-const FullScreenPreviewPage = lazyPage(() => import("./pages/preview/FullScreenPreview.js").then((m) => ({ default: m.FullScreenPreviewPage })));
+/** A page by its address loads when first opened (its own chunk). */
+const AddressPage = lazyPage(() => import("./pages/preview/AddressPage.js").then((m) => ({ default: m.AddressPage })));
 
-/** The full-screen preview (M22-A): `?site=&layer=&path=&locale=` its state, `from` where Exit goes. The shell leaves it bare. */
+/** A page by its address, `?site=&layer=&path=&locale=` (links to it are out there): its entry opens on the stage, and an address without one shows there. */
 const preview = createRoute({
   getParentRoute: () => root,
   path: "/preview",
-  validateSearch: (search: Record<string, unknown>): FullScreenSearch => readFullScreenSearch(search),
+  validateSearch: (search: Record<string, unknown>): PreviewSearch => readPreviewSearch(search),
   component: function PreviewRoute() {
     const search = preview.useSearch();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <FullScreenPreviewPage search={search} />
+        <AddressPage search={search} />
       </Suspense>
     );
   },

@@ -47,7 +47,7 @@ export function usePanel(): PanelState {
   const user = useSessionInfo()?.user.id ?? null;
   const assistant = useAssistantIfAny();
   const available = assistant?.available ?? false;
-  // The full-screen preview may have left the assistant open: the frame shows it then.
+  // The assistant may be open already: the frame shows it then.
   const asked = assistant?.open ?? false;
   const beside = useMediaQuery(PANEL_BESIDE);
   // The first time, `/admin` begins with what waits for the person; a link to something else with the site it is on.

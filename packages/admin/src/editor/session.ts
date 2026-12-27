@@ -83,7 +83,7 @@ export interface EditorTarget {
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
 
-/** How often an open form (or the full-screen preview's page) reads the draft again: another editor's saved changes, status, leases. */
+/** How often an open form reads the draft again: another editor's saved changes, status, leases. */
 export const REFRESH_MS = 30_000;
 
 /** How many earlier states of the draft a session remembers, to tell a page that still shows one. */

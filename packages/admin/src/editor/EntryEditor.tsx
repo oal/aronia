@@ -20,7 +20,7 @@ import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
-import { getAt, pathOf } from "../model/patch.js";
+import { getAt, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
@@ -29,16 +29,17 @@ import { takeCreated } from "./created.js";
 import { DiscardDialog } from "./Discard.js";
 import { EntryActions, Holders, SaveIndicator, type BarMenuItem, type MainAction } from "./EditorBar.js";
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
-import { FormNotices, StripNotices } from "./EditorNotices.js";
+import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
+import { NoEntryHere } from "./preview/NoEntryHere.js";
 import { EditorLayout, useEditorFrame, type PaneSpec, type StageView } from "./EditorStage.js";
 import { EntryPanel } from "./EntryPanel.js";
-import { useLeaveCheck, WaitingNotice } from "./leave.js";
+import { useLeaveCheck } from "./leave.js";
 import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
-import { previewOrigin, type FocusRequest } from "./preview/link.js";
+import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits } from "./preview/pageEdits.js";
 import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
@@ -47,8 +48,10 @@ import { usePreviewPages } from "./preview/PreviewPane.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
 import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
-import { handedOver, partKey, received, waitingFor } from "./handOver.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
+import { fieldWords, placeField } from "./surface/fieldPlace.js";
+import { FieldSurface, useFieldDrawer, type OpenField, type SurfaceControl } from "./surface/FieldSurface.js";
+import { useSecondPress } from "./surface/secondPress.js";
 import { UnfinishedContext, useUnfinishedIn } from "./unfinished.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
@@ -60,7 +63,7 @@ import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
-import { useAssistantLink } from "../assistant/AssistantProvider.js";
+import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
@@ -148,9 +151,6 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   if (entry.isError) {
     return (
       <div className="page-stack">
-        {waitingFor(id, null).map((form) => (
-          <WaitingNotice key={partKey(form.session.target)} form={form} />
-        ))}
         <ProblemNotice error={entry.error} />
         <p>
           <Link to="/">{t("notFound.home")}</Link>
@@ -168,10 +168,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     last.current = shown;
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
-  const waiting = loaded ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />) : null;
   return (
     <>
-      <EditorLayout pending={!loaded} editorKey={shown.key} onMode={setMode} notes={waiting}>
+      <EditorLayout pending={!loaded} editorKey={shown.key} onMode={setMode}>
         <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} onReload={reload} onReleased={onReleased} />
       </EditorLayout>
       <Toast message={toast.message} onClose={toast.close} />
@@ -256,14 +255,8 @@ function Editor({
   const working = useWorkingIn();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  // A session the full-screen preview handed over (an edit on the page that couldn't be saved) goes on here, with what
-  // was typed held or in conflict as it was, over the draft as it is now.
-  const [session] = useState(() => handedOver(target) ?? new EditorSession(api, target, initial, sessionOptions(model, type)));
+  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
-  useEffect(() => {
-    if (received(session)) session.refreshed(initial);
-    // Once, as the form opens.
-  }, [session]);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   // What the actor may do with this entry where the layer has it: the core's answer under grant limits, else access.mine's.
   const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
@@ -272,12 +265,16 @@ function Editor({
   const outsideLimits = mayUpdate && !writes(rights);
   const canWrite = mayUpdate && !outsideLimits;
   const { mode, modes, modeFor, stage: ownStage, pages, usesLocale, noPreviewOn } = useStage({ asked, target, type, sys: session.sys, openedIn, canWrite: canWrite || access.isPending });
+  // The field open over the page on the stage (M23), in Edit: its rows write to this session, as the form's do.
+  const [openField, setOpenField] = useState<OpenField | null>(null);
+  const overPage = mode === "edit" && ownStage === "page";
+  const field = overPage && !frame.pending ? openField : null;
   // A lease only while the person edits: one held by a reader, or by someone looking around the site with the drawer open,
   // would hold back those who write. In Browse that is from the first field they go into or change in the drawer until the
   // fields are put away, or from taking over.
   const [inFields, setInFields] = useState(false);
   const [tookOver, setTookOver] = useState(false);
-  const editing = canWrite && away === null && (mode !== "browse" || ownStage === "form" || ownStage === "document" || tookOver || (inFields && drawer.open && frame.tab === "fields"));
+  const editing = canWrite && (field !== null || (away === null && (mode !== "browse" || ownStage === "form" || ownStage === "document" || tookOver || (inFields && drawer.open && frame.tab === "fields"))));
   const own = useLease(api, editing ? target : null, release);
   // Who else edits is known without asking for the lease: the entry's reads say so.
   const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
@@ -330,14 +327,23 @@ function Editor({
     return () => document.removeEventListener("visibilitychange", onHide);
   }, [session]);
 
-  // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored).
+  // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored). A
+  // save that didn't arrive is tried again, then and when the connection comes back.
   const reread = useCallback(() => session.reread(), [session]);
   useEffect(() => {
+    const retry = () => {
+      if (session.state === "unsaved") void session.retry();
+    };
     const timer = setInterval(() => {
-      if (document.visibilityState === "hidden" || session.dirty) return;
-      void reread();
+      if (document.visibilityState === "hidden") return;
+      if (session.dirty) retry();
+      else void reread();
     }, REFRESH_MS);
-    return () => clearInterval(timer);
+    window.addEventListener("online", retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", retry);
+    };
   }, [session, reread]);
   // The assistant (M22): the form's entry goes into each turn's context, and its writes to this entry at this layer make
   // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
@@ -362,12 +368,44 @@ function Editor({
     }
   }, [closedRefusal, target.changeset, noteClosed, queries]);
 
-  // A `[WriteMode]` type's document and its form draw the fields each in their way: what is in one of them and isn't a value
-  // yet would go with the mode.
+  const surface = useRef<SurfaceControl | null>(null);
+  const fieldDrawer = useFieldDrawer();
+  const awaitSecondPress = useSecondPress();
+  // Whether it may close for something else: over what isn't finished in it, it asks, and it may not.
+  const mayLeaveField = useCallback(() => surface.current?.mayLeave() ?? true, []);
+  // Another entry's region pressed on the page: whose it is, and the way to edit it there.
+  const [elsewhere, setElsewhere] = useState<FocusRequest | null>(null);
+  useEffect(() => {
+    if (overPage) return;
+    setOpenField(null);
+    setElsewhere(null);
+  }, [overPage]);
+
+  // The way back to the entry's page in the frame, once the person walked to another entry's: taken when they stay here.
+  const walkedOff = useRef<(() => void) | null>(null);
+  const takeBack = useCallback(() => {
+    walkedOff.current?.();
+    walkedOff.current = null;
+  }, []);
+  // What is typed and isn't a value yet goes with the form, with a mode that draws the fields anew (a `[WriteMode]` type's
+  // document and its form each draw them in their way), and with the field open over the page.
   const { add: addUnfinished, any: anyUnfinished } = useUnfinishedIn(() => frame.form);
-  const redrawn = useLatest((next: EditorMode | null) => opensInWriteMode(type) && (modeFor(next) === "edit") !== (mode === "edit"));
-  const fields = useMemo(() => ({ any: anyUnfinished, redrawn }), [anyUnfinished, redrawn]);
-  const leaving = useLeaveCheck(session, target, model, type, frame.pending, fields);
+  const redrawn = useLatest((next: EditorMode | null) => {
+    const edits = modeFor(next) === "edit";
+    return (opensInWriteMode(type) && edits !== (mode === "edit")) || (!edits && surface.current?.unfinished() === true);
+  });
+  const fields = useMemo(() => ({ any: () => anyUnfinished() || surface.current?.unfinished() === true, redrawn }), [anyUnfinished, redrawn]);
+  const leaving = useLeaveCheck(session, target, model, type, frame.pending, fields, takeBack);
+  // Back pressed before the other entry was read: this form never went, so nothing else takes the frame back.
+  useEffect(() => {
+    if (!frame.pending) takeBack();
+  }, [frame.pending, takeBack]);
+  // An address without an entry: nothing is left that could ask, so the open field does.
+  useEffect(() => {
+    if (away === null) return;
+    if (mayLeaveField()) setOpenField(null);
+    setElsewhere(null);
+  }, [away, mayLeaveField]);
 
   const values = session.values;
   const sys = session.sys;
@@ -437,6 +475,7 @@ function Editor({
     syncPage: (path: string, value: string) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
   });
 
+  const formRef = useRef<HTMLFormElement>(null);
   // The form's fields the pane's page may edit in place (M17-C) and the one edit open there (M17-C2), in
   // `usePageEdits`: an edit from the page sets the field through the form as typing in it does, and its row is marked
   // (and shown, its list item opened, without taking the focus from the page) while the page has it.
@@ -451,19 +490,22 @@ function Editor({
     channel,
     onStart: ({ path }) => {
       setOnPage(path);
+      setElsewhere(null);
+      // One place at a time: the field open over the page gives way to the one edited in place.
+      if (mayLeaveField()) setOpenField(null);
       document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
-      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+      requestAnimationFrame(() => formRef.current?.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
     },
     onEnd: () => setOnPage(null),
   });
 
   const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
+  useAssistantPage(pages?.site ?? null, away?.path ?? null, target.locale, target.changeset);
   useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: away?.path ?? title }]);
   useOnStage(away !== null ? null : { id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, away !== null ? null : title);
   // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
   // focus; one the drawer hasn't drawn yet is looked for again).
   const formOnStage = ownStage === "document" || ownStage === "form";
-  const formRef = useRef<HTMLFormElement>(null);
 
   // A field focused in the form outlines its regions in the preview.
   useEffect(() => {
@@ -501,15 +543,55 @@ function Editor({
     if (!formOnStage) drawer.show("fields");
     revealPath(path);
   });
+  // Come here from a region pressed on another entry's page: its field opens over the page again, once it is known that
+  // the page has the stage (where the site's overlay says where regions are, and the drawer doesn't show the fields).
+  const { arriving } = frame;
+  const fieldsBeside = drawer.open && drawer.beside && frame.tab === "fields";
+  const [arrived, setArrived] = useState<FocusRequest | null>(() => {
+    const region = arriving.current;
+    return region !== null && region.rect !== undefined && !fieldsBeside && region.entry === target.entry && region.path === focusField ? region : null;
+  });
+  const arrivedRef = useRef(arrived);
   useEffect(() => {
     if (!focusField) return;
     channel.highlight({ entry: target.entry, path: focusField });
-    openAtField(focusField);
+    if (arrivedRef.current === null) openAtField(focusField);
   }, [focusField, channel, target.entry, openAtField]);
-  /** Goes to a field after a press: the drawer is drawn first, so the focus lands in the same turn. */
+  useEffect(() => {
+    if (arrived === null || ownStage === null) return;
+    arriving.current = null;
+    arrivedRef.current = null;
+    setArrived(null);
+    if (overPage && nameable(arrived.path)) openOver(arrived);
+    else openAtField(arrived.path);
+  }, [arriving, arrived, ownStage, overPage]);
+  /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
   const goToField = (path: string) => {
-    if (!formOnStage) flushSync(() => drawer.show("fields"));
+    if (!mayLeaveField()) return;
+    flushSync(() => {
+      setOpenField(null);
+      if (!formOnStage) drawer.show("fields");
+    });
     revealPath(path);
+  };
+  /** Whether a path has rows of its own here (not a hidden field's, or a shared component's). */
+  const nameable = (path: string) => placeField(model, type, (at) => session.valueAt(at), path, fieldWords(model, t)) !== null;
+  /** Opens a field over the page beside its region, in place of the one open. */
+  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null }));
+  /** The person goes on elsewhere (the drawer, a dialog): the open field closes first, unless it asks. */
+  const leaveField = (go: () => void) => {
+    if (!mayLeaveField()) return;
+    setOpenField(null);
+    go();
+  };
+  /** All fields, from the bar: with a field open over the page, that field in view. */
+  const toggleDrawer = () => {
+    if (field === null || drawer.open) frame.toggleDrawer();
+    else if (mayLeaveField()) {
+      const { path } = field;
+      drawer.choose({ open: true, tab: "fields" });
+      goToField(path);
+    }
   };
 
   // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
@@ -518,26 +600,70 @@ function Editor({
     if (focusField !== null && to.searchParams.get("field") === focusField && to.pathname.endsWith(`/entries/${target.entry}`) && (locale === null || locale === target.locale)) openAtField(focusField);
   };
 
-  // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
+  // A region pressed on the page: its field opens over the page beside it; in the drawer, where the person has the fields
+  // open beside the page, or the site's overlay is older than fields over the page. Another entry's says whose it is
+  // first; this entry's in another language opens there.
   const focusFromPreview = useLatest((focus: FocusRequest) => {
     // Browse opens no field, whatever an older overlay sends.
     if (mode === "browse") return;
-    const search = (locale: string | null) => ({ ...(locale ? { locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), field: focus.path });
-    if (focus.entry !== target.entry) {
-      void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: search(focus.locale) });
-      return;
-    }
-    if (type.localized && target.locale !== null && focus.locale !== target.locale) {
-      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: search(focus.locale) });
-      return;
-    }
-    goToField(focus.path);
+    const own = focus.entry === target.entry;
+    const here = own && (!type.localized || target.locale === null || focus.locale === target.locale);
+    // The one open: a press on its own region changes nothing.
+    if (field !== null && here && focus.path === field.region.path) return;
+    if (!mayLeaveField()) return;
+    setElsewhere(own ? null : focus);
+    awaitSecondPress(channel.element, focus.rect ?? null);
+    if (!here) {
+      setOpenField(null);
+      if (own) editThere(focus);
+    } else if (channel.has("open") && !fieldsBeside && nameable(focus.path)) openOver(focus);
+    else goToField(focus.path);
   });
+  /** The entry a region belongs to, in Edit, with the region's field open over the page. */
+  const editThere = (focus: FocusRequest) => {
+    arriving.current = focus;
+    void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: { ...(focus.locale ? { locale: focus.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit", field: focus.path } });
+  };
+  const onRegion = useLatest((region: RegionUpdate) => {
+    if (field === null || region.entry !== target.entry || region.path !== field.region.path) return;
+    if (region.ended === "escape") surface.current?.escape();
+    else if (region.ended === "away") {
+      // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
+      if (!fieldDrawer && mayLeaveField()) setOpenField((open) => (open?.region.path === region.path ? null : open));
+    }
+    // The region moved: only that, of the field open now (it may have closed since this was drawn).
+    else setOpenField((open) => (open?.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
+  });
+  // The page showed, or loaded again: the site renders what is saved, so text that isn't (refused, on its way) is drawn on
+  // it again, and the draft is read again, so what is typed there is based on what the page shows.
+  const onShown = useLatest((walked: boolean) => {
+    if (walked) {
+      // Over what isn't finished in it the open field stays: going to the page's entry asks about it.
+      if (surface.current?.unfinished() !== true) setOpenField(null);
+      setElsewhere(null);
+    }
+    for (const { path } of pageFields.editable) {
+      const saved = getAt(session.buffer.server, path, session.buffer.shape);
+      const typed = session.valueAt(path);
+      if (same(typed, saved)) continue;
+      channel.patch({ entry: target.entry, locale: pageLocale, path, previous: typeof saved === "string" ? saved : "", value: typeof typed === "string" ? typed : "" });
+    }
+    if (!session.dirty) void reread();
+  });
+  /** The field closed: the page has the focus again, where nothing else took it. */
+  const closeField = useCallback(() => {
+    setOpenField(null);
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === document.documentElement) channel.element?.focus();
+    });
+  }, [channel]);
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
   // router asks the open form first, as any navigation does; the frame stays on the page.
-  const follow = useLatest((place: PreviewPlace) => {
+  const follow = useLatest((place: PreviewPlace, back: () => void) => {
     if (place.entry === target.entry && (!type.localized || place.locale === null || place.locale === target.locale)) return;
+    walkedOff.current = back;
     void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
   });
 
@@ -620,6 +746,8 @@ function Editor({
         : null,
     [session, target.entry, target.locale, type, sys.title],
   );
+  // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
+  const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
   // What the frame around the form shows: what has the stage, the modes and the page of this entry.
   const pane = useMemo(
     (): PaneSpec | null =>
@@ -635,13 +763,15 @@ function Editor({
             title,
             onFocus: focusFromPreview,
             onFollow: follow,
-            fields: mode === "browse" ? null : pageFields,
+            fields: mode === "browse" ? null : offered,
             onEdit: editFromPage,
             onPageLoad: endPageEdit,
+            onRegion,
+            onShown,
             pointValues,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
   );
   useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane }), [setChrome, ownStage, mode, modes, pane]);
 
@@ -679,13 +809,17 @@ function Editor({
               icon: publishAction === "request" ? "review" : "check",
               disabled: session.state === "unsaved",
             };
-  const onMain = () => {
+  const onMain = () => leaveField(goMain);
+  const goMain = () => {
     if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
     } else if (waits[0] !== undefined) goToField(waits[0]);
     else frame.openTab("problems");
   };
+
+  // Someone else has the entry: a field open over the page says so itself.
+  const heldBy = lease.status === "other" || lease.status === "takenOver" ? t("surface.heldBy", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") }) : null;
 
   return (
     <FormContext.Provider value={form}>
@@ -696,10 +830,7 @@ function Editor({
       {away !== null ? (
         <>
           <BarSlot place="state">
-            <span className="bar-state" data-testid="no-entry">
-              <Icon name="info" />
-              <span>{t("bar.noEntry")}</span>
-            </span>
+            <NoEntryHere />
           </BarSlot>
           <BarSlot place="action">
             <Button icon="arrowLeft" onPress={away.back}>
@@ -722,17 +853,37 @@ function Editor({
           </BarSlot>
           <BarSlot place="action">
             <EntryActions
-              drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: frame.toggleDrawer, ref: frame.drawerButton }}
+              drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
               main={main}
               onMain={onMain}
               menu={menu}
-              onMenu={onMenu}
+              onMenu={(id) => leaveField(() => onMenu(id))}
               busy={frame.pending}
             />
           </BarSlot>
-          {createPortal(<StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} model={model} type={type} />, frame.strip)}
+          {createPortal(
+            <>
+              {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} model={model} type={type} />
+            </>,
+            frame.strip,
+          )}
         </>
       )}
+      {field !== null ? (
+        <FieldSurface
+          key={field.region.path}
+          open={field}
+          type={type}
+          target={target}
+          channel={channel}
+          why={heldBy}
+          control={surface}
+          onWiden={(path) => setOpenField((open) => (open === null ? null : { ...open, path }))}
+          onFields={() => goToField(field.path)}
+          onClose={closeField}
+        />
+      ) : null}
       {createPortal(
         <>
           {frame.pending ? <Loading label={t("common.loading")} /> : null}

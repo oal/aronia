@@ -1,4 +1,4 @@
-// The page a changeset's full-screen preview opens at (M22-A), shared by the changeset's page and the assistant's
+// The page a changeset's Preview opens at, shared by the changeset's page and the assistant's
 // changeset card: in the changeset's order, the first of its first 20
 // entries on a site with a preview address and with an address there (its own, or its place's in the changeset's tree),
 // else the front page of the first such entry's site. Entries the changeset deletes have no page in it and are stepped over, and one that can't be read (gone

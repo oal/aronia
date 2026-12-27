@@ -2,7 +2,7 @@
 // in place (`aronia:fields`: plain text the person may write, labelled in the admin's language) and the one edit open on
 // the page (M17-C2: only a `start` after the person's activation in the frame opens it; its inputs need the activation
 // and its field; its commit or cancel needs neither and writes only while the field holds what the page last set). The
-// entry editor uses it beside its form, and the full-screen preview (M22-A) with a session that has no form. Values go
+// entry editor uses it beside its form. Values go
 // through `set`, exactly as typing in the field does (an emptied nullable field is null; the slug follows the title),
 // unless someone else changed the field since the page showed it: the page keeps its text while it is edited, so what
 // is typed there then is a conflict (`EditorSession.collide`), as it would be in the form. An edit reads the draft again as it starts.

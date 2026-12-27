@@ -12,6 +12,21 @@ export function useUnfinished(on: boolean): void {
   useEffect(() => (on ? add?.() : undefined), [on, add]);
 }
 
+/**
+ * An editor that keeps what is typed in a state of its own takes a newer value (`take`), whoever wrote it: the same field
+ * may be open over the page, or changed by someone else. `value` is a text for the value, the same for the same one.
+ */
+export function useNewer(value: string, take: () => void): void {
+  const last = useRef(value);
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => {
+    if (value === last.current) return;
+    last.current = value;
+    latest.current();
+  }, [value]);
+}
+
 /** What a form's controls hold unfinished: `add` for the context, and whether anything inside `root` is unfinished now. */
 export function useUnfinishedIn(root: () => Element | null): { add: () => () => void; any: () => boolean } {
   const count = useRef(0);

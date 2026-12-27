@@ -134,8 +134,8 @@ const shots = {
   },
   preview: {
     scene: "preview",
-    alt: "The full-screen preview: the site in the window, with the admin reduced to a bar along the bottom.",
-    pins: { bar: '[data-testid="fs-bar"]', devices: '[data-testid="preview-device-desktop"]', edit: '[data-testid="fs-edit"]', exit: '[data-testid="fs-exit"]' },
+    alt: "A page opened by its address: the site on the stage in Browse, with its links working, over the bar with the modes, the save state and what there is to publish.",
+    pins: { page: '[data-testid="editor-canvas"]', modes: '[data-testid="editor-mode"]', view: '[data-testid="preview-view"]', panel: '[data-testid="panel-toggle"]' },
   },
 };
 

@@ -1,12 +1,11 @@
 // Covers: FieldPopover.tsx, FieldDrawer.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useRef, useState, type ReactNode } from "react";
-import { formHost, SAMPLE_ID, ScratchForm, type Scratch } from "../../../testing/editorStory.js";
+import { formHost, ScratchForm, type Scratch } from "../../../testing/editorStory.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { FormContext, useForm } from "../../editor/context.js";
-import { PreviewChannel, type RegionRect } from "../../editor/preview/link.js";
+import { FormContext, useForm } from "../context.js";
+import { PreviewChannel, type RegionRect } from "../preview/link.js";
 import { FieldSurface, Question, type SurfaceControl } from "./FieldSurface.js";
-import { en } from "../../i18n/en.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 
 const doc = (text: string) => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
@@ -61,20 +60,19 @@ function Surface({ path: first, rect, why }: SurfaceProps) {
   const [channel] = useState(() => new PreviewChannel("https://www.example.com"));
   const control = useRef<SurfaceControl>(null);
   return (
-    <StoryRouter path="/preview">
+    <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
         {({ type, target }) => (
           <Locked locked={why !== null}>
             <FieldSurface
-              open={{ key: SAMPLE_ID, path, region: { path: first, locale: "en", rect }, from: "page" }}
+              open={{ path, region: { path: first, locale: "en", rect } }}
               type={type}
               target={target}
               channel={channel}
               why={why}
-              said=""
               control={control}
               onWiden={setPath}
-              onEditor={() => undefined}
+              onFields={() => undefined}
               onClose={() => setPath(first)}
             />
           </Locked>
@@ -87,7 +85,7 @@ function Surface({ path: first, rect, why }: SurfaceProps) {
 const beside: RegionRect = { x: 40, y: 60, width: 320, height: 120 };
 
 /**
- * A field opened over the full-screen preview (M23): the form's own rows, beside the region on the page, in a dialog
+ * A field opened over the page on the stage (M23): the form's own rows, beside the region on the page, in a dialog
  * where that would cover it, and in a drawer on a phone. Change something and press Escape: it asks what to do.
  */
 const meta = {
@@ -115,9 +113,6 @@ export const AsADialog: Story = { args: { path: "sections[k:q1]", rect: { x: 0, 
 /** Someone else has the entry: read-only, with why. */
 export const ReadOnly: Story = { args: { why: "Kari Nordmann is editing this, so it can only be read here." } };
 
-/** The person's editing came with a role from an identity provider that doesn't count now. */
-export const RolesNotCounting: Story = { args: { why: en["fullScreen.field.signInAgain"].replaceAll("{provider}", "Example SSO") } };
-
 /** What each part of a drawer is, without a phone around it. */
 function Drawer({ asking, changed }: { asking: "changes" | "unfinished" | null; changed: boolean }) {
   const root = useRef<HTMLDivElement>(null);
@@ -130,7 +125,7 @@ function Drawer({ asking, changed }: { asking: "changes" | "unfinished" | null; 
           titleId="field-surface-title"
           title="Summary"
           crumb={null}
-          editor={null}
+          fields={null}
           rows={<Row field={type.fields[0]!} />}
           question={asking ? <Question about={asking} onKeep={nothing} onUndo={changed ? nothing : null} onGoOn={nothing} /> : null}
           saving={null}

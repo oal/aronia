@@ -18,7 +18,7 @@ const DOWN = 60;
 /** Left above it at its tallest. */
 const TOP = 12;
 
-export function FieldDrawer({ root, titleId, title, crumb, editor, rows, question, saving, undo, done, wide, switched }: SurfaceParts & { switched: boolean }) {
+export function FieldDrawer({ root, titleId, title, crumb, fields, rows, question, saving, undo, done, wide, switched }: SurfaceParts & { switched: boolean }) {
   const { t } = useI18n();
   const visible = useVisible();
   const [tall, setTall] = useState(false);
@@ -101,7 +101,7 @@ export function FieldDrawer({ root, titleId, title, crumb, editor, rows, questio
         <button
           type="button"
           className="field-drawer-handle"
-          aria-label={tall ? t("fullScreen.field.smaller") : t("fullScreen.field.taller")}
+          aria-label={tall ? t("surface.smaller") : t("surface.taller")}
           aria-expanded={tall}
           data-testid="field-drawer-handle"
           onClick={() => {
@@ -119,10 +119,10 @@ export function FieldDrawer({ root, titleId, title, crumb, editor, rows, questio
             </h2>
             {saving}
           </div>
-          {editor}
+          {fields}
           {question ? null : (
             <Button variant="primary" onPress={done} data-testid="field-surface-done">
-              {t("fullScreen.field.done")}
+              {t("surface.done")}
             </Button>
           )}
         </header>
@@ -132,7 +132,7 @@ export function FieldDrawer({ root, titleId, title, crumb, editor, rows, questio
         <div className="field-surface-foot">
           {question ?? (
             <Button size="sm" variant="quiet" onPress={() => undo?.()} data-testid="field-surface-undo">
-              {t("fullScreen.field.undo")}
+              {t("surface.undo")}
             </Button>
           )}
         </div>

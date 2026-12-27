@@ -44,7 +44,7 @@ export interface EditMessages {
 }
 
 /**
- * How the admin opens a region's field over the page (the full-screen preview): `double`, a double-click, Enter or
+ * How the admin opens a region's field over the page: `double`, a double-click, Enter or
  * Alt-click on a region that isn't edited in place; `tap`, on a phone, where a tap selects the region (one inside a link
  * too) and the admin offers to edit it.
  */

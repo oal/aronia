@@ -227,12 +227,12 @@ describe("roles that don't count in this session", () => {
     expect((await screen.findByTestId("roles-not-counting", {}, { timeout: 4000 })).textContent).toContain("Sign in through Example SSO again");
   });
 
-  it("are named where a page without the frame has nothing to show", async () => {
+  it("are named over an address with nothing to show", async () => {
     const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["changesets.get"], signInAgain: [{ provider: "Example SSO" }] }) } : undefined));
     renderAt("/admin/preview?site=main&layer=shared&path=/", fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
     const notice = await screen.findByTestId("roles-not-counting");
-    expect(screen.queryByTestId("bar")).toBeNull();
-    expect(notice.closest("main")).not.toBeNull();
+    expect(await screen.findByTestId("address-nothing")).toBeTruthy();
+    expect(notice.textContent).toContain("Example SSO");
   });
 
   it("offer no sign-in at a provider that is gone", async () => {

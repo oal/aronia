@@ -25,15 +25,7 @@ function sectionOf(pathname: string) {
 /** Whether a path is `/admin` itself. */
 const isStart = (pathname: string) => /^(?:\/admin)?\/?$/.test(pathname);
 
-/** The routes drawn without the admin's frame. */
-const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview"]);
-
 export function Shell() {
-  // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
-  // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
-  // drawn, and putting the shell around it then would mount it a second time.
-  const bare = useRouterState({ select: (s) => BARE_ROUTES.has(s.matches.at(-1)?.routeId ?? "") });
-  if (bare) return <Outlet />;
   return (
     <Frame>
       <Outlet />
@@ -78,8 +70,10 @@ export function Frame({ children }: { children: ReactNode }) {
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
   // changeset no longer takes edits (its alert over the bar says so).
   const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";
-  // Over the page: nothing behind the panel takes the focus or a press until it closes.
-  const covers = panel.open && !panel.beside;
+  // Over the page: nothing behind the panel takes the focus or a press until it closes. While the person points at the page
+  // for the assistant, the panel gives way to its one line at the bottom, and the page takes the press.
+  const pointing = panel.open && panel.tab === "assistant" && assistant?.pointer?.pointing === true;
+  const covers = panel.open && !panel.beside && !pointing;
   const { setOpen } = panel;
   const close = useCallback(() => {
     setOpen(false);
@@ -116,7 +110,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked } }), [slots, shownTab, lend, show, picked]);
   return (
     <ShellContext.Provider value={controls}>
-      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"}>
+      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
         <a className="skip-link" href="#main" inert={covers}>
           {t("shell.skip")}
         </a>
