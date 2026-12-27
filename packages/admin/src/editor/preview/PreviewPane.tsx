@@ -431,7 +431,7 @@ export function PreviewLayer({ changeset, title = null }: { changeset: string | 
   if (changeset === null) return <Badge className="preview-layer">{t("preview.layer.shared")}</Badge>;
   return (
     <Badge tone="changeset" className="preview-layer">
-      {title ?? (working.changeset === changeset ? working.title : t("preview.layer.changeset"))}
+      <span className="preview-layer-name">{title ?? (working.changeset === changeset ? working.title : t("preview.layer.changeset"))}</span>
     </Badge>
   );
 }

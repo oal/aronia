@@ -3193,7 +3193,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // 1. The tree in English, light: types, each locale's status, Kari's lease.
   const a = await open();
   await openTree(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
   const sections = [...(await nav.getByRole("link").allTextContents()), ...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
   if (sections.join("|") !== "Content|Assets|Changesets|Statistics|People|System") fail(`the panel's sections aren't Content, Assets, Changesets, Statistics, People, System: ${sections.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
@@ -3596,7 +3596,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
   if ((await nav.getByRole("link", { name: "Assets" }).getAttribute("aria-current")) !== "page") fail("Assets isn't the current section in the library");
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
@@ -3770,7 +3770,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const aboutUrl = (await asDev("GET", `entries/${about.id}?locale=en`)).sys.url ?? fail("About us has no address");
   const s = await open();
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.page.keyboard.press("Control+k");
   const palette = s.page.getByTestId("palette");
   const field = palette.getByRole("combobox");
@@ -3796,7 +3796,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await s.page.keyboard.press("Escape");
   // Leaving the page releases its edit lease (closing the context doesn't), so it doesn't stand in a later flow's way.
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.context.close();
   ok(`Ctrl-K searched the shared draft (${word}), and the pasted ${aboutUrl} opened About us`);
 

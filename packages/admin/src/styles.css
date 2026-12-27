@@ -5711,11 +5711,22 @@ a.editor-layer:hover {
   font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
-/* The layer's badge keeps its words; the path is what gives way. */
+/* The path gives way first, then a changeset's long name: the header and the bar have it whole. */
 .preview-layer {
   flex-shrink: 0;
 }
+.preview-where .preview-layer {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.preview-layer-name {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
 .preview-path {
+  flex-shrink: 100;
   min-width: 0;
   overflow: hidden;
   color: var(--text-2);
