@@ -19,7 +19,7 @@ import { Icon } from "../components/icons.js";
 import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
-import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
+import { useBreadcrumbs } from "../components/frame.js";
 import { useWorkingState } from "../components/WorkingIn.js";
 import { isMac } from "../components/CommandPalette.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
@@ -281,7 +281,6 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
   const write = layout === "write";
   // In the write arrangement the preview is one of the side column's tabs: drawn while that column shows it.
   const sidePreview = write && chrome.side === "preview";
-  useFoldedRail(layout === "canvas" || write);
   // The narrow arrangement's preview sheet: the pane is made the first time it shows, then kept (closed, it is hidden,
   // so the site isn't loaded again each time it opens). Following a page in it keeps it open on that page.
   const [sheetOpen, setSheetOpen] = useState(false);

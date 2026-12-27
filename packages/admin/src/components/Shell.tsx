@@ -1,22 +1,19 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ShellContext, type Crumb } from "./frame.js";
-import { Button as AriaButton } from "react-aria-components";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useAccess, useWorkingIn } from "../app.js";
 import { refusedProvider } from "../api.js";
+import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
+import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
-import { Icon, Mark } from "./icons.js";
-import { SECTIONS, type SectionPath } from "./sections.js";
-import { initials, PersonMenu, SignOutProblem, usePersonName, useSignOut } from "./PersonMenu.js";
-import { SiteSwitcher } from "./SiteSwitcher.js";
-import { WorkingInClosed, WorkingInLeft, WorkingInSwitch, useWorkingState } from "./WorkingIn.js";
-import { GlobalSearch } from "./CommandPalette.js";
+import { Bar } from "./Bar.js";
+import { CommandPalette } from "./CommandPalette.js";
+import { NO_SLOTS, ShellContext, type BarPlace, type Crumb, type PanelPlace, type Slots } from "./frame.js";
+import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
+import { Icon } from "./icons.js";
+import { SignOutProblem, useSignOut } from "./PersonMenu.js";
+import { SECTIONS } from "./sections.js";
 import { Button } from "./ui.js";
-import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
-import { useAssistant } from "../assistant/AssistantProvider.js";
-
-export { initials } from "./PersonMenu.js";
-export { useBreadcrumbs, useFoldedRail, type Crumb } from "./frame.js";
+import { WorkingInClosed, WorkingInLeft, useWorkingState } from "./WorkingIn.js";
 
 /** The section a path is in (the longest match), for the default breadcrumb. */
 function sectionOf(pathname: string) {
@@ -24,13 +21,6 @@ function sectionOf(pathname: string) {
   return [...SECTIONS].sort((a, b) => b.to.length - a.to.length).find((s) => (s.to === "/" ? path === "/" : path === s.to || path.startsWith(`${s.to}/`)));
 }
 
-/**
- * The frame of every page (docs/spec/13-admin.md#look-and-layout): a skip link; the blackberry sidebar with the mark, the site
- * switcher, the sections and the person at its foot (an icon rail when a page folds it; on a phone, the sections as a
- * tab bar at the bottom with More for the rest); the top line with the breadcrumbs, the working-in switch as the
- * changeset frame, global search and the assistant's button; the page itself in `main`; the assistant's panel docked on
- * the right when it is open (docs/spec/13-admin.md#the-assistant-m22).
- */
 /** The routes drawn without the admin's frame. */
 const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview", "/changesets/$id/compare"]);
 
@@ -47,109 +37,118 @@ export function Shell() {
   );
 }
 
-/** The frame around a page (the router's root renders it around the matched page). */
+/**
+ * The frame of every page (docs/spec/13-admin.md#structure): the panel on the left, where a person picks; the stage, which
+ * shows the page itself; and the bar at the foot, which says where they are and where edits go and holds the page's modes
+ * and main action. The router's root renders it around the matched page.
+ */
 export function Frame({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const access = useAccess();
   const { changeset } = useWorkingIn();
   const { writable } = useWorkingState();
-  const assistant = useAssistant();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [folds, setFolds] = useState(0);
+  const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
+  const { slots, slotRef } = useSlots();
+  const waits = useAssistantIfAny()?.waits ?? null;
+  const waitsWords = useWaitsWords(waits);
+  const [searching, setSearching] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   // An entry opened at a field (`?field=`, a click in the preview) focuses that field itself.
   const namesField = useRouterState({ select: (s) => typeof (s.location.search as { field?: unknown }).field === "string" });
   const settled = useRouterState({ select: (s) => s.status === "idle" && !s.isLoading });
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const sheetRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLElement>(null);
   const firstPath = useRef(pathname);
-  useEffect(() => setMoreOpen(false), [pathname]);
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
-  usePhoneMenu(moreOpen, setMoreOpen, toggleRef, sheetRef);
-  const foldRail = useCallback(() => {
-    setFolds((n) => n + 1);
-    return () => setFolds((n) => n - 1);
-  }, []);
-  const controls = useMemo(() => ({ foldRail, setCrumbs }), [foldRail]);
-  const sections = SECTIONS.filter((section) => section.shows?.(access.data) ?? true);
+  usePartKeys([panelRef, mainRef, barRef]);
+  useNarrowedPanel(panel, panelRef, toggleRef);
+  const controls = useMemo(() => ({ setCrumbs, slots }), [slots]);
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
-  const owner = section ? null : (SECTIONS.find((s) => s.to === crumbs?.[0]?.to) ?? null);
-  const current = section ?? owner;
-  // The current section is only in the More sheet (People, Settings): More is marked current in the tab bar.
-  const inSheet = current !== null && !current.phone;
+  const owner = section ? null : (crumbs?.[0]?.to ?? null);
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
-  // changeset no longer takes edits (its alert under the top line says so).
+  // changeset no longer takes edits (its alert over the bar says so).
   const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";
+  // Over the page: nothing behind the panel takes the focus or a press until it closes.
+  const covers = panel.open && !panel.beside;
+  const { setOpen } = panel;
+  const close = useCallback(() => {
+    setOpen(false);
+    toggleRef.current?.focus();
+  }, [setOpen]);
+  const toggle = () => {
+    if (panel.open) return close();
+    setOpen(true);
+    // Beside the page the focus stays on the button; over it, it goes to the panel's tab (the assistant's to its box).
+    if (!panel.beside && panel.tab !== "assistant") requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(':scope:not([hidden]) [role="tab"][aria-selected="true"]')?.focus());
+  };
+  useClosingPanel(covers, pathname, setOpen, close);
+  const picked = () => {
+    if (!covers) return;
+    setOpen(false);
+    // To another page the focus goes to its heading; picking the page already there leaves it nowhere.
+    requestAnimationFrame(() => {
+      if (document.activeElement === null || document.activeElement === document.body) mainRef.current?.focus();
+    });
+  };
   return (
     <ShellContext.Provider value={controls}>
-      <div className="app" data-rail={folds > 0 ? "folded" : undefined} data-layer={layer} data-assistant={assistant.open ? "open" : undefined}>
-        <a className="skip-link" href="#main">
+      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"}>
+        <a className="skip-link" href="#main" inert={covers}>
           {t("shell.skip")}
         </a>
-        <aside className="app-rail" aria-label={t("shell.sidebar")}>
-          <Link to="/" className="brand">
-            <Mark />
-            <span className="brand-name">{t("app.name")}</span>
-          </Link>
-          <SiteSwitcher className="rail-site" />
-          <nav id="app-nav" className="app-nav" aria-label={t("shell.sections")}>
-            <ul className="nav-list">
-              {sections.map((s) => (
-                <li key={s.to} className={s.phone ? undefined : "nav-extra"}>
-                  <Link to={s.to} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner?.to === s.to ? { "aria-current": "true" as const } : {})} title={folds > 0 ? t(s.label) : undefined}>
-                    <Icon name={s.icon} />
-                    <span className="nav-label">{t(s.label)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            <AriaButton
-              ref={toggleRef}
-              className="nav-link nav-more"
-              aria-expanded={moreOpen}
-              aria-controls="app-more"
-              {...(inSheet ? { "aria-current": "page" as const } : {})}
-              onPress={() => setMoreOpen((open) => !open)}
-            >
-              <Icon name={moreOpen ? "close" : "more"} />
-              <span className="nav-label">{t("shell.more")}</span>
-            </AriaButton>
-          </nav>
-          <div className="rail-foot">
-            <PersonMenu />
-          </div>
-        </aside>
-        <div className="app-column">
-          <header className="app-header">
-            <Breadcrumbs crumbs={trail} />
-            <div className="header-end">
-              <WorkingInSwitch />
-              <GlobalSearch />
-              <AssistantButton />
-            </div>
-            <WorkingInClosed />
-            <WorkingInLeft />
-          </header>
-          <RolesNotCounting />
-          <main ref={mainRef} id="main" className="app-main" tabIndex={-1}>
+        <div className="app-body">
+          <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} onSearch={() => setSearching(true)} slotRef={slotRef} />
+          {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
+          <Stage mainRef={mainRef} inert={covers}>
             {children}
-          </main>
+          </Stage>
         </div>
-        <AssistantPanel />
-        {moreOpen ? <MoreSheet ref={sheetRef} extra={sections.filter((s) => !s.phone)} /> : null}
+        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} slotRef={slotRef} />
+        {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
+        <div className="visually-hidden" role="status" data-testid="assistant-waits">
+          {waitsWords}
+        </div>
+        <CommandPalette isOpen={searching} onOpenChange={setSearching} />
       </div>
     </ShellContext.Provider>
+  );
+}
+
+/** The elements a page fills (BarSlot, PanelSlot), and the ref that takes each of them. */
+function useSlots(): { slots: Slots; slotRef: (place: BarPlace | PanelPlace) => (el: HTMLElement | null) => void } {
+  const [slots, setSlots] = useState<Slots>(NO_SLOTS);
+  const refs = useMemo(() => {
+    const take = (place: BarPlace | PanelPlace) => (el: HTMLElement | null) => setSlots((now) => (now[place] === el ? now : { ...now, [place]: el }));
+    return { modes: take("modes"), state: take("state"), action: take("action"), site: take("site"), today: take("today") };
+  }, []);
+  const slotRef = useCallback((place: BarPlace | PanelPlace) => refs[place], [refs]);
+  return { slots, slotRef };
+}
+
+/** The page itself, with what the frame has to say about it: roles that don't count above it, a changeset that closed or was left below. */
+export function Stage({ mainRef, inert = false, children }: { mainRef?: Ref<HTMLElement>; inert?: boolean; children: ReactNode }) {
+  return (
+    <div className="stage" inert={inert}>
+      <RolesNotCounting />
+      <main ref={mainRef} id="main" className="app-main" tabIndex={-1}>
+        {children}
+      </main>
+      <div className="stage-notes">
+        <WorkingInClosed />
+        <WorkingInLeft />
+      </div>
+    </div>
   );
 }
 
 /**
  * Roles from an identity provider that don't count in this session, because the person's last sign-in through it is too long ago
  * (docs/spec/09-security.md#mapped-roles-and-connections): what is missing here, and the way to have it again. When nothing else lets them
- * in, access.mine itself is refused and names the provider. It is under the top line and not in it: the top line stays while the page scrolls,
+ * in, access.mine itself is refused and names the provider. It is over the page and not over the bar: the bar stays while the page scrolls,
  * and a small window has no room for both (packages/admin/DESIGN.md, Layout). The routes without the frame show it where they have nothing to show.
  */
 export function RolesNotCounting() {
@@ -175,77 +174,6 @@ export function RolesNotCounting() {
       ))}
       <SignOutProblem problem={problem} />
     </div>
-  );
-}
-
-/** Where the page is: the section (a link back) and the page. */
-function Breadcrumbs({ crumbs }: { crumbs: readonly Crumb[] }) {
-  const { t } = useI18n();
-  if (crumbs.length === 0) return <span className="crumbs" />;
-  return (
-    <nav className="crumbs" aria-label={t("shell.breadcrumb")} data-testid="breadcrumbs">
-      <ol className="crumbs-list">
-        {crumbs.map((crumb, i) => {
-          const last = i === crumbs.length - 1;
-          return (
-            <li key={i} className="crumb">
-              {crumb.to && !last ? (
-                <Link to={crumb.to} className="crumb-link">
-                  {crumb.label}
-                </Link>
-              ) : (
-                <span className={last ? "crumb-current" : undefined} aria-current={last ? "page" : undefined}>
-                  {crumb.label}
-                </span>
-              )}
-              {last ? null : (
-                <span className="crumb-sep" aria-hidden="true">
-                  /
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-}
-
-/**
- * On a phone, More (the tab bar's last tab) opens a sheet over the page with what the bar leaves out: the site
- * switcher, the other sections (People, Settings) and the person, with Sign out.
- */
-function MoreSheet({ ref, extra }: { ref: React.Ref<HTMLElement>; extra: readonly (typeof SECTIONS)[number][] }) {
-  const { t } = useI18n();
-  const { name, email } = usePersonName();
-  const { signOut, problem } = useSignOut();
-  return (
-    <nav ref={ref} id="app-more" className="more-sheet" data-open="" aria-label={t("shell.more")}>
-      <SiteSwitcher className="more-site" />
-      <ul className="more-list">
-        {extra.map((s) => (
-          <li key={s.to}>
-            <Link to={s.to} className="more-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }}>
-              <Icon name={s.icon} />
-              <span>{t(s.label)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      <div className="more-person">
-        <span className="avatar" aria-hidden="true">
-          {initials(name)}
-        </span>
-        <span className="person-text">
-          <span className="person-name">{name}</span>
-          {email ? <span className="person-detail">{email}</span> : null}
-        </span>
-        <Button size="sm" icon="signOut" onPress={() => void signOut()}>
-          {t("shell.signOut")}
-        </Button>
-      </div>
-      <SignOutProblem problem={problem} />
-    </nav>
   );
 }
 
@@ -284,57 +212,90 @@ function useMainHeadingFocus(pathname: string | null, firstPath: { current: stri
 }
 
 /**
- * The phone's More sheet: opening it moves focus to its first control (the site switcher with two sites, else its first
- * link); Tab and Shift+Tab move between More and the sheet's controls; Escape or a press outside it closes it, and focus
- * goes back to the button that opened it (a press outside leaves focus where it lands, unless it landed nowhere).
+ * While the panel lies over the page: Escape closes it, and so does another page showing (the person's menu and the palette
+ * go to pages without a link in the panel).
  */
-function usePhoneMenu(open: boolean, setOpen: (open: boolean) => void, toggleRef: { current: HTMLButtonElement | null }, sheetRef: { current: HTMLElement | null }) {
+function useClosingPanel(covers: boolean, pathname: string, setOpen: (open: boolean) => void, close: () => void) {
+  const latest = useRef({ covers, setOpen, close });
+  latest.current = { covers, setOpen, close };
+  const shownAt = useRef(pathname);
   useEffect(() => {
-    if (!open) return;
-    sheetRef.current?.querySelector<HTMLElement>("a, button")?.focus();
-    const focusables = () => [...(sheetRef.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])") ?? [])];
+    if (shownAt.current === pathname) return;
+    shownAt.current = pathname;
+    if (latest.current.covers) latest.current.setOpen(false);
+  }, [pathname]);
+  useEffect(() => {
+    if (!covers) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Tab") {
-        // The sheet sits apart from More in the page: Tab moves between them, so focus never leaves the open sheet for
-        // the page behind it (More, then the sheet's controls, then More again).
-        const all = focusables();
-        const active = document.activeElement;
-        const to =
-          active === toggleRef.current
-            ? event.shiftKey
-              ? all[all.length - 1]
-              : all[0]
-            : (event.shiftKey && active === all[0]) || (!event.shiftKey && active === all[all.length - 1])
-              ? toggleRef.current
-              : undefined;
-        if (to) {
-          event.preventDefault();
-          to.focus();
-        }
-        return;
-      }
-      if (event.key !== "Escape") return;
+      // A menu or a dialog opened from the panel takes its own Escape.
+      if (event.key !== "Escape" || event.defaultPrevented || floats(event.target)) return;
       event.preventDefault();
-      setOpen(false);
-      toggleRef.current?.focus();
-    };
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && (sheetRef.current?.contains(target) || toggleRef.current?.contains(target))) return;
-      // A select's list floats outside the sheet (the site switcher's popover).
-      if (target instanceof Element && target.closest(".popover")) return;
-      setOpen(false);
-      requestAnimationFrame(() => {
-        if (document.activeElement === null || document.activeElement === document.body) toggleRef.current?.focus();
-      });
+      latest.current.close();
     };
     document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPointer);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [covers]);
+}
+
+/** A window made narrower (or zoomed) closes the panel that stood beside the page: focus in it goes to the button that opens it. */
+function useNarrowedPanel(panel: PanelState, panelRef: RefObject<HTMLElement | null>, toggleRef: RefObject<HTMLElement | null>) {
+  const was = useRef(panel);
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = panel;
+    if (before.open && !panel.open && before.beside && !panel.beside && panelRef.current?.contains(document.activeElement)) toggleRef.current?.focus();
+  });
+}
+
+/** Whether something floats over the frame where the key was pressed (a dialog, a menu): drawn outside `.app`. */
+function floats(target: EventTarget | null): boolean {
+  return target instanceof Element && target !== document.body && target.closest(".app") === null;
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
+
+/**
+ * F6 goes to the frame's next part (the panel, the page, the bar) and Shift+F6 to the one before, past a part that is
+ * closed or covered. A part takes the focus where it last had it, else at its first control, the page at its heading.
+ */
+function usePartKeys(parts: readonly RefObject<HTMLElement | null>[]) {
+  const refs = useRef(parts);
+  useEffect(() => {
+    const last = new Map<HTMLElement, HTMLElement>();
+    const partOf = (node: EventTarget | null) => refs.current.findIndex((part) => node instanceof Node && part.current?.contains(node));
+    const onFocus = (event: FocusEvent) => {
+      const part = refs.current[partOf(event.target)]?.current;
+      if (part && event.target instanceof HTMLElement) last.set(part, event.target);
     };
-  }, [open, setOpen, toggleRef, sheetRef]);
+    const focus = (part: HTMLElement): boolean => {
+      const before = last.get(part);
+      const candidates = [before && part.contains(before) ? before : null, part.querySelector<HTMLElement>("h1[tabindex]"), part.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'), part.matches("main") ? part : null, ...part.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      return candidates.some((el) => {
+        if (el === null || el.closest("[hidden]") !== null) return false;
+        el.focus();
+        return document.activeElement === el;
+      });
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F6" || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || floats(event.target)) return;
+      event.preventDefault();
+      const all = refs.current;
+      const step = event.shiftKey ? -1 : 1;
+      // From outside every part (the page just loaded): forwards to the first, backwards to the last.
+      const from = partOf(document.activeElement);
+      const at = from < 0 ? (event.shiftKey ? 0 : -1) : from;
+      for (let i = 1; i <= all.length; i++) {
+        const part = all[(at + step * i + all.length * 2) % all.length]?.current;
+        if (part && part.closest("[inert]") === null && focus(part)) return;
+      }
+    };
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
 }
 
 /** A path under /admin the router doesn't know. */

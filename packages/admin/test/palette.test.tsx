@@ -3,11 +3,13 @@
 // core resolves (entries.get takes it where it takes an entry); quick actions (new entry, go to a section) and recent
 // entries; combobox and listbox semantics with the keyboard; English and Norwegian.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isPaletteKey } from "../src/components/CommandPalette.js";
 import { readRecent, rememberRecent } from "../src/model/recent.js";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type Handler, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -101,7 +103,7 @@ async function openPalette(keys: { metaKey?: boolean } = {}) {
 const options = (palette: HTMLElement) => within(palette).queryAllByRole("option");
 
 describe("global search", () => {
-  it("opens with Ctrl-K (off a Mac) and the header's button, focused on the combobox, and closes with its button", async () => {
+  it("opens with Ctrl-K (off a Mac) and the panel's button, focused on the combobox, and closes with its button", async () => {
     renderAt("/admin/", host());
     await screen.findByRole("navigation", { name: "Sections" });
     let { input, palette } = await openPalette();

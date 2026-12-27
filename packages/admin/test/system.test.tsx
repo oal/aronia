@@ -2,13 +2,15 @@
 // with refusals under their fields, the secret shown once, redeliver, jobs with input and the step-up round trip for a
 // destructive run, and the handlers' replay and confirmed skip.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError } from "@aronia-cms/client";
 import { systemHost, webhooks } from "../testing/fixtures.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
 import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
-import { axeViolations, fakeHost, renderAt } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -18,14 +20,14 @@ const BASE = "/api/authoring/v1";
 const OLA = "ola@example.com";
 
 describe("the System section", () => {
-  it("shows a tab for each permission held, and the sidebar entry only with one", async () => {
+  it("shows a tab for each permission held, and its link in the panel only with one", async () => {
     renderAt("/system/handlers", fakeHost(systemHost({ permissions: ["handlers.manage"] })));
     const tabs = await screen.findByRole("navigation", { name: /System sections/ });
     await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Event handlers"]));
     expect(screen.getAllByRole("link", { name: "System" }).length).toBeGreaterThan(0);
     cleanup();
     renderAt("/", fakeHost(systemHost({ permissions: [] })));
-    await screen.findAllByRole("link", { name: "Home" });
+    await screen.findByRole("link", { name: "Content" });
     expect(screen.queryByRole("link", { name: "System" })).toBeNull();
   });
 

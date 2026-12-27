@@ -292,7 +292,7 @@ export function Icon({ name, className }: { name: IconName; className?: string |
 
 /**
  * The product mark: the Aronia berry, rendered as the marketing site's header shows it (berry.js, "midnight" with its
- * dark-ground rim light, so it keeps its outline on the sidebar). It sits on the host's light pages too, so it is a
+ * dark-ground rim light, so it keeps its outline on dark ground). It sits on the host's light pages too, so it is a
  * picture rather than shapes coloured by the theme.
  */
 export function Mark() {

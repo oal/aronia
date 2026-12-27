@@ -4,7 +4,7 @@
 // turn ended when it wasn't an answer, and (M22-C) the element the person pointed at, as a chip.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { fromMarkdown, MarkdownTooLargeError, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
@@ -296,6 +296,7 @@ export function ConfirmCard({
   busy,
   onAnswer,
   autoFocus = false,
+  headingRef: given,
 }: {
   pending: PendingConfirm;
   changeset: string | null;
@@ -303,11 +304,14 @@ export function ConfirmCard({
   onAnswer: (apply: boolean) => void;
   /** Moves focus to the card's heading when it appears (the panel's box can't take a message meanwhile). */
   autoFocus?: boolean;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const own = useRef<HTMLHeadingElement>(null);
+  const headingRef = given ?? own;
   useEffect(() => {
     if (autoFocus) headingRef.current?.focus();
-  }, [autoFocus]);
+    // When it appears only: shown again later, the panel takes the focus here itself.
+  }, []);
   const i18n = useI18n();
   const { t } = i18n;
   const entryView = pending.dryRun["entry"];

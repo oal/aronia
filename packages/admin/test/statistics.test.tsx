@@ -11,7 +11,7 @@ import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSea
 import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
-import { axeViolations, fakeHost, renderAt, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, sizeWindow, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -21,6 +21,8 @@ beforeEach(() => {
   width = 0;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
 });
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -97,7 +99,7 @@ describe("whether it is there", () => {
     const inner = statisticsHost();
     const host = fakeHost((call) => (call.path === `${BASE}/access` ? new Promise<Answer>((resolve) => (answer = resolve)) : inner(call)));
     renderAt("/statistics", host);
-    await screen.findAllByRole("link", { name: "Home" });
+    await screen.findByRole("link", { name: "Content" });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
     answer((await inner({ method: "GET", path: `${BASE}/access`, body: null, authorization: null, idempotencyKey: null, file: null, confirmToken: null })) as Answer);

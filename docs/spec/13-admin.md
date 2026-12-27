@@ -28,8 +28,10 @@ field, a child type, an approval, a lease) is the core's, and the admin shows wh
 
 ## Structure
 
-The header holds the **site switcher** (the sites the actor can see), the **working-in switch**
-([Where edits go](#where-edits-go)), global search and the person's menu (settings, sign-out). The sections:
+Every page has the same three parts ([ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md);
+[the plan](../plans/admin-redesign.md) has the steps still to come). The **panel** on the left is where a person picks. The
+**stage** shows the page itself. The **bar** at the foot of the window says where they are and where edits go
+([Where edits go](#where-edits-go)), and has room for the page's modes and main action. The sections:
 
 | Section | What it holds |
 |---|---|
@@ -49,7 +51,7 @@ Sections, actions and fields the actor may not use are hidden or disabled, from 
 **Global search** (Ctrl/Cmd-K) searches entries in the current layer (titles and full text, drafts included,
 `entries.search`), takes a path or URL (which names an entry wherever an operation takes one), and jumps to sections.
 
-*As built (M14-B)*: the header's Search button (its shortcut shown, only an icon on a phone) or Ctrl/Cmd-K anywhere
+*As built (M14-B)*: the Search button in the panel's Site tab (its shortcut shown, except on a phone) or Ctrl/Cmd-K anywhere
 (except where something below takes the key first: in rich text it is the link picker) opens a command palette (`components/CommandPalette.tsx`): a combobox over a listbox in groups (WAI-ARIA; the arrows move
 the active option through `aria-activedescendant`, Enter takes it, Escape closes; a live region says how many entries
 matched). Typing searches `entries.search` in the tab's layer (eight results, after 200 ms), each with its type's
@@ -66,10 +68,7 @@ remembers the layer it was opened in and opens there again ("in a changeset" bes
 changeset exists only there). The shortcut is Cmd-K on a Mac and Ctrl-K elsewhere, never both (the other is left to
 the page). The palette has a visible close button (a phone has no Escape key).
 
-*As built (M11-B)*: the shell (`components/Shell.tsx`) has a skip link, the header (the mark, the site switcher, the
-person's menu with their name, Settings and Sign out) and the sections' navigation, Home, Changesets and Settings so far
-(the rest come with their milestones; the working-in switch and global search come with M12). Below 760 px the sidebar
-becomes a menu behind a button in the header. The site switcher lists `sites.list` (named by its origin's host, else its id),
+*As built (M11-B)*: the shell (`components/Shell.tsx`) has a skip link. The site switcher lists `sites.list` (named by its origin's host, else its id),
 keeps the choice per tab (`sessionStorage`) and is hidden when the host serves one site; nothing reads the chosen site
 yet (Home's panels aren't per site; Content will be). Each page sets the document title ("Changesets · Aronia").
 **Home** (`pages/Home.tsx`) has five panels, each with up to five rows, a count and a link to the filtered list:
@@ -82,28 +81,39 @@ it would hold when it is empty.
 
 *As built (M11-C)*: after a route change (not on the first page) focus moves to the new page's main heading (`h1`,
 given `tabindex="-1"`), once the router has settled on the page; a page whose heading hasn't rendered within half a
-second gets focus on `main` instead. The phone menu moves focus to its first link when it opens, and closes on Escape
-or a press outside it, focus going back to its button (after a press outside, only when focus landed nowhere).
+second gets focus on `main` instead.
 Scheduled publishes on Home come from `changesets.list` with `sort=publishAt`, soonest first, as the host orders them.
 
-*As built (M16-B)*: the header is gone; the frame (`components/Shell.tsx`, [Look and layout](#look-and-layout)) holds
-the same things. The sidebar (an `aside` named "Sidebar") has the mark and "Aronia" (a link to Home), the site switcher
-(`components/SiteSwitcher.tsx`, still named by the site's first host and hidden with one site), the sections and, at
-its foot, the person's menu (`components/PersonMenu.tsx`: initials, name and email; Settings and Sign out). The top
-line has the **breadcrumbs** (a `nav` named "Breadcrumb", the last step `aria-current="page"`: the section by default; a
-page names its own with `useBreadcrumbs`, as the Content pages and a changeset's page do, whose own back link they
-replace), the working-in switch and the Search button. A page can fold the sidebar to a 76 px icon rail
-(`useFoldedRail`, `data-rail="folded"` on `.app`; the labels become the links' titles and stay their names); nothing
-folded it in M16-B; the entry editor's Canvas layout does since M16-C). At 820 px and below the sidebar is a tab bar at the bottom (Home, Content,
-Assets, Changesets and **More**); More (`aria-expanded`, `aria-controls`) opens a sheet (a `nav` named "More") with
-the site switcher, People and Settings, and the person with **Sign out**, in place of M11-B's menu button. The skip
-link, the focus on the new page's heading and the menu's focus rules (to its first control on opening, the site
-switcher with two sites, else its first link; Escape or a press outside closes it, focus back on More) are unchanged.
-Since M16-C (the M16-B review's carry-overs) Tab and Shift+Tab go from More into the sheet and from its last or first
-control back to More, so focus never reaches the page behind it, and More is marked `aria-current="page"` on People
-and Settings, which only the sheet holds. Left out for want of data the admin has: the site's display name
-(the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
-Changesets.
+*As built (the redesign's A1)*: `components/Shell.tsx` draws the three parts around every page except the full-screen
+preview and the compare route.
+
+- **The panel** (`components/FramePanel.tsx`, an `aside` named "Panel", 340 px) has the tabs **Site**, **Today** and
+  **Assistant** (WAI-ARIA tabs: one tab stop, the arrow keys, Home and End). Site holds Search, the site switcher
+  (`components/SiteSwitcher.tsx`, hidden with one site) and links to Content, Assets and Changesets. Today says what Home
+  shows and links to it. Assistant holds [the assistant](#the-assistant-m22), and isn't there on a host without one or for someone who
+  may not use it. The foot, under every tab, has Statistics, People and System, each only for those who have it, and the person's
+  menu (`components/PersonMenu.tsx`: their initials; name, email, Settings and Sign out inside).
+- **A tab is kept.** It is drawn when it is first shown. After that it stays, `hidden` while another tab shows or the panel is
+  closed, and comes back scrolled to where it was. Out of sight it takes no focus and announces nothing. In a window 560 px high or
+  lower (zoomed, or a phone on its side) the tab and the panel's foot scroll as one under the tabs.
+- **A page's own content in the panel.** `<PanelSlot place="site">` and `<PanelSlot place="today">` (`components/frame.tsx`) draw a page's
+  content at the top of that tab while the page shows. No page does yet.
+- **Open or closed.** From 1180 px the panel stands beside the page. It is open the first time, and after that as the person left it,
+  open or closed and on which tab, kept per person in the browser (`aronia:panel:{user id}`, `model/panel.ts`; a browser that
+  refuses storage opens it each time). It names no content, so signing out leaves it. Narrower than that it lies over the
+  page: closed on every load, with the page behind it `inert`. A link picked in it, another page showing, Escape or a press
+  on the page closes it. Escape and the close button give the focus back to the bar's button, and so does a window made narrower
+  while the focus is in the panel. At 820 px and below it covers the page down to the bar.
+- **The bar** (`components/Bar.tsx`, 60 px and the phone's safe area) starts with the button that opens and closes the panel
+  (`aria-expanded`). Then come the **address as steps** (a `nav` named "Breadcrumb", the last step `aria-current="page"`: the section by
+  default; a page names its own with `useBreadcrumbs`) and, at the end, the working-in switch. A page draws its modes and its one
+  main action in the bar with `<BarSlot place="modes">` and `<BarSlot place="action">` (`components/frame.tsx`), and its save
+  state beside the working-in switch with `<BarSlot place="state">`. No page does yet: the entry editor keeps its own header rows.
+- **On a phone** the steps shorten to a back arrow and the page's name. The switch, with the layer's name alone, stands under
+  them, after the save state's icon, and the main action is at the end. A page's modes are a row of their own over that. They are
+  so up to 1023 px, too.
+- **Keys.** F6 goes from the panel to the page to the bar and Shift+F6 the other way, past a closed panel; each part gets the
+  focus where it last had it. The skip link and the focus on a new page's heading are as before.
 
 ### One person per page
 
@@ -152,7 +162,7 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   two words when it has more than one ("City Museum" → CM), upper-cased. The tint is one of eight (`--site-1-…` to
   `--site-8-…`, light and dark), picked from the site's id (FNV-1a), so a site has the same colour in every tab and on
   every machine; never teal or magenta, which are changesets' and agents'. Each tint keeps AA contrast on cards, in
-  lists and, brighter under the sidebar's dark, in the switcher (`test/tokens.test.ts`).
+  lists and in the switcher (`test/tokens.test.ts`).
 
 - **Follow it:** Home's panels (the changeset panels through `changesets.list`'s `site`, changesets that touch the site;
   Recently edited keeps the site's entries and the shared ones, which belong to every site), the Changesets list (its
@@ -247,7 +257,7 @@ changeset (a link to it) with **Back to the shared draft**; when the changeset n
 review or approved) it says so. Home's recent entries are read in the changeset's view. Which changesets the actor can
 write to stays the core's: a write the core refuses is held in the form as any refusal is.
 
-*M12-B2*: switching layers (the header's menu, the banner's **Back to the shared draft**, a new changeset) asks the open
+*M12-B2*: switching layers (the bar's menu, the note's **Back to the shared draft**, a new changeset) asks the open
 form first, the same check as leaving the page (`editor/leave.tsx`): the form writes what is typed, waits for the
 answer, and when anything is still held or in a conflict, a dialog lists it with **Keep editing**, **Copy what isn't
 saved** (to the clipboard, else into a text box to copy from) and **Discard and switch**; a line says when the copied
@@ -267,18 +277,18 @@ cards, the banner, the content lists, the library, pickers and the open editor).
 
 *As built (M16-B)*: the banner is gone; the frame says where edits go. The switch reads **Edits go to** and the layer's
 name ("Shared draft", or the changeset's title, an agent's with the spark), filled in the changeset colour while the tab
-works in a changeset, and `.app` carries `data-layer="changeset"` or `"shared"`, which tints the top line and gives it
+works in a changeset, and `.app` carries `data-layer="changeset"` or `"shared"`, which gives the bar
 its 3 px edge. The banner's words stay for screen readers as the switch's description (`aria-describedby`: "Edits go to
 the changeset …", or what the shared draft means). The banner's actions moved: **Back to the shared draft** is the
 menu's *Shared draft* (the same guarded switch, so the open form is asked first), and the menu gained **Open {title}**,
 the changeset's page. A changeset that no longer takes edits marks the switch (`data-closed`, the alert icon, the
-attention colours) and adds a line under the top line (`WorkingInClosed`, `role="alert"`, `data-testid="working-closed"`)
+attention colours) and adds a line right over the bar (`WorkingInClosed`, `role="alert"`, `data-testid="working-closed"`)
 naming the changeset (a link) and its state, with **Back to the shared draft** as its primary action; it is read again
 every 30 seconds and when the tab comes back, as before. The switch keeps `data-testid="working-in"` and adds
 `data-layer`, `data-changeset` and `data-closed` for the tests and scripts.
 
 Since M16-C (the M16-B review's carry-overs): a changeset that no longer takes edits gives `.app` `data-layer="closed"`,
-whose top line has a 3 px edge in the attention colour and no changeset tint. Someone who may only read (without
+whose bar has a 3 px edge in the attention colour. Someone who may only read (without
 `entries.update` or `changesets.list`) who opens a `?changeset=` link sees a reduced switch (`data-reduced`): its name
 and description, and a menu holding only *Shared draft*, with no list of changesets read. Below 820 px "Edits go to"
 is hidden visually and stays in the switch's accessible name.
@@ -293,7 +303,7 @@ person starts in that moment, such as the palette or a create, isn't held back: 
 changeset), and the switch
 treats its state as unknown (never closed), so the alert never shows on the way out. A finished one (`published` or
 `abandoned`; in review, approved, scheduled and failed aren't finished and stay) isn't taken up: the tab goes back to
-the shared draft and the top line says so once (`WorkingInLeft`: a `role="status"` live region that is always in the
+the shared draft and a line over the bar says so once (`WorkingInLeft`: a `role="status"` live region that is always in the
 page, `data-testid="working-left-region"`, filled with the notice, `data-testid="working-left"`: the changeset, a link,
 "has been published" or "has been abandoned", that the tab is back in the shared draft, and **Close notice**), until the
 person closes it or switches. The address's id may be in any form the core accepts (capitals, say); the check never
@@ -310,7 +320,7 @@ refusal's plain words.
 
 The **Canvas** layout ([Look and layout](#look-and-layout), M16): on a wide screen (1180 px and up) the site's
 **preview** ([Preview](#preview)) is the main area and the form generated from the model is an **inspector** column
-on the right (about 460 px); the sections' sidebar folds to icons while an entry is open. Below that width the form is
+on the right (380 to 460 px, by the room the panel leaves). Below that width the form is
 a centred column and the preview opens as a wide sheet over it (Preview in the header); on a phone the sheet takes the
 screen. An entry without a route (an author, a menu) previews through the pages that use it, or, when none does, its
 form takes the page's width. Translation mode needs two columns of form: it uses the narrow arrangement (the form
@@ -327,9 +337,9 @@ variant's status (draft, published, changed, scheduled, deleted), Translate, who
 *As built (M16-C)*: `editor/EntryEditor.tsx` picks the arrangement with `editorArrangement` (`editor/preview/layout.tsx`:
 `canvas` from 1180 px, `CANVAS_QUERY`, unless translating; `narrow` below it or when translating; `plain` when there is
 nothing to preview: no preview URL, no site, no `preview.createToken`, or an entry without a route that no page uses),
-written on the editor as `data-layout`. **Canvas**: `useFoldedRail` folds the sidebar; the header
+written on the editor as `data-layout`. **Canvas**: the width is the window's, so opening or closing the panel never changes the arrangement; the header
 (`editor/EditorHeader.tsx`, presentational) spans the width; under it the preview canvas fills the rest of the window
-on the left and the inspector (`.editor-inspector`, 460 px, its own scroll, first in the DOM so Tab reaches the form
+down to the bar on the left and the inspector (`.editor-inspector`, `clamp(380px, 42%, 460px)`, its own scroll, first in the DOM so Tab reaches the form
 before the frame) sits on the right. The inspector's tabs are **Fields**, **Problems** (with the last check's count)
 and **Details** (the entry panel, and where used for an asset): WAI-ARIA tabs (`TabBar`, a roving tabindex, arrows,
 Home, End), opening on Fields for every form, with every panel kept mounted and `hidden`, so the
@@ -339,7 +349,7 @@ Fields. A problem with a list item itself (a component of a type its list doesn'
 open, in write mode too and above the item's fields in full screen; Go to field focuses the card's toggle, which it
 describes. **Narrow**: the form is a centred column (780 px, 1080 px in translation mode, where each field shows the
 other locale beside it), and the header's **Preview** (`aria-haspopup="dialog"`, `aria-expanded`) opens the preview as
-a **modal sheet** from the right, `min(1120px, 100vw)` wide (since M16-D; its scrim covers the sidebar too) and the whole screen at 820 px and below. It is a
+a **modal sheet** from the right, `min(1120px, 100vw)` wide (since M16-D; its scrim covers the panel and the bar too) and the whole screen at 820 px and below. It is a
 `role="dialog"` with `aria-modal`, named by the pane's "Preview" heading: opening it moves focus to its **Close the
 preview** button, everything outside it is made `inert` (the siblings of each of its ancestors), Escape, Close or the
 scrim close it and focus goes back to Preview; a region clicked in it closes it and focuses the field. The pane is made
@@ -362,8 +372,8 @@ tinted box). In a changeset, top fields the changeset changes are marked "Change
 published). Left out: a lease line beside each field (leases are per variant, so there is no field-level presence to
 show) and the prototype's "1 thing to decide before review" wording (the count is the last check's problems).
 
-*As built (M16-D)*: the narrow sheet is `min(1120px, 100vw)` with its scrim above the sidebar (at 1024 px nothing of the
-rail shows beside it), and `useSheet` leaves `aria-live` regions out of what it makes inert, so the save state and other
+*As built (M16-D)*: the narrow sheet is `min(1120px, 100vw)` with its scrim above the panel and the bar (at 1024 px nothing of
+them shows), and `useSheet` leaves `aria-live` regions out of what it makes inert, so the save state and other
 announcements still speak while it is open. Widening past 1180 px with focus in the sheet moves focus to the Fields tab
 (the sheet and its Close button go). The preview's layer badge keeps its width and only the path ellipsizes. The slug's
 prefix is left out when the entry has no URL yet, and when room is short the host gives way before the parent path. On
@@ -1398,9 +1408,13 @@ doesn't name `open`, the full screen is M22-A's. The editor's own pane is unchan
 the host has it on (`aronia-config`'s `assistant`: the models' names, and `budget`, whether a daily budget applies) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
-- **The panel.** The frame's top line has an **Assistant** button (beside Search; the palette's **Ask the assistant**
-  opens it too, no shortcut of its own) that opens a panel docked
-  on the right of the frame on every page, over the page below 1200 px, as a sheet on a phone. In the full-screen
+- **The panel.** It is the **Assistant** tab of [the panel](#structure) on every page (the palette's **Ask the assistant**
+  opens it too, no shortcut of its own). Choosing the tab puts the focus in its box; moving along the tabs with the arrow keys, or
+  a page that loads with the tab remembered, leaves the focus where it is. When a turn ends while the tab is out of sight, the tab
+  gets a mark, and so does the bar's panel button while the panel is closed. The mark adds a sentence to the control's name: "The
+  assistant answered.", "The assistant is waiting for your answer." or "The assistant didn't finish.". A live region in the frame says
+  the same sentence once. Showing the tab removes the mark, and choosing it puts the focus on a question that waits
+  (`assistant/Waits.tsx`, `waits` in `AssistantProvider.tsx`). In the full-screen
   preview it opens from the bar as a small window over the site's corner, which can be moved to the other side and
   folded. One conversation per tab, the same in the panel and in full screen.
 - **Starting.** A new conversation asks nothing by default: the default model (the one named `default`, else the first by name) and a new changeset. **Options** offers
@@ -1475,7 +1489,7 @@ turn that failed before answering shown one by one; `AssistantProvider.tsx` runs
   their own rows once it is answered.
 - The confirmation of a module's own tool shows what the tool was given and what its trial run answered, and says it may
   change things outside the changeset.
-- A status line says how a turn ended when it wasn't an answer. On a phone the page behind the panel is inert.
+- A status line says how a turn ended when it wasn't an answer. The page behind the panel is inert where the panel lies over it.
 - The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
   (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
 
@@ -2249,7 +2263,7 @@ offers "Everyone's connections" only with `tokens.manage`.
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
 other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
 then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `providerRoles`): the connections page says until when they count for connections and personal
-tokens. When they don't count in this session either (it was started with a passkey, say), a notice between the top line and the page says so on every page with the frame, and scrolls away with the page, with *Sign out to sign in
+tokens. When they don't count in this session either (it was started with a passkey, say), a notice above the page says so on every page with the frame, and scrolls away with the page, with *Sign out to sign in
 again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that doesn't give those roles here any more it says to ask for a role given here; the full screen says it where a field can't be changed ([09](09-security.md#mapped-roles-and-connections)).
 
 *As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
@@ -2292,7 +2306,7 @@ tab for each it holds:
 
 Later: a form generated from a job's input schema.
 
-*As built (M18-C)*: `/admin/system` (its own chunk) goes to the first tab the actor holds; the sidebar's System entry
+*As built (M18-C)*: `/admin/system` (its own chunk) goes to the first tab the actor holds; the panel's System entry
 shows with any of the three permissions (`showsSystem` in `app.tsx`, from `access.mine`'s `permissions`), and a tab opened
 by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
 the dry run answers.
@@ -2498,11 +2512,10 @@ M16 replaces M11–M15's plain look (system fonts, one blue, cards on grey) with
 (`packages/admin/.impeccable/prototypes/warm/enamel-v3.html`, the editor's "Canvas" layout; the product brief is
 `packages/admin/PRODUCT.md`). It is meant to be warm and calm: few colours, quiet layouts, the content leading.
 
-- **Frame.** A blackberry sidebar (the mark, the site switcher, the sections, the person at its foot) and a light top
-  line (breadcrumbs, the working-in switch as "Edits go to …", search). Pages sit on a cool off-white ground; forms and
-  lists on white panels with hairline borders, never cards inside cards. On a phone the sections are a tab bar at the
-  bottom.
-- **Where edits go is a colour.** Working in a changeset gives the top line a 3 px teal edge and a faint teal tint,
+- **Frame.** A light panel on the left (tabs, the sections, the person at its foot) and a dark bar along the foot of the window
+  (the mark as the panel's button, the address, the working-in switch as "Edits go to …"). Pages sit on a cool off-white ground; forms and
+  lists on white panels with hairline borders, never cards inside cards. On a phone the panel covers the page when opened.
+- **Where edits go is a colour.** Working in a changeset gives the bar a 3 px teal edge,
   and the working-in switch is filled teal; the shared draft is neutral. It is one colour for every changeset (a
   changeset has none of its own), and the frame replaces the banner M12-B added (its words stay, for screen readers,
   in the switch's name). The colour also marks fields changed in the changeset where the admin knows it.
@@ -2523,7 +2536,7 @@ theme. Vitest renders every story and runs axe on it; CI builds the Storybook. I
 @aronia-cms/admin storybook`), not published.
 
 *As built (M16-A)*: the tokens are on `:root` in `packages/admin/src/styles.css` (the names from before M16 kept:
-`--bg`, `--surface`, `--text`, `--accent` and the rest; new ones for the sidebar (`--rail*`), where edits go (`--cs`,
+`--bg`, `--surface`, `--text`, `--accent` and the rest; new ones for the bar (`--bar*`), where edits go (`--cs`,
 `--cs-soft`, `--cs-ink`, `--on-cs`, and `--cs-shared*` for the shared draft), attention (`--attn*`, which `--warning*`
 now name), agents' spark (`--agent*`) and people's carets (`--person`)); radii `--radius-sm` 4 px, `--radius` 6 px,
 `--radius-lg` 10 px. The dark values are written twice, under `:root[data-theme="dark"]` and under
@@ -2545,9 +2558,7 @@ Authoring API gives a handler as `parameters.fakeHost`. The token pages (`src/do
 `composeStories` and the preview's annotations in English (light) and Norwegian (dark) and runs axe on it (without
 colour contrast and the page-level landmark and heading rules).
 
-*As built (M16-B)*: the frame, Home and the Content section in the Enamel look. The sidebar is `--rail` blackberry at
-248 px (the mark: a white disc with an berry-pink dot), its current section on `--rail-2`; the top line is 63 px on the
-ground, sticky, with the breadcrumbs left and the switch and search right; the page column is at most 1240 px.
+*As built (M16-B)*: the frame, Home and the Content section in the Enamel look (the frame itself is now [the panel and the bar](#structure)); the page column is at most 1240 px.
 **Home** keeps its five panels (M11-B), its rows' types and kinds quiet labels separated by a middle dot rather than
 chips. **Content**: the tree is a grid with column headers (*Page*, *Locales*, *On the site*, *Open by*, hidden from
 screen readers, which read each row's own words): the page's icon (dashed when not on the site), title, its type as a
@@ -2565,19 +2576,19 @@ sit beside the frame's pieces (`Shell`, `WorkingIn`, `SiteSwitcher`, `PersonMenu
 Content pages and dialogs, on a library site's fixtures (`packages/admin/testing/fixtures.ts`: Garden talk in April,
 Opening hours; Ola Nordmann, Nora Berg, Kari Nilsen; Claude as the agent) and a router for linking components
 (`testing/StoryRouter.tsx`); `parameters.workingIn` sets the tab's changeset. `scripts/admin-shots.mjs`'s tour writes to
-`artifacts/admin-shots/m16/` and covers the tree (also framed in a changeset), a type list and the phone's More sheet.
+`artifacts/admin-shots/m16/` and covers the tree (also framed in a changeset), a type list and the panel on a phone.
 
 *As built (M16-D)*: no label is set in capitals any more (table headers, `h5`, the parts' heads and the diff's sides
 are sentence case, in `--text-2`/`--text-3`). The host's own pages (`Aronia.Identity`, `pages.css`) keep the admin's
 tokens; their spacing between blocks works again (the element rules for `h1` and `p` had overridden it), with the lede
-close under the title, and their mark is the admin's (the disc with the berry-pink dot on the sidebar's blackberry). The emails
+close under the title, and their mark is the admin's (the disc with the berry-pink dot). The emails
 are plain text and carry no styles. The schema plan page has its breadcrumb. The design system as built is recorded in `packages/admin/DESIGN.md` (tokens in its
 frontmatter, with the dark values, shadows, motion and breakpoints in `packages/admin/.impeccable/design.json`): the
 direction, colour roles and their rules, type, spacing, shapes, elevation, focus, motion, the frame and layouts, the
 components' conventions and how to add one.
 
 *As built (the site's berry)*: the admin takes the marketing site's colours and mark while keeping its light working
-look. The neutrals carry the site's blue-violet cast, the sidebar is the site's night (`--rail` #0b0920), the violet
+look. The neutrals carry the site's blue-violet cast, the bar is the site's night (`--bar` #0b0920), the violet
 moves toward the site's periwinkle (#4a40b4; dark #aeb3f7), and the agent magenta toward its wine. The mark is the
 Aronia berry (`packages/admin/src/brand/aronia-berry.webp`, the render the site's header shows) beside the name set
 lowercase, replacing the disc with the berry-pink dot and its `--brand` token; the host's pages show the same picture,
@@ -2756,7 +2767,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   `sectionsTour` adds to the m16 tour: a changeset's Schedule and Publish dialogs, the schema plan, the media library
   with an upload, an asset's form, the asset picker, People with the invitation dialog and Connections. `identityShots`
   moved into the tour as `host-…` (sign-in, recovery, the device page, an invitation, step-up, the email), with dark
-  themes and phone widths. `editorTour` checks that the sheet at 1024 px covers the sidebar.
+  themes and phone widths. `editorTour` checks that the sheet at 1024 px covers the bar, and that the panel and a full-height editor end at the bar.
 - New operations follow the catalog's rules (examples, reasons, write fixtures, OpenAPI, the typed client). Leases join
   the property suite: `NoteModel` predicts `leasedBy` and, with blocking leases, `draftLeased`.
 

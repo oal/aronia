@@ -80,14 +80,27 @@ function useDebounced(value: string, ms: number): string {
   return debounced;
 }
 
-/** The header's search button and the palette it opens (also with Ctrl/Cmd-K from anywhere). */
-export function GlobalSearch({ initialOpen = false, initialText = "" }: { initialOpen?: boolean; initialText?: string }) {
+/** The panel's search button: it opens the palette, as Ctrl/Cmd-K does from anywhere. */
+export function SearchButton({ onPress }: { onPress: () => void }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(initialOpen);
+  const mac = isMac();
+  return (
+    <button type="button" className="search-button" onClick={onPress} aria-keyshortcuts={mac ? "Meta+K" : "Control+K"} data-testid="search-button">
+      <Icon name="search" />
+      <span className="search-button-label">{t("palette.open")}</span>
+      <kbd className="search-button-key" aria-hidden="true">
+        {mac ? "⌘K" : "Ctrl K"}
+      </kbd>
+    </button>
+  );
+}
+
+/** The palette, opened by the frame's search button and with Ctrl/Cmd-K from anywhere. */
+export function CommandPalette({ isOpen, onOpenChange, initialText = "" }: { isOpen: boolean; onOpenChange: (open: boolean) => void; initialText?: string }) {
+  const { t } = useI18n();
   const [creating, setCreating] = useState<TypeDef | null>(null);
   const { site, scope } = useSite();
   const { changeset } = useWorkingIn();
-  const opener = useRef<HTMLButtonElement>(null);
   const mac = isMac();
   useEffect(() => {
     // A shortcut handled below it wins: Mod-K in the rich-text editor is its link picker (ProseMirror prevents the
@@ -96,22 +109,15 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
       if (event.defaultPrevented) return;
       if (isPaletteKey(event, mac)) {
         event.preventDefault();
-        setOpen(true);
+        onOpenChange(true);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [mac]);
+  }, [mac, onOpenChange]);
   return (
     <>
-      <button ref={opener} type="button" className="search-button" onClick={() => setOpen(true)} aria-keyshortcuts={mac ? "Meta+K" : "Control+K"} data-testid="search-button">
-        <Icon name="search" />
-        <span className="search-button-label">{t("palette.open")}</span>
-        <kbd className="search-button-key" aria-hidden="true">
-          {mac ? "⌘K" : "Ctrl K"}
-        </kbd>
-      </button>
-      <ModalOverlay className="modal-overlay palette-overlay" isOpen={open} onOpenChange={setOpen} isDismissable>
+      <ModalOverlay className="modal-overlay palette-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
         <Modal className="modal palette-modal">
           <Dialog className="dialog palette" aria-label={t("palette.title")} data-testid="palette">
             {({ close }) => (

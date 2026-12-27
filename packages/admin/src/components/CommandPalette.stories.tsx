@@ -1,9 +1,20 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { GlobalSearch } from "./CommandPalette.js";
+import { useState } from "react";
+import { CommandPalette, SearchButton } from "./CommandPalette.js";
 
-/** Global search: the top line's button, and the palette it opens (Ctrl/Cmd-K anywhere). */
+function GlobalSearch({ initialOpen, initialText }: { initialOpen: boolean; initialText: string }) {
+  const [open, setOpen] = useState(initialOpen);
+  return (
+    <>
+      <SearchButton onPress={() => setOpen(true)} />
+      <CommandPalette isOpen={open} onOpenChange={setOpen} initialText={initialText} />
+    </>
+  );
+}
+
+/** Global search: the panel's button, and the palette it opens (Ctrl/Cmd-K anywhere). */
 const meta = {
   title: "Frame/Global search",
   component: GlobalSearch,
@@ -11,7 +22,7 @@ const meta = {
   decorators: [
     (Story) => (
       <StoryRouter>
-        <div className="story-topline">
+        <div className="story-panel">
           <Story />
         </div>
       </StoryRouter>

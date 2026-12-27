@@ -321,7 +321,7 @@ async function backToShared(page) {
 export async function tour({ browser, host, storageState, out, review, open }) {
   mkdirSync(out, { recursive: true });
   const written = [];
-  // Since M16-B the frame (sidebar, top line, the working-in switch as the changeset frame) and the Content section's
+  // The frame (panel, bar, the working-in switch in the changeset's colour) and the Content section's
   // tree and type list: `treecs` is the tree framed in Ola's open changeset (never a variant's first page: it sets the
   // tab's working-in on the page before).
   const variants = [
@@ -387,7 +387,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         await page.locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
       }
       if (name === "treecs") {
-        // The frame: the switch filled in the changeset colour, naming where edits go; the top line tinted.
+        // The frame: the switch filled in the changeset colour, naming where edits go; the bar edged.
         const frame = await page.evaluate(() => ({ layer: document.querySelector(".app")?.getAttribute("data-layer"), switch: document.querySelector('[data-testid="working-in"]')?.getAttribute("data-changeset") }));
         if (frame.layer !== "changeset" || frame.switch !== open) fail(`the tree isn't framed in Ola's changeset: ${JSON.stringify(frame)}`);
       }
@@ -409,9 +409,12 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         ok("at phone width the changeset filters fold behind a Filters button with the active count, and open from it");
       }
       if (name === "menu") {
-        // The phone's tab bar: More opens the sheet with what the bar leaves out (Settings, the person, Sign out).
-        await page.getByRole("button", { name: "More" }).click();
-        await page.getByRole("navigation", { name: "More" }).getByRole("link", { name: "Settings" }).waitFor({ timeout: 5_000 });
+        // On a phone the panel is closed until its button opens it, over the page.
+        if (await page.getByTestId("panel").isVisible()) fail("the panel is open at first on a phone");
+        await page.getByTestId("panel-toggle").click();
+        await page.getByTestId("panel").getByRole("link", { name: "People" }).waitFor({ timeout: 5_000 });
+        const [covered, bar] = await Promise.all([page.getByTestId("panel").boundingBox(), page.getByTestId("bar").boundingBox()]);
+        if (Math.abs(covered.width - VIEWPORTS.phone.viewport.width) > 1 || Math.abs(covered.y + covered.height - bar.y) > 1) fail(`the panel doesn't cover the page down to the bar: ${JSON.stringify({ covered, bar })}`);
       }
       // Let fonts, queries and transitions settle before checking and shooting.
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -431,8 +434,8 @@ export async function tour({ browser, host, storageState, out, review, open }) {
 }
 
 /**
- * The entry editor in the m16 tour (M16-C): the Canvas layout at desktop width in both languages and themes (the rail
- * folded, the preview at 1280 px scaled to fit, the inspector's tabs, the "…" menu), the narrow arrangement at 1024 px
+ * The entry editor in the m16 tour (M16-C): the Canvas layout at desktop width in both languages and themes (the panel
+ * open, the preview at 1280 px scaled to fit, the inspector's tabs, the "…" menu), the narrow arrangement at 1024 px
  * with the preview sheet open, a phone, and translation mode; axe and CSP clean. Returns the paths written.
  */
 export async function editorTour({ browser, host, storageState, out, article }) {
@@ -463,8 +466,10 @@ export async function editorTour({ browser, host, storageState, out, article }) 
     const expected = v.view === "canvas" || v.view === "menu" ? "canvas" : "narrow";
     if (layout !== expected) fail(`${label}: the editor's layout is ${layout}, not ${expected}`);
     if (expected === "canvas") {
-      if ((await page.locator(".app").getAttribute("data-rail")) !== "folded") fail(`${label}: the rail isn't folded to icons`);
-      if ((await page.getByRole("tab", { selected: true }).first().getAttribute("data-testid")) !== "editor-inspector-tab-fields") fail(`${label}: the inspector doesn't open on Fields`);
+      // The page and the panel fill the window down to the bar, and nothing scrolls behind it.
+      const fills = await page.evaluate(() => ({ editor: document.querySelector('[data-testid="entry-editor"]').getBoundingClientRect().bottom, panel: document.querySelector('[data-testid="panel"]')?.getBoundingClientRect().bottom ?? null, bar: document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
+      if (Math.abs(fills.editor - fills.bar) > 1 || fills.panel === null || Math.abs(fills.panel - fills.bar) > 1 || fills.scrolls > 0) fail(`${label}: the editor and the panel don't end at the bar: ${JSON.stringify(fills)}`);
+      if ((await page.locator(".editor-inspector").getByRole("tab", { selected: true }).first().getAttribute("data-testid")) !== "editor-inspector-tab-fields") fail(`${label}: the inspector doesn't open on Fields`);
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
       const said = (await page.getByTestId("preview-scale").textContent()) ?? "";
       if (!/^1[,\s\u00a0]280 px · (shown at|vist i) \d+[\s\u00a0]?%$/.test(said)) fail(`${label}: the scale reads "${said}"`);
@@ -477,16 +482,16 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.getByTestId("editor-preview-open").click();
       await page.getByRole("dialog", { name: "Preview" }).waitFor({ timeout: 5_000 });
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load in the sheet`));
-      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too. Measured once the sheet's
+      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the bar too. Measured once the sheet's
       // slide in (editor-sheet-in, 0.24 s from translateX(24px)) has ended: the frame can say it is ready before that.
       const covered = await page.evaluate(async () => {
         await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
         const moving = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect().left ?? null;
-        const at = document.elementFromPoint(24, 300);
+        const at = document.elementFromPoint(24, window.innerHeight - 24);
         const box = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect();
-        return { left: box?.left ?? null, settled: moving, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
+        return { left: box?.left ?? null, settled: moving, bar: (at?.closest(".bar") ?? null) !== null };
       });
-      if (covered.left === null || covered.left > 1 || covered.nav) fail(`${label}: the sheet leaves the sidebar showing: ${JSON.stringify(covered)}`);
+      if (covered.left === null || covered.left > 1 || covered.bar) fail(`${label}: the sheet leaves the bar showing: ${JSON.stringify(covered)}`);
     }
     if (v.view === "translation") await page.getByTestId("translation-bar").waitFor({ timeout: 10_000 }).catch(() => fail(`${label}: translation mode isn't on`));
     await page.waitForLoadState("networkidle").catch(() => {});
@@ -1438,7 +1443,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
 
 /**
  * M12-B in the entry editor: Add locale from the locale switcher, translation mode and Copy, the history with a diff
- * between two versions and Restore, Discard, a conflict marker resolved, working in a changeset from the header, and the
+ * between two versions and Restore, Discard, a conflict marker resolved, working in a changeset from the bar, and the
  * picker's Create new while working there. Each step checks the stored result over the API, axe and CSP; screenshots in
  * `out` (artifacts/admin-shots/m12-b). Returns the paths written.
  */
@@ -1632,7 +1637,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await asOla("POST", `changesets/${markerSet}/abandon`, {});
   ok("a conflict marker showed base, published and this draft on its field, and Take the published resolved it");
 
-  // 7. Working in a changeset from the header: the switch open, a new changeset, the frame; the editor follows it.
+  // 7. Working in a changeset from the bar: the switch open, a new changeset, the frame; the editor follows it.
   const w = await open();
   await w.page.goto(`${host}/admin/`);
   await w.page.waitForLoadState("networkidle").catch(() => {});
@@ -1659,7 +1664,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await w.page.evaluate(() => window.scrollTo(0, 0));
   await check(w.page, w.errors, "working in a changeset (en, light, desktop)");
   await shoot(w.page, "working-in-frame-en-light-desktop");
-  ok("the header's switch created a changeset and worked in it: the frame named it, the editor followed (?changeset=)");
+  ok("the bar's switch created a changeset and worked in it: the frame named it, the editor followed (?changeset=)");
 
   // 8. Create new from the author field's picker while working in the changeset: made there, filled in, picked.
   await w.page.locator('[data-path="author"]').getByRole("button", { name: /^(Change|Choose)…/ }).click();
@@ -3187,9 +3192,9 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // 1. The tree in English, light: types, each locale's status, Kari's lease.
   const a = await open();
   await openTree(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
-  const sections = await nav.getByRole("link").allTextContents();
-  if (sections.join("|") !== "Home|Content|Assets|Changesets|Statistics|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, Statistics, People, System, Settings: ${sections.join(", ")}`);
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
+  const sections = [...(await nav.getByRole("link").allTextContents()), ...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
+  if (sections.join("|") !== "Content|Assets|Changesets|Statistics|People|System") fail(`the panel's sections aren't Content, Assets, Changesets, Statistics, People, System: ${sections.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
@@ -3590,7 +3595,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
   const a = await open();
   await library(a.page);
-  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  const nav = a.page.getByRole("navigation", { name: "Sections", exact: true });
   if ((await nav.getByRole("link", { name: "Assets" }).getAttribute("aria-current")) !== "page") fail("Assets isn't the current section in the library");
   const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
   await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
@@ -3764,7 +3769,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const aboutUrl = (await asDev("GET", `entries/${about.id}?locale=en`)).sys.url ?? fail("About us has no address");
   const s = await open();
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.page.keyboard.press("Control+k");
   const palette = s.page.getByTestId("palette");
   const field = palette.getByRole("combobox");
@@ -3790,7 +3795,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await s.page.keyboard.press("Escape");
   // Leaving the page releases its edit lease (closing the context doesn't), so it doesn't stand in a later flow's way.
   await s.page.goto(`${host}/admin/`);
-  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.getByRole("navigation", { name: "Sections", exact: true }).waitFor({ timeout: 15_000 });
   await s.context.close();
   ok(`Ctrl-K searched the shared draft (${word}), and the pasted ${aboutUrl} opened About us`);
 
@@ -3829,7 +3834,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await d.context.close();
   ok("deleting a section with two unpublished pages under it warned with the count, and the deleted list says 2 pages under it");
 
-  // 8. Phone width: the library (two columns, filters folded) and the palette from the header's search button.
+  // 8. Phone width: the library (two columns, filters folded) and the palette from the panel's search button.
   const ph = await open({ device: "phone" });
   await library(ph.page);
   const wide = await ph.page.evaluate(() => {
@@ -3846,6 +3851,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   }
   await check(ph.page, ph.errors, "media library (en, light, phone)");
   await shoot(ph.page, "library-en-light-phone", { fullPage: true });
+  await ph.page.getByTestId("panel-toggle").click();
   await ph.page.getByTestId("search-button").click();
   await ph.page.getByTestId("palette").getByRole("combobox").fill(word);
   await ph.page.getByTestId("palette").getByRole("group", { name: "Entries" }).getByRole("option").first().waitFor({ timeout: 15_000 });
@@ -4720,7 +4726,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   // The sections the person's access adds come once it is read: tabbing before that would pass them by.
   await k.page.getByRole("link", { name: "People", exact: true }).waitFor({ timeout: 15_000 });
   const homeStops = await tabStops(k.page, 14, "Home");
-  if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People in the sections: ${homeStops.join(" → ")}`);
+  if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People at the panel's foot: ${homeStops.join(" → ")}`);
   for (let i = 0; i < 20 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
   await k.page.keyboard.press("Enter");
   await k.page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
@@ -4926,7 +4932,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
   await new Promise((r) => receiver.listen(0, "127.0.0.1", r));
   const hookUrl = `http://127.0.0.1:${receiver.address().port}/hooks/aronia`;
   try {
-    // 1. System from the sidebar: the first tab is Webhooks.
+    // 1. System from the panel's foot: the first tab is Webhooks.
     const a = await open({ storageState, passkeys });
     await a.page.goto(`${host}/admin/`);
     await a.page.getByRole("link", { name: "System" }).first().click();
@@ -4934,7 +4940,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await a.page.getByRole("heading", { level: 1, name: "System" }).waitFor({ timeout: 15_000 });
     const tabs = a.page.getByRole("navigation", { name: "System sections" });
     if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers") fail(`the System tabs: ${await tabs.innerText()}`);
-    ok("System opens from the sidebar on its first tab, with a tab for each permission");
+    ok("System opens from the panel on its first tab, with a tab for each permission");
 
     // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
     await a.page.getByTestId("webhook-new").click();
@@ -5461,7 +5467,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview's page didn't load"));
   const bar = a.page.getByRole("toolbar", { name: "Preview" });
   await bar.waitFor({ timeout: 10_000 });
-  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the full-screen preview draws the admin's frame");
+  if ((await a.page.locator(".side-panel, .bar").count()) !== 0) fail("the full-screen preview draws the admin's frame");
   await until("the bar doesn't name the changeset", async () => (await bar.getByText("Full-screen walk").count()) === 1, 40);
   await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent().catch(() => null))}`, async () => clean(await a.page.getByTestId("fs-title").textContent().catch(() => "")) === title, 40);
   if (!(await bar.evaluate((el) => el.contains(document.activeElement)))) fail("focus didn't start on the bar");
@@ -6174,7 +6180,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
 
 /**
  * M22-B: the admin assistant. On the scripted model (scripts/assistant-model.mjs, an OpenAI-compatible endpoint on
- * loopback): the panel opened from the top line beside the editor, a request streamed with its tool rows, the changeset
+ * loopback): the panel's Assistant tab opened beside the editor, a request streamed with its tool rows, the changeset
  * its first write made (its card, the offer to work in it, the form following), a delete confirmed with Apply, the
  * conversation kept across a reload, the changeset's page from the card, Norwegian and dark, phone width, and New
  * conversation abandoning the changeset. With `live` (a real model, E2E_ASSISTANT_LIVE=1) the requests are a person's
@@ -6216,12 +6222,12 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
   const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
 
-  // 1. The editor on the article; the assistant from the top line: docked beside the page, focus in the box.
+  // 1. The editor on the article; the assistant's tab in the panel, focus in its box.
   const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
   a.page.setDefaultTimeout(live ? 300_000 : 30_000);
   await a.page.goto(live ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
-  const button = a.page.getByTestId("assistant-button");
-  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the top line has no Assistant button (is the assistant on, and does Ola hold assistant.use?)"));
+  const button = a.page.getByTestId("panel-tab-assistant");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the panel has no Assistant tab (is the assistant on, and does Ola hold assistant.use?)"));
   await button.click();
   const panel = a.page.getByTestId("assistant-panel");
   await panel.waitFor();
@@ -6229,7 +6235,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   await until("opening the panel didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
   await check(a.page, a.errors, "the assistant's panel (en, light)");
   await shoot(a.page, "empty-en-light-desktop");
-  ok("the Assistant button opens the panel docked beside the page, focus in its box; axe and CSP clean");
+  ok("the Assistant tab opens in the panel beside the page, focus in its box; axe and CSP clean");
 
   // 2. A request: streamed, its tool rows, then the answer; the first write made the conversation's changeset.
   await box.fill(live ? "Make the intro of the newest article shorter." : "Make the summary of this article shorter");
@@ -6268,8 +6274,35 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   }
 
   // 4. A delete: the host asks first; the card shows the dry run; Apply runs it in the changeset.
+  // On the scripted model the person is elsewhere when it asks: the tab says so, then the bar's button with the panel closed.
+  let go = () => {};
+  if (!live) {
+    const held = new Promise((ok) => (go = ok));
+    await a.page.route("**/assistant/turns", async (route) => {
+      await held;
+      await route.continue();
+    });
+  }
   await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
   await box.press("Enter");
+  if (!live) {
+    const waits = "The assistant is waiting for your answer.";
+    await a.page.getByTestId("panel-tab-site").click();
+    go();
+    await a.page.getByRole("tab", { name: `Assistant ${waits}`, exact: true }).waitFor().catch(() => fail("the Assistant tab doesn't say that a question waits"));
+    if ((await a.page.getByTestId("assistant-waits").textContent()) !== waits) fail("the frame's live region doesn't say that a question waits");
+    await shoot(a.page, "waits-tab-en-light-desktop");
+    await check(a.page, a.errors, "a question waiting behind another tab (en, light)");
+    await a.page.getByTestId("panel-toggle").click();
+    await a.page.getByRole("button", { name: `Panel. ${waits}`, exact: true }).waitFor().catch(() => fail("the bar's panel button doesn't say that a question waits"));
+    await shoot(a.page, "waits-bar-en-light-desktop");
+    await a.page.getByTestId("panel-toggle").click();
+    await button.click();
+    await until("choosing the tab didn't go to the question", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="assistant-confirm"]') !== null && document.activeElement !== null), 20);
+    if ((await a.page.getByTestId("waits-mark").count()) !== 0) fail("the mark stays after the question was seen");
+    await a.page.unroute("**/assistant/turns");
+    ok("a question that comes behind another tab marks the tab, and the bar's button while the panel is closed; choosing the tab goes to it");
+  }
   const card = panel.getByTestId("assistant-confirm");
   const asked = await Promise.race([
     card.waitFor({ timeout: live ? 600_000 : 30_000 }).then(() => true),
@@ -6302,8 +6335,8 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
 
   // 5. Kept in the tab: a reload shows the same conversation.
   const before = await panel.getByTestId("assistant-person").count();
+  // The panel remembers its tab too.
   await a.page.reload();
-  await button.click();
   await panel.waitFor();
   await until("the conversation wasn't kept across a reload", async () => (await panel.getByTestId("assistant-person").count()) === before, 40);
   ok(`a reload keeps the conversation (${before} messages from the person)`);
@@ -6334,7 +6367,8 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       for (const [key, value] of entries) sessionStorage.setItem(key, value);
     }, state);
     await b.page.goto(live || csNow === null ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
-    await b.page.getByTestId("assistant-button").click();
+    if (device === "phone") await b.page.getByTestId("panel-toggle").click();
+    await b.page.getByTestId("panel-tab-assistant").click();
     const p = b.page.getByTestId("assistant-panel");
     await p.waitFor();
     if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
@@ -6342,16 +6376,75 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
     await check(b.page, b.errors, `the assistant (${lang}, ${theme}, ${device})`);
     if (device === "phone") {
-      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
-      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
-      // Escape closes it, focus back on the button.
+      const width = await b.page.getByTestId("panel").evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone`);
+      // Escape closes it, focus back on the bar's button.
       await p.getByTestId("assistant-box").focus().catch(() => {});
       await b.page.keyboard.press("Escape");
-      await p.waitFor({ state: "detached" });
+      await p.waitFor({ state: "hidden" });
+      await until("Escape didn't give the focus back to the bar's button", () => b.page.getByTestId("panel-toggle").evaluate((el) => el === document.activeElement), 20);
     }
     await b.context.close();
   }
-  ok("the conversation in Norwegian and dark, and as a sheet at phone width (Escape closes it): axe and CSP clean");
+  ok("the conversation in Norwegian and dark, and over the page at phone width (Escape closes it): axe and CSP clean");
+
+  // A low window (zoomed, or a phone on its side): the tab scrolls as one, the conversation whole in it and the box in reach.
+  {
+    const low = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+    await low.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await low.page.goto(`${host}/admin/`);
+    await low.page.getByTestId("panel-tab-assistant").click();
+    const p = low.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    for (const [width, height] of [[640, 400], [683, 384], [844, 390], [320, 256]]) {
+      await low.page.setViewportSize({ width, height });
+      if (!(await low.page.getByTestId("panel").isVisible())) await low.page.getByTestId("panel-toggle").click();
+      await low.page.waitForTimeout(150);
+      const seen = await low.page.evaluate(() => {
+        const at = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const log = document.querySelector('[data-testid="assistant-log"]');
+        const box = document.querySelector('[data-testid="assistant-box"]');
+        box.scrollIntoView({ block: "nearest" });
+        const boxAt = box.getBoundingClientRect();
+        const top = at(".panel-tabs").bottom;
+        const bottom = at('[data-testid="bar"]').top;
+        return { room: Math.round(bottom - top), log: Math.round(log.clientHeight), cut: log.scrollHeight - log.clientHeight, box: boxAt.top >= top - 1 && boxAt.bottom <= bottom + 1 };
+      });
+      if (seen.room < 130 || seen.log < 120 || seen.cut > 1 || !seen.box) fail(`the assistant can't be used at ${width}x${height}: ${JSON.stringify(seen)}`);
+      if (height === 390 || height === 256) await shoot(low.page, `low-${width}x${height}-en-light`);
+    }
+    // The bar with a page's modes, save state and main action in it (no page of the admin fills them yet, so they are put there).
+    await low.page.setViewportSize({ width: 1440, height: 900 });
+    await low.page.evaluate(() => {
+      const put = (slot, width, label) => {
+        const el = document.createElement("button");
+        el.textContent = label;
+        el.className = "button";
+        el.style.width = `${width}px`;
+        document.querySelector(slot).append(el);
+      };
+      put(".bar-modes", 290, "Modes");
+      put(".bar-save", 20, "S");
+      put(".bar-action", 130, "Publish");
+    });
+    for (const width of [1440, 1024, 900, 390, 320]) {
+      await low.page.setViewportSize({ width, height: 844 });
+      await low.page.waitForTimeout(150);
+      const bar = await low.page.evaluate(() => {
+        const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));
+        const whole = document.querySelector(".bar").getBoundingClientRect();
+        const list = Object.entries(parts);
+        const over = list.flatMap(([a, x], i) => list.slice(i + 1).filter(([, y]) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1).map(([b]) => `${a} over ${b}`));
+        const out = list.filter(([, r]) => r.left < 0 || r.right > innerWidth || r.top < whole.top - 1 || r.bottom > whole.bottom + 1).map(([k]) => k);
+        return { over, out, name: Math.round(parts.name.width), layer: Math.round(parts.layer.width), height: Math.round(whole.height), told: getComputedStyle(document.documentElement).getPropertyValue("--bar-height"), sideways: document.documentElement.scrollWidth - innerWidth };
+      });
+      if (bar.over.length > 0 || bar.out.length > 0 || bar.name < 30 || bar.layer < (width > 820 ? 120 : 40) || bar.sideways > 0 || bar.told !== `${bar.height}px`) fail(`the bar doesn't hold a page's parts at ${width} px: ${JSON.stringify(bar)}`);
+    }
+    await low.context.close();
+    ok("in a low window (640x400, 683x384, 844x390, 320x256) the assistant's tab scrolls as one: the conversation whole, the box in reach");
+  }
 
   // 8. New conversation: the changeset has changes, so it asks; Abandon abandons it after its dry run.
   if (!live && csNow !== null) {
@@ -6360,7 +6453,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
       for (const [key, value] of entries) sessionStorage.setItem(key, value);
     }, state);
     await c.page.goto(`${host}/admin/`);
-    await c.page.getByTestId("assistant-button").click();
+    await c.page.getByTestId("panel-tab-assistant").click();
     const p = c.page.getByTestId("assistant-panel");
     await p.getByTestId("assistant-new").click();
     const dialog = c.page.getByTestId("assistant-new-dialog");
@@ -6718,7 +6811,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "The compare walk" }).click();
   await until("the article didn't open on Pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(a.page, side).and(a.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the ${side} frame didn't load`));
-  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the compare route draws the admin's frame");
+  if ((await a.page.locator(".side-panel, .bar").count()) !== 0) fail("the compare route draws the admin's frame");
   const src = async (side) => new URL(await frameOf(a.page, side).getAttribute("src"));
   const [before, after] = [await src("before"), await src("after")];
   if (before.searchParams.get("path") !== after.searchParams.get("path")) fail(`the frames show different pages: ${before} and ${after}`);
@@ -7474,7 +7567,6 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ok(`the editor previews the article at ${mainSrc.origin} and the guide at ${docsSrc.origin}, each site's own preview address`);
 
   // 5. The Changesets list follows the chosen site, and names each changeset's sites.
-  // (The editor has no sidebar: the switcher is chosen on the list's page.)
   await a.page.goto(`${host}/admin/changesets`);
   const listed = async (site) => {
     await choose(a.page, site);

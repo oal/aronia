@@ -5,7 +5,7 @@
 // opens read-only from sys.rights; one preview channel serves frames on different origins.
 import { RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { previewTemplateOf, siteLabel } from "../src/model/site.js";
 import { SitesOverview } from "../src/pages/content/SitesOverview.js";
@@ -13,8 +13,10 @@ import { memoryRouter } from "../src/router.js";
 import { accessOf, FakeAdmin, testQueryClient, type Handler } from "../testing/fakeHost.js";
 import { changesetHost, changesets, editorHost, ids, libraryHost, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
-import { axeViolations, fakeHost, renderAt, servicesFor, type Call } from "./harness.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Call } from "./harness.js";
 
+// The panel stands open beside the page.
+beforeEach(() => sizeWindow());
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
