@@ -335,6 +335,22 @@ public sealed class LeafPageAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
 public sealed class AllowedInAttribute<T1> : Attribute where T1 : ISite;
 
+/// <summary>
+/// On the class that implements <see cref="IContentModel"/>: which of the model's sites allow a package's type
+/// (<c>[AllowedIn(typeof(SurveyForm), typeof(MainSite))]</c>). Without it, every site allows the type. A component
+/// type belongs to the entry that holds it and can't be limited to sites; leave it out with
+/// <see cref="ContentModelAttribute.Except"/> instead.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class AllowedInAttribute(Type type, params Type[] sites) : Attribute
+{
+    /// <summary>The package type whose entries are limited to the sites.</summary>
+    public Type Type { get; } = type;
+
+    /// <summary>The model's sites that allow the type; name at least one.</summary>
+    public Type[] Sites { get; } = sites;
+}
+
 /// <inheritdoc cref="AllowedInAttribute{T1}"/>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
 public sealed class AllowedInAttribute<T1, T2> : Attribute where T1 : ISite where T2 : ISite;
@@ -655,6 +671,12 @@ public sealed class ContentModelAttribute : Attribute
 
     /// <summary>Any public type of the package's assembly: its assembly is read for content types from its metadata.</summary>
     public Type? Include { get; set; }
+
+    /// <summary>
+    /// Component types of the included package to leave out of the model, such as one the site replaces with its own
+    /// (<c>Except = [typeof(EmailInput)]</c>). Only component types can be left out, and not one a field names directly.
+    /// </summary>
+    public Type[]? Except { get; set; }
 }
 
 /// <summary>

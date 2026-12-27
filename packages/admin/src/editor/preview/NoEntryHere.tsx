@@ -5,9 +5,9 @@ import { useI18n } from "../../i18n/i18n.js";
 export function NoEntryHere() {
   const { t } = useI18n();
   return (
-    <span className="bar-state" data-testid="preview-no-entry" title={t("preview.nowhere.title")}>
-      <Icon name="link" />
-      <span>{t("preview.nowhere")}</span>
+    <span className="bar-state" data-testid="no-entry">
+      <Icon name="info" />
+      <span>{t("bar.noEntry")}</span>
     </span>
   );
 }

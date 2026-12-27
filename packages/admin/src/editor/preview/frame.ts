@@ -122,7 +122,7 @@ export interface PreviewFrameOptions {
   onFocus: (focus: FocusRequest) => void;
   /** The person went to another page inside the frame: its entry in the token's stack. Never for the frame's own loads. */
   onFollow?: (place: PreviewPlace) => void;
-  /** The person went to an address inside the frame that has no entry in the token's stack. */
+  /** The person went to a page inside the frame that is no entry's, or that couldn't be looked up. */
   onNowhere?: (path: string) => void;
   /** Every page the frame says it shows (`aronia:ready`): `own` for the first after the frame's own load. */
   onShowing?: (path: string, own: boolean) => void;
@@ -171,6 +171,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
   const returns = useRef(0);
+  const homing = useRef(false);
   const secret = token.data?.secret ?? null;
   // A version overlay's page that hasn't said it shows a few seconds after its link loaded: its token is asked about (below).
   const [probe, setProbe] = useState(0);
@@ -183,9 +184,10 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, at));
     if (!keep) {
       const before = linkPath.current;
-      linkPath.current = fresh || showing === null ? start : showing;
+      linkPath.current = fresh || showing === null || homing.current ? start : showing;
       if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
     }
+    homing.current = false;
     opened.current = { secret, reloads, start };
   }
   // What the iframe is keyed by: each change of it loads the link anew.
@@ -327,11 +329,12 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   };
   const reload = () => setReloads((n) => n + 1);
   /** Back to the page the frame was opened at, from wherever the person went in it. */
-  const back = useCallback(() => {
-    setShowing(null);
+  const home = useCallback(() => {
+    homing.current = true;
+    follows.current++;
     setReloads((n) => n + 1);
   }, []);
-  return { token, secret, src, showing, current, ready, nonce, reload, back, openInTab, frameRef, outdated };
+  return { token, secret, src, showing, current, ready, nonce, reload, home, openInTab, frameRef, outdated };
 }
 
 /** How long a version overlay's frame may load without saying it shows before its token is asked about (M24-B2). */

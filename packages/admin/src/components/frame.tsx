@@ -75,8 +75,8 @@ export function useStagedTitle(): string | null {
   return useContext(StagedTitleContext);
 }
 
-/** Tells the frame which entry the calling page shows (null: none now), with its title as the form has it. */
-export function useOnStage(staged: Staged | null, title: string) {
+/** Tells the frame which entry the calling page shows, with its title as the form has it; null while it shows none. */
+export function useOnStage(staged: Staged | null, title: string | null) {
   const { setStaged, setStagedTitle } = useContext(ShellContext);
   const key = JSON.stringify(staged);
   useEffect(() => {

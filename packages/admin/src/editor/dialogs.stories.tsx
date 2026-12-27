@@ -7,7 +7,7 @@ import { StoryRouter } from "../../testing/StoryRouter.js";
 import { DiscardDialog } from "./Discard.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { HistoryPanel } from "./History.js";
-import { LeaveDialog } from "./leave.js";
+import { LeaveDialog, UnfinishedDialog } from "./leave.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -65,7 +65,7 @@ function dialogHost(): Handler {
   };
 }
 
-type Which = "discard" | "history" | "checkpoint" | "leave";
+type Which = "discard" | "history" | "checkpoint" | "leave" | "unfinished";
 
 function Dialog({ which }: { which: Which }) {
   const [open, setOpen] = useState(true);
@@ -77,6 +77,8 @@ function Dialog({ which }: { which: Which }) {
             <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} onDiscarded={() => setOpen(false)} />
           ) : which === "leave" ? (
             <LeaveDialog isOpen={open} kind="leave" forms={[{ session, model, type }]} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
+          ) : which === "unfinished" ? (
+            <UnfinishedDialog isOpen={open} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
           ) : which === "history" ? (
             <div className="editor-drawer-panel" data-testid="history">
               <HistoryPanel target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
@@ -113,3 +115,6 @@ export const SaveAVersion: Story = { args: { which: "checkpoint" } };
 
 /** Leaving with typing the host hasn't taken: Keep editing (the default), or copy what was typed and leave. */
 export const Leave: Story = { args: { which: "leave" } };
+
+/** Leaving a field whose text isn't a value yet ("12x" in a number): Continue editing is the first answer. */
+export const Unfinished: Story = { args: { which: "unfinished" } };

@@ -802,6 +802,47 @@ describe("something typed that isn't finished (M23)", () => {
     none();
   });
 
+  it("is asked about once by another entry, language or mode, in the question every leaving asks", async () => {
+    const { ask, router } = await open();
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    const ways: { [way: string]: () => unknown } = {
+      mode: () => fireEvent.click(screen.getByTestId("editor-mode-browse")),
+      language: () => router.navigate({ to: "/entries/$id", params: { id: ID }, search: { locale: "nb", mode: "edit" } }),
+      page: () => router.navigate({ to: "/content" }),
+    };
+    for (const [way, go] of Object.entries(ways)) {
+      await act(async () => void go());
+      const dialog = await screen.findByTestId("unfinished-dialog");
+      expect(screen.queryByTestId("field-surface-question"), way).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue editing" }));
+      await waitFor(() => expect(screen.queryByTestId("unfinished-dialog"), way).toBeNull());
+      expect(minutes().value, way).toBe("12x");
+      expect(router.state.location.pathname, way).toBe(`/entries/${ID}`);
+      expect(router.state.location.search, way).toMatchObject({ locale: "en", mode: "edit" });
+    }
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(none);
+    expect(router.state.location.search).toMatchObject({ mode: "browse" });
+  });
+
+  it("is asked about when the page goes to an address without an entry", async () => {
+    const { ask, say } = await open(cms({ extra: (call) => (call.path.includes("/resolve?") && call.path.includes("search") ? problem(404, "not_found", "route") : undefined) }));
+    ask("minutes");
+    const minutes = () => within(surface()).getByRole("textbox", { name: /Minutes/ }) as HTMLInputElement;
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    say({ type: "aronia:ready", path: "/search", features: FEATURES });
+    await screen.findByTestId("no-entry");
+    expect(asks()).toBeTruthy();
+    expect(minutes().value).toBe("12x");
+    fireEvent.click(screen.getByTestId("field-surface-go-on"));
+    fireEvent.change(minutes(), { target: { value: "15" } });
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
+  });
+
   it("keeps what was saved beside it by closing, and offers to take that back too", async () => {
     const { ask, site } = await open();
     ask("minutes");

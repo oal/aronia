@@ -359,8 +359,8 @@ A page opens in Browse, and an entry just made opens in Edit. A mode that can't 
 page, Edit and Translate for a person who may only read. With one mode left there is no control. The mode is in the address
 (`?mode=edit`), which a link to another page keeps, so a reload and Back work. A link to a field (`?field=`) opens in Edit.
 
-The entry's lease is held while the person can change it: in Edit and Translate, and in Browse while the drawer shows the fields
-([Edit leases](#edit-leases)). So looking around the site keeps nobody out. In Browse the frame is told so with `aronia:browse`
+The entry's lease is held while the person can change it: in Edit and Translate, and in Browse from the first field in the
+drawer they go into or change until the drawer closes ([Edit leases](#edit-leases)). So looking around the site keeps nobody out. In Browse the frame is told so with `aronia:browse`
 ([07](07-frontend.md#browsing-the-page)), only when its overlay named the feature. With an older overlay the regions are still
 outlined, and a click on one does nothing.
 
@@ -2518,10 +2518,13 @@ the editor names Publish… right for them, and Content under All sites lists th
   marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.
 - The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
   `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
-  so the admin reads one document. A key the model doesn't have is an error; a language that lacks a key is a warning,
-  and the default text shows instead. The default texts of Aronia's own built-in types (the redirect's fields, an
-  image's alt text) aren't required: a site can translate them in its file, or leave them in English. Labels change the
-  manifest's hash and no storage (no plan step).
+  so the admin reads one document. A content package ships its own `Labels.{language}.resx` files ([04](04-schema.md#content-types-from-packages),
+  [10](10-platform.md#writing-a-content-package)); the site's own label for a key wins, key by key and language by
+  language, and two packages giving one key different text in a language is an error until the site gives its own. A key
+  the model doesn't have is an error; a language that lacks a key is a warning, and the default text shows instead.
+  The default texts of Aronia's own built-in types (the redirect's fields, an image's alt text) aren't required: a site
+  can translate them in its file, or leave them in English. Labels change the manifest's hash and no storage (no plan
+  step).
 - *As built (M11-A)*: the attributes, the `.resx` files, the manifest members and the diagnostics (`ARN0030`–`ARN0032`)
   as [04](04-schema.md#editor-and-query-metadata) describes them; the sample model is labelled in English with
   `Labels.nb.resx` complete.

@@ -20,7 +20,7 @@ import { useMediaQuery } from "../preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../preview/link.js";
 import type { EditorTarget } from "../session.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { UnfinishedContext } from "../unfinished.js";
+import { UnfinishedContext, useUnfinishedIn } from "../unfinished.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
 import { isWithin } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
@@ -49,6 +49,8 @@ export interface SurfaceControl {
   escape: () => void;
   /** Whether the field may close, or another take its place. Where something typed isn't finished, it asks, and it may not. */
   mayLeave: () => boolean;
+  /** Whether something typed isn't finished, for a question that is asked elsewhere. */
+  unfinished: () => boolean;
 }
 
 export interface FieldSurfaceProps {
@@ -148,13 +150,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
   };
 
   // What is typed and isn't a value yet (a number's "12x", a tag not added), which closing would lose.
-  const unfinished = useRef(0);
-  const addUnfinished = useCallback(() => {
-    unfinished.current++;
-    return () => void unfinished.current--;
-  }, []);
-  // A date half filled in says so itself.
-  const isUnfinished = () => unfinished.current > 0 || [...(root.current?.querySelectorAll("input") ?? [])].some((i) => i.validity?.badInput === true);
+  const { add: addUnfinished, any: isUnfinished } = useUnfinishedIn(() => root.current);
 
   // Escape: closes when nothing was changed, else asks; again, the person goes on editing. Done, and every other way out,
   // asks only over what isn't finished.
@@ -188,7 +184,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
     else if (changed) ask("changes");
     else close();
   };
-  useImperativeHandle(control, () => ({ escape, mayLeave }));
+  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished }));
   // The menu's marker is gone by the time the event bubbles (the menu closed in the meantime), so read it on the way
   // down, as WriteDocument does.
   const menuEscape = useRef<Element | null>(null);

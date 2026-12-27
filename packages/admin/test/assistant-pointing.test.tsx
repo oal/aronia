@@ -206,7 +206,7 @@ it("names the page in the turn's context on an address without an entry, by its 
   };
   const { fake, iframe } = await openPanel(null, undefined, { turn: () => turnAnswer(script()) });
   fromSite(iframe, { type: "aronia:ready", version: 2, path: "/search", features: ["stega"] });
-  await screen.findByTestId("preview-no-entry");
+  await screen.findByTestId("no-entry");
   const behind = await ask(fake);
   expect(behind).toMatchObject({ layer: "shared", page: { site: "main", path: "/search", locale: "en" } });
   expect(behind).not.toHaveProperty("entry");
@@ -215,7 +215,7 @@ it("names the page in the turn's context on an address without an entry, by its 
   localStorage.clear();
   const { fake: other } = host({ turn: () => turnAnswer(script()) });
   open(other, "/admin/preview?site=main&layer=shared&path=%2Fsearch&locale=en");
-  await screen.findByTestId("preview-no-entry");
+  await screen.findByTestId("no-entry");
   fireEvent.click(await screen.findByRole("tab", { name: /Assistant/ }));
   expect(await ask(other)).toMatchObject({ layer: "shared", page: { site: "main", path: "/search", locale: "en" } });
 });

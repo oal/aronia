@@ -20,7 +20,7 @@ public sealed class PackageContentTests
 
     private static async Task<(AroniaTestHost Host, Guid Id)> StartAsync()
     {
-        var host = await AroniaTestHost.StartAsync<PackageSiteModel>(cms => cms.AddSite<MainSite>());
+        var host = await AroniaTestHost.StartAsync<PackageSiteModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
         var created = await host.Authoring.PostJson("entries", new JsonObject
         {
             ["type"] = "surveyForm",
@@ -63,6 +63,38 @@ public sealed class PackageContentTests
         Assert.Contains("surveyForm", schema.PackageTypes);
         Assert.Contains("SurveyMeta", schema.PackageObjectNames);
         Assert.DoesNotContain("surveyNote", schema.PackageTypes);
+        Assert.Equal(["main"], schema.FindType("surveyForm")!.AllowedSites);
+    }
+
+    [Fact]
+    public void The_packages_labels_are_in_the_manifest_and_the_sites_own_win_one_by_one()
+    {
+        var labels = JsonNode.Parse(PackageSiteModel.Model.ManifestJson)!["labels"]!;
+        Assert.Equal("Survey", (string?)labels["en"]!["surveyForm"]);
+        Assert.Equal("Name", (string?)labels["en"]!["surveyForm.name"]);
+        Assert.Equal("Spørreskjema", (string?)labels["nb"]!["surveyForm"]);
+        Assert.Equal("Navn", (string?)labels["nb"]!["surveyForm.name"]);
+    }
+
+    [Fact]
+    public async Task An_entry_of_a_package_type_cant_be_created_in_a_site_that_doesnt_allow_it()
+    {
+        var host = await AroniaTestHost.StartAsync<PackageSiteModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        await using var _ = host;
+        var refused = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "docs",
+            ["fields"] = new JsonObject { ["name"] = "Not here" },
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("'surveyForm' entries belong to the site 'main', not 'docs'.", (string?)refused["detail"]);
+        var created = await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["name"] = "Here" },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.Status);
     }
 
     [Fact]

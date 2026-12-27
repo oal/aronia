@@ -269,7 +269,7 @@ describe("a page by its address (/admin/preview)", () => {
     const iframe = await frame();
     expect(location(router).pathname).toBe("/preview");
     expect(new URL(iframe.src).searchParams.get("path")).toBe("/search");
-    expect((await screen.findByTestId("preview-no-entry")).textContent).toContain("Not an entry");
+    expect((await screen.findByTestId("no-entry")).textContent).toContain("Not an entry");
     expect(await axeViolations()).toEqual([]);
     fromSite(iframe, ready("/search"));
     // Another address without one: the same frame, and the address follows it.
@@ -294,7 +294,7 @@ describe("a page by its address (/admin/preview)", () => {
       </FakeAdmin>,
     );
     await frame();
-    expect((await screen.findByTestId("preview-no-entry")).textContent).toContain("Ikke en oppføring");
+    expect((await screen.findByTestId("no-entry")).textContent).toContain("Ikke en oppføring");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -312,16 +312,16 @@ describe("an address without an entry, reached from an open entry", () => {
     fromSite(iframe, ready("/news/hello"));
     fireEvent.change(document.querySelector('form.editor-form [data-path="heading"] input')!, { target: { value: "Hello, far too long" } });
     fromSite(iframe, ready("/search"));
-    expect(await screen.findByTestId("preview-no-entry")).toBeTruthy();
+    expect(await screen.findByTestId("no-entry")).toBeTruthy();
     expect(screen.queryByTestId("editor-drawer-toggle")).toBeNull();
     expect(location(router).pathname).toBe(`/entries/${ID}`);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(screen.getByTestId("editor-back-to-entry"));
+    fireEvent.click(screen.getByRole("button", { name: /^Back to / }));
     const back = await frame();
     expect(new URL(back.src).searchParams.get("path")).toBe("/news/hello");
     fromSite(back, ready("/news/hello"));
     await screen.findByTestId("editor-drawer-toggle");
-    expect(screen.queryByTestId("preview-no-entry")).toBeNull();
+    expect(screen.queryByTestId("no-entry")).toBeNull();
     expect(document.querySelector<HTMLInputElement>('form.editor-form [data-path="heading"] input')!.value).toBe("Hello, far too long");
   });
 });

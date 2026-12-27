@@ -16,7 +16,7 @@ import { ModeControl } from "./EditorBar.js";
 import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
 import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
-import { PreviewPane, type Nowhere } from "./preview/PreviewPane.js";
+import { PreviewPane, type Away } from "./preview/PreviewPane.js";
 import type { EditorMode } from "./search.js";
 import type { EditorTarget } from "./session.js";
 
@@ -102,6 +102,8 @@ export interface EditorFrame extends Places {
   stage: StageView | null;
   /** The next entry is being read: the form shows that instead of its fields. */
   pending: boolean;
+  /** The person went to a page that is no entry's: nothing is offered for the entry before it, whose form is kept. */
+  away: Away | null;
   drawer: DrawerState;
   /** The tab the drawer shows: Fields only where the form isn't on the stage. */
   tab: DrawerTab;
@@ -113,8 +115,6 @@ export interface EditorFrame extends Places {
   drawerButton: RefObject<HTMLButtonElement | null>;
   /** The bar's place for the language, after the modes. */
   localeSlot: HTMLElement | null;
-  /** The address the person went to on the page, while it is no entry's: the entry stays open behind it. */
-  nowhere: Nowhere | null;
   /** A region pressed on the page whose field another entry's form (or language's) opens over it. */
   arriving: RefObject<FocusRequest | null>;
   announce: (message: string) => void;
@@ -152,8 +152,11 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   }, []);
   const { stage, pane } = chrome;
   const page = stage === "page";
+  const [strayed, setAway] = useState<Away | null>(null);
+  const away = page ? strayed : null;
   const drawer = useDrawer();
-  const { open, beside, show, choose, uncover } = drawer;
+  const { beside, show, choose, uncover } = drawer;
+  const open = drawer.open && away === null;
   const covers = open && !beside;
   // The form is in the drawer unless it has the stage (until that is known, too).
   const inDrawer = page || stage === null;
@@ -162,7 +165,6 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   // The page is made the first time it has the stage, then kept: hidden while the form or the document has it.
   const [paneMade, setPaneMade] = useState(false);
   if (page && pane !== null && !paneMade) setPaneMade(true);
-  const [nowhere, setNowhere] = useState<Nowhere | null>(null);
   const arriving = useRef<FocusRequest | null>(null);
   // Browse: the page's links lead on, and nothing in it opens a field.
   useEffect(() => channel.browse(page && chrome.mode === "browse"), [channel, page, chrome.mode]);
@@ -230,7 +232,6 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   useLayoutEffect(() => {
     if (lastKey.current === editorKey) return;
     lastKey.current = editorKey;
-    setNowhere(null);
     uncover();
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
@@ -243,10 +244,10 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const value = useMemo(
     (): EditorFrame | null =>
       heading && drawerHead && drawerPanels && strip
-        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, drawer, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, nowhere, arriving, announce, setChrome }
+        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
-    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, localeSlot, nowhere, announce, setChrome],
+    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, localeSlot, announce, setChrome],
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
@@ -273,12 +274,12 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     title={pane.title}
                     onFocus={pane.onFocus}
                     onFollow={pane.onFollow}
+                    onAway={setAway}
                     fields={pane.fields}
                     onEdit={pane.onEdit}
                     onPageLoad={pane.onPageLoad}
                     onRegion={pane.onRegion}
                     onShown={pane.onShown}
-                    onNowhere={setNowhere}
                     pointValues={pane.pointValues}
                     visible={page && !covers}
                     viewSlot={page ? viewSlot : null}
@@ -302,7 +303,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         </div>
       </div>
       <BarSlot place="modes">
-        {chrome.modes.length > 1 && nowhere === null ? <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} /> : null}
+        {chrome.modes.length > 1 && away === null ? <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} /> : null}
         <span className="bar-part" ref={setViewSlot} />
         <span className="bar-part" ref={setLocaleSlot} />
       </BarSlot>

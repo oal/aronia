@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A content package that depends on the survey package and has an assembly name other than its package id. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+    <AroniaContentPackage>true</AroniaContentPackage>
+    <IsPackable>true</IsPackable>
+    <PackageId>Aronia.TestPackage.Dependent</PackageId>
+    <AssemblyName>Aronia.TestPackage.DependentAssembly</AssemblyName>
+    <Description>A second content package, dependent on the test package, used by Aronia's tests.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.TestPackage/Aronia.TestPackage.csproj" />
+  </ItemGroup>
+</Project>
