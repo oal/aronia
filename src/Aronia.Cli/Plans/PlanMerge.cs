@@ -271,6 +271,7 @@ internal static class PlanMerge
             var key = keyOf.GetValueOrDefault(id);
             var before = originals.GetValueOrDefault(id);
             var defaultLocale = PlanWriters.DefaultLocale(export.Schema, entry.Site);
+            var planWriters = new PlanWriters(export.Schema, entry.Type, defaultLocale);
             var hasVariants = entry.Type.Fields.Any(f => f.Localized);
             var step = new JsonObject { ["create"] = create["create"]!.DeepClone() };
             if (key is not null)
@@ -379,19 +380,19 @@ internal static class PlanMerge
                 var hadFields = originalSet.ContainsKey("fields");
                 var setFields = originalSet["fields"] is JsonObject oldSet ? (JsonObject)oldSet.DeepClone() : new JsonObject();
                 setStep["fields"] = setFields;
-                var setLocale = PlanWriters.Text(setStep["locale"]) ?? defaultLocale;
+                var setLocale = planWriters.LocaleOf(PlanWriters.Text(setStep["locale"]));
                 var setWriter = new PlanWriters.Writer(setFields, PlanWriters.Text(setStep["locale"]), "set:" + setLocale);
                 originalSetWriters.Add((originalSet, setStep, setFields, setWriter, hadFields, steps.IndexOf(originalSet)));
             }
 
-            var createLocale = PlanWriters.Text(step["locale"]) ?? defaultLocale;
+            var createLocale = planWriters.LocaleOf(PlanWriters.Text(step["locale"]));
             var hostCreateFields = create["fields"] as JsonObject ?? new JsonObject();
-            var hostCreateLocale = PlanWriters.Text(create["locale"]) ?? defaultLocale;
+            var hostCreateLocale = planWriters.LocaleOf(PlanWriters.Text(create["locale"]));
             var hostSets = entry.Steps.Skip(1).Where(s => PlanWriters.Text(s["locale"]) is not null).ToList();
             var existingLocales = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { createLocale };
             foreach (var set in originalSetWriters)
             {
-                existingLocales.Add(PlanWriters.Text(set.Step["locale"]) ?? defaultLocale);
+                existingLocales.Add(planWriters.LocaleOf(PlanWriters.Text(set.Step["locale"])));
             }
             var synthetics = new List<(JsonObject Step, JsonObject Fields, PlanWriters.Writer Writer)>();
             if (hasVariants)
@@ -428,7 +429,7 @@ internal static class PlanMerge
                 {
                     return createWriter;
                 }
-                return writers.LastOrDefault(w => string.Equals(w.StepLocale ?? defaultLocale, fieldLocale, StringComparison.OrdinalIgnoreCase));
+                return writers.LastOrDefault(w => string.Equals(planWriters.LocaleOf(w.StepLocale), fieldLocale, StringComparison.OrdinalIgnoreCase));
             }
 
             var hostValues = new List<PlanWriters.FieldValue>();
@@ -450,33 +451,22 @@ internal static class PlanMerge
                     }
                 }
             }
-            var planWriters = new PlanWriters(export.Schema, entry.Type, defaultLocale);
             var blobNames = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             foreach (var writer in writers)
             {
                 foreach (var (name, value) in writer.Target)
                 {
                     if (planWriters.ReadKey(name) is { } fieldKey && fieldKey.Field.Kind == "blob" && fieldKey.Whole
-                        && value is JsonObject blob && !blob.ContainsKey("$blob")
-                        && PlanWriters.Text(blob["sha256"]) is { Length: 64 } sha && !blobNames.ContainsKey(sha))
+                        && PlanWriters.BlobShaWithoutName(value) is { } sha && !blobNames.ContainsKey(sha))
                     {
                         blobNames[sha] = await images.BlobNameAsync(sha.ToLowerInvariant()).ConfigureAwait(false);
                     }
                 }
             }
-            JsonNode? NormalizeBlob(ManifestField field, JsonNode? node)
-            {
-                if (field.Kind != "blob" || node is not JsonObject blob || blob.ContainsKey("$blob")
-                    || blob["name"] is JsonValue nameValue && nameValue.GetValueKind() != JsonValueKind.Null
-                    || PlanWriters.Text(blob["sha256"]) is not { Length: 64 } sha
-                    || !blobNames.TryGetValue(sha, out var uploaded) || uploaded is null)
-                {
-                    return node;
-                }
-                var copy = (JsonObject)blob.DeepClone();
-                copy["name"] = uploaded;
-                return copy;
-            }
+            JsonNode? NormalizeBlob(ManifestField field, JsonNode? node) =>
+                field.Kind == "blob" && PlanWriters.BlobShaWithoutName(node) is { } sha
+                    ? PlanWriters.WithBlobName(node, blobNames.GetValueOrDefault(sha))
+                    : node;
             planWriters.Merge(writers, hostValues, mapper, id, Fallback, NormalizeBlob);
 
             if (createHadFields || createFields.Count > 0)

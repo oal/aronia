@@ -752,11 +752,14 @@ publish: true
   has and the stored value hasn't stays only if the plan's own value was `null` and the object is the same shape (the
   same component type, the same link kind); otherwise it is left out, since a nested object is written whole and
   leaving a key out says it is empty. Only a top-level field may keep an explicit `null` to clear what a step wrote.
-  A field the model declares renamed from an earlier key (`RenamedFrom`) matches the plan's key at every level of a
-  value: an unchanged field keeps the key the plan has, a changed field is written under that key, and a step or value
-  written again never carries both keys, in create steps, `set` steps and fields inside components and object fields.
-  An unchanged value therefore keeps its form, and a step whose fields are all `Same` stays as it was written, comments
-  included. A changed rich text
+  A field the model declares renamed from an earlier key (`RenamedFrom`) keeps the plan's earlier key only on an
+  entry's own top-level fields, and on the top-level fields of a `$asset` value or a `set` step about an image, where
+  the core takes an earlier key as a key's first segment: an unchanged field keeps that key, a changed field is written
+  under it, and a step or value written again never carries both keys. Inside an object, a list of objects, a component
+  or a component list, fields are written under their current keys, even when the value didn't change, and a dotted
+  path with an earlier nested key is written under the current key, since the core refuses an earlier key inside a
+  value and it would leave a plan that can't be applied. An unchanged value therefore keeps its form, and a step whose
+  fields are all `Same` stays as it was written, comments included. A changed rich text
   field at the top level keeps its form as before: `$markdown` (inline or a text file) stays Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links, `aronia:$key`

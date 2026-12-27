@@ -3981,10 +3981,11 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
-    public async Task Renamed_fields_inside_components_and_objects_keep_their_old_keys()
+    public async Task Renamed_fields_inside_components_and_objects_are_written_under_their_current_keys()
     {
-        await using var host = await SampleHost.StartAsync<RenamedFieldsModel>();
-        var (cli, folder) = await SessionAsync(host);
+        await using var source = await SampleHost.StartAsync<RenamedFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RenamedFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
         using var session = cli;
         var canonical = Plan(
             Page("front") + Journal
@@ -3994,17 +3995,41 @@ public sealed class PlanExportFidelityTests
             + "        - type: quote\n"
             + "          key: q1\n"
             + "          fields: { text: Quoted, attribution: By }\n"
+            + "      body:\n"
+            + "        type: doc\n"
+            + "        attrs: { schemaVersion: 1 }\n"
+            + "        content:\n"
+            + "          - type: component\n"
+            + "            attrs: { key: b1, componentType: quote, fields: { text: In doc, attribution: By } }\n"
             + "      seo: { title: Seo, description: Desc, noIndex: false }\n");
         var plan = await WriteAsync(folder, "plan.yaml", canonical);
         (await cli.RunAsync("apply", plan)).Ok();
         var old = canonical
             .Replace("fields: { text: Quoted, attribution: By }", "fields: { oldText: Quoted, attribution: By }", StringComparison.Ordinal)
+            .Replace("fields: { text: In doc, attribution: By }", "fields: { oldText: In doc, attribution: By }", StringComparison.Ordinal)
             .Replace("seo: { title: Seo,", "seo: { oldTitle: Seo,", StringComparison.Ordinal);
         await File.WriteAllTextAsync(plan, old, Ct);
 
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
-        Assert.Equal(old, await File.ReadAllTextAsync(plan, Ct));
+        var unchanged = await File.ReadAllTextAsync(plan, Ct);
+        Assert.DoesNotContain("oldText", unchanged, StringComparison.Ordinal);
+        Assert.DoesNotContain("oldTitle", unchanged, StringComparison.Ordinal);
+        var unchangedArticle = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal("Quoted", (string?)unchangedArticle["sections"]![0]!["fields"]!["text"]);
+        var unchangedDoc = unchangedArticle["body"]!["content"]![0]!["attrs"]!["fields"]!;
+        Assert.Equal("In doc", (string?)unchangedDoc["text"]);
+        Assert.False(unchangedDoc.AsObject().ContainsKey("oldText"));
+        Assert.Equal("Seo", (string?)unchangedArticle["seo"]!["title"]);
+        var sourceFields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(sourceFields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"), overwrite: true);
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal(sourceFields, (await GetAsync(to, Id("art")))["fields"]!.ToJsonString());
+
         var article = await GetAsync(cli, Id("art"));
         var sections = (JsonArray)article["fields"]!["sections"]!.DeepClone();
         sections[0]!["fields"]!["text"] = "Changed quote";
@@ -4019,14 +4044,68 @@ public sealed class PlanExportFidelityTests
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
         var exported = steps.Single(s => (string?)s["key"] == "art")["fields"]!;
         var quote = exported["sections"]![0]!["fields"]!;
-        Assert.Equal("Changed quote", (string?)quote["oldText"]);
-        Assert.False(quote.AsObject().ContainsKey("text"));
+        Assert.Equal("Changed quote", (string?)quote["text"]);
+        Assert.False(quote.AsObject().ContainsKey("oldText"));
         Assert.Equal("By", (string?)quote["attribution"]);
+        var exportedDoc = exported["body"]!["content"]![0]!["attrs"]!["fields"]!;
+        Assert.Equal("In doc", (string?)exportedDoc["text"]);
+        Assert.False(exportedDoc.AsObject().ContainsKey("oldText"));
         var exportedSeo = exported["seo"]!;
-        Assert.Equal("Changed seo", (string?)exportedSeo["oldTitle"]);
-        Assert.False(exportedSeo.AsObject().ContainsKey("title"));
+        Assert.Equal("Changed seo", (string?)exportedSeo["title"]);
+        Assert.False(exportedSeo.AsObject().ContainsKey("oldTitle"));
         Assert.Equal("Desc", (string?)exportedSeo["description"]);
         Assert.Equal(false, (bool?)exportedSeo["noIndex"]);
+        var editedFields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(editedFields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        await NothingChangesAsync(cli, plan);
+        var (toEdited, toEditedFolder) = await SessionAsync(target);
+        using var toEditedSession = toEdited;
+        File.Copy(plan, Path.Combine(toEditedFolder, "plan.yaml"), overwrite: true);
+        (await toEdited.RunAsync("apply", Path.Combine(toEditedFolder, "plan.yaml"))).Ok();
+        Assert.Equal(editedFields, (await GetAsync(toEdited, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_dotted_path_with_an_earlier_nested_key_is_written_under_the_current_key_and_applies()
+    {
+        await using var source = await SampleHost.StartAsync<RenamedFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RenamedFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var canonical = Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, seo: { title: B, description: Desc, noIndex: true } }\n");
+        var plan = await WriteAsync(folder, "plan.yaml", canonical);
+        (await cli.RunAsync("apply", plan)).Ok();
+        var old = Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, seo: { oldTitle: A, description: Desc, noIndex: true } }\n"
+            + "  - set: { $key: art }\n    locale: en\n    fields: { seo.oldTitle: B }\n");
+        await File.WriteAllTextAsync(plan, old, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var written = await File.ReadAllTextAsync(plan, Ct);
+        Assert.DoesNotContain("seo.oldTitle", written, StringComparison.Ordinal);
+        Assert.Contains("seo.title", written, StringComparison.Ordinal);
+        var exported = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var create = exported.Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "art");
+        Assert.True(create["fields"]!["seo"]!.AsObject().ContainsKey("title"));
+        Assert.False(create["fields"]!["seo"]!.AsObject().ContainsKey("oldTitle"));
+        var set = exported.Single(s => s["set"] is JsonObject t && (string?)t["$key"] == "art");
+        Assert.True(set["fields"]!.AsObject().ContainsKey("seo.title"));
+        Assert.False(set["fields"]!.AsObject().ContainsKey("seo.oldTitle"));
+        Assert.Equal("B", (string?)(await GetAsync(cli, Id("art")))["fields"]!["seo"]!["title"]);
+        var sourceFields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(sourceFields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"), overwrite: true);
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal("B", (string?)(await GetAsync(to, Id("art")))["fields"]!["seo"]!["title"]);
+        Assert.Equal(true, (bool?)(await GetAsync(to, Id("art")))["fields"]!["seo"]!["noIndex"]);
     }
 
     [Fact]

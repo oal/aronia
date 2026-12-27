@@ -37,7 +37,6 @@ internal sealed class PlanValueMapper
     private readonly HashSet<JsonNode> _defaults = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<JsonNode> _fieldObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<JsonNode, Dictionary<string, string>> _planKeys = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
     private readonly Dictionary<string, (JsonNode Doc, string? Markdown)> _textSlots = new(StringComparer.Ordinal);
@@ -84,7 +83,7 @@ internal sealed class PlanValueMapper
     /// <summary>Whether applying the plan's node gives the stored value, by the same rule <see cref="MapField"/> compares with.</summary>
     public bool Same(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field)
     {
-        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear(); _planKeys.Clear();
+        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
         var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
         var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
         var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
@@ -94,7 +93,7 @@ internal sealed class PlanValueMapper
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where)
     {
-        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear(); _planKeys.Clear();
+        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
         var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
         var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
         var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
@@ -494,20 +493,15 @@ internal sealed class PlanValueMapper
             _fieldObjects.Add(result);
         }
         var known = new HashSet<string>(StringComparer.Ordinal);
-        var rawKeys = new Dictionary<string, string>(StringComparer.Ordinal);
         if (source is not null)
         {
             foreach (var (name, value) in source)
             {
-                var field = fields?.FirstOrDefault(f => f.Key == name) ?? fields?.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
+                var field = fields?.FirstOrDefault(f => f.Key == name);
                 var key = field?.Key ?? name;
                 if (field is not null)
                 {
                     known.Add(key);
-                }
-                if (fromPlan)
-                {
-                    rawKeys[key] = name;
                 }
                 if (value is null)
                 {
@@ -536,10 +530,6 @@ internal sealed class PlanValueMapper
                     result[field.Key] = expanded;
                 }
             }
-        }
-        if (fromPlan && rawKeys.Count > 0)
-        {
-            _planKeys[result] = rawKeys;
         }
         return source is null ? result : (JsonObject)Record(result, source, fromPlan, record);
     }
@@ -642,17 +632,15 @@ internal sealed class PlanValueMapper
             var result = new JsonObject();
             var done = new HashSet<string>(StringComparer.Ordinal);
             var objectShape = sameShape && SameShape(planObj, storedObj);
-            _planKeys.TryGetValue(planObj, out var rawKeys);
             foreach (var (name, planValue) in planObj)
             {
                 done.Add(name);
-                var outputName = rawKeys is not null && rawKeys.TryGetValue(name, out var rawKey) ? rawKey : name;
                 storedObj.TryGetPropertyValue(name, out var storedValue);
                 if (storedValue is null)
                 {
                     if (planValue is null && objectShape)
                     {
-                        result[outputName] = null;
+                        result[name] = null;
                     }
                     continue;
                 }
@@ -660,19 +648,19 @@ internal sealed class PlanValueMapper
                 {
                     if (planValue is null)
                     {
-                        result[outputName] = null;
+                        result[name] = null;
                     }
                     else if (!_defaults.Contains(planValue))
                     {
-                        result[outputName] = MapValue(storedValue, planValue, objectShape);
+                        result[name] = MapValue(storedValue, planValue, objectShape);
                     }
                     else if (!_fieldObjects.Contains(planObj))
                     {
-                        result[outputName] = WriteMain(storedValue);
+                        result[name] = WriteMain(storedValue);
                     }
                     continue;
                 }
-                result[outputName] = planValue is not null && _defaults.Contains(planValue) ? WriteMain(storedValue) : MapValue(storedValue, planValue, objectShape);
+                result[name] = planValue is not null && _defaults.Contains(planValue) ? WriteMain(storedValue) : MapValue(storedValue, planValue, objectShape);
             }
             foreach (var (name, storedValue) in storedObj)
             {

@@ -13,8 +13,10 @@ namespace Aronia.Cli.IntegrationTests;
 /// where it came from gives the exported content. Each round draws a random plan shape with every field kind, omitted,
 /// null and empty fields, lists of random size, keys and types, shared components with and without keys, null lists
 /// beside changed items, <c>$html</c>, links in Markdown, nested Markdown text files, random locale steps (an entry
-/// created in nb with a set step without a locale, a non-localized field in nb), dotted paths, blobs without a name and
-/// a renamed blob field; applies it, exports it under an actor that withholds personal data, edits one to three things
+/// created in nb with a set step without a locale, a non-localized field in nb), dotted paths, blobs without a name, a
+/// renamed blob field, and earlier keys of renamed fields inside objects, lists of objects and components (and a
+/// dotted path with an earlier nested key), which are written back under their current keys; applies it, exports it
+/// under an actor that withholds personal data, edits one to three things
 /// through the API (changing, removing, adding, reordering and duplicating items, filling left-out fields and emptying
 /// them, clearing the only use of an image the plan makes with <c>$asset</c>, editing that image's fields, blob and
 /// cleared blob, and adding a shared component to rich text), exports it, checks the form inside the fields touched and
@@ -127,6 +129,13 @@ public sealed class PlanExportRandomTests
                 ["default"] = new JsonObject { ["title"] = null, ["noIndex"] = false, ["robots"] = null },
                 ["constraints"] = new JsonObject(), ["builtIn"] = false, ["object"] = "SeoMeta",
             });
+            heroFields.OfType<JsonObject>().Single(f => (string?)f["key"] == "headline")!["renamedFrom"] = new JsonArray("oldHeadline");
+            var seoMetaTitle = manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray()
+                .OfType<JsonObject>().Single(f => (string?)f["key"] == "title");
+            if (seoMetaTitle["renamedFrom"] is null)
+            {
+                seoMetaTitle["renamedFrom"] = new JsonArray("metaTitle");
+            }
             var image = types.Single(t => (string)t!["key"]! == "image")!;
             var imageFields = image["fields"]!.AsArray();
             imageFields.OfType<JsonObject>().Single(f => (string?)f["key"] == "blob")!["renamedFrom"] = new JsonArray("oldBlob");
@@ -134,6 +143,12 @@ public sealed class PlanExportRandomTests
             {
                 ["key"] = "privateNote", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
                 ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["personalData"] = true,
+            });
+            var linkFieldsManifest = manifest["objects"]!.AsArray().Single(o => (string?)o!["name"] == "LinkItem")!["fields"]!.AsArray();
+            linkFieldsManifest.Add(new JsonObject
+            {
+                ["key"] = "remark", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["renamedFrom"] = new JsonArray("oldRemark"),
             });
             manifest["hash"] = Hash;
             return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
@@ -468,6 +483,7 @@ public sealed class PlanExportRandomTests
                 {
                     var linkFields = new JsonObject { ["label"] = "Link " + random.Next(0, 50) };
                     if (Chance(0.7)) linkFields["target"] = Chance(0.2) ? null : LinkValue();
+                    if (Chance(0.7)) linkFields["remark"] = Chance(0.4) ? null : "Link remark " + random.Next(0, 50);
                     var item = new JsonObject { ["fields"] = linkFields };
                     if (Chance(0.5)) item["key"] = NewKey("l");
                     links.Add(item);
@@ -750,6 +766,147 @@ public sealed class PlanExportRandomTests
             ["publish"] = true,
             ["steps"] = steps,
         };
+    }
+
+    /// <summary>The plan's nested fields under their earlier keys, as a plan written before those fields were renamed has them.</summary>
+    private static JsonObject OldNestedKeys(JsonObject plan, string ns)
+    {
+        var manifest = JsonNode.Parse(RandomExportModel.Model.ManifestJson)!.AsObject();
+        var types = manifest["types"]!.AsArray().OfType<JsonObject>()
+            .ToDictionary(t => (string)t["key"]!, t => t["fields"]!.AsArray().OfType<JsonObject>().ToList(), StringComparer.Ordinal);
+        var objects = manifest["objects"]!.AsArray().OfType<JsonObject>()
+            .ToDictionary(o => (string)o["name"]!, o => o["fields"]!.AsArray().OfType<JsonObject>().ToList(), StringComparer.Ordinal);
+        static string? Text(JsonNode? node) =>
+            node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
+        JsonObject? FieldOf(List<JsonObject>? definitions, string name) =>
+            definitions?.FirstOrDefault(f => (string?)f["key"] == name)
+            ?? definitions?.FirstOrDefault(f => f["renamedFrom"] is JsonArray renamed && renamed.Any(k => (string?)k == name));
+        string OldName(JsonObject definition) =>
+            definition["renamedFrom"] is JsonArray renamed && renamed.Count > 0 ? (string)renamed[0]! : (string)definition["key"]!;
+        string OldPath(List<JsonObject>? definitions, string key)
+        {
+            var end = key.IndexOfAny(['.', '[']);
+            var head = end < 0 ? key : key[..end];
+            var definition = FieldOf(definitions, head);
+            if (definition is null || end < 0 || key[end] != '.')
+            {
+                return key;
+            }
+            var builder = new System.Text.StringBuilder(head);
+            foreach (var name in key[(end + 1)..].Split('.'))
+            {
+                if (definition["object"] is not JsonValue objectName || !objects.TryGetValue((string)objectName!, out var fields)
+                    || FieldOf(fields, name) is not { } child)
+                {
+                    return key;
+                }
+                builder.Append('.').Append(OldName(child));
+                definition = child;
+            }
+            return builder.ToString();
+        }
+        JsonNode? OldValue(JsonNode? value, JsonObject definition)
+        {
+            var kind = (string?)definition["kind"];
+            if (kind == "object" && value is JsonObject objectValue
+                && definition["object"] is JsonValue objectName && objects.TryGetValue((string)objectName!, out var fields))
+            {
+                return OldFields(objectValue, fields);
+            }
+            if (kind is "component" or "components" && definition["components"] is JsonArray allowed)
+            {
+                JsonObject Envelope(JsonObject envelope)
+                {
+                    var result = new JsonObject();
+                    foreach (var (name, child) in envelope)
+                    {
+                        result[name] = name == "fields" && child is JsonObject componentFields
+                            && Text(envelope["type"]) is { } typeName && types.TryGetValue(typeName, out var typeFields)
+                            ? OldFields(componentFields, typeFields)
+                            : child?.DeepClone();
+                    }
+                    return result;
+                }
+                return kind == "component"
+                    ? value is JsonObject one ? Envelope(one) : value?.DeepClone()
+                    : value is JsonArray many ? new JsonArray([.. many.Select(item => item is JsonObject one ? Envelope(one) : item?.DeepClone())]) : value?.DeepClone();
+            }
+            if (kind == "objects" && value is JsonArray items
+                && definition["object"] is JsonValue itemObject && objects.TryGetValue((string)itemObject!, out var itemFields))
+            {
+                return new JsonArray([.. items.Select(item =>
+                {
+                    if (item is not JsonObject entry)
+                    {
+                        return item?.DeepClone();
+                    }
+                    var result = new JsonObject();
+                    foreach (var (name, child) in entry)
+                    {
+                        result[name] = name == "fields" && child is JsonObject fields ? OldFields(fields, itemFields) : child?.DeepClone();
+                    }
+                    return result;
+                })]);
+            }
+            return kind == "richText" ? OldRich(value) : value?.DeepClone();
+        }
+        JsonObject OldFields(JsonObject source, List<JsonObject>? definitions)
+        {
+            var result = new JsonObject();
+            foreach (var (name, child) in source)
+            {
+                var definition = FieldOf(definitions, name);
+                if (definition is null)
+                {
+                    result[name] = child?.DeepClone();
+                }
+                else
+                {
+                    result[OldName(definition)] = OldValue(child, definition);
+                }
+            }
+            return result;
+        }
+        JsonNode? OldRich(JsonNode? node)
+        {
+            if (node is JsonArray array)
+            {
+                return new JsonArray([.. array.Select(OldRich)]);
+            }
+            if (node is not JsonObject obj)
+            {
+                return node?.DeepClone();
+            }
+            if (Text(obj["componentType"]) is { } componentType && obj["fields"] is JsonObject fields && types.TryGetValue(componentType, out var definitions))
+            {
+                var result = new JsonObject();
+                foreach (var (name, child) in obj)
+                {
+                    result[name] = name == "fields" ? OldFields(fields, definitions) : OldRich(child);
+                }
+                return result;
+            }
+            return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, OldRich(p.Value))));
+        }
+        var clone = (JsonObject)plan.DeepClone();
+        var typeOf = clone["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null)
+            .Select(s => (Id: EntryIdOf(s, ns), Type: (string)s["create"]!)).ToDictionary(p => p.Id, p => p.Type, StringComparer.OrdinalIgnoreCase);
+        foreach (var step in clone["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["fields"] is JsonObject))
+        {
+            if (!typeOf.TryGetValue(EntryIdOf(step, ns), out var typeKey) || !types.TryGetValue(typeKey, out var definitions))
+            {
+                continue;
+            }
+            var fields = (JsonObject)step["fields"]!;
+            var result = new JsonObject();
+            foreach (var (name, value) in fields)
+            {
+                var definition = FieldOf(definitions, name.Split('.', '[')[0]);
+                result[OldPath(definitions, name)] = definition is null ? value?.DeepClone() : OldValue(value, definition);
+            }
+            step["fields"] = result;
+        }
+        return clone;
     }
 
     private static StringContent Json(JsonNode body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
@@ -1877,6 +2034,24 @@ public sealed class PlanExportRandomTests
         var initial = await SnapshotAsync(folder, plan);
         (await ExportAsync()).Ok();
         await AssertSameAsync("unchanged", initial, folder, plan, ct);
+        await File.WriteAllTextAsync(plan, Aronia.Cli.Plans.YamlWriter.Write(OldNestedKeys(planObject, ns)), ct);
+        (await ExportAsync()).Ok();
+        var normalizedText = await File.ReadAllTextAsync(plan, ct);
+        var normalizedPlan = Aronia.Cli.Plans.Yaml.Parse(normalizedText, plan)!.AsObject();
+        foreach (var node in Walk(normalizedPlan))
+        {
+            if (node is JsonObject obj)
+            {
+                foreach (var name in obj.Select(p => p.Key))
+                {
+                    Assert.False(name is "metaTitle" or "oldHeadline" or "oldRemark" or "seo.metaTitle",
+                        $"round {seed}: an earlier nested key stayed in the plan: {normalizedPlan.ToJsonString()}");
+                }
+            }
+        }
+        var normalized = await SnapshotAsync(folder, plan);
+        (await ExportAsync()).Ok();
+        await AssertSameAsync("normalized", normalized, folder, plan, ct);
         var beforePlan = Aronia.Cli.Plans.Yaml.Parse(await File.ReadAllTextAsync(plan, ct), plan)!.AsObject();
 
         (await from.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();

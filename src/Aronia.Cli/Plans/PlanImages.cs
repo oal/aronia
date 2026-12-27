@@ -130,6 +130,13 @@ internal sealed class PlanImages
         return _blobNames[sha] = name;
     }
 
+    internal async Task<JsonNode?> WithBlobNameAsync(JsonNode? blob)
+    {
+        return PlanWriters.BlobShaWithoutName(blob) is { } sha
+            ? PlanWriters.WithBlobName(blob, await BlobNameAsync(sha.ToLowerInvariant()).ConfigureAwait(false))
+            : blob;
+    }
+
     private async Task<List<string>> ShasAsync(string reference) =>
         _fileShas.TryGetValue(reference, out var shas)
             ? shas
@@ -310,14 +317,14 @@ internal sealed class PlanImages
             return false;
         }
         var defaultLocale = DefaultLocale;
-        var readLocale = Text(read["locale"]) ?? defaultLocale;
+        var types = new PlanWriters(_export.Schema, type, defaultLocale);
+        var readLocale = types.LocaleOf(Text(read["locale"]));
         var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
         var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
         if (occurrences.Count == 0)
         {
             return false;
         }
-        var types = new PlanWriters(_export.Schema, type, defaultLocale);
         var fieldsHere = await FieldsAtAsync(asset, read, type, computed, readLocale, readLocale).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
         var hasBlob = rawFields?.ContainsKey("blob") == true;
@@ -360,18 +367,7 @@ internal sealed class PlanImages
             else
             {
                 var planBlob = blobEntry.Value;
-                var compared = planBlob;
-                if (planBlob is JsonObject explicitPlan && !explicitPlan.ContainsKey("$blob")
-                    && (explicitPlan["name"] is null || IsNull(explicitPlan["name"]))
-                    && Text(explicitPlan["sha256"]) is { Length: 64 } planSha)
-                {
-                    var withName = (JsonObject)explicitPlan.DeepClone();
-                    if (await BlobNameAsync(planSha.ToLowerInvariant()).ConfigureAwait(false) is { } name)
-                    {
-                        withName["name"] = name;
-                    }
-                    compared = withName;
-                }
+                var compared = await WithBlobNameAsync(planBlob).ConfigureAwait(false);
                 if (!_mapper.Same(blob, compared, true, blobField))
                 {
                     if (!await WriteChangedBlobAsync(asset, blob, blobWriter.Writer, blobField, read, blobEntry.Key.RawKey, planBlob).ConfigureAwait(false))
@@ -395,7 +391,7 @@ internal sealed class PlanImages
             }
             foreach (var occurrence in occurrences)
             {
-                var locale = occurrence.Writer.StepLocale ?? defaultLocale;
+                var locale = types.LocaleOf(occurrence.Writer.StepLocale);
                 if (!locales.Contains(locale, StringComparer.Ordinal))
                 {
                     locales.Add(locale);
@@ -435,7 +431,7 @@ internal sealed class PlanImages
                 return null;
             }
             var target = hasVariants && field.Localized
-                ? occurrences.LastOrDefault(o => o.Form is not null && string.Equals(o.Writer.StepLocale ?? defaultLocale, fieldLocale, StringComparison.OrdinalIgnoreCase))
+                ? occurrences.LastOrDefault(o => o.Form is not null && string.Equals(types.LocaleOf(o.Writer.StepLocale), fieldLocale, StringComparison.OrdinalIgnoreCase))
                 : occurrences.LastOrDefault(o => o.Form is not null);
             if (target is null)
             {
@@ -638,7 +634,7 @@ internal sealed class PlanImages
         }
         foreach (var occurrence in occurrences)
         {
-            locales.Add(hasVariants ? occurrence.Writer.StepLocale ?? defaultLocale : defaultLocale);
+            locales.Add(hasVariants ? types.LocaleOf(occurrence.Writer.StepLocale) : defaultLocale);
         }
         var stored = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         foreach (var locale in locales)
