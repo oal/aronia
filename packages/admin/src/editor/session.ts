@@ -835,6 +835,21 @@ export class EditorSession {
     }
   }
 
+  /**
+   * Undoes a write from elsewhere (a version brought back): each top field goes from what that write left to what it held
+   * before, and what anyone changed in it since stays. Returns what changed in the form.
+   */
+  takeBack(fields: ReadonlyMap<string, { before: JsonValue | undefined; after: JsonValue | undefined }>): Write[] {
+    if (this.readOnly) return [];
+    const { shape } = this.buffer;
+    const writes = [...fields].flatMap(([top, { before, after }]) => writesTo(shape, top, this.values[top], merge(shape, top, after, before, this.values[top], "theirs")));
+    for (const w of writes) {
+      if (w.kind === "set") this.set(w.path, w.value, w.unset);
+      else this.op(w.op);
+    }
+    return writes;
+  }
+
   /** The person discarded what isn't saved: it goes, and nothing more is sent. */
   abandon(): void {
     this.buffer.clear();

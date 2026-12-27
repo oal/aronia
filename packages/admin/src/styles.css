@@ -4376,55 +4376,93 @@ a.tab:focus-visible {
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
 }
-.history-compare {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-.history-compare .history-heading {
-  margin: 0;
-}
-.history-compare-pick {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-3);
-}
-.history-compare-pick .select-button {
-  width: 100%;
-  min-width: 0;
-}
-.changes-view {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
 .history-list {
   display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
 }
+.history-intro {
+  margin: 0 0 var(--space-3);
+  color: var(--text-2);
+}
 .history-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
   border-bottom: 1px solid var(--border);
+}
+.history-item[data-type] {
+  padding: var(--space-3) 0;
 }
 .history-item:last-child {
   border-bottom: none;
 }
-.history-item-main {
+/* A version to look at: the one on the stage is filled. */
+.history-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.history-pick:hover {
+  background: var(--hover);
+}
+.history-pick[aria-current] {
+  background: var(--accent-soft);
+}
+.history-pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.history-changeset,
+.history-differs {
+  margin-left: 48px;
+}
+.history-changeset {
+  font-size: var(--text-sm);
+}
+.history-differs {
+  display: grid;
+  justify-self: stretch;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+.history-differs p {
+  margin: 0;
+}
+.history-differs-title {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.history-differs ul {
   display: grid;
   gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-differs-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+.history-item-main {
+  display: grid;
+  gap: 2px;
   min-width: 0;
 }
 .history-item-title,
@@ -4436,18 +4474,17 @@ a.tab:focus-visible {
   gap: var(--space-2);
   margin: 0;
 }
+.history-item-title {
+  font-weight: var(--weight-medium);
+}
 .history-item-meta {
   gap: 0 var(--space-1);
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-sm);
 }
 .history-note {
   color: var(--text-2);
   font-size: var(--text-sm);
-}
-.restore-changes {
-  max-height: 50vh;
-  overflow: auto;
 }
 .discard-parts {
   display: grid;
@@ -5348,6 +5385,42 @@ img.ProseMirror-separator {
   min-height: 0;
   container-type: inline-size;
   background: var(--canvas);
+}
+/* An earlier version over the page, the document or the form. */
+.editor-cover {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.editor[data-covered] .editor-stage {
+  overflow: hidden;
+}
+.editor[data-covered] .editor-title {
+  display: none;
+}
+.version-stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.version-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  border: 0 solid var(--border);
+}
+.version-note-text {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+}
+.version-note-text strong {
+  color: var(--text);
 }
 /* The entry's name over its form; over the page and the document, which show it themselves, for assistive technology. */
 .editor-title {

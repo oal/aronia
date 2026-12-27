@@ -36,6 +36,8 @@ import { EntryPanel } from "./EntryPanel.js";
 import { useLeaveCheck } from "./leave.js";
 import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
+import { EarlierVersion } from "./versions/EarlierVersion.js";
+import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
@@ -368,6 +370,13 @@ function Editor({
     }
   }, [closedRefusal, target.changeset, noteClosed, queries]);
 
+  // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
+  const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
+  const { close: closeEarlier } = earlier;
+  useEffect(() => {
+    if (away !== null) closeEarlier();
+  }, [away]);
+
   const surface = useRef<SurfaceControl | null>(null);
   const fieldDrawer = useFieldDrawer();
   const awaitSecondPress = useSecondPress();
@@ -570,6 +579,7 @@ function Editor({
     if (!mayLeaveField()) return;
     flushSync(() => {
       setOpenField(null);
+      closeEarlier();
       if (!formOnStage) drawer.show("fields");
     });
     revealPath(path);
@@ -773,7 +783,8 @@ function Editor({
         : null,
     [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
   );
-  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane }), [setChrome, ownStage, mode, modes, pane]);
+  const covered = earlier.version !== null;
+  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered }), [setChrome, ownStage, mode, modes, pane, covered]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const mayHistory = mayRun(access.data, "entries.versions");
@@ -824,7 +835,7 @@ function Editor({
   return (
     <FormContext.Provider value={form}>
       {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
-      {away === null && target.locale && type.localized && frame.localeSlot
+      {away === null && !covered && target.locale && type.localized && frame.localeSlot
         ? createPortal(<LocaleSwitcher target={target} statuses={statuses} canAdd={mayRun(access.data, "entries.addLocale") && canWrite && !readOnly} onAdd={setAdding} />, frame.localeSlot)
         : null}
       {away !== null ? (
@@ -851,16 +862,31 @@ function Editor({
               </span>
             )}
           </BarSlot>
-          <BarSlot place="action">
-            <EntryActions
-              drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
-              main={main}
-              onMain={onMain}
-              menu={menu}
-              onMenu={(id) => leaveField(() => onMenu(id))}
-              busy={frame.pending}
+          {earlier.version !== null ? (
+            <EarlierVersion
+              earlier={{ ...earlier, version: earlier.version }}
+              target={target}
+              type={type}
+              model={model}
+              title={title}
+              site={type.hasRoute ? (pages?.site ?? null) : null}
+              paned={frame.paned}
+              stage={frame.cover}
+              strip={frame.strip}
+              drawer={{ open: drawer.open, label: t("history.open"), onToggle: toggleDrawer, ref: frame.drawerButton }}
             />
-          </BarSlot>
+          ) : (
+            <BarSlot place="action">
+              <EntryActions
+                drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+                main={main}
+                onMain={onMain}
+                menu={menu}
+                onMenu={(id) => leaveField(() => onMenu(id))}
+                busy={frame.pending}
+              />
+            </BarSlot>
+          )}
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
@@ -944,7 +970,19 @@ function Editor({
           {mayHistory ? (
             <div {...panel("history")}>
               {historyMade ? (
-                <HistoryPanel target={target} entryType={type.key} session={session} readOnly={readOnly} onRestored={(v) => announce(t("history.restored", { number: v.number }))} onReread={() => void reread()} />
+                <HistoryPanel
+                  target={target}
+                  entryType={type.key}
+                  model={model}
+                  session={session}
+                  earlier={earlier}
+                  onChoose={(version, versions) =>
+                    leaveField(() => {
+                      earlier.choose(version, versions);
+                      drawer.uncover();
+                    })
+                  }
+                />
               ) : null}
             </div>
           ) : null}
@@ -997,6 +1035,7 @@ function Editor({
           onFollow={onFollow}
         />
       ) : null}
+      <Toast message={earlier.message} onClose={earlier.closeMessage} />
       {leaving}
     </FormContext.Provider>
   );
