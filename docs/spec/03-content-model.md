@@ -865,7 +865,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   matched. Which entry a shared component refers to is the same in every language. The core's schema answers both
   questions in one place, carrying one of four contexts through the walk: the entry's own fields, embedded (an ordinary
   list, a single component or rich text), inside a matched item, and inside an invariant value. A field is a matched
-  list when it is `[Matched]` on the entry's own fields or sits inside a matched item, and an item field is invariant
+  list when it is `[Matched]` on the entry's own fields or sits, without `[Invariant]`, inside a matched item. An item field is invariant
   only there (so outside a matched list `[Invariant]` on an item's field does nothing). `[Invariant]` on a nested list,
   single component or plain object inside a matched item makes the whole value the same in every language, everything in
   it included, texts too: inside an invariant value every field is invariant, and `[Matched]` or `[Invariant]` further

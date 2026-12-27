@@ -549,8 +549,7 @@ public sealed class FieldSchema
     public bool IsMatchedList(MatchedContext context) => context switch
     {
         MatchedContext.Entry => Kind == FieldKind.Components && Matched && Localized,
-        MatchedContext.MatchedItem => Kind is FieldKind.Components or FieldKind.Objects,
-        MatchedContext.Invariant => Kind is FieldKind.Components or FieldKind.Objects,
+        MatchedContext.MatchedItem => !MatchedInvariant && (Kind is FieldKind.Components or FieldKind.Objects),
         _ => false,
     };
 

@@ -190,14 +190,16 @@ public sealed class MatchedListSchemaTests
 
         Assert.True(options.IsItemInvariant(MatchedContext.MatchedItem));
         Assert.Equal(MatchedContext.Invariant, options.ChildContext(MatchedContext.MatchedItem));
-        Assert.True(options.IsMatchedList(MatchedContext.Invariant));
+        Assert.False(options.IsMatchedList(MatchedContext.MatchedItem));
+        Assert.False(options.IsMatchedList(MatchedContext.Invariant));
         Assert.True(option.FindField("value")!.IsItemInvariant(MatchedContext.Invariant));
 
         Assert.True(choices.IsItemInvariant(MatchedContext.MatchedItem));
         Assert.Equal(MatchedContext.Invariant, choices.ChildContext(MatchedContext.MatchedItem));
         Assert.True(choiceText.IsItemInvariant(MatchedContext.Invariant));
         Assert.True(choice.FindField("key")!.IsItemInvariant(MatchedContext.Invariant));
-        Assert.True(choices.IsMatchedList(MatchedContext.Invariant));
+        Assert.False(choices.IsMatchedList(MatchedContext.MatchedItem));
+        Assert.False(choices.IsMatchedList(MatchedContext.Invariant));
     }
 
     [Fact]
