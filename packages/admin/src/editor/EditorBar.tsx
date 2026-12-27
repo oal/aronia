@@ -115,12 +115,15 @@ export function EntryActions({
   onMain,
   menu,
   onMenu,
+  busy = false,
 }: {
   drawer: { open: boolean; label: string; onToggle: () => void; ref?: Ref<HTMLButtonElement> };
   main: MainAction | null;
   onMain: () => void;
   menu: readonly BarMenuItem[];
   onMenu: (id: string) => void;
+  /** The next entry is being read: nothing here acts on the one before it. */
+  busy?: boolean;
 }) {
   const { t } = useI18n();
   const first = menu.filter((a) => !a.apart);
@@ -140,7 +143,7 @@ export function EntryActions({
         </button>
         {menu.length > 0 ? (
           <MenuTrigger>
-            <AriaButton className="bar-button bar-icon-button" aria-label={t("discard.more")} data-testid="editor-more">
+            <AriaButton className="bar-button bar-icon-button" aria-label={t("discard.more")} isDisabled={busy} data-testid="editor-more">
               <Icon name="more" />
             </AriaButton>
             <Popover className="popover menu-popover" placement="top end" offset={8}>
@@ -162,11 +165,11 @@ export function EntryActions({
           </span>
         </span>
       ) : main.kind === "fix" ? (
-        <Button className="bar-fix" icon="alert" onPress={onMain} data-testid="editor-problems-link">
+        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
           {t("bar.fix", { count: main.count })}
         </Button>
       ) : (
-        <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={main.disabled ?? false} data-testid="editor-publish">
+        <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-testid="editor-publish">
           <span className="bar-long">{main.label}</span>
           <span className="bar-short" aria-hidden="true">
             {main.short}

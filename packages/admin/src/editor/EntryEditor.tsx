@@ -12,7 +12,7 @@ import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSes
 import { BarSlot, useBreadcrumbs, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { SelectField } from "../components/ui.js";
+import { Button, SelectField } from "../components/ui.js";
 import { useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
@@ -35,7 +35,7 @@ import { EntryPanel } from "./EntryPanel.js";
 import { useLeaveCheck, WaitingNotice } from "./leave.js";
 import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
-import { holderName, othersLeases, useLease } from "./lease.js";
+import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest } from "./preview/link.js";
@@ -49,6 +49,7 @@ import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
 import { handedOver, partKey, received, waitingFor } from "./handOver.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
+import { UnfinishedContext, useUnfinishedIn } from "./unfinished.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 import { EntryStatisticsPanel } from "../pages/statistics/PagePanel.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
@@ -254,7 +255,7 @@ function Editor({
   const navigate = useNavigate();
   const working = useWorkingIn();
   const frame = useEditorFrame();
-  const { channel, announce, setChrome, drawer } = frame;
+  const { channel, announce, setChrome, drawer, away } = frame;
   // A session the full-screen preview handed over (an edit on the page that couldn't be saved) goes on here, with what
   // was typed held or in conflict as it was, over the draft as it is now.
   const [session] = useState(() => handedOver(target) ?? new EditorSession(api, target, initial, sessionOptions(model, type)));
@@ -270,15 +271,41 @@ function Editor({
   // Outside the actor's grant limits (a subtree, types, locales, own entries): read-only, saying why.
   const outsideLimits = mayUpdate && !writes(rights);
   const canWrite = mayUpdate && !outsideLimits;
-  const { mode, modes, stage: ownStage, pages, usesLocale, noPreviewOn } = useStage({ asked, target, type, sys: session.sys, openedIn, canWrite: canWrite || access.isPending });
-  // A lease only while the person edits, or could: one held by a reader, or by someone looking around the site, would hold
-  // back those who write.
-  const editing = canWrite && (mode !== "browse" || ownStage === "form" || (drawer.open && frame.tab === "fields"));
-  const lease = useLease(api, editing ? target : null, release);
-  // What was typed is written as the person stops editing.
+  const { mode, modes, modeFor, stage: ownStage, pages, usesLocale, noPreviewOn } = useStage({ asked, target, type, sys: session.sys, openedIn, canWrite: canWrite || access.isPending });
+  // A lease only while the person edits: one held by a reader, or by someone looking around the site with the drawer open,
+  // would hold back those who write. In Browse that is from the first field they go into or change in the drawer until the
+  // fields are put away, or from taking over.
+  const [inFields, setInFields] = useState(false);
+  const [tookOver, setTookOver] = useState(false);
+  const editing = canWrite && away === null && (mode !== "browse" || ownStage === "form" || ownStage === "document" || tookOver || (inFields && drawer.open && frame.tab === "fields"));
+  const own = useLease(api, editing ? target : null, release);
+  // Who else edits is known without asking for the lease: the entry's reads say so.
+  const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
+  const holder = me === null ? undefined : otherLeases.find((l) => l.locale === target.locale);
+  const lease: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
+  // What was typed is written as the person stops editing, and who edits now is read.
+  const { forget } = own;
+  const edited = useRef(false);
   useEffect(() => {
-    if (!editing) void session.flush();
-  }, [editing, session]);
+    if (editing) {
+      edited.current = true;
+      return;
+    }
+    setInFields(false);
+    setTookOver(false);
+    if (!edited.current) return;
+    edited.current = false;
+    let still = true;
+    void session
+      .flush()
+      .then(() => session.reread())
+      .finally(() => {
+        if (still) forget();
+      });
+    return () => {
+      still = false;
+    };
+  }, [editing, session, forget]);
   const readOnly = !canWrite || lease.status === "other" || lease.status === "takenOver";
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -314,9 +341,16 @@ function Editor({
   }, [session, reread]);
   // The assistant (M22): the form's entry goes into each turn's context, and its writes to this entry at this layer make
   // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
-  useAssistantLink({ entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
+  useAssistantLink(away !== null ? null : { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   // Taking over (or back): the other person may have written meanwhile, so the form reads the draft again first.
-  const takeOver = useCallback(() => lease.takeOver().then(reread), [lease, reread]);
+  const { takeOver: take } = own;
+  const takeOver = useCallback(() => {
+    setTookOver(true);
+    return take().then(reread);
+  }, [take, reread]);
+  useEffect(() => {
+    if (tookOver && own.status === "mine") void reread();
+  }, [tookOver, own.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the banner says so, with the way back.
   const { noteClosed } = working;
@@ -328,7 +362,12 @@ function Editor({
     }
   }, [closedRefusal, target.changeset, noteClosed, queries]);
 
-  const leaving = useLeaveCheck(session, target, model, type, frame.pending);
+  // A `[WriteMode]` type's document and its form draw the fields each in their way: what is in one of them and isn't a value
+  // yet would go with the mode.
+  const { add: addUnfinished, any: anyUnfinished } = useUnfinishedIn(() => frame.form);
+  const redrawn = useLatest((next: EditorMode | null) => opensInWriteMode(type) && (modeFor(next) === "edit") !== (mode === "edit"));
+  const fields = useMemo(() => ({ any: anyUnfinished, redrawn }), [anyUnfinished, redrawn]);
+  const leaving = useLeaveCheck(session, target, model, type, frame.pending, fields);
 
   const values = session.values;
   const sys = session.sys;
@@ -418,8 +457,9 @@ function Editor({
     onEnd: () => setOnPage(null),
   });
 
-  useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
-  useOnStage({ id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled"));
+  const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
+  useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: away?.path ?? title }]);
+  useOnStage(away !== null ? null : { id: target.entry, type: type.key, site: sys.site, locale: target.locale, status: sys.status, title: sys.title }, away !== null ? null : title);
   // Shows the form before a field in it is focused: on the stage already, or in the drawer (a hidden panel's inputs take no
   // focus; one the drawer hasn't drawn yet is looked for again).
   const formOnStage = ownStage === "document" || ownStage === "form";
@@ -429,14 +469,30 @@ function Editor({
   useEffect(() => {
     const form = formRef.current;
     if (!form) return;
+    // A field gone into or changed in Browse: the person edits from now on.
+    const onEdit = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.("[data-item-path], [data-path]")) setInFields(true);
+    };
     const onFocusIn = (event: FocusEvent) => {
+      onEdit(event);
       const at = (event.target as Element | null)?.closest?.("[data-item-path], [data-path]");
       const path = at?.getAttribute("data-path") ?? at?.getAttribute("data-item-path");
       if (path) channel.highlight({ entry: target.entry, path });
     };
     form.addEventListener("focusin", onFocusIn);
-    return () => form.removeEventListener("focusin", onFocusIn);
+    form.addEventListener("input", onEdit);
+    form.addEventListener("change", onEdit);
+    return () => {
+      form.removeEventListener("focusin", onFocusIn);
+      form.removeEventListener("input", onEdit);
+      form.removeEventListener("change", onEdit);
+    };
   }, [channel, target.entry]);
+  // Another mode starts anew: still in a field, or only looking.
+  useEffect(() => {
+    setTookOver(false);
+    setInFields(formRef.current?.contains(document.activeElement) === true);
+  }, [mode]);
 
   // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
   // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
@@ -509,14 +565,12 @@ function Editor({
     if (p.path) goToField(p.path);
   };
 
-  const otherLeases = othersLeases(sys.leases, target, me?.user.id ?? null, adminClient);
   const typeName = typeLabel(model, type.key);
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;
   const mayPublishHere = rights.variant.includes("content.publish");
   // Publish: the changeset's in a changeset; the shared draft's, or Request review where it needs approval.
   const publishAction = publishActionFor(access.data, { changeset: target.changeset, site: sys.site, type: type.key, rights });
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
-  const title = liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled");
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
 
   // The bar's "…" menu: everything but the drawer and the main action.
@@ -635,31 +689,50 @@ function Editor({
 
   return (
     <FormContext.Provider value={form}>
-      {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{title}</h1>, frame.heading)}
-      {target.locale && type.localized && frame.localeSlot
+      {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
+      {away === null && target.locale && type.localized && frame.localeSlot
         ? createPortal(<LocaleSwitcher target={target} statuses={statuses} canAdd={mayRun(access.data, "entries.addLocale") && canWrite && !readOnly} onAdd={setAdding} />, frame.localeSlot)
         : null}
-      <BarSlot place="state">
-        <Holders others={holders} />
-        {canWrite ? (
-          <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={() => void session.retry()} />
-        ) : access.isPending ? null : (
-          <span className="bar-state" data-testid="read-only-state">
-            <Icon name="lock" />
-            <span>{t("editor.readOnly")}</span>
-          </span>
-        )}
-      </BarSlot>
-      <BarSlot place="action">
-        <EntryActions
-          drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: frame.toggleDrawer, ref: frame.drawerButton }}
-          main={main}
-          onMain={onMain}
-          menu={menu}
-          onMenu={onMenu}
-        />
-      </BarSlot>
-      {createPortal(<StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} model={model} type={type} />, frame.strip)}
+      {away !== null ? (
+        <>
+          <BarSlot place="state">
+            <span className="bar-state" data-testid="no-entry">
+              <Icon name="info" />
+              <span>{t("bar.noEntry")}</span>
+            </span>
+          </BarSlot>
+          <BarSlot place="action">
+            <Button icon="arrowLeft" onPress={away.back}>
+              {t("bar.backTo", { title })}
+            </Button>
+          </BarSlot>
+        </>
+      ) : (
+        <>
+          <BarSlot place="state">
+            <Holders others={holders} />
+            {canWrite ? (
+              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={() => void session.retry()} />
+            ) : access.isPending ? null : (
+              <span className="bar-state" data-testid="read-only-state">
+                <Icon name="lock" />
+                <span>{t("editor.readOnly")}</span>
+              </span>
+            )}
+          </BarSlot>
+          <BarSlot place="action">
+            <EntryActions
+              drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: frame.toggleDrawer, ref: frame.drawerButton }}
+              main={main}
+              onMain={onMain}
+              menu={menu}
+              onMenu={onMenu}
+              busy={frame.pending}
+            />
+          </BarSlot>
+          {createPortal(<StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} model={model} type={type} />, frame.strip)}
+        </>
+      )}
       {createPortal(
         <>
           {frame.pending ? <Loading label={t("common.loading")} /> : null}
@@ -683,7 +756,9 @@ function Editor({
                 void session.flush();
               }}
             >
-              {ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
+              <UnfinishedContext.Provider value={addUnfinished}>
+                {ownStage === "document" ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
+              </UnfinishedContext.Provider>
             </form>
           </div>
         </>,
@@ -808,6 +883,8 @@ function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) 
 interface EntryStage {
   mode: EditorMode;
   modes: readonly EditorMode[];
+  /** The mode an address gives that names this one, or none. */
+  modeFor: (asked: EditorMode | null) => EditorMode;
   /** What has the stage, or null while it isn't known yet. */
   stage: StageView | null;
   /** Where the entry's page, or the pages that use it, are shown; null where there is none to show. */
@@ -848,11 +925,14 @@ function useStage({ asked, target, type, sys, openedIn, canWrite }: { asked: Edi
   const translates = canWrite && type.localized && target.locale !== null;
   const modes = useMemo((): readonly EditorMode[] => [...(shows !== false ? (["browse"] as const) : []), ...(canWrite ? (["edit"] as const) : []), ...(translates ? (["translate"] as const) : [])], [shows, canWrite, translates]);
   // An asset opens on its form: its file, and the point its pictures are cropped around, are what it is about.
-  const wanted = asked ?? (type.assetKind === null ? "browse" : "edit");
-  const mode = modes.includes(wanted) ? wanted : canWrite ? "edit" : "browse";
+  const modeFor = (named: EditorMode | null): EditorMode => {
+    const wanted = named ?? (type.assetKind === null ? "browse" : "edit");
+    return modes.includes(wanted) ? wanted : canWrite ? "edit" : "browse";
+  };
+  const mode = modeFor(asked);
   const writes = opensInWriteMode(type);
   const form = writes ? "document" : "form";
   const stage: StageView | null =
     mode === "translate" ? "form" : mode === "edit" && (writes || type.assetKind !== null) ? form : shows === null ? null : shows ? "page" : form;
-  return { mode, modes, stage, pages, usesLocale, noPreviewOn };
+  return { mode, modes, modeFor, stage, pages, usesLocale, noPreviewOn };
 }

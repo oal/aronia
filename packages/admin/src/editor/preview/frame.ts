@@ -122,6 +122,8 @@ export interface PreviewFrameOptions {
   onFocus: (focus: FocusRequest) => void;
   /** The person went to another page inside the frame: its entry in the token's stack. Never for the frame's own loads. */
   onFollow?: (place: PreviewPlace) => void;
+  /** The person went to a page inside the frame that is no entry's, or that couldn't be looked up. */
+  onNowhere?: (path: string) => void;
   /** Every page the frame says it shows (`aronia:ready`): `own` for the first after the frame's own load. */
   onShowing?: (path: string, own: boolean) => void;
   /** The fields the page may edit in place (`aronia:fields`), or null for none. */
@@ -157,7 +159,7 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
   const { resolvePreview, checkPreview } = useApp();
   const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
@@ -169,6 +171,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
   const returns = useRef(0);
+  const homing = useRef(false);
   const secret = token.data?.secret ?? null;
   // A version overlay's page that hasn't said it shows a few seconds after its link loaded: its token is asked about (below).
   const [probe, setProbe] = useState(0);
@@ -181,9 +184,10 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, at));
     if (!keep) {
       const before = linkPath.current;
-      linkPath.current = fresh || showing === null ? start : showing;
+      linkPath.current = fresh || showing === null || homing.current ? start : showing;
       if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
     }
+    homing.current = false;
     opened.current = { secret, reloads, start };
   }
   // What the iframe is keyed by: each change of it loads the link anew.
@@ -198,6 +202,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onFocusRef.current = onFocus;
   const onFollowRef = useRef(onFollow);
   onFollowRef.current = onFollow;
+  const onNowhereRef = useRef(onNowhere);
+  onNowhereRef.current = onNowhere;
   const onShowingRef = useRef(onShowing);
   onShowingRef.current = onShowing;
   const onEditRef = useRef(onEdit);
@@ -238,7 +244,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       const asked = ++follows.current;
       if (bearer === null || onFollowRef.current === undefined) return;
       void resolvePreview(on, path, bearer, inLocale).then((place) => {
-        if (place !== null && asked === follows.current) onFollowRef.current?.(place);
+        if (asked !== follows.current) return;
+        if (place !== null) onFollowRef.current?.(place);
+        else onNowhereRef.current?.(path);
       });
     };
     // A focus waiting out the double-click time (for a field the page can edit).
@@ -320,7 +328,13 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };
   const reload = () => setReloads((n) => n + 1);
-  return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef, outdated };
+  /** Back to the page the frame was opened at, from wherever the person went in it. */
+  const home = useCallback(() => {
+    homing.current = true;
+    follows.current++;
+    setReloads((n) => n + 1);
+  }, []);
+  return { token, secret, src, showing, current, ready, nonce, reload, home, openInTab, frameRef, outdated };
 }
 
 /** How long a version overlay's frame may load without saying it shows before its token is asked about (M24-B2). */

@@ -19,7 +19,7 @@ import { useMediaQuery } from "../../editor/preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
 import type { EditorTarget } from "../../editor/session.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { UnfinishedContext } from "../../editor/unfinished.js";
+import { UnfinishedContext, useUnfinishedIn } from "../../editor/unfinished.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
 import { isWithin } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
@@ -155,13 +155,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   };
 
   // What is typed and isn't a value yet (a number's "12x", a tag not added), which closing would lose.
-  const unfinished = useRef(0);
-  const addUnfinished = useCallback(() => {
-    unfinished.current++;
-    return () => void unfinished.current--;
-  }, []);
-  // A date half filled in says so itself.
-  const isUnfinished = () => unfinished.current > 0 || [...(root.current?.querySelectorAll("input") ?? [])].some((i) => i.validity?.badInput === true);
+  const { add: addUnfinished, any: isUnfinished } = useUnfinishedIn(() => root.current);
 
   // Escape: closes when nothing was changed, else asks; again, the person goes on editing. Done, and every other way out,
   // asks only over what isn't finished.

@@ -8161,6 +8161,28 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   await doc.waitFor({ timeout: 5_000 }).catch(() => fail(`Forward didn't go to the document again (${a.page.url()})`));
   ok("Browse showed the article's page and lasted a reload; Edit brought the document back, and Back and Forward went between them");
 
+  // 7b. Text that isn't a value yet (a web address with nothing in it): Back asks before the document goes, and so does the
+  // browser before a reload. Going on keeps it.
+  const external = doc.getByRole("radio", { name: "A web address" }).first();
+  const banner = doc.locator('[data-item-path^="sections"]').first().locator("button[aria-expanded=false]").first();
+  if (!(await external.isVisible())) await banner.click({ timeout: 5_000 }).catch(() => fail("the banner in the document didn't open"));
+  await external.check({ timeout: 5_000 });
+  const unfinished = a.page.getByTestId("unfinished-dialog");
+  await a.page.goBack();
+  await unfinished.waitFor({ timeout: 5_000 }).catch(() => fail("Back lost a value that wasn't finished without asking"));
+  await check(a.page, a.errors, "the question before an unfinished value is left (en, light, desktop)");
+  await shoot(a.page, "unfinished-en-light-desktop");
+  await unfinished.getByRole("button", { name: "Continue editing" }).click();
+  await unfinished.waitFor({ state: "detached", timeout: 5_000 });
+  if (!(await external.isChecked()) || !(await doc.isVisible())) fail("Continue editing didn't keep the unfinished value");
+  const asked = a.page.waitForEvent("dialog", { timeout: 10_000 }).then(async (d) => (await d.dismiss(), d.type()));
+  await a.page.evaluate(() => void setTimeout(() => location.reload(), 0));
+  if ((await asked.catch(() => null)) !== "beforeunload") fail("a reload lost a value that wasn't finished without asking");
+  await a.page.goBack();
+  await unfinished.getByRole("button", { name: "Discard and leave" }).click({ timeout: 5_000 });
+  await a.page.locator('[data-testid="entry-editor"][data-mode="browse"]').waitFor({ timeout: 5_000 }).catch(() => fail("Discard and leave didn't go back to Browse"));
+  ok("a value that wasn't finished was asked about before Back and before a reload, and Continue editing kept it");
+
   if (a.errors.length > 0) fail(`the page logged errors: ${a.errors.join(" | ")}`);
   await a.context.close();
 

@@ -185,6 +185,56 @@ const body = (): { dom: HTMLElement; editor: Editor } => {
   return { dom, editor: dom.editor! };
 };
 
+describe("text that isn't a value yet", () => {
+  const withNumber = { ...(manifest as { [key: string]: Json }), types: (manifest as { types: { key: string; fields: Json[] }[] }).types.map((t) => (t.key === "article" ? { ...t, fields: [...t.fields, { key: "minutes", kind: "number", label: "Minutes", nullable: true }] } : t)) } as unknown as Json;
+  const minutes = () => screen.getByRole<HTMLInputElement>("textbox", { name: /^Minutes/ });
+  const stage = () => screen.getByTestId("entry-editor").getAttribute("data-mode");
+
+  it("isn't lost by leaving the document: every way out asks, and going on keeps it", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    const { router } = renderAt(`/admin/entries/${ID}?locale=en`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(screen.queryByTestId("editor-mode-edit")).not.toBeNull());
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    // Nothing unfinished: nothing is asked.
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(stage()).toBe("browse"));
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(stage()).toBe("edit"));
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    // The browser's Back and a reload are asked about in `scripts/admin-shots.mjs`: the history of a test does neither.
+    const ways: [string, () => unknown][] = [
+      ["the bar's Browse", () => fireEvent.click(screen.getByTestId("editor-mode-browse"))],
+      ["the bar's Translate", () => fireEvent.click(screen.getByTestId("editor-mode-translate"))],
+      ["the address", () => void router.navigate({ to: "/entries/$id", params: { id: ID }, search: { locale: "en", mode: "browse" } })],
+      ["another page", () => void router.navigate({ to: "/content" })],
+    ];
+    for (const [way, go] of ways) {
+      act(() => void go());
+      const dialog = await screen.findByTestId("unfinished-dialog");
+      expect(dialog.textContent, way).toContain("incomplete");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Continue editing" }));
+      await waitFor(() => expect(screen.queryByTestId("unfinished-dialog")).toBeNull());
+      expect(stage(), way).toBe("edit");
+      expect(minutes().value, way).toBe("12x");
+    }
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    fireEvent.click(within(await screen.findByTestId("unfinished-dialog")).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(() => expect(stage()).toBe("browse"));
+  });
+
+  it("stays where the fields do: Browse and Translate share the form", async () => {
+    const fake = host({ manifest: withNumber, fields: { minutes: 5 } });
+    renderAt(`/admin/entries/${ID}?locale=en&mode=translate`, fake, { previewUrl: PREVIEW });
+    await waitFor(() => expect(stage()).toBe("translate"));
+    fireEvent.change(minutes(), { target: { value: "12x" } });
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(stage()).toBe("browse"));
+    expect(screen.queryByTestId("unfinished-dialog")).toBeNull();
+    expect(document.querySelector<HTMLInputElement>('[data-path="minutes"] input')!.value).toBe("12x");
+  });
+});
+
 describe("the layout", () => {
   it("shows the starting content the core filled in as ordinary field values", async () => {
     const h = host({ fields: { summary: "Starting summary", body: doc({ type: "paragraph", content: [{ type: "text", text: "Before you start" }] }) } });

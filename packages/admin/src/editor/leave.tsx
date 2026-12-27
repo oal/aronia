@@ -18,7 +18,7 @@ import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { letGo } from "./handOver.js";
-import type { EditorSearch } from "./search.js";
+import type { EditorMode, EditorSearch } from "./search.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -64,32 +64,108 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
  * The leave check of an open form: before navigating away (the router's blocker, and the browser's own prompt on
  * unload) and before the working-in switch moves the tab's edits elsewhere (`useWorkingIn().guard`). Returns the two
  * dialogs to render. `passed`: the address has already moved on (the form stays on screen while the next entry is
- * read), so there is nothing left to ask.
+ * read), so there is nothing left to ask. Text that isn't a value yet is asked about too, wherever its field would go: with
+ * the form, or with a mode that draws the fields anew.
  */
-export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false): ReactNode {
+export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, fields: FormFields = NO_FIELDS): ReactNode {
   const { guard } = useWorkingIn();
   const leaving = useLeaveQuestion("leave");
   const switching = useLeaveQuestion("switch");
   const form = useMemo((): OpenForm => ({ session, model, type }), [session, model, type]);
   const { ask: askSwitch, cancel: cancelSwitch } = switching;
+  const { any } = fields;
+  const [answer, setAnswer] = useState<{ give: (go: boolean) => void } | null>(null);
+  const waiting = useRef<((go: boolean) => void) | null>(null);
+  const askUnfinished = useCallback(async () => {
+    waiting.current?.(false);
+    if (!any()) return true;
+    return new Promise<boolean>((resolve) => {
+      const give = (go: boolean) => {
+        waiting.current = null;
+        setAnswer(null);
+        resolve(go);
+      };
+      waiting.current = give;
+      setAnswer({ give });
+    });
+  }, [any]);
+  // The layer a switch was allowed to: the address that follows doesn't ask again.
+  const switched = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    const unregister = guard(async (next) => passed || next === target.changeset || askSwitch([form]));
+    const unregister = guard(async (next) => {
+      if (passed || next === target.changeset) return true;
+      const asked = session.unsaved;
+      if (!(await askSwitch([form])) || (!asked && !(await askUnfinished()))) return false;
+      switched.current = next;
+      return true;
+    });
     return () => {
       unregister();
       cancelSwitch();
     };
-  }, [guard, form, target.changeset, passed, askSwitch, cancelSwitch]);
+  }, [guard, form, session, target.changeset, passed, askSwitch, cancelSwitch, askUnfinished]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
   useBlocker({
-    shouldBlockFn: async (to) => !samePart(to) && session.unsaved && !(await leaving.ask([form])),
-    enableBeforeUnload: () => session.unsaved,
+    shouldBlockFn: async (to) => {
+      const stays = samePart(to);
+      const { mode, changeset } = to.next.search as EditorSearch;
+      if (stays) return fields.redrawn(mode ?? null) && !(await askUnfinished());
+      if (session.unsaved && !(await leaving.ask([form]))) return true;
+      if (switched.current === (changeset ?? null)) return false;
+      return !(await askUnfinished());
+    },
+    enableBeforeUnload: () => session.unsaved || any(),
     disabled: passed,
   });
   return (
     <>
       {leaving.dialog}
       {switching.dialog}
+      <UnfinishedDialog isOpen={answer !== null} onKeep={() => answer?.give(false)} onDiscard={() => answer?.give(true)} />
     </>
+  );
+}
+
+/** What the leave check asks of the form's fields. */
+export interface FormFields {
+  /** Whether one holds text that isn't a value yet. */
+  any: () => boolean;
+  /** Whether the mode an address names draws the fields anew. */
+  redrawn: (mode: EditorMode | null) => boolean;
+}
+
+const NO_FIELDS: FormFields = { any: () => false, redrawn: () => false };
+
+/** Before a field goes with text in it that isn't a value yet ("12x" in a number): going on is the first answer. */
+export function UnfinishedDialog({ isOpen, onKeep, onDiscard }: { isOpen: boolean; onKeep: () => void; onDiscard: () => void }) {
+  const { t } = useI18n();
+  return (
+    <ModalOverlay
+      className="modal-overlay"
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onKeep();
+      }}
+    >
+      <Modal className="modal">
+        <Dialog role="alertdialog" className="dialog" data-testid="unfinished-dialog">
+          <Heading slot="title" className="dialog-title">
+            {t("editor.unfinished.title")}
+          </Heading>
+          <div className="dialog-body">
+            <p>{t("fullScreen.field.unfinished")}</p>
+          </div>
+          <div className="dialog-actions">
+            <Button variant="primary" onPress={onKeep} autoFocus>
+              {t("fullScreen.field.goOn")}
+            </Button>
+            <Button variant="danger" onPress={onDiscard}>
+              {t("editor.leave.confirm")}
+            </Button>
+          </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
   );
 }
 
