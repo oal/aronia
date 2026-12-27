@@ -597,7 +597,10 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   changeset publishes nothing, so its dry run has no token and its real call needs none. It is bound to a
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
-  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
+  with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown.
+  The token of a publish (`entries.publish`, `changesets.publish`) also binds to where each entry is placed once it is live: its
+  parent and place there, its addresses and its effective visibility. A page moved after the dry run, or a page above it
+  moved, renamed or given another visibility, makes the token stale, and the move of a sibling doesn't. The same pattern covers plan tokens, seals and drift fingerprints.
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
