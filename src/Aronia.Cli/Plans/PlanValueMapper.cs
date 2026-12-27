@@ -23,6 +23,7 @@ internal sealed class PlanValueMapper
     private readonly PlanLinks _links;
     private readonly Dictionary<string, List<JsonObject>> _assetValues;
     private readonly Dictionary<JsonObject, List<string>> _assetIds;
+    private readonly Dictionary<string, List<string>> _assetIdsByDirective = new(StringComparer.Ordinal);
     private readonly HashSet<JsonNode> _referenceNodes;
     private readonly Dictionary<string, List<string>> _fileShas;
     private readonly Func<string, string> _idOfKey;
@@ -54,6 +55,13 @@ internal sealed class PlanValueMapper
         _links = links;
         _assetValues = assetValues;
         _assetIds = assetIds;
+        foreach (var (node, ids) in assetIds)
+        {
+            if (node is JsonObject o && o["$asset"] is { } directive)
+            {
+                _assetIdsByDirective.TryAdd(directive.ToJsonString(), ids);
+            }
+        }
         _referenceNodes = referenceNodes;
         _fileShas = fileShas;
         _idOfKey = idOfKey;
@@ -63,11 +71,24 @@ internal sealed class PlanValueMapper
         _values = new PlanValues(schema);
     }
 
+    /// <summary>Whether the plan has a key for <paramref name="id"/>.</summary>
+    public bool HasKey(string id) => _keyOf.ContainsKey(id);
+
     /// <summary>The text files written by this run, relative to the plan folder.</summary>
     public List<string> Texts => _texts;
 
     /// <summary>The text files to write, with their full paths, after the plan file is written.</summary>
     public List<(string Path, string Text)> TextWrites => _pendingWrites;
+
+    /// <summary>Whether applying the plan's node gives the stored value, by the same rule <see cref="MapField"/> compares with.</summary>
+    public bool Same(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field)
+    {
+        _origin.Clear(); _storedRefs.Clear(); _stored.Clear(); _defaults.Clear(); _fieldObjects.Clear(); _json.Clear();
+        var expanded = before is null ? null : Expand(before, field, fromPlan: true, record: true);
+        var normalizedStored = Expand(stored, field, fromPlan: false, record: false);
+        var richText = field?.Kind == "richText" && normalizedStored is JsonObject storedDoc && Text(storedDoc["type"]) == "doc";
+        return beforePresent && !richText && Equal(normalizedStored, expanded);
+    }
 
     /// <summary>Expands the plan's node and maps the stored value to it, then shapes the result in the plan's form.</summary>
     public JsonNode? MapField(JsonNode? stored, JsonNode? before, bool beforePresent, ManifestField? field, string where)
@@ -111,7 +132,11 @@ internal sealed class PlanValueMapper
         {
             if (fromPlan && obj.ContainsKey("$asset"))
             {
-                return _assetIds.TryGetValue(obj, out var ids) && ids.Count > 0
+                if (!_assetIds.TryGetValue(obj, out var ids) && obj["$asset"] is { } directive)
+                {
+                    _assetIdsByDirective.TryGetValue(directive.ToJsonString(), out ids);
+                }
+                return ids is { Count: > 0 }
                     ? Record(JsonValue.Create(ids[^1])!, obj, true, record)
                     : NormalizeGeneric(obj, fromPlan, record);
             }
@@ -277,7 +302,7 @@ internal sealed class PlanValueMapper
         var result = new JsonObject();
         foreach (var (name, value) in obj)
         {
-            if (value is null)
+            if (value is null || value is JsonValue nullValue && nullValue.GetValueKind() == JsonValueKind.Null)
             {
                 continue;
             }
@@ -423,7 +448,7 @@ internal sealed class PlanValueMapper
         {
             result["key"] = NormalizeGeneric(key, fromPlan, record);
         }
-        JsonNode? shared = item["ref"] ?? (item["sys"] as JsonObject)?["ref"];
+        JsonNode? shared = (item["sys"] as JsonObject)?["ref"] ?? item["ref"];
         if (shared is not null)
         {
             if (Expand(shared, null, fromPlan, record) is { } expandedShared)
@@ -463,28 +488,32 @@ internal sealed class PlanValueMapper
     private JsonObject NormalizeFields(JsonObject? source, List<ManifestField>? fields, bool fromPlan, bool record)
     {
         var result = new JsonObject();
-        if (fromPlan) _fieldObjects.Add(result);
+        if (fromPlan)
+        {
+            _fieldObjects.Add(result);
+        }
         var known = new HashSet<string>(StringComparer.Ordinal);
         if (source is not null)
         {
             foreach (var (name, value) in source)
             {
                 var field = fields?.FirstOrDefault(f => f.Key == name);
+                var key = field?.Key ?? name;
                 if (field is not null)
                 {
-                    known.Add(name);
+                    known.Add(key);
                 }
                 if (value is null)
                 {
                     if (fromPlan)
                     {
-                        result[name] = null;
+                        result[key] = null;
                     }
                     continue;
                 }
                 if (Expand(value, field, fromPlan, record) is { } expanded)
                 {
-                    result[name] = expanded;
+                    result[key] = expanded;
                 }
             }
         }
@@ -494,7 +523,10 @@ internal sealed class PlanValueMapper
             {
                 if (!known.Contains(field.Key) && PlanValues.Fill(field) is { } fill && Expand(fill, field, fromPlan, false) is { } expanded)
                 {
-                    if (fromPlan) _defaults.Add(expanded);
+                    if (fromPlan)
+                    {
+                        _defaults.Add(expanded);
+                    }
                     result[field.Key] = expanded;
                 }
             }
@@ -569,7 +601,11 @@ internal sealed class PlanValueMapper
         };
         foreach (var (name, value) in obj)
         {
-            if (name is not ("$blob" or "name") && value is not null && Expand(value, null, fromPlan, false) is { } expanded)
+            if (name is ("$blob" or "name") || value is null || value is JsonValue nullValue && nullValue.GetValueKind() == JsonValueKind.Null)
+            {
+                continue;
+            }
+            if (Expand(value, null, fromPlan, false) is { } expanded)
             {
                 result[name] = expanded;
             }
@@ -610,16 +646,28 @@ internal sealed class PlanValueMapper
                 }
                 if (Equal(storedValue, planValue))
                 {
-                    if (planValue is null) result[name] = null;
-                    else if (!_defaults.Contains(planValue)) result[name] = MapValue(storedValue, planValue, objectShape);
-                    else if (!_fieldObjects.Contains(planObj)) result[name] = WriteMain(storedValue);
+                    if (planValue is null)
+                    {
+                        result[name] = null;
+                    }
+                    else if (!_defaults.Contains(planValue))
+                    {
+                        result[name] = MapValue(storedValue, planValue, objectShape);
+                    }
+                    else if (!_fieldObjects.Contains(planObj))
+                    {
+                        result[name] = WriteMain(storedValue);
+                    }
                     continue;
                 }
                 result[name] = planValue is not null && _defaults.Contains(planValue) ? WriteMain(storedValue) : MapValue(storedValue, planValue, objectShape);
             }
             foreach (var (name, storedValue) in storedObj)
             {
-                if (!done.Contains(name)) result[name] = WriteMain(storedValue);
+                if (!done.Contains(name))
+                {
+                    result[name] = WriteMain(storedValue);
+                }
             }
             return result;
         }

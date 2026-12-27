@@ -71,7 +71,7 @@ internal sealed class PlanValues(SchemaManifest schema)
         var result = new JsonObject();
         foreach (var key in Order(values, plan))
         {
-            var field = fields.FirstOrDefault(f => f.Key == key);
+            var field = fields.FirstOrDefault(f => f.Key == key) ?? fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true);
             if (plan?.ContainsKey(key) != true && field is not null && JsonNode.DeepEquals(values[key], Fill(field)))
             {
                 continue;
