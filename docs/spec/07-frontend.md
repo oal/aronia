@@ -321,7 +321,7 @@ refresh got its answers.
 ### The admin preview pane
 
 The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together. The code is `bridge.ts` in `@aronia-cms/preview` and `editor/preview/link.ts` in the admin, which change together with this table.
+sent before, so packages and admins of different versions work together.
 
 | Message | From | Says |
 |---|---|---|
@@ -333,6 +333,7 @@ sent before, so packages and admins of different versions work together. The cod
 | `aronia:highlight` | admin | outline a field, or `entry: null` for none |
 | `aronia:fields` | admin | which of the form's fields can be edited in place, with labels and texts in the admin's language |
 | `aronia:patch` | admin | a plain text field changed from `previous` to `value` |
+| `aronia:browse` | admin | whether the person browses, again after each `aronia:ready` |
 | `aronia:point` | both | choose one region without following links or editing |
 | `aronia:opened` | admin | which field is open over the page |
 | `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
@@ -340,9 +341,9 @@ sent before, so packages and admins of different versions work together. The cod
 - **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
 - **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
 - **Framing.** A preview page allows the confirmed admin origin in `frame-ancestors`. A site that sends its own framing headers must too.
-- A preview across two sites needs https, since its cookies are `Secure`. Chromium takes them over plain http on `localhost` and `127.0.0.1`.
+- A preview across two sites needs https, since its cookies are `Secure`. Chromium takes them over plain http on loopback.
 
-**Slots.** One browser can preview two layers at once, and cookies are per site, not per frame. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
+**Slots.** Cookies are per site, not per frame, and one browser can preview two layers at once. So each admin tab has a slot, each slot has cookies of its own, and **every request names its slot**: in a header on fetches, in the query on full-page loads and on the stream.
 
 - The last slot used is also in a cookie that scripts can read. It is only for a load that nothing could name (a redirect's target, a history entry), and is read only for a load into a frame, or where the browser doesn't say. A tab of its own gets the site as published, unless its address names a slot.
 - A link without a slot gets a random one, so that preview is that tab's only. Leaving clears one slot.
@@ -351,9 +352,9 @@ sent before, so packages and admins of different versions work together. The cod
 
 ## Visual editing
 
-- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break when items are reordered. A shared component's fields are addressed in its own entry.
-- `editable()` writes the address as `data-aronia`, in preview only. Its paths are typed.
-- **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`, for a developer or an agent. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
+- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break on reordering. A shared component's fields are addressed in its own entry.
+- `editable()` writes the address as `data-aronia`, in preview only.
+- **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
 - The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`), such as a region being edited and hidden hints. Custom properties set the look of regions.
 
 ### Component views
@@ -391,11 +392,10 @@ In the admin's pane the page follows the form as an editor types, and plain text
 - **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
 - **The accepted risk:** a script on the site can type into the field a person is editing there, while they edit it. It writes drafts only, visibly in the form, and the history can undo it.
 - An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
-- The element is put back as the framework rendered it, with the same nodes.
 
 **Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
-**Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so a pane whose clicks went to the form couldn't navigate. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
+**Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so the pane couldn't navigate otherwise. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
 **A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click might no longer count as the person's when the message arrives.
 
@@ -410,18 +410,9 @@ In the admin's full-screen preview a field that isn't plain text opens beside it
 
 ### Browsing the page
 
-*The admin redesign's B1.* In the admin's **Browse** mode ([13](13-admin.md#modes)) the previewed page works as it does on the site. The
-admin says so with `{ type: "aronia:browse", version, on }`, and again after every `aronia:ready`. It is the `browse` feature of protocol
-version 2: the admin sends it only to an overlay that named it in `features`.
+In the admin's **Browse** mode ([13](13-admin.md#modes)) the previewed page works as it does on the site: no region is outlined under the pointer, a click does what the page does with it, and no focus is sent. The feature is `browse`. A region the admin highlights is still outlined, and pointing for the assistant works in every mode.
 
-While `on` is true the overlay outlines no region under the pointer, gives none a pointer cursor and sends no `aronia:focus`. A click does what the page does with it. A region the admin highlights is still outlined. While the person
-points for the assistant (`aronia:point`) the regions are there, whatever the mode.
-
-An overlay without the feature keeps its regions. The admin then ignores its focus messages while the person browses, and sends it no
-fields, so nothing opens and nothing is edited in place.
-
-*As built*: `readBrowse` in `bridge.ts` and `PreviewChannel.browse` in the admin's `editor/preview/link.ts`, which change together;
-`test/browse.test.ts` and the admin's `test/stage.test.tsx`.
+With an overlay without the feature the admin ignores its focus messages and sends no fields, so nothing opens or is edited while browsing.
 
 ### Field hints
 
@@ -430,22 +421,21 @@ A preview read with `Aronia-Hints: 1` also gets the label and placeholder of eac
 - **Published HTML is unchanged**: outside a preview, or with an older host, nothing is rendered.
 - A field the reader can't see gets no hint, so it is never mistaken for an empty one.
 - A hint is a region like any other. A plain text field is edited in place from an empty value, and the hint's text is never the value.
-- Hints are hidden when comparing and in pictures of pages. They are in the language of the person who made the preview token.
-- The markup is in `tests/fixtures/hints/render.json`.
+- Hints are hidden when comparing. They are in the language of the person who made the preview token.
 
 ### Comparing two frames (M24)
 
 The admin shows a changeset's page before and after, side by side ([13](13-admin.md#comparing-on-the-pages-m24)). The feature is `compare`, and `blocks` adds single blocks of rich text.
 
 - **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text. When it isn't found, the field's region is outlined.
-- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame moves in proportion between the regions that both have, so shared content stays level and a stretch that only the first one has barely moves it.
-- **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time, and says that the site's packages should be updated.
-- **Pictures of pages** are frames with `static=1`. The overlay draws nothing in them, and they open no stream, since a browser allows six connections a host over HTTP/1.1 and each live frame would hold one.
+- **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame moves in proportion between the regions that both have, so shared content stays level.
+- **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time.
+- **Pictures of pages** are frames with `static=1`. The overlay draws nothing in them, and they open no stream, which would hold one of a browser's six connections to a host.
 - **What the frames read** follows the token, not what the adapter understood: published content and the changeset for an open one, two version overlays for a published one ([06](06-api.md#comparing-a-changeset-m24)).
 
 ## Rich text
 
-Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)). ProseMirror editors read and write it without a converter. Another kind of editor would need one, and that cost is accepted. TipTap's own export format is not the contract.
+Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aronia owns** ([ADR 0007](../adr/0007-portable-rich-text-ast.md)). ProseMirror editors read and write it without a converter. TipTap's own export format is not the contract.
 
 - **Nodes:** `paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `blockquote`, `codeBlock`, `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's `component`.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
@@ -462,7 +452,7 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 - **Reading reports what it can't express**: `unsupported` lists the kinds, and `issues` gives the place of each. Raw HTML and images stay as text.
 - **What `toMarkdown` writes reads back as the same document**, except for what Markdown has no syntax for: underline, sub- and superscript, `newTab`, heading ids, cell spans and alignment, a table without a header row, and some components. The text of a mark stays. An internal link is written as its URL unless `internalLinks: "ref"` is given.
-- **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`. In a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key may hold `?`, so a key link has no query.
+- **An internal link** is `[text](aronia:<entry id>?<query>#<anchor>)`. In a [plan](08-agents.md#plans) `[text](aronia:$key#anchor)` names an entry by its key. A key link has no query.
 - **A component** at the top level is a directive:
 
   ```markdown
