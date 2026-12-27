@@ -180,7 +180,7 @@ internal static class DoctorCommand
                     break;
                 default:
                     var target = VersionComparison.StripBuildMetadata(meta.Version);
-                    add("version", "warning", Connection.VersionWarning(meta.Version)!, Invocation.UpdateCommand(target) ?? $"update the CLI to Aronia {target}", name);
+                    add("version", "warning", Connection.VersionWarning(meta.Version)!, Invocation.UpdateCommand(target), name);
                     break;
             }
 

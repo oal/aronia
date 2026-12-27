@@ -91,7 +91,7 @@ internal static class ManifestLoader
             throw new CliProblemException(new CliProblem("usage", "unsupportedManifest",
                 $"{location} has manifest format version {manifest.FormatVersion}; this CLI reads version {SupportedFormatVersion}.",
                 Hint: "Install the aronia CLI version that matches your Aronia packages.",
-                Fix: CliProblem.Command("dotnet tool update -g Aronia.Cli")));
+                Fix: CliProblem.Command(Invocation.UpdateCommand())));
         }
         return manifest;
     }

@@ -369,8 +369,8 @@ internal sealed class Connection : IDisposable
         VersionComparison.Compare(serverVersion, CliOutput.Version) switch
         {
             null or 0 => null,
-            < 0 => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: the host is older, so update the host to match this CLI. Operations still bind from the server's catalog.",
-            _ => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: this CLI is older, so update it to match the host ({Invocation.Prefix} doctor shows how). Operations still bind from the server's catalog.",
+            < 0 => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}. The host is older, so update the host to match this CLI. Commands still work while the versions differ.",
+            _ => $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}. This CLI is older, so update the CLI to match the host. Run {Invocation.Prefix} doctor for the update command. Commands still work while the versions differ.",
         };
 
     /// <summary>

@@ -30,16 +30,16 @@ internal static class Invocation
     public static JsonObject Fix(string arguments) => CliProblem.Command(Command(arguments));
 
     /// <summary>
-    /// The command that updates this CLI to a version, fitting how it was started: the project's local tool
-    /// (<c>dotnet aronia</c>), a global tool (<c>aronia</c>) or the npm package (<c>npx aronia-cms</c>). Null for a
-    /// custom <c>ARONIA_COMMAND</c>, whose install is unknown.
+    /// The command that updates this CLI, fitting how it was started: the project's local tool
+    /// (<c>dotnet aronia</c>), a global tool (<c>aronia</c>) or the npm package (<c>npx aronia-cms</c>), with a version
+    /// to install when given. A custom <c>ARONIA_COMMAND</c> gets prose to update the CLI, whose install is unknown.
     /// </summary>
-    public static string? UpdateCommand(string version) => Prefix switch
+    public static string UpdateCommand(string? version = null) => Prefix switch
     {
-        "dotnet aronia" => $"dotnet tool update --local aronia.cli --version {version}",
-        Plain => $"dotnet tool update -g Aronia.Cli --version {version}",
-        "npx aronia-cms" => $"npm install --save-exact aronia-cms@{version}",
-        _ => null,
+        "dotnet aronia" => version is null ? "dotnet tool update --local aronia.cli" : $"dotnet tool update --local aronia.cli --version {version}",
+        Plain => version is null ? "dotnet tool update -g Aronia.Cli" : $"dotnet tool update -g Aronia.Cli --version {version}",
+        "npx aronia-cms" => version is null ? "npm install --save-exact aronia-cms" : $"npm install --save-exact aronia-cms@{version}",
+        _ => version is null ? "update the CLI" : $"update the CLI to Aronia {version}",
     };
 
     /// <summary>Makes <see cref="Prefix"/> the given run's, for the rest of the run.</summary>

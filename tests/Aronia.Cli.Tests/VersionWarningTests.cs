@@ -70,62 +70,113 @@ public sealed class VersionWarningTests : IDisposable
     [Fact]
     public void An_older_host_says_the_host_should_be_updated()
     {
-        var warning = Connection.VersionWarning("0.1.0-preview.23")!;
-        Assert.Contains("the host is older", warning, StringComparison.Ordinal);
+        var warning = Connection.VersionWarning("0.0.0-0")!;
+        Assert.Contains("The host is older", warning, StringComparison.Ordinal);
         Assert.Contains("update the host", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("update it", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("update the CLI", warning, StringComparison.Ordinal);
+        Assert.Contains("Commands still work", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(':', warning);
     }
 
     [Fact]
     public void A_newer_host_says_this_cli_should_be_updated()
     {
-        var warning = Connection.VersionWarning("0.1.1")!;
-        Assert.Contains("this CLI is older", warning, StringComparison.Ordinal);
-        Assert.Contains("update it", warning, StringComparison.Ordinal);
+        var warning = Connection.VersionWarning("999.999.999")!;
+        Assert.Contains("This CLI is older", warning, StringComparison.Ordinal);
+        Assert.Contains("update the CLI", warning, StringComparison.Ordinal);
+        Assert.Contains("Commands still work", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(':', warning);
     }
 
     [Theory]
-    [InlineData("/usr/lib/dotnet/dotnet", null, "dotnet tool update --local aronia.cli --version 9.9.9")]
-    [InlineData("/usr/local/bin/aronia", null, "dotnet tool update -g Aronia.Cli --version 9.9.9")]
-    [InlineData("/home/kari/.dotnet/tools/aronia", null, "dotnet tool update -g Aronia.Cli --version 9.9.9")]
-    [InlineData("/usr/local/bin/aronia", "npx aronia-cms", "npm install --save-exact aronia-cms@9.9.9")]
-    [InlineData("/usr/local/bin/aronia", "dotnet aronia", "dotnet tool update --local aronia.cli --version 9.9.9")]
-    [InlineData("/usr/local/bin/aronia", "pnpm exec aronia", "update the CLI to Aronia 9.9.9")]
+    [InlineData("/usr/lib/dotnet/dotnet", null, "dotnet tool update --local aronia.cli --version 999.999.999")]
+    [InlineData("/usr/local/bin/aronia", null, "dotnet tool update -g Aronia.Cli --version 999.999.999")]
+    [InlineData("/home/kari/.dotnet/tools/aronia", null, "dotnet tool update -g Aronia.Cli --version 999.999.999")]
+    [InlineData("/usr/local/bin/aronia", "npx aronia-cms", "npm install --save-exact aronia-cms@999.999.999")]
+    [InlineData("/usr/local/bin/aronia", "dotnet aronia", "dotnet tool update --local aronia.cli --version 999.999.999")]
+    [InlineData("/usr/local/bin/aronia", "pnpm exec aronia", "update the CLI to Aronia 999.999.999")]
     public async Task Doctor_fixes_a_newer_host_by_the_way_the_cli_runs(string processPath, string? command, string expected)
     {
         _processPath = processPath;
-        _serverVersion = "9.9.9";
+        _serverVersion = "999.999.999";
         if (command is not null)
         {
             _env["ARONIA_COMMAND"] = command;
         }
         var finding = await DoctorVersionFindingAsync();
         Assert.Equal("warning", (string?)finding["severity"]);
-        Assert.Contains("this CLI is older", (string?)finding["message"], StringComparison.Ordinal);
+        Assert.Contains("This CLI is older", (string?)finding["message"], StringComparison.Ordinal);
         Assert.Equal(expected, (string?)finding["fix"]!["command"]);
     }
 
     [Fact]
     public async Task Doctor_says_to_update_the_host_when_the_host_is_older()
     {
-        _serverVersion = "0.1.0-preview.23";
+        _serverVersion = "0.0.0-0";
         var finding = await DoctorVersionFindingAsync();
         Assert.Equal("warning", (string?)finding["severity"]);
-        Assert.Contains("the host is older", (string?)finding["message"], StringComparison.Ordinal);
+        Assert.Contains("The host is older", (string?)finding["message"], StringComparison.Ordinal);
         Assert.Equal($"update the host's Aronia packages to {CliOutput.Version}", (string?)finding["fix"]!["command"]);
     }
 
     [Fact]
     public async Task Doctor_ignores_build_metadata_and_strips_it_from_the_update_command()
     {
-        _serverVersion = "0.2.0+build.5";
+        _serverVersion = "999.999.999+build.5";
         var finding = await DoctorVersionFindingAsync();
         Assert.Equal("warning", (string?)finding["severity"]);
-        Assert.Equal("dotnet tool update -g Aronia.Cli --version 0.2.0", (string?)finding["fix"]!["command"]);
+        Assert.Equal("dotnet tool update -g Aronia.Cli --version 999.999.999", (string?)finding["fix"]!["command"]);
 
         _serverVersion = CliOutput.Version + "+build.5";
         finding = await DoctorVersionFindingAsync();
         Assert.Equal("ok", (string?)finding["severity"]);
+    }
+
+    [Theory]
+    [InlineData("/usr/lib/dotnet/dotnet", null, "dotnet tool update --local aronia.cli")]
+    [InlineData("/usr/local/bin/aronia", null, "dotnet tool update -g Aronia.Cli")]
+    [InlineData("/usr/local/bin/aronia", "npx aronia-cms", "npm install --save-exact aronia-cms")]
+    [InlineData("/usr/local/bin/aronia", "pnpm exec aronia", "update the CLI")]
+    public async Task Codegen_fixes_an_unsupported_manifest_by_the_way_the_cli_runs(string processPath, string? command, string expected)
+    {
+        var problem = await CodegenProblemAsync("""{ "formatVersion": 2, "hash": "sha256:0" }""", processPath, command);
+        Assert.Equal("unsupportedManifest", (string?)problem["reason"]);
+        Assert.Equal(expected, (string?)problem["fix"]!["command"]);
+    }
+
+    [Theory]
+    [InlineData("/usr/lib/dotnet/dotnet", null, "dotnet tool update --local aronia.cli")]
+    [InlineData("/usr/local/bin/aronia", null, "dotnet tool update -g Aronia.Cli")]
+    [InlineData("/usr/local/bin/aronia", "npx aronia-cms", "npm install --save-exact aronia-cms")]
+    [InlineData("/usr/local/bin/aronia", "pnpm exec aronia", "update the CLI")]
+    public async Task Codegen_fixes_an_unsupported_field_kind_by_the_way_the_cli_runs(string processPath, string? command, string expected)
+    {
+        var problem = await CodegenProblemAsync(
+            """{ "formatVersion": 1, "hash": "sha256:0", "types": [ { "key": "page", "name": "Page", "kind": "page", "fields": [ { "key": "where", "kind": "vector" } ] } ] }""",
+            processPath, command);
+        Assert.Equal("unsupportedFieldKind", (string?)problem["reason"]);
+        Assert.Equal(expected, (string?)problem["fix"]!["command"]);
+    }
+
+    private async Task<JsonObject> CodegenProblemAsync(string manifest, string processPath, string? command)
+    {
+        _processPath = processPath;
+        if (command is null)
+        {
+            _env.Remove("ARONIA_COMMAND");
+        }
+        else
+        {
+            _env["ARONIA_COMMAND"] = command;
+        }
+        var path = Path.Combine(_dir, "aronia.schema.json");
+        File.WriteAllText(path, manifest);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await AroniaCli.RunAsync(["codegen", "--manifest", path], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.NotEqual(0, exit);
+        var json = (JsonObject)JsonNode.Parse(output.ToString())!;
+        return json["error"]!.AsObject();
     }
 
     [Fact]
