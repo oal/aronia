@@ -479,6 +479,7 @@ const ADDED = [
   { url: /^\/entries\//, path: /^\/body\/sys\/visibilityChanged$/, is: same(false), why: 'whether a draft changes the visibility' },
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/visibility$/, is: same(null), why: "the change to an entry's visibility" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
 ];
 let models = null; // { from, before, after }: the version compared with, and both versions' manifests (check-dev reads them)
 
