@@ -182,15 +182,19 @@ public static partial class Drafts
                     continue;
                 }
                 var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous);
+                var rootField = type.FindField(change.Segments[0].Field!);
+                var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
+                var inheritUnmatched = change.Segments.Count == 1;
                 if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
                 {
                     MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
-                        item, change.Pointer, normalizer.Notes, used);
+                        item, change.Pointer, normalizer.Notes, used, inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
+                        rootField: rootField, wholePrevious: wholePrevious);
                 }
                 else
                 {
                     MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, change.Value,
-                        change.Pointer, normalizer.Notes, used);
+                        change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious);
                 }
             }
             var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);

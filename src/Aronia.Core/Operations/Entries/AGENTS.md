@@ -51,4 +51,4 @@
 - **Whoever chooses a sort key takes `LockPlacementAsync` under the parent first**, every placement goes through `SiblingPlacer`, and a new way to create, move, unplace
   or re-key a page writes its drafted place (`SetDraftPlaceAsync`). A new way to place or publish a tree page keeps `effective_visibility` in step. The whole rules are
   in the tree and visibility notes of [Query](../../Query/AGENTS.md).
-- Matched-list writes settle keys in `MatchedLists.SettleKeys` (called from `Drafts.Prepare`), at every nested matched list and for a keyless single component by type, and carry by key across the whole field in `MatchedLists.Carry`; a new item reuses the other language's texts for the same key and type. Change both together when adding a write path.
+- Matched-list writes settle keys in `MatchedLists.SettleKeys` (called from `Drafts.Prepare`), at every nested matched list, looking up the earlier item anywhere in the field, and carry by key across the whole field in `MatchedLists.Carry`. Field ops give an inserted item without a key its new key when the op applies, so only a list sent whole pairs by position. Change these together when adding a write path.

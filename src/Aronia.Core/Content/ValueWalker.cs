@@ -473,15 +473,10 @@ public static class ComponentKeys
     /// Visits every component or keyed list item in a part's values, outermost first, without building the walker's
     /// field sites or paths: the keys themselves are all most callers need, and a large list is walked on every patch.
     /// </summary>
-    private static void Visit(ContentSchema schema, IFieldSet set, JsonObject values, string pointer, bool pointers, Action<JsonObject, string, bool> visit,
-        IReadOnlySet<string>? onlyFields = null)
+    private static void Visit(ContentSchema schema, IFieldSet set, JsonObject values, string pointer, bool pointers, Action<JsonObject, string, bool> visit)
     {
         foreach (var field in set.Fields)
         {
-            if (onlyFields is not null && !onlyFields.Contains(field.Key))
-            {
-                continue;
-            }
             switch (field.Kind)
             {
                 case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
@@ -698,36 +693,17 @@ public static class ComponentKeys
         return keys;
     }
 
-    /// <summary>
-    /// Gives a component sent without a key the key of the component of the same type at the same place in
-    /// <paramref name="previous"/> (the part's values before the write), unless the write uses that key elsewhere
-    /// (<paramref name="used"/>, which it extends). Sending the same keyless value again then changes nothing.
-    /// </summary>
-    public static void Inherit(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlyDictionary<string, JsonObject> previous, HashSet<string> used)
+    /// <summary>Gives a new key that isn't in <paramref name="taken"/> (which it extends).</summary>
+    internal static string NewKey(HashSet<string> taken)
     {
-        foreach (var component in ValueWalker.Components(schema, set, values))
+        string key;
+        do
         {
-            if (component.Key is null && previous.TryGetValue(component.Pointer, out var before) &&
-                (string?)before["key"] is { } key && TypeOf(before) == TypeOf(component.Item) && used.Add(key))
-            {
-                component.Item["key"] = key;
-            }
+            key = RandomNumberGenerator.GetString(Alphabet, 4);
         }
+        while (!taken.Add(key));
+        return key;
     }
-
-    /// <summary>The components in a part's values by their JSON pointer.</summary>
-    public static Dictionary<string, JsonObject> ByPointer(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlySet<string>? onlyFields = null)
-    {
-        var sites = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        if (onlyFields is { Count: 0 })
-        {
-            return sites;
-        }
-        Visit(schema, set, values, "/fields", pointers: true, (item, pointer, _) => sites[pointer] = item, onlyFields);
-        return sites;
-    }
-
-    private static string? TypeOf(JsonObject item) => (string?)(item["componentType"] ?? item["type"]);
 
     /// <summary>Gives every component without a key a new one that isn't in <paramref name="taken"/> (which it extends).</summary>
     public static void Assign(ContentSchema schema, IFieldSet set, JsonObject values, HashSet<string> taken)
@@ -736,13 +712,7 @@ public static class ComponentKeys
         {
             if (component.Key is null)
             {
-                string key;
-                do
-                {
-                    key = RandomNumberGenerator.GetString(Alphabet, 4);
-                }
-                while (!taken.Add(key));
-                component.Item["key"] = key;
+                component.Item["key"] = NewKey(taken);
             }
         }
     }

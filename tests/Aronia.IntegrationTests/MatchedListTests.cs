@@ -126,6 +126,35 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     private static JsonObject InputAt(JsonNode entry, string key) =>
         Inputs(entry).OfType<JsonObject>().Single(i => (string?)i["key"] == key);
 
+    private static JsonObject Keyless(JsonObject item)
+    {
+        var copy = (JsonObject)item.DeepClone();
+        copy.Remove("key");
+        return copy;
+    }
+
+    private static JsonObject NestedOption(string key, string? value, string? text, params JsonObject[] options)
+    {
+        var item = Option(key, value, text);
+        item["fields"]!["options"] = new JsonArray([.. options.Select(o => (JsonNode)o.DeepClone())]);
+        return item;
+    }
+
+    private static async Task<bool> CheckpointHoldsAsync(AroniaTestHost host, string id, string locale, string text)
+    {
+        var versions = (await host.Authoring.GetJson($"entries/{id}/versions?locale={locale}&kind=checkpoint&limit=100"))
+            .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        foreach (var version in versions)
+        {
+            var read = (await host.Authoring.GetJson($"entries/{id}/versions/{version!["id"]}")).Expect(HttpStatusCode.OK).Json;
+            if (read.ToJsonString().Contains(text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static async Task<JsonObject> EntryAsync(AroniaTestHost host, string entry, string locale, string? changeset = null)
     {
         var url = $"entries/{entry}?locale={locale}" + (changeset is null ? "" : $"&changeset={changeset}");
@@ -1344,5 +1373,271 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         var copyId = (string)copy["entry"]!["id"]!;
         Assert.Equal("A en", (string?)Fields(InputAt(await EntryAsync(host, copyId, "en"), "a"))["label"]);
         Assert.Equal("A nb", (string?)Fields(InputAt(await EntryAsync(host, copyId, "nb"), "a"))["label"]);
+    }
+
+    [Fact]
+    public async Task Ops_that_insert_without_a_key_get_a_new_key_and_do_not_reuse_removed_keys()
+    {
+        await using var host = await Hosts.StartAsync();
+        var enInputs = new JsonArray(
+            Input("a", "A en", "inv-a", options: new JsonArray(Option("o1", "v1", "Option 1 en"), Option("o2", "v2", "Option 2 en"))),
+            Input("b", "B en", "inv-b"));
+        var created = (await host.Authoring.PostJson("entries", Form("Form", enInputs.OfType<JsonObject>().Select(i => (JsonObject)i.DeepClone()).ToArray())))
+            .Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(
+                Input("a", "A nb", "inv-a", options: new JsonArray(Option("o1", "v1", "Option 1 nb"), Option("o2", "v2", "Option 2 nb"))),
+                Input("b", "B nb", "inv-b")),
+        })).Expect(HttpStatusCode.Created);
+
+        var topBody = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["ops"] = new JsonArray(
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" },
+                new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Keyless(Input("ignored", "New en", "inv-new")) }),
+        };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)topBody.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var dryKeys = Keys(dry["entry"]!);
+        Assert.Equal("a", dryKeys[0]);
+        Assert.NotNull(dryKeys[1]);
+        Assert.NotEqual("b", dryKeys[1]);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en")));
+
+        var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)topBody.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var en = await EntryAsync(host, id, "en");
+        var enKeys = Keys(en);
+        Assert.Equal("a", enKeys[0]);
+        Assert.NotNull(enKeys[1]);
+        Assert.NotEqual("b", enKeys[1]);
+        var added = InputAt(en, enKeys[1]!);
+        Assert.Equal(("New en", "inv-new"), ((string?)Fields(added)["label"], (string?)Fields(added)["name"]));
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(enKeys, Keys(nb));
+        var nbAdded = InputAt(nb, enKeys[1]!);
+        Assert.Equal((null, "inv-new"), ((string?)Fields(nbAdded)["label"], (string?)Fields(nbAdded)["name"]));
+        Assert.True(await CheckpointHoldsAsync(host, id, "en", "B en"));
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "B nb"));
+
+        var nestedBody = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["ops"] = new JsonArray(
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs[k:a].options", ["key"] = "o2" },
+                new JsonObject { ["op"] = "insert", ["path"] = "inputs[k:a].options", ["value"] = Keyless(Option("ignored", "v3", "New option en")) }),
+        };
+        var nestedDry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)nestedBody.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(nestedDry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var nestedDryKeys = Fields(InputAt(nestedDry["entry"]!, "a"))["options"]!.AsArray().Select(o => (string?)o!["key"]).ToList();
+        Assert.Equal("o1", nestedDryKeys[0]);
+        Assert.NotNull(nestedDryKeys[1]);
+        Assert.NotEqual("o2", nestedDryKeys[1]);
+
+        var nested = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)nestedBody.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(nested["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        en = await EntryAsync(host, id, "en");
+        var enOptions = Fields(InputAt(en, "a"))["options"]!.AsArray();
+        var nestedNewKey = enOptions[1]!["key"]?.GetValue<string>();
+        Assert.NotNull(nestedNewKey);
+        Assert.NotEqual("o2", nestedNewKey);
+        Assert.Equal("o1", enOptions[0]!["key"]?.GetValue<string>());
+        Assert.Equal("New option en", (string?)enOptions[1]!["fields"]!["text"]);
+        var nbOptions = Fields(InputAt(await EntryAsync(host, id, "nb"), "a"))["options"]!.AsArray();
+        Assert.Equal(["o1", nestedNewKey], nbOptions.Select(o => (string?)o!["key"]));
+        Assert.Null((string?)nbOptions[1]!["fields"]!["text"]);
+        Assert.True(await CheckpointHoldsAsync(host, id, "en", "Option 2 en"));
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "Option 2 nb"));
+    }
+
+    [Fact]
+    public async Task A_move_with_a_keyless_replacement_does_not_pair_the_replacement_with_the_moved_key()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", Form("Form",
+            Input("a", "A en", "inv-a", options: new JsonArray(Option("p", "value-p", "P en"))),
+            Input("b", "B en", "inv-b")))).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(
+                Input("a", "A nb", "inv-a", options: new JsonArray(Option("p", "value-p", "P nb"))),
+                Input("b", "B nb", "inv-b")),
+        })).Expect(HttpStatusCode.Created);
+
+        var set = new JsonObject
+        {
+            ["inputs"] = new JsonArray(
+                Input("a", "A en", "inv-a", options: new JsonArray(Keyless(Option("ignored", "new-value", "New en")))),
+                Input("b", "B en", "inv-b", options: new JsonArray(Option("p", "value-p", "P en moved")))),
+        };
+        var body = new JsonObject { ["locale"] = "en", ["target"] = "shared", ["set"] = set };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var dryNew = Fields(InputAt(dry["entry"]!, "a"))["options"]![0]!["key"]?.GetValue<string>();
+        Assert.NotNull(dryNew);
+        Assert.NotEqual("p", dryNew);
+
+        var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var en = await EntryAsync(host, id, "en");
+        var newKey = Fields(InputAt(en, "a"))["options"]![0]!["key"]?.GetValue<string>();
+        Assert.NotNull(newKey);
+        Assert.NotEqual("p", newKey);
+        Assert.Equal("p", Fields(InputAt(en, "b"))["options"]![0]!["key"]?.GetValue<string>());
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(newKey, Fields(InputAt(nb, "a"))["options"]![0]!["key"]?.GetValue<string>());
+        Assert.Null((string?)Fields(InputAt(nb, "a"))["options"]![0]!["fields"]!["text"]);
+        Assert.Equal("p", Fields(InputAt(nb, "b"))["options"]![0]!["key"]?.GetValue<string>());
+        Assert.Equal("P nb", (string?)Fields(InputAt(nb, "b"))["options"]![0]!["fields"]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_carry_that_uses_a_key_twice_in_another_language_is_refused_whole()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", Form("Form", Input("a", "A en", "inv-a")))).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a")),
+            ["ordinary"] = new JsonArray(Input("x", "X nb", "inv-x")),
+        })).Expect(HttpStatusCode.Created);
+        var body = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("x", "X en", "inv-x") }),
+        };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone()))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("'nb'", (string?)dry["detail"]);
+        Assert.Contains("'x'", (string?)dry["detail"]);
+        var real = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone()))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("'nb'", (string?)real["detail"]);
+        Assert.Contains("'x'", (string?)real["detail"]);
+        Assert.Equal((string?)dry["detail"], (string?)real["detail"]);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a"], Keys(nb));
+        Assert.Equal(["x"], nb["fields"]!["ordinary"]!.AsArray().Select(i => (string?)i!["key"]));
+    }
+
+    [Fact]
+    public async Task A_replaced_component_text_is_checkpointed()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", Form("Form", Input("a", "A en", "inv-a", extra: Extra("e1", "Note en", "code")))))
+            .Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "nb", fields: new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a", extra: Extra("e1", "Note nb", "code"))),
+        })).Expect(HttpStatusCode.Created);
+        var changeset = await Cs.CreateAsync(host, "Clear extra");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].extra"] = null }, changeset)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+
+        var body = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs[k:a].extra"] = Extra("e1", "Note en again", "code") },
+        };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+
+        var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var nbExtra = Fields(InputAt(await EntryAsync(host, id, "nb"), "a"))["extra"]!.AsObject();
+        Assert.Null((string?)nbExtra["fields"]!["note"]);
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+    }
+
+    [Fact]
+    public async Task A_child_of_a_moved_item_sent_without_a_key_keeps_its_stored_key_and_warns()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", Form("Form",
+            Input("a", "A en", "inv-a", options: new JsonArray(NestedOption("p", "value-p", "P en", Option("c", "value-c", "Child en")))),
+            Input("b", "B en", "inv-b")))).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await AddLocaleAsync(host, id, "nb", "en", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(
+                Input("a", "A nb", "inv-a", options: new JsonArray(NestedOption("p", "value-p", "P nb", Option("c", "value-c", "Child nb")))),
+                Input("b", "B nb", "inv-b")),
+        })).Expect(HttpStatusCode.Created);
+
+        var body = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject
+            {
+                ["inputs"] = new JsonArray(
+                    Input("a", "A en", "inv-a"),
+                    Input("b", "B en", "inv-b", options: new JsonArray(NestedOption("p", "value-p", "P en moved", Keyless(Option("ignored", "value-c", "Child en moved")))))),
+            },
+        };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(dry["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var dryMoved = Fields(InputAt(dry["entry"]!, "b"))["options"]![0]!.AsObject();
+        Assert.Equal("c", Fields(dryMoved)["options"]![0]!["key"]?.GetValue<string>());
+
+        var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Empty(Fields(InputAt(nb, "a"))["options"]!.AsArray());
+        var nbMoved = Fields(InputAt(nb, "b"))["options"]![0]!.AsObject();
+        var nbChild = Fields(nbMoved)["options"]![0]!.AsObject();
+        Assert.Equal("c", (string?)nbChild["key"]);
+        Assert.Equal("Child nb", (string?)nbChild["fields"]!["text"]);
+    }
+
+    [Fact]
+    public async Task An_ordinary_lists_nested_path_without_keys_gets_new_keys_and_a_whole_list_keeps_them_by_position()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject
+            {
+                ["title"] = "Form",
+                ["inputs"] = new JsonArray(),
+                ["ordinary"] = new JsonArray(Input("a", "A en", "inv-a", options: new JsonArray(Option("o1", "v1", "Option en")))),
+            },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+
+        var nested = (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["ordinary[k:a].options"] = new JsonArray(Keyless(Option("ignored", "v1", "Option en"))),
+        })).Expect(HttpStatusCode.OK).Json;
+        var first = nested["entry"]!["fields"]!["ordinary"]![0]!["fields"]!["options"]![0]!;
+        var newKey = first["key"]?.GetValue<string>();
+        Assert.NotNull(newKey);
+        Assert.NotEqual("o1", newKey);
+        Assert.DoesNotContain(nested["warnings"]?.AsArray() ?? [], w => (string?)w!["code"] == "matchedListKeys");
+
+        var wholeItem = Keyless(Input("ignored", "A en", "inv-a", options: new JsonArray(Keyless(Option("ignored", "v1", "Option en")))));
+        var whole = (await PatchAsync(host, id, "en", new JsonObject { ["ordinary"] = new JsonArray(wholeItem) }))
+            .Expect(HttpStatusCode.OK).Json;
+        var item = whole["entry"]!["fields"]!["ordinary"]![0]!;
+        Assert.Equal("a", (string?)item["key"]);
+        Assert.Equal(newKey, item["fields"]!["options"]![0]!["key"]?.GetValue<string>());
+        Assert.DoesNotContain(whole["warnings"]?.AsArray() ?? [], w => (string?)w!["code"] == "matchedListKeys");
     }
 }

@@ -53,13 +53,12 @@ internal static class MatchedWrites
         var locales = new List<LocaleCarry>();
 
         // A patch that changes no item and no invariant value carries nothing: probe into the language written itself.
-        // The probe also finds texts lost in that language, and warns about items without unique keys, even with no other
-        // language to carry to.
+        // The probe also finds texts lost in that language, even with no other language to carry to.
         var carries = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
             var before = writerBefore[field.Key] as JsonArray ?? [];
-            var probe = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before, "/fields/" + field.Key);
+            var probe = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
             writerLost |= probe.WriterLostTexts;
             carries[field.Key] = probe.Changed;
         }
@@ -77,7 +76,7 @@ internal static class MatchedWrites
                     continue;
                 }
                 var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry,
-                    writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray, "/fields/" + field.Key);
+                    writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray);
                 writerLost |= carried.WriterLostTexts;
                 if (!carried.Changed)
                 {
@@ -165,6 +164,25 @@ internal static class MatchedWrites
         if (denied.Count > 0)
         {
             RefuseOtherLanguages(ctx, after, denied.Select(d => d.Carry).Distinct().ToList(), denied.Select(d => d.Field).Distinct(StringComparer.Ordinal).ToList(), denied[0].Permission);
+        }
+        foreach (var carry in plan.Locales)
+        {
+            try
+            {
+                ComponentKeys.CheckUnique(ctx.Schema, type.Variant, carry.After);
+            }
+            catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Validation && ex.Problem.Reason == "fieldInvalid")
+            {
+                var error = ex.Problem.Errors.FirstOrDefault();
+                var message = error?.Message ?? "";
+                var start = message.IndexOf('\'');
+                var end = start < 0 ? -1 : message.IndexOf('\'', start + 1);
+                var key = start >= 0 && end > start ? message[(start + 1)..end] : "?";
+                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                    $"Carrying the matched list into '{carry.Locale}' would use the key '{key}' more than once in that language's draft.",
+                    "Give the item another key, or remove the item in that language that holds it.",
+                    [new ProblemError(error?.Pointer ?? "/fields", "fieldInvalid", $"The key '{key}' is already used in '{carry.Locale}'")]);
+            }
         }
         foreach (var carry in plan.Locales)
         {

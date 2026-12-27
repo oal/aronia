@@ -509,7 +509,7 @@ public sealed class MatchedListsTests
                 after[i]!["fields"]!["label"] = "edited in en";
             }
             long steps = 0;
-            var result = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other, null, () => steps++);
+            var result = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other, () => steps++);
             Assert.True(result.Changed);
             return steps;
         }

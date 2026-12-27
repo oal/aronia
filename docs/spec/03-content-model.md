@@ -930,15 +930,17 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   invariant values and putting every other field at its default. Its source skips languages the layer's changeset takes
   down, by the same rule carrying uses. A write into an entry with only one language asks for no other language. A write
   compares the list its patch was applied to, including a changeset write that forks a language only in the shared
-  drafts, not the defaults the changeset shows before the write.
+  drafts, not the defaults the changeset shows before the write. A carry that would use a key twice in another
+  language's part is refused whole with `validation`/`fieldInvalid`, naming the language and the key.
   - **Lists sent without keys.** A matched list sent whole with keyless items reuses stored keys by position and warns
-    `matchedListKeys` at the field's pointer when it has the same length, the same type at every position, and any named
-    key matches the stored position; otherwise named keys stay, the others get new keys, and it warns `matchedListKeys`
-    when an existing item goes away, while keeping every existing item and only adding is a plain addition without a
-    warning. The same rule applies at every nested matched list: a list inside an item is compared with the list the
-    item with the same key, or the same position when the outer list was paired so, held before. A single component or
-    plain object without a key keeps the stored key when its type is the same. Lists that aren't matched keep the rule
-    of reusing keys by position without a warning. Stored lists always have unique keys.
+    `matchedListKeys` at the field's pointer when it has the same length, the same type at every position, any named key
+    matches the stored position, and no stored key it would reuse is named elsewhere in the same write; otherwise named
+    keys stay, the others get new keys, and it warns `matchedListKeys` when an existing item goes away, while keeping
+    every existing item and only adding is a plain addition without a warning. The same rule applies at every nested
+    matched list: a list inside an item is compared with the list the item with the same key, or the same position when
+    the outer list was paired so, held before, wherever in the field that item stood. A single component or plain
+    object without a key keeps the stored key when its type is the same. Lists that aren't matched keep the rule of
+    reusing keys by position without a warning. Stored lists always have unique keys.
   - **Layers and revisions.** In the shared draft layer, the carried change goes to the shared drafts of the entry's
     other languages. In a changeset, another language that is live comes into the changeset forked from its published
     version; one the changeset unpublishes or deletes is skipped, and one that exists only in the shared drafts is
@@ -951,7 +953,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     field in place. A stale edit of another language based on a revision before the carry is refused with
     `conflict`/`fieldConflict` naming the field.
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
-    in it, unless an added or moved item takes them by its key and type as above. Before that happens, a checkpoint of
+    in it, unless an added or moved item takes them by its key and type as above. A component or plain object replaced
+    instead of kept loses its texts even when its type is the same. Before that happens, a checkpoint of
     each language whose texts in the removed or replaced value are lost is written, whether the write language or the
     other language, even when both writes fall in the same autosave interval, unless the latest checkpoint already holds
     those contents; a published language with no draft has no checkpoint to write because its published version holds

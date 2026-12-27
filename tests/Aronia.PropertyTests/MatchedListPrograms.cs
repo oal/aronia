@@ -10,7 +10,7 @@ namespace Aronia.PropertyTests;
 internal static class MatchedListPrograms
 {
     public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma", "", null, "Ålesund"];
-    public static readonly string[] Keys = ["a", "b", "c", "d"];
+    public static readonly string[] Keys = ["a", "b", "c", "d", "u"];
     public static readonly string[] FixedKeys = ["fa", "fb", "fc"];
 
     private static readonly Gen<string> Key = Gen.Int[0, Keys.Length - 1].Select(i => Keys[i]);
@@ -153,6 +153,7 @@ internal static class MatchedListPrograms
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, false, "Changed note", "changed-code")],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 2, false, true, "Set note", "set-code")],
         [new MoveOptionCase(0, false, MatchedModel.En, 0, 3, false, false, null, null)],
+        [new NestedOp(0, true, MatchedModel.En, 0, "a", false, "remove", "u", null, null, null)],
         [new ResendKeys(0, false, MatchedModel.En, 0, false)],
         [new ResendKeys(0, false, MatchedModel.En, 0, true)],
         [

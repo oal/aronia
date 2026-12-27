@@ -30,6 +30,15 @@ internal static class FieldOps
             written.TryAdd(path, written.Count);
         }
         var paths = new HashSet<string>(written.Keys, StringComparer.Ordinal);
+        var taken = Keys(current);
+        if (set is not null)
+        {
+            taken.UnionWith(Keys(set));
+        }
+        foreach (var op in ops)
+        {
+            taken.UnionWith(Keys(op.Value));
+        }
         var positions = new ItemPositions();
         var lists = new List<(string Path, OpList List)>();
         var byPath = new Dictionary<string, OpList>(StringComparer.Ordinal);
@@ -50,7 +59,7 @@ internal static class FieldOps
                         $"Send '{outer}' with the list as it should be, or change the list with ops and leave '{outer}' out.",
                         [new ProblemError($"{pointer}/path", "badPath", $"inside '{outer}', also written")]);
                 }
-                byPath[op.Path] = list = new OpList(Read(type, current, op.Path, pointer, positions));
+                byPath[op.Path] = list = new OpList(Read(type, current, op.Path, pointer, positions), taken);
                 lists.Add((op.Path, list));
             }
             list.Apply(op, pointer);
@@ -121,9 +130,11 @@ internal static class FieldOps
     {
         private readonly LinkedList<JsonNode?> _items;
         private readonly Dictionary<string, LinkedListNode<JsonNode?>> _byKey = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _taken;
 
-        public OpList(JsonArray list)
+        public OpList(JsonArray list, HashSet<string> taken)
         {
+            _taken = taken;
             _items = new LinkedList<JsonNode?>(list);
             // Its items go into another array in the end, so they leave this one.
             list.Clear();
@@ -146,6 +157,11 @@ internal static class FieldOps
                 {
                     var value = op.Value!.DeepClone();
                     var key = ItemPositions.KeyOf(value);
+                    if (key is null && value is JsonObject inserted)
+                    {
+                        key = ComponentKeys.NewKey(_taken);
+                        inserted["key"] = key;
+                    }
                     if (key is not null && _byKey.ContainsKey(key))
                     {
                         throw Fail.Usage(UsageReason.BadInput, $"'{op.Path}' already has an item with the key '{key}'.", "Leave the key out to get a new one.",
@@ -200,6 +216,36 @@ internal static class FieldOps
         private LinkedListNode<JsonNode?> Find(string key, string what, FieldOp op) =>
             _byKey.TryGetValue(key, out var node) ? node
                 : throw Fail.NotFound(NotFoundReason.Component, $"'{op.Path}' has no item with the key '{key}' ({what}).", "Read the entry and use a key it returns.");
+    }
+
+    private static HashSet<string> Keys(JsonNode? node)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        Walk(node);
+        return keys;
+
+        void Walk(JsonNode? value)
+        {
+            switch (value)
+            {
+                case JsonObject obj:
+                    if (obj["key"] is JsonValue key && key.GetValueKind() == System.Text.Json.JsonValueKind.String)
+                    {
+                        keys.Add(key.GetValue<string>());
+                    }
+                    foreach (var (_, child) in obj)
+                    {
+                        Walk(child);
+                    }
+                    break;
+                case JsonArray array:
+                    foreach (var child in array)
+                    {
+                        Walk(child);
+                    }
+                    break;
+            }
+        }
     }
 
     private static IFieldSet? TypeOf(ContentTypeSchema type, JsonObject? component) =>

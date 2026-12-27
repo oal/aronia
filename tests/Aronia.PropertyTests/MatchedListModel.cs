@@ -329,7 +329,7 @@ internal sealed class MatchedModel
                             Extra = new ExtraModel("eo1", $"Option extra {suffix}", "option-code"),
                         },
                         new OptionModel("t", "value-t", $"Target {suffix}"),
-                        new OptionModel("u", "value-u", $"Other {suffix}") { Options = [new OptionModel("v", "value-v", $"Grandchild {suffix}")] },
+                        new OptionModel("u", "value-u", null) { Options = [new OptionModel("v", "value-v", $"Grandchild {suffix}")] },
                     ],
                     Choices = [new ChoiceModel("c1", "choice-a", $"Choice {suffix}")],
                 },
@@ -566,7 +566,7 @@ internal sealed class MatchedModel
                 {
                     continue;
                 }
-                carried.Add((locale, before, after, LostTexts(before.Inputs, after.Inputs)));
+                carried.Add((locale, before, after, LostTexts(before.Inputs, after.Inputs, isOther: true)));
             }
         }
 
@@ -1412,11 +1412,11 @@ internal sealed class MatchedModel
         return new ExtraModel(afterW.Key, other.Note, beforeW.Code != afterW.Code ? afterW.Code : other.Code);
     }
 
-    private static List<string> LostTexts(FieldsModel before, FieldsModel after) => LostTexts(before.Inputs, after.Inputs);
+    private static List<string> LostTexts(FieldsModel before, FieldsModel after) => LostTexts(before.Inputs, after.Inputs, isOther: false);
 
     private static string ItemId(string kind, string key, string shape) => $"{kind}:{key}:{shape}";
 
-    private static List<string> LostTexts(List<InputModel> before, List<InputModel> after)
+    private static List<string> LostTexts(List<InputModel> before, List<InputModel> after, bool isOther)
     {
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
         var lost = new List<string>();
@@ -1463,7 +1463,7 @@ internal sealed class MatchedModel
             {
                 if (result.TryGetValue(ItemId("O", option.Key, "formOption"), out var now) && now is OptionModel current)
                 {
-                    if (option.Extra is { Note: { Length: > 0 } note } && current.Extra is null)
+                    if (option.Extra is { Note: { Length: > 0 } note } && (current.Extra is null || (isOther && current.Extra.Note != note)))
                     {
                         lost.Add(note);
                     }
@@ -1482,11 +1482,11 @@ internal sealed class MatchedModel
             {
                 if (input.Type == "formInput")
                 {
-                    if (input.Extra is { Note: { Length: > 0 } note } && current.Extra is null)
+                    if (input.Extra is { Note: { Length: > 0 } note } && (current.Extra is null || (isOther && current.Extra.Note != note)))
                     {
                         lost.Add(note);
                     }
-                    if (input.Detail is { Text: { Length: > 0 } text } && current.Detail is null)
+                    if (input.Detail is { Text: { Length: > 0 } text } && (current.Detail is null || (isOther && current.Detail.Text != text)))
                     {
                         lost.Add(text);
                     }

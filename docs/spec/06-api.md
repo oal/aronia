@@ -1002,7 +1002,9 @@ or at the end; a value without a key gets a new one), `move` a `key` (after or b
 rules; an unknown key is `not_found`/`component`. A `set` inside an item of the list (`sections[k:7Hq2].headline`)
 composes with them, applied on top of the list the ops make: it moves with its item, it may address an item an
 `insert` adds with its own key, and one inside an item an op removes is `usage`/`badPath` (it would be lost); the
-write reports the list once, its items and order compared with what was there. A list that `set` or `unset` names, or one inside a value `set` writes whole (`sections[k:7Hq2]` with an op on
+write reports the list once, its items and order compared with what was there. An item an insert op gives without a
+key gets a new key when the op is applied, in any list, matched or not; a dry run and the real call may give different
+new keys. A list that `set` or `unset` names, or one inside a value `set` writes whole (`sections[k:7Hq2]` with an op on
 `sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are detected per
 top-level field, so a component list counts as one field.
 
