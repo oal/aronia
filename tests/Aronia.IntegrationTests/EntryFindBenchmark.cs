@@ -13,7 +13,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// entries.find on one type of many entries (docs/perf/v2.md): the admin's list view, sorted by last edit or title, with a
+/// entries.find on one type of many entries: the admin's list view, sorted by last edit or title, with a
 /// status and without, in a locale and not. Seeds <c>ARONIA_PERF_ENTRIES</c> authors (default 100 000) straight into the
 /// tables, writes their sort keys and find keys with the startup rebuild, then reports p50/p95 per page: the statement through
 /// the store, and the whole operation over HTTP (the statement, the page's entries and routes, the summaries). Pages are

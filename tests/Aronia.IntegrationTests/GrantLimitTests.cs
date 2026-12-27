@@ -1030,7 +1030,7 @@ public sealed class GrantLimitTests
     [Fact]
     public async Task Entries_get_says_a_grant_limited_to_a_site_changes_no_shared_entry_and_a_grant_without_a_site_does()
     {
-        // docs/plans/multi-site.md: shared entries are their own place; the admin opens one read-only from sys.rights.
+        // shared entries are their own place; the admin opens one read-only from sys.rights.
         await using var host = await StartAsync();
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         (await host.Authoring.PostJson("users", new JsonObject

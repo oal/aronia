@@ -173,13 +173,13 @@ public sealed class UniqueValueTests(ITestOutputHelper output)
         Assert.Equal(trips[5], trips[40]);
     }
 
-    /// <summary>Validating a changeset that changes every author of many, with and without <c>[Unique]</c> on their name, and one that changes one of them (docs/perf/v2.md).</summary>
+    /// <summary>Validating a changeset that changes every author of many, with and without <c>[Unique]</c> on their name, and one that changes one of them.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_changeset_of_many_unique_values_validates(bool unique)
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure many [Unique] values in one publish (docs/perf/v2.md).");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure many [Unique] values in one publish.");
         var size = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var n) && n > 0 ? n : 2_000;
         EditedModel.Use(m => EditedModel.Field(m, "author", "name")["constraints"]!.AsObject()["unique"] = unique);
         await using var host = await EditedModel.StartAsync();

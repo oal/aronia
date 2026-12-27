@@ -1,6 +1,6 @@
 # Write mode is laid out from the model alone
 
-Write mode ([plan](../plans/write-mode.md), [13](../spec/13-admin.md#write-mode)) lays an entry of a `[WriteMode]` type out as one
+Write mode ([13](../spec/13-admin.md#write-mode)) lays an entry of a `[WriteMode]` type out as one
 document: the things people write flow down the page, and the rest sit as chips under the title. Something has to decide
 which field is the title, which flow in the document and which become chips. There were three ways to say it:
 
