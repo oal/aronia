@@ -54,6 +54,12 @@ public static class Permissions
     /// </summary>
     public const string StatisticsRead = "statistics.read";
 
+    /// <summary>
+    /// Reads a form's submissions and recipients (the forms package's operations), covered by <c>forms:read</c>.
+    /// An explicit permission: <c>*</c> doesn't stand for it, no built-in role has it, and a grant's limits narrow it.
+    /// </summary>
+    public const string FormsReadSubmissions = "forms.readSubmissions";
+
     /// <summary>Every permission but the explicit ones: what a grant of <c>*</c> (the <c>admin</c> role) stands for.</summary>
     public const string All = "*";
 
@@ -61,14 +67,14 @@ public static class Permissions
     [
         ContentRead, ContentWrite, ContentPublish, ContentDelete, ContentVisibility, ChangesetsApprove, AssetsUpload, SchemaApply,
         UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
-        ContentBackdate, AssistantUse, StatisticsRead,
+        ContentBackdate, AssistantUse, StatisticsRead, FormsReadSubmissions,
     ];
 
     /// <summary>
     /// The permissions <c>*</c> doesn't stand for: a role has them only by naming them, and no built-in role does (the local
     /// developer, an identity of development only, has them too).
     /// </summary>
-    public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData, ContentBackdate];
+    public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData, ContentBackdate, FormsReadSubmissions];
 
     /// <summary>
     /// The permissions that give no rights over content or people (<see cref="AssistantUse"/>: the assistant acts as the
@@ -123,6 +129,7 @@ public static class AccessRules
         Scopes.ContentPublish => Permissions.ContentPublish,
         Scopes.ContentDelete => Permissions.ContentDelete,
         Scopes.SchemaApply => Permissions.SchemaApply,
+        Scopes.FormsRead => Permissions.FormsReadSubmissions,
         "" => null,
         _ => null,
     };
@@ -142,6 +149,7 @@ public static class AccessRules
             Permissions.ContentPublish => scopes.Contains(Scopes.ContentPublish),
             Permissions.ContentDelete => scopes.Contains(Scopes.ContentDelete),
             Permissions.SchemaApply => scopes.Contains(Scopes.SchemaApply),
+            Permissions.FormsReadSubmissions => scopes.Contains(Scopes.FormsRead),
             // Reading personal data unscrubbed narrows reading content.
             Permissions.SyncReadPersonalData => scopes.Contains(Scopes.ContentRead),
             _ when Permissions.BuiltIn.Contains(permission) => false,

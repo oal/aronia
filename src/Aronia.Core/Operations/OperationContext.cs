@@ -61,6 +61,10 @@ public sealed class OperationContext
     {
         ArgumentNullException.ThrowIfNull(handler);
         var operation = CoreByInput.Value[typeof(TInput)];
+        if (OperationExecutor.AgentRefusal(Actor, operation) is { } denied)
+        {
+            throw new Problems.ProblemException(denied);
+        }
         if (await Policy.AuthorizeAsync(Actor, operation, input, ct).ConfigureAwait(false) is { } refusal)
         {
             throw new Problems.ProblemException(refusal);

@@ -117,6 +117,69 @@ public sealed class SiteAnalyzerTests
 
     private const string All = "public sealed class P : PageTemplate<Aronia.IPage>; public sealed class V : ComponentView<IPart>;";
 
+    /// <summary>
+    /// The build cannot know which view assemblies a package's builder method registers: it counts a view in any
+    /// referenced assembly that references Aronia.Razor, registered or not. The host at startup goes by what is registered.
+    /// </summary>
+    [Fact]
+    public async Task Counts_a_view_in_a_referenced_assembly_that_references_Aronia_Razor()
+    {
+        var found = await RunWithPackageAsync("""
+            using Aronia.Razor;
+            using Shop;
+            public sealed class PackageQuoteView : ComponentView<Quote>;
+            """, """
+            using Aronia.Razor;
+            using Shop;
+            public sealed class ArticlePage : PageTemplate<Article>;
+            public sealed class LandingPage : PageTemplate<Landing>;
+            public sealed class BannerView : ComponentView<Banner>;
+            """);
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public async Task Reports_a_type_no_referenced_assembly_renders_while_a_package_has_other_views()
+    {
+        var found = await RunWithPackageAsync("""
+            using Aronia.Razor;
+            using Shop;
+            public sealed class PackageBannerView : ComponentView<Banner>;
+            """, """
+            using Aronia.Razor;
+            using Shop;
+            public sealed class ArticlePage : PageTemplate<Article>;
+            public sealed class LandingPage : PageTemplate<Landing>;
+            """);
+        Assert.Equal(["ARN0034 Warning No component view renders 'Quote': pages leave its components out. Add a Razor component with '@inherits ComponentView<Quote>', or name the type in [assembly: WithoutView(typeof(Quote))]."], found);
+    }
+
+    private static async Task<IReadOnlyList<string>> RunWithPackageAsync(string packageSource, string siteSource)
+    {
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        var token = TestContext.Current.CancellationToken;
+        List<MetadataReference> refs = [.. GeneratorHarness.References, MetadataReference.CreateFromFile(typeof(Aronia.Reading.IncludeAttribute).Assembly.Location)];
+        var razor = CSharpCompilation.Create("Aronia.Razor", [CSharpSyntaxTree.ParseText(Razor, Options, cancellationToken: token)], refs, options);
+        using var razorDll = new MemoryStream();
+        Assert.Empty(razor.Emit(razorDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(razorDll.ToArray()));
+
+        var model = CSharpCompilation.Create("Shop.Model", [CSharpSyntaxTree.ParseText(Model, Options, cancellationToken: token)], refs, options);
+        using var modelDll = new MemoryStream();
+        Assert.Empty(model.Emit(modelDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(modelDll.ToArray()));
+
+        var package = CSharpCompilation.Create("Shop.Package", [CSharpSyntaxTree.ParseText(packageSource, Options, cancellationToken: token)], refs, options);
+        using var packageDll = new MemoryStream();
+        Assert.Empty(package.Emit(packageDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(packageDll.ToArray()));
+
+        var site = CSharpCompilation.Create("Shop.Site", [CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)], refs, options);
+        Assert.Empty(site.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var found = await site.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+        return [.. found.Select(d => $"{d.Id} {d.Severity} {d.GetMessage(null)}").Order(StringComparer.Ordinal)];
+    }
+
     [Theory]
     [InlineData("nameof(Article.Author)")]
     [InlineData("\"author\", \"Boss\", \"Boss\"")]

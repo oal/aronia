@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:004083b83bbd0abd966ec444259d6fc0
+aronia-skill-hash: sha256:5c79954690b04bd00c53a2eed75df568
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:123ce958fc1ed4a7723e6d99384a5c37
+aronia-skill-hash: sha256:f5b2a984891172ffbf8f23a90b1ecf15
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:4e08abf6f04635f73fd26742f7a4344b
+aronia-skill-hash: sha256:6e960619b3dd41ac232446615903fbbd
 <!--#else -->
-aronia-skill-hash: sha256:c93ce99f7cd98ddb42448bbda14bcf10
+aronia-skill-hash: sha256:9713073da7a4f9de272aff91099a8656
 <!--#endif -->
 ---
 # Aronia

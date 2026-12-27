@@ -84,6 +84,21 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
+    /// The executor's refusal of an agent or the assistant for an operation marked <see cref="OperationMetadata.NoAgents"/>:
+    /// checked before the policy, so it holds whichever policy the host registered, for dry runs and stored results alike.
+    /// </summary>
+    internal static Problem? AgentRefusal(Actor actor, OperationDescriptor operation)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentNullException.ThrowIfNull(operation);
+        return operation.Metadata.NoAgents && (actor.Agent || actor.IsAssistant)
+            ? Fail.Refused(RefusedReason.AgentNotAllowed,
+                $"Only people and the site's own code can run '{operation.Name}': an agent or the assistant can't.",
+                "Do it yourself in the admin, or don't try to reach the same result through another operation.").Problem
+            : null;
+    }
+
+    /// <summary>
     /// Runs work as an operation's transaction outside a call (a chunk of a run): the same context, events and retries
     /// as a call. The run's call was authorized when it started; each transaction checks its actor again first
     /// (<see cref="Access.StoredActors"/>: the user's access lock shared, the user still there and enabled, the token not
@@ -108,6 +123,11 @@ public sealed partial class OperationExecutor(
                 turn = null;
                 await using var session = await storage.BeginAsync(given, cancellationToken).ConfigureAwait(false);
                 var current = await Access.StoredActors.RecheckAsync(session, access, actor, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                if (AgentRefusal(current, operation) is { } denied)
+                {
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    throw new ProblemException(denied);
+                }
                 if (await policy.AuthorizeAsync(current, operation, input, cancellationToken).ConfigureAwait(false) is { } refusal)
                 {
                     await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
@@ -323,6 +343,11 @@ public sealed partial class OperationExecutor(
     /// </summary>
     public async Task EnsureMayAsync(OperationDescriptor operation, JsonObject known, Actor actor, CancellationToken cancellationToken)
     {
+        if (AgentRefusal(actor, operation) is { } denied)
+        {
+            await RecordRefusalAsync(operation, actor, denied, null, () => known).ConfigureAwait(false);
+            throw new ProblemException(denied);
+        }
         if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
             await RecordRefusalAsync(operation, actor, refusal, null, () => known).ConfigureAwait(false);
@@ -592,6 +617,10 @@ public sealed partial class OperationExecutor(
     private async Task<Call> PrepareCallAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, CancellationToken cancellationToken)
     {
         caller.Actor = await CurrentAsync(caller.Actor, cancellationToken).ConfigureAwait(false);
+        if (AgentRefusal(caller.Actor, operation) is { } denied)
+        {
+            throw new ProblemException(denied);
+        }
         var refusal = await policy.AuthorizeAsync(caller.Actor, operation, input, cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
@@ -663,6 +692,11 @@ public sealed partial class OperationExecutor(
     public async Task AuthorizeAsync(OperationDescriptor operation, object input, Actor actor, CancellationToken cancellationToken = default)
     {
         actor = await CurrentAsync(actor, cancellationToken).ConfigureAwait(false);
+        if (AgentRefusal(actor, operation) is { } denied)
+        {
+            await RecordRefusalAsync(operation, actor, denied, null, () => InputJson(operation, input)).ConfigureAwait(false);
+            throw new ProblemException(denied);
+        }
         var refusal = await policy.AuthorizeAsync(actor, operation, input, cancellationToken).ConfigureAwait(false);
         if (refusal is not null)
         {
@@ -836,6 +870,10 @@ public sealed partial class OperationExecutor(
         }
         var current = await Authenticator.CurrentAsync(session, actor, cancellationToken).ConfigureAwait(false);
         call.Actor = current;
+        if (AgentRefusal(current, call.Operation) is { } denied)
+        {
+            throw new ProblemException(denied);
+        }
         // The policy has said yes to the rights it was asked about: it is asked again only about others.
         var same = current.Permissions.SequenceEqual(actor.Permissions, StringComparer.Ordinal) &&
             (current.Grants is null ? actor.Grants is null : actor.Grants is not null && current.Grants.SequenceEqual(actor.Grants));

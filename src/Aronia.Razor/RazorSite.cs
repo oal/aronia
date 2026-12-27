@@ -222,7 +222,24 @@ public static class RazorSiteExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, SiteEndpoints>());
         return builder;
     }
+
+    /// <summary>
+    /// Registers an assembly of component views a package brings
+    /// (docs/spec/07-frontend.md#templates-and-component-views): its views render the component types the site has no view
+    /// for, and a view in the site for the same type replaces one from a package. A package's builder method calls this, so
+    /// a site that installs the package does nothing.
+    /// </summary>
+    public static AroniaBuilder AddComponentViews(this AroniaBuilder builder, Assembly views)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(views);
+        builder.Services.AddSingleton(new PackageViews(views));
+        return builder;
+    }
 }
+
+/// <summary>An assembly a package registered as holding component views.</summary>
+internal sealed record PackageViews(Assembly Assembly);
 
 /// <summary>
 /// Component types the site renders without a component view of their own (inside another component's view, say), or page

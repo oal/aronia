@@ -15,8 +15,10 @@ public enum ActorKind
 public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Client, IReadOnlyList<string> Scopes)
 {
     /// <summary>
-    /// Whether the client is an agent (an MCP host, or the CLI reporting <c>agent: true</c>). Self-reported, so it
-    /// drives defaults and labels (agents write to their per-client changeset by default), never boundaries.
+    /// Whether the client is an agent (an MCP host, or the CLI reporting <c>agent: true</c>). The mark stored on a token or
+    /// a service client is enforced for operations marked <c>NoAgents</c>; whoever makes a token with a person's own
+    /// credentials still chooses whether it is marked. It also drives defaults and labels (agents write to their per-client
+    /// changeset by default).
     /// </summary>
     public bool Agent { get; init; }
 

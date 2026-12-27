@@ -2999,6 +2999,7 @@
             "enum": [
               "adHocDocumentsOff",
               "addressReserved",
+              "agentNotAllowed",
               "approvalRequired",
               "approvalStale",
               "asset",
@@ -3462,6 +3463,12 @@
             "reason": "personRequired",
             "description": "Only the person can do this: approving (and changing passkeys) needs a first-party session on the host's pages, which a token with API scopes alone (personal, OAuth, service or agent) isn't; an agent can't change its person's preferences.",
             "hint": "Open the approval page in a browser (aronia cs approve opens it) and approve there; set preferences yourself."
+          },
+          {
+            "code": "refused",
+            "reason": "agentNotAllowed",
+            "description": "Only people and the site's own code can run this operation; an agent token or the admin assistant can't.",
+            "hint": "Do it yourself in the admin, or don't try to reach the same result through another operation."
           },
           {
             "code": "refused",

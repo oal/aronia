@@ -11,6 +11,9 @@ public sealed record OperationMetadata(string Name, Effect Effect, string Scope,
 
     public bool LongRunning { get; init; }
 
+    /// <summary>Only people and the site's own code may run it: an agent or the assistant is refused, and no tool server offers it.</summary>
+    public bool NoAgents { get; init; }
+
     /// <summary>The most bytes of JSON its input may have, unless <see cref="MaxInputBytesSetting"/> says otherwise (<see cref="OperationLimits"/>).</summary>
     public int MaxInputBytes { get; init; } = InputSizes.Default;
 

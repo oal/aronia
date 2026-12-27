@@ -141,7 +141,8 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         var allowed = new List<string>();
         foreach (var operation in catalog.Operations)
         {
-            if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, ct).ConfigureAwait(false) is null)
+            if (OperationExecutor.AgentRefusal(actor, operation) is null &&
+                await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, ct).ConfigureAwait(false) is null)
             {
                 allowed.Add(operation.Name);
             }

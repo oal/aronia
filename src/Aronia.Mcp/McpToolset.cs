@@ -101,7 +101,7 @@ public sealed partial class McpToolset
                 new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["type"] = new JsonObject { ["type"] = "string", ["description"] = "One content type's key." } } },
                 McpToolRules.Annotations(schemaGet.Metadata), DescribeSchemaAsync);
         }
-        foreach (var operation in _executor.Catalog.Operations.Where(o => o.Metadata.McpTool is not null))
+        foreach (var operation in _executor.Catalog.Operations.Where(o => o.Metadata.McpTool is not null && !o.Metadata.NoAgents))
         {
             var tool = operation.Metadata.McpTool!;
             if (_tools.Any(t => t.Tool.Name == tool.Name))

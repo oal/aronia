@@ -61,7 +61,8 @@ public sealed class McpStdioTests
         // One definition: every tool the catalog declares with [McpTool] is listed with the catalog's title, description and
         // annotations (the remote MCP server builds its tools from the same metadata).
         var executor = host.Services.GetRequiredService<Aronia.Operations.OperationExecutor>();
-        foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is not null))
+        Assert.DoesNotContain(tools, t => (string?)t!["name"] == "people_only");
+        foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is not null && !o.Metadata.NoAgents))
         {
             var declared = operation.Metadata.McpTool!;
             var listed = Tool(declared.Name);
@@ -165,6 +166,9 @@ public sealed class McpStdioTests
         Assert.Equal("Rewritten again by a coding agent.", (string?)live["entry"]!["fields"]!["summary"]);
         Assert.Equal("Updated", (string?)live["entry"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["text"]);
 
+        // A people-only operation is refused: the stdio server doesn't offer it as a tool at all.
+        var notOffered = await mcp.AnswerToAsync("""{"jsonrpc":"2.0","id":9001,"method":"tools/call","params":{"name":"people_only","arguments":{}}}""", ct);
+        Assert.Contains("there is no tool", (string?)notOffered["error"]!["message"], StringComparison.OrdinalIgnoreCase);
         // The developer tools and a module's tool.
         Assert.True((bool)(await mcp.CallAsync("schema_status", [], ct))["upToDate"]!);
         Assert.Equal(3, (int)(await mcp.CallAsync("count_words", new JsonObject { ["text"] = "one two three" }, ct))["words"]!);

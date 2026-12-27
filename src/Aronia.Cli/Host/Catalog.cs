@@ -97,6 +97,9 @@ internal sealed record CatalogOperation
 
     public bool LongRunning { get; init; }
 
+    /// <summary>Only people and the site's own code may run it; neither MCP server offers it as a tool.</summary>
+    public bool NoAgents { get; init; }
+
     public List<CatalogExample> Examples { get; init; } = [];
 
     public List<CatalogReason> Reasons { get; init; } = [];

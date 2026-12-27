@@ -36,12 +36,18 @@ internal static class TemplateReload
 /// Which Razor component renders each page type and component type: the classes that inherit <see cref="PageTemplate{T}"/>
 /// and <see cref="ComponentView{T}"/>, found once and again after a hot reload.
 /// </summary>
-internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegistry registry, ILogger<TemplateMap> logger)
+internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegistry registry, IEnumerable<PackageViews> packages, ILogger<TemplateMap> logger)
 {
     /// <summary>What the site's assemblies hold at one moment.</summary>
     internal sealed record Found(int Version, IReadOnlyDictionary<Type, Type> Templates, IReadOnlyDictionary<Type, Type> Views, Type? NotFound, Type? Error, IReadOnlySet<Type> Without)
     {
         public required ReadIncludes Includes { get; init; }
+    }
+
+    /// <summary>A view a class declares, and whether its assembly is a package's.</summary>
+    private sealed record Renderer(Type Model, Type Component, bool Package)
+    {
+        public string Describe() => $"{Component.FullName} in {Component.Assembly.GetName().Name}";
     }
 
     private readonly ConcurrentDictionary<Type, byte> _warned = new();
@@ -91,17 +97,81 @@ internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegist
 
     private Found Find(int version)
     {
-        var assemblies = options.Assemblies.Distinct().ToList();
-        var types = assemblies.SelectMany(a => a.GetTypes()).Concat(TemplateReload.Updated.Where(t => assemblies.Contains(t.Assembly)))
-            .Where(t => t is { IsAbstract: false, IsGenericTypeDefinition: false }).Distinct().ToList();
-        var templates = types.Select(t => (Model: ModelOf(t, typeof(PageTemplate<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
-        var views = types.Select(t => (Model: ModelOf(t, typeof(ComponentView<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
-        return new Found(version, Match(typeof(IPage), templates, "templates"), Match(typeof(IComponent), views, "component views"),
-            Only(types, typeof(NotFoundTemplate)), Only(types, typeof(ErrorTemplate)),
-            assemblies.SelectMany(a => a.GetCustomAttributes<WithoutViewAttribute>()).SelectMany(a => a.Types).ToHashSet())
+        var siteAssemblies = options.Assemblies.Distinct().ToList();
+        var registeredAssemblies = packages.Select(p => p.Assembly).Distinct().ToList();
+        var packageAssemblies = registeredAssemblies.Except(siteAssemblies).ToList();
+        RefusePackageTemplates(registeredAssemblies.SelectMany(a => a.GetTypes()).Where(Usable));
+        var allSiteTypes = siteAssemblies.SelectMany(a => a.GetTypes()).Concat(TemplateReload.Updated.Where(t => siteAssemblies.Contains(t.Assembly))).Distinct().ToList();
+        var siteTypes = allSiteTypes.Where(Usable).ToList();
+        var allPackageTypes = packageAssemblies.SelectMany(a => a.GetTypes()).Distinct().ToList();
+        var packageTypes = allPackageTypes.Where(Usable).ToList();
+        var templates = siteTypes.Select(t => (Model: ModelOf(t, typeof(PageTemplate<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
+        var siteViews = siteTypes.Select(t => (Model: ModelOf(t, typeof(ComponentView<>)), Component: t)).Where(t => t.Model is not null)
+            .Select(t => new Renderer(t.Model!, t.Component, Package: false)).ToList();
+        var packageViews = packageTypes.Select(t => (Model: ModelOf(t, typeof(ComponentView<>)), Component: t)).Where(t => t.Model is not null)
+            .Select(t => new Renderer(t.Model!, t.Component, Package: true)).ToList();
+        var views = MatchViews(siteViews, packageViews, out var includeViews);
+        return new Found(version, Match(typeof(IPage), templates, "templates"), views,
+            Only(siteTypes, typeof(NotFoundTemplate)), Only(siteTypes, typeof(ErrorTemplate)),
+            siteAssemblies.Concat(registeredAssemblies).Distinct().SelectMany(a => a.GetCustomAttributes<WithoutViewAttribute>()).SelectMany(a => a.Types).ToHashSet())
         {
-            Includes = ReadIncludes.From(templates.Concat(views)),
+            Includes = ReadIncludes.From(templates.Concat(includeViews.Select(r => (r.Model, r.Component)))),
         };
+    }
+
+    private static bool Usable(Type type) => type is { IsAbstract: false, IsGenericTypeDefinition: false };
+
+    private static void RefusePackageTemplates(IEnumerable<Type> types)
+    {
+        foreach (var type in types)
+        {
+            var what = ModelOf(type, typeof(PageTemplate<>)) is not null ? "a page template"
+                : typeof(NotFoundTemplate).IsAssignableFrom(type) ? "a not-found template"
+                : typeof(ErrorTemplate).IsAssignableFrom(type) ? "an error template"
+                : null;
+            if (what is not null)
+            {
+                throw new InvalidOperationException($"Aronia: {type.FullName} in {type.Assembly.GetName().Name} is {what}. A package brings component views only.");
+            }
+        }
+    }
+
+    private static string Describe(IEnumerable<Renderer> renderers) =>
+        string.Join(" and ", renderers.Select(r => r.Describe()).Order(StringComparer.Ordinal));
+
+    private Dictionary<Type, Type> MatchViews(List<Renderer> siteViews, List<Renderer> packageViews, out List<Renderer> includeViews)
+    {
+        var anyPackages = packageViews.Count > 0;
+        foreach (var twice in siteViews.GroupBy(r => r.Model).Where(g => g.Count() > 1))
+        {
+            throw new InvalidOperationException(anyPackages
+                ? $"Aronia: {Describe(twice)} are both component views for {twice.Key.Name}. Keep one. A view in the site replaces a package's."
+                : $"Aronia: {string.Join(" and ", twice.Select(r => r.Component.FullName).Order(StringComparer.Ordinal))} are both component views for {twice.Key.Name}. Keep one.");
+        }
+        var siteModels = siteViews.Select(r => r.Model).ToHashSet();
+        foreach (var group in packageViews.GroupBy(r => r.Model).Where(g => !siteModels.Contains(g.Key) && g.Count() > 1))
+        {
+            throw new InvalidOperationException($"Aronia: {Describe(group)} are both component views for {group.Key.Name}. Keep one. A view in the site replaces a package's.");
+        }
+        var effective = siteViews.Concat(packageViews.Where(r => !siteModels.Contains(r.Model))).ToList();
+        var map = new Dictionary<Type, Type>();
+        foreach (var type in registry.Model.Types.Select(t => t.ClrType).Where(typeof(IComponent).IsAssignableFrom))
+        {
+            var fit = effective.Where(r => r.Model.IsAssignableFrom(type)).ToList();
+            var nearest = fit.Where(r => !fit.Any(o => o.Model != r.Model && r.Model.IsAssignableFrom(o.Model))).ToList();
+            if (nearest.Count > 1)
+            {
+                throw new InvalidOperationException(anyPackages
+                    ? $"Aronia: {Describe(nearest)} could both render {type.Name}. Add one for {type.Name} itself. A view in the site replaces a package's."
+                    : $"Aronia: {string.Join(" and ", nearest.Select(r => r.Component.FullName).Order(StringComparer.Ordinal))} could both render {type.Name}. Add one for {type.Name} itself.");
+            }
+            if (nearest.Count == 1)
+            {
+                map[type] = nearest[0].Component;
+            }
+        }
+        includeViews = anyPackages ? [.. effective.Where(r => map.Values.Contains(r.Component))] : siteViews;
+        return map;
     }
 
     /// <summary>The model type a component renders, when it inherits <paramref name="renderer"/> of one.</summary>

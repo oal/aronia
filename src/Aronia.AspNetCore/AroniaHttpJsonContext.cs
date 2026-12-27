@@ -43,6 +43,9 @@ public sealed record OperationDescription(
 
     public bool LongRunning { get; init; }
 
+    /// <summary>Only people and the site's own code may run it; an agent or the assistant is refused.</summary>
+    public bool NoAgents { get; init; }
+
     /// <summary>The most bytes of JSON its input may have on this host.</summary>
     public int MaxInputBytes { get; init; }
 

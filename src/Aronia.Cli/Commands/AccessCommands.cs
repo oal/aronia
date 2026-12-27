@@ -183,7 +183,7 @@ internal static class AccessCommands
     private static Command Token(CliContext context, Func<CliOutput> output)
     {
         var name = new Argument<string>("name") { Description = "What the token is for (shown in lists and the audit)." };
-        var scopes = new Option<string[]>("--scope") { Description = "A scope (repeat it): content:read, content:write, content:publish, content:delete, schema:apply, admin. Default: your token's.", HelpName = "scope", AllowMultipleArgumentsPerToken = true };
+        var scopes = new Option<string[]>("--scope") { Description = "A scope (repeat it): content:read, content:write, content:publish, content:delete, schema:apply, admin, statistics:collect, forms:submit, forms:read. Default: your token's.", HelpName = "scope", AllowMultipleArgumentsPerToken = true };
         var agent = new Option<bool>("--agent") { Description = "An agent's token: its untargeted writes go to its per-client changeset." };
         var client = new Option<string?>("--client") { Description = "The client name the token signs in as.", HelpName = "name" };
         var expires = new Option<string?>("--expires") { Description = "When it expires (ISO 8601; default 90 days).", HelpName = "time" };

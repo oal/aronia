@@ -225,12 +225,31 @@ internal sealed class WordCountHandler : IOperationHandler<WordCount, WordCountR
         ValueTask.FromResult(new WordCountResult(op.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length));
 }
 
+/// <summary>An operation only people and the site's own code may run: the stdio MCP server never offers it.</summary>
+[Operation("sample.peopleOnly", Effect = Effect.Read, Scope = Scopes.ContentRead, NoAgents = true,
+    Summary = "An operation only people may run (a module operation for the CLI and MCP tests).")]
+[HttpEndpoint("GET", "sample/people-only")]
+[McpTool("people_only", Description = "An operation only people may run.")]
+[OperationExample("Run it", "{}")]
+[OperationReasons(RefusedReason.AgentNotAllowed)]
+public sealed record PeopleOnly : IOperation<WordCountResult>
+{
+    public string? Word { get; init; }
+}
+
+internal sealed class PeopleOnlyHandler : IOperationHandler<PeopleOnly, WordCountResult>
+{
+    public ValueTask<WordCountResult> Handle(PeopleOnly op, OperationContext ctx, CancellationToken ct) =>
+        ValueTask.FromResult(new WordCountResult(op.Word?.Length ?? 0));
+}
+
 [OperationCatalog]
 public static partial class SampleModuleOperations;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(WordCount))]
 [JsonSerializable(typeof(WordCountResult))]
+[JsonSerializable(typeof(PeopleOnly))]
 public sealed partial class SampleModuleJsonContext : JsonSerializerContext;
 
 /// <summary>Records each request's method, path and whether it is a dry run before sending it on.</summary>
