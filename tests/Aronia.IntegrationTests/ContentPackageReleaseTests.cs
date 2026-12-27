@@ -376,7 +376,7 @@ public sealed class ContentPackageReleaseTests
             }
             """);
         Assert.Contains(Compare(released, current),
-            d => d.Contains("surveyForm.meta", StringComparison.Ordinal) && (d.Contains("narrowing", StringComparison.Ordinal) || d.Contains("unsupported", StringComparison.Ordinal) || d.Contains("destructive", StringComparison.Ordinal)));
+            d => d.Contains("field 'OtherMeta.source'", StringComparison.Ordinal) && d.Contains("destructive", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -425,5 +425,98 @@ public sealed class ContentPackageReleaseTests
         tone["name"] = "SurveyMood";
         Field(current, "surveyForm", "tone")["enum"] = "SurveyMood";
         Assert.Empty(Compare(released, current));
+    }
+
+    [Fact]
+    public void Adding_a_component_type_or_an_enum_member_isnt_narrowing()
+    {
+        var current = Clone(Current);
+        AddComponentType(current, "surveyText", "surveyOther", "SurveyOther");
+        Field(current, "surveyForm", "inputs")["components"]!.AsArray().Add("surveyOther");
+        Assert.Empty(Compare(Clone(Released), current));
+
+        current = Clone(Current);
+        var tone = current["enums"]!.AsArray().Single(e => (string?)e!["name"] == "SurveyTone")!;
+        tone["values"]!.AsArray().Add("formal");
+        Assert.Empty(Compare(Clone(Released), current));
+    }
+
+    [Fact]
+    public void Dropping_RenamedFrom_after_a_rename_isnt_narrowing()
+    {
+        var released = Clone(Current);
+        var current = Clone(Current);
+        foreach (var manifest in new[] { released, current })
+        {
+            var renamed = Field(manifest, "surveyForm", "hint");
+            renamed["key"] = "message";
+            renamed["renamedFrom"] = new JsonArray("hint");
+        }
+        Field(current, "surveyForm", "message").Remove("renamedFrom");
+        Assert.Empty(Compare(released, current));
+
+        released = Clone(Current);
+        current = Clone(Current);
+        foreach (var manifest in new[] { released, current })
+        {
+            var renamed = TypeOf(manifest, "surveyForm");
+            renamed["key"] = "surveyFormV2";
+            renamed["renamedFrom"] = new JsonArray("surveyForm");
+        }
+        TypeOf(current, "surveyFormV2").Remove("renamedFrom");
+        Assert.Empty(Compare(released, current));
+    }
+
+    [Fact]
+    public void Allowing_null_isnt_narrowing_but_disallowing_it_is()
+    {
+        var current = Clone(Current);
+        Field(current, "surveyForm", "hint")["nullable"] = true;
+        Assert.Empty(Compare(Clone(Released), current));
+
+        var released = Clone(Current);
+        Field(released, "surveyForm", "hint")["nullable"] = true;
+        var disallowed = released.DeepClone().AsObject();
+        Field(disallowed, "surveyForm", "hint")["nullable"] = false;
+        Assert.Contains(Compare(released, disallowed),
+            d => d.Contains("field 'surveyForm.hint'", StringComparison.Ordinal) && d.Contains("null", StringComparison.Ordinal) && d.Contains("narrowing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_retired_component_type_that_goes_away_doesnt_hide_another_narrowing_of_the_same_field()
+    {
+        var released = Clone(Current);
+        AddComponentType(released, "surveyText", "surveyRetired", "SurveyRetired");
+        AddComponentType(released, "surveyText", "surveyOther", "SurveyOther");
+        Field(released, "surveyForm", "inputs")["components"] = new JsonArray("surveyText", "surveyRetired", "surveyOther");
+        TypeOf(released, "surveyRetired")["retired"] = true;
+
+        var current = released.DeepClone().AsObject();
+        current["types"]!.AsArray().Remove(TypeOf(current, "surveyRetired"));
+        Field(current, "surveyForm", "inputs")["components"] = new JsonArray("surveyText");
+        var difference = Assert.Single(Compare(released, current));
+        Assert.Contains("field 'surveyForm.inputs'", difference, StringComparison.Ordinal);
+        Assert.Contains("surveyOther", difference, StringComparison.Ordinal);
+        Assert.Contains("narrowing", difference, StringComparison.Ordinal);
+        Assert.DoesNotContain("surveyRetired", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_new_required_field_without_a_default_on_a_plain_object_fails()
+    {
+        var current = Clone(Current);
+        var meta = current["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SurveyMeta")!;
+        var fields = meta["fields"]!.AsArray();
+        fields.Add(JsonNode.Parse("""
+            {
+              "key": "extra", "kind": "text", "format": null, "required": true, "nullable": false, "localized": false,
+              "default": null, "constraints": {}, "builtIn": false
+            }
+            """)!);
+        Assert.Contains(Compare(Clone(Released), current),
+            d => d.Contains("field 'SurveyMeta.extra' is new and required without a default", StringComparison.Ordinal));
+
+        ((JsonObject)fields.Single(f => (string?)f!["key"] == "extra")!)["default"] = "x";
+        Assert.Empty(Compare(Clone(Released), current));
     }
 }

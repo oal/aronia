@@ -94,7 +94,8 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
             foreach (var type in model.Types.Where(t => !t.ContainingAssembly.Name.Equals("Aronia.Abstractions", StringComparison.Ordinal) && Has(t, attribute) && !without.Contains(t))
                 .Where(t => !rendered.Any(r => ModelTypes.Is(t, r))).OrderBy(t => t.Name, StringComparer.Ordinal))
             {
-                context.ReportDiagnostic(Diagnostic.Create(NotRendered, type.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None, what, type.Name, consequence, name));
+                var location = type.Locations.FirstOrDefault(l => l.IsInSource && l.SourceTree is { } tree && context.Compilation.ContainsSyntaxTree(tree)) ?? Location.None;
+                context.ReportDiagnostic(Diagnostic.Create(NotRendered, location, what, type.Name, consequence, name));
             }
         }
     }

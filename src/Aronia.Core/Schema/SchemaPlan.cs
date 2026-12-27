@@ -227,13 +227,6 @@ public sealed record SchemaStep
     /// <summary>A rename's earlier key.</summary>
     public string? From { get; init; }
 
-    /// <summary>
-    /// A field step's reference or component types it stops accepting (after renames in the plan), separated by ", ";
-    /// empty when it doesn't narrow the list. A release check can tell which of them the released manifest had retired.
-    /// </summary>
-    [JsonIgnore]
-    public string StoppedAllowing { get; init; } = "";
-
     public required string Description { get; init; }
 
     /// <summary>Whether a front end built against the previous manifest keeps working (expand/contract).</summary>
@@ -1208,7 +1201,7 @@ public static class SchemaPlanner
                 steps.Add(Require(path, field) with { Object = obj.Name });
             }
             var changes = new List<string>();
-            var (safe, check, stopped) = PlanRules(old, field, renames, changes);
+            var (safe, check) = PlanRules(old, field, renames, changes);
             var (removes, adds) = PlanMembers(old, field, changes);
             safe &= !removes && !adds;
             check |= removes;
@@ -1224,7 +1217,6 @@ public static class SchemaPlanner
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AlterField, Object = obj.Name, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None, ChecksInside = writable,
-                    StoppedAllowing = stopped,
                     Description = Change(path, changes, check),
                 });
             }
@@ -1618,7 +1610,7 @@ public static class SchemaPlanner
         }
 
         var changes = new List<string>();
-        var (safe, check, stopped) = PlanRules(old, field, renames, changes);
+        var (safe, check) = PlanRules(old, field, renames, changes);
         PlanEnum(previous, owner, old, field, code, history, steps, changes, ref safe, ref check, ref rebuild);
         if (old.Object?.Name != field.Object?.Name ||
             (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
@@ -1632,7 +1624,6 @@ public static class SchemaPlanner
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
-                StoppedAllowing = stopped,
                 Description = Change(path, changes, check),
             });
         }
@@ -1866,11 +1857,10 @@ public static class SchemaPlanner
     /// The changes of a field's own rules, apart from its enum's members, the same in a type and in a plain object: whether front ends built
     /// against the previous manifest are safe, and whether published values can break the new ones.
     /// </summary>
-    private static (bool Safe, bool Check, string StoppedAllowing) PlanRules(FieldSchema old, FieldSchema field, Dictionary<string, string> renames, List<string> changes)
+    private static (bool Safe, bool Check) PlanRules(FieldSchema old, FieldSchema field, Dictionary<string, string> renames, List<string> changes)
     {
         var safe = true;
         var check = false;
-        var stopped = "";
         if (old.Required && !field.Required)
         {
             changes.Add("make it optional");
@@ -1907,7 +1897,6 @@ public static class SchemaPlanner
             changes.Add(removed.Count > 0 ? $"stop accepting {string.Join(", ", removed)}" : "accept more types");
             safe = false;
             check |= removed.Count > 0;
-            stopped = string.Join(", ", removed);
         }
         if (!Same(old.Manifest.Allow?.Nodes, field.Manifest.Allow?.Nodes) || !Same(old.Manifest.Allow?.Marks, field.Manifest.Allow?.Marks))
         {
@@ -1919,7 +1908,7 @@ public static class SchemaPlanner
         {
             changes.Add(permission);
         }
-        return (safe, check, stopped);
+        return (safe, check);
     }
 
     private static string? PermissionChange(FieldSchema old, FieldSchema field) =>

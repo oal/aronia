@@ -284,4 +284,30 @@ public sealed class SiteAnalyzerTests
             Assert.Contains(includedFound, d => d.Id == "ARN0034" && d.GetMessage(null).Contains("'EmailInput'", StringComparison.Ordinal));
         }
     }
+
+    [Fact]
+    public async Task Reports_a_type_from_a_live_compilation_reference_without_throwing()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        List<MetadataReference> refs = [.. GeneratorHarness.References, MetadataReference.CreateFromFile(typeof(Aronia.Reading.IncludeAttribute).Assembly.Location)];
+        var razor = CSharpCompilation.Create("Aronia.Razor", [CSharpSyntaxTree.ParseText(Razor, Options, cancellationToken: token)], refs, options);
+        using var razorDll = new MemoryStream();
+        Assert.Empty(razor.Emit(razorDll, cancellationToken: token).Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        refs.Add(MetadataReference.CreateFromImage(razorDll.ToArray()));
+
+        var model = CSharpCompilation.Create("Shop.Model", [CSharpSyntaxTree.ParseText(Model, Options, cancellationToken: token)], refs, options);
+        refs.Add(model.ToMetadataReference());
+
+        const string siteSource = """
+            using Aronia.Razor;
+            using Shop;
+            public sealed class ArticlePage : PageTemplate<Article>;
+            """;
+        var site = CSharpCompilation.Create("Shop.Site", [CSharpSyntaxTree.ParseText(siteSource, Options, cancellationToken: token)], refs, options);
+        Assert.Empty(site.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var found = await site.WithAnalyzers([new SiteAnalyzer()]).GetAnalyzerDiagnosticsAsync(token);
+        Assert.DoesNotContain(found, d => d.Id == "AD0001");
+        Assert.Contains(found, d => d.Id == "ARN0034" && d.GetMessage(null).Contains("'Landing'", StringComparison.Ordinal));
+    }
 }
