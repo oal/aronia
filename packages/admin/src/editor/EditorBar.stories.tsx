@@ -88,5 +88,5 @@ export const WithOthers: Story = {
   parameters: { workingIn: changesets.april },
 };
 
-/** On a phone: the modes on a row over the bar, the state and the quieter buttons as icons. */
+/** On a phone: one line, with the modes as one button and the rest in the "…" menu. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };

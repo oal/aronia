@@ -483,7 +483,8 @@ describe("the drawer", () => {
 
 describe("the bar", () => {
   it("lays itself out by its width in the text's size", () => {
-    expect([1440, 1408, 1407, 1120, 1119, 830, 820, 390, 288, 287].map((px) => barSize(px / 16))).toEqual(["wide", "wide", "medium", "medium", "rows", "rows", "phone", "phone", "phone", "tight"]);
+    expect([1440, 1408, 1407, 1120, 1119, 830, 820, 608, 607, 390, 368, 367, 320, 288, 287].map((px) => barSize(px / 16))).toEqual(["wide", "wide", "medium", "medium", "rows", "rows", "small", "small", "phone", "phone", "phone", "narrow", "narrow", "narrow", "tight"]);
+    expect(barSize(932 / 16, true), "a phone on its side has one row").toBe("small");
   });
 
   it("offers Publish for changes, says there is nothing to publish without, and goes to what stops it", async () => {

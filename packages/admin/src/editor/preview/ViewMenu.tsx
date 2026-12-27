@@ -24,89 +24,99 @@ export interface ViewMenuProps {
   onOpenTab: (() => void) | null;
 }
 
-export function ViewMenu({ device, onDevice, small = false, scale, pages = [], chosen = null, onPage, onReload, onOpenTab }: ViewMenuProps) {
+/** The menu's items, also in a phone's "…" menu. */
+export function ViewItems({ device, onDevice, small = false, scale, pages = [], chosen = null, onPage, onReload, onOpenTab }: ViewMenuProps) {
   const { t } = useI18n();
-  const names: Record<DeviceWidth, string> = { desktop: small ? t("preview.device.window") : t("preview.device.desktop"), tablet: t("preview.device.tablet"), phone: t("preview.device.phone") };
-  const icon = small && device === "desktop" ? "phone" : ICONS[device];
+  const names = useWidthNames(small);
   const first = (keys: Selection): string | null => (keys === "all" ? null : ([...keys][0] as string | undefined) ?? null);
+  return (
+    <>
+      <MenuSection
+        className="menu-section"
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[device]}
+        onSelectionChange={(keys) => {
+          const next = first(keys);
+          if (next === "desktop" || next === "tablet" || next === "phone") onDevice(next);
+        }}
+      >
+        <Header className="menu-header">
+          <span className="menu-header-name">{t("preview.device")}</span>
+          {scale ? (
+            <span className="menu-header-detail" data-testid="preview-scale">
+              {scale}
+            </span>
+          ) : null}
+        </Header>
+        {(["desktop", "tablet", "phone"] as const).map((id) => (
+          <MenuItem key={id} id={id} className="menu-item" textValue={names[id]} data-testid={`preview-device-${id}`}>
+            <Icon name={id === device ? "check" : id === "desktop" && small ? "phone" : ICONS[id]} />
+            <span className="menu-item-text">{names[id]}</span>
+          </MenuItem>
+        ))}
+      </MenuSection>
+      {pages.length > 0 && onPage ? (
+        <>
+          <Separator className="menu-separator" />
+          <MenuSection
+            className="menu-section"
+            selectionMode="single"
+            selectedKeys={chosen === null ? [] : [`page:${chosen}`]}
+            onSelectionChange={(keys) => {
+              const next = first(keys);
+              if (next?.startsWith("page:")) onPage(next.slice("page:".length));
+            }}
+          >
+            <Header className="menu-header">
+              <span className="menu-header-name">{t("preview.uses.title")}</span>
+            </Header>
+            {pages.slice(0, MOST_PAGES).map((page) => (
+              <MenuItem key={page.id} id={`page:${page.path}`} className="menu-item" textValue={page.title}>
+                <Icon name={page.path === chosen ? "check" : "file"} />
+                <span className="menu-item-text">{page.title}</span>
+              </MenuItem>
+            ))}
+          </MenuSection>
+          {pages.length > 1 && chosen !== null ? (
+            <MenuItem id="pages" className="menu-item" textValue={t("preview.uses.back")} onAction={() => onPage(null)} data-testid="preview-other-pages">
+              <Icon name="list" />
+              <span className="menu-item-text">{t("preview.uses.back")}</span>
+            </MenuItem>
+          ) : null}
+        </>
+      ) : null}
+      <Separator className="menu-separator" />
+      <MenuItem id="reload" onAction={() => onReload?.()} className="menu-item" textValue={t("preview.reload")} isDisabled={onReload === null} data-testid="preview-reload">
+        <Icon name="reload" />
+        <span className="menu-item-text">{t("preview.reload")}</span>
+      </MenuItem>
+      <MenuItem id="tab" onAction={() => onOpenTab?.()} className="menu-item" textValue={t("preview.openTab")} isDisabled={onOpenTab === null} data-testid="preview-open-tab">
+        <Icon name="external" />
+        <span className="menu-item-text">{t("preview.openTab")}</span>
+      </MenuItem>
+    </>
+  );
+}
+
+function useWidthNames(small: boolean): Record<DeviceWidth, string> {
+  const { t } = useI18n();
+  return { desktop: small ? t("preview.device.window") : t("preview.device.desktop"), tablet: t("preview.device.tablet"), phone: t("preview.device.phone") };
+}
+
+export function ViewMenu(props: ViewMenuProps) {
+  const { device, small = false } = props;
+  const { t } = useI18n();
+  const names = useWidthNames(small);
+  const icon = small && device === "desktop" ? "phone" : ICONS[device];
   return (
     <MenuTrigger>
       <AriaButton className="bar-button bar-icon-button" aria-label={t("preview.view", { width: names[device] })} data-testid="preview-view" data-device={device}>
         <Icon name={icon} />
       </AriaButton>
       <Popover className="popover menu-popover" placement="top" offset={8}>
-        <Menu
-          className="menu"
-          aria-label={t("preview.viewMenu")}
-          onAction={(key) => {
-            if (key === "reload") onReload?.();
-            else if (key === "tab") onOpenTab?.();
-          }}
-        >
-          <MenuSection
-            className="menu-section"
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[device]}
-            onSelectionChange={(keys) => {
-              const next = first(keys);
-              if (next === "desktop" || next === "tablet" || next === "phone") onDevice(next);
-            }}
-          >
-            <Header className="menu-header">
-              <span className="menu-header-name">{t("preview.device")}</span>
-              {scale ? (
-                <span className="menu-header-detail" data-testid="preview-scale">
-                  {scale}
-                </span>
-              ) : null}
-            </Header>
-            {(["desktop", "tablet", "phone"] as const).map((id) => (
-              <MenuItem key={id} id={id} className="menu-item" textValue={names[id]} data-testid={`preview-device-${id}`}>
-                <Icon name={id === device ? "check" : id === "desktop" && small ? "phone" : ICONS[id]} />
-                <span className="menu-item-text">{names[id]}</span>
-              </MenuItem>
-            ))}
-          </MenuSection>
-          {pages.length > 0 && onPage ? (
-            <>
-              <Separator className="menu-separator" />
-              <MenuSection
-                className="menu-section"
-                selectionMode="single"
-                selectedKeys={chosen === null ? [] : [`page:${chosen}`]}
-                onSelectionChange={(keys) => {
-                  const next = first(keys);
-                  if (next?.startsWith("page:")) onPage(next.slice("page:".length));
-                }}
-              >
-                <Header className="menu-header">
-                  <span className="menu-header-name">{t("preview.uses.title")}</span>
-                </Header>
-                {pages.slice(0, MOST_PAGES).map((page) => (
-                  <MenuItem key={page.id} id={`page:${page.path}`} className="menu-item" textValue={page.title}>
-                    <Icon name={page.path === chosen ? "check" : "file"} />
-                    <span className="menu-item-text">{page.title}</span>
-                  </MenuItem>
-                ))}
-              </MenuSection>
-              {pages.length > 1 && chosen !== null ? (
-                <MenuItem id="pages" className="menu-item" textValue={t("preview.uses.back")} onAction={() => onPage(null)} data-testid="preview-other-pages">
-                  <Icon name="list" />
-                  <span className="menu-item-text">{t("preview.uses.back")}</span>
-                </MenuItem>
-              ) : null}
-            </>
-          ) : null}
-          <Separator className="menu-separator" />
-          <MenuItem id="reload" className="menu-item" textValue={t("preview.reload")} isDisabled={onReload === null} data-testid="preview-reload">
-            <Icon name="reload" />
-            <span className="menu-item-text">{t("preview.reload")}</span>
-          </MenuItem>
-          <MenuItem id="tab" className="menu-item" textValue={t("preview.openTab")} isDisabled={onOpenTab === null} data-testid="preview-open-tab">
-            <Icon name="external" />
-            <span className="menu-item-text">{t("preview.openTab")}</span>
-          </MenuItem>
+        <Menu className="menu" aria-label={t("preview.viewMenu")}>
+          <ViewItems {...props} />
         </Menu>
       </Popover>
     </MenuTrigger>

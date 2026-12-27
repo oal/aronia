@@ -1,7 +1,7 @@
 // What a page tells the frame (components/Shell.tsx): its place, as the bar's steps; what it puts in the bar: its modes,
 // its save state and its main action; and what it puts at the top of the panel's Site or Today tab; and the entry it shows. The elements it fills
 // are the frame's own, so a page keeps its state and its handlers.
-import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { PanelTab } from "../model/panel.js";
 import type { SectionPath } from "./sections.js";
@@ -51,7 +51,11 @@ export interface PagePanel {
 
 const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, picked: () => {} };
 
+/** How the bar lays itself out, by how much text fits in it (Bar.tsx). */
+export type BarSize = "wide" | "medium" | "rows" | "small" | "phone" | "narrow" | "tight";
+
 export interface ShellControls {
+  barSize: BarSize;
   /** The entry on the stage, with its title as its form has it (null as it leaves). */
   setStaged: (staged: Staged | null) => void;
   setStagedTitle: (title: string | null) => void;
@@ -61,7 +65,7 @@ export interface ShellControls {
   panel: PagePanel;
 }
 
-export const ShellContext = createContext<ShellControls>({ setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL });
+export const ShellContext = createContext<ShellControls>({ barSize: "wide", setStaged: () => {}, setStagedTitle: () => {}, setCrumbs: () => {}, slots: NO_SLOTS, panel: NO_PANEL });
 
 /** The entry on the stage, and apart from it its title, which changes with every keystroke: only what shows it is drawn again. */
 export const StagedContext = createContext<Staged | null>(null);
@@ -119,6 +123,16 @@ export function BarSlot({ place, children }: { place: BarPlace; children: ReactN
 export function PanelSlot({ place, children }: { place: PanelPlace; children: ReactNode }) {
   const slot = useContext(ShellContext).slots[place];
   return slot ? createPortal(children, slot) : null;
+}
+
+/**
+ * A phone's bar, or null where there is more room: one line with the page's name, one main action and the rest in its "…"
+ * menu. `modes` says whether the page's modes fit in it as one control (a phone on its side), or as one button.
+ */
+export function useCompactBar(): { modes: boolean } | null {
+  const { barSize } = useContext(ShellContext);
+  const compact = barSize !== "wide" && barSize !== "medium" && barSize !== "rows";
+  return useMemo(() => (compact ? { modes: barSize === "small" } : null), [compact, barSize]);
 }
 
 /** The frame's panel, with `tab` shown for as long as the calling page is there (over the page it stays closed until it is opened). */

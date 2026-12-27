@@ -8,9 +8,11 @@ import { useI18n } from "../i18n/i18n.js";
 import type { PanelTab } from "../model/panel.js";
 import { Bar } from "./Bar.js";
 import { useFindKey } from "./CommandPalette.js";
-import { NO_SLOTS, ShellContext, StagedContext, StagedTitleContext, type BarPlace, type Crumb, type PanelPlace, type Slots, type Staged } from "./frame.js";
+import { NO_SLOTS, ShellContext, StagedContext, StagedTitleContext, type BarPlace, type BarSize, type Crumb, type PanelPlace, type Slots, type Staged } from "./frame.js";
+import { useWaiting } from "../pages/today/reads.js";
 import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
 import { Icon } from "./icons.js";
+import { useKeyboardRoom } from "./keyboard.js";
 import { SignOutProblem, useSignOut } from "./PersonMenu.js";
 import { SECTIONS } from "./sections.js";
 import { Button } from "./ui.js";
@@ -47,6 +49,9 @@ export function Frame({ children }: { children: ReactNode }) {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   const { slots, slotRef } = useSlots();
+  const [barSize, setBarSize] = useState<BarSize>("wide");
+  useKeyboardRoom();
+  const waiting = useWaiting(true);
   const find = useFindKey(panel);
   const assistant = useAssistantIfAny();
   const waits = assistant?.waits ?? null;
@@ -107,7 +112,7 @@ export function Frame({ children }: { children: ReactNode }) {
     requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
   }, []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked } }), [slots, shownTab, lend, show, picked]);
+  const controls = useMemo(() => ({ barSize, setCrumbs, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked } }), [barSize, slots, shownTab, lend, show, picked]);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
@@ -117,7 +122,7 @@ export function Frame({ children }: { children: ReactNode }) {
         <div className="app-body">
           <StagedContext.Provider value={staged}>
             <StagedTitleContext.Provider value={stagedTitle}>
-              <FramePanel ref={panelRef} panel={panel} owner={owner} onClose={close} onPick={picked} find={find} slotRef={slotRef} />
+              <FramePanel ref={panelRef} panel={panel} waiting={waiting} owner={owner} onClose={close} onPick={picked} find={find} slotRef={slotRef} />
             </StagedTitleContext.Provider>
           </StagedContext.Provider>
           {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
@@ -125,7 +130,7 @@ export function Frame({ children }: { children: ReactNode }) {
             {children}
           </Stage>
         </div>
-        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} slotRef={slotRef} />
+        <Bar ref={barRef} crumbs={trail} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
         {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
         <div className="visually-hidden" role="status" data-testid="assistant-waits">
           {waitsWords}
