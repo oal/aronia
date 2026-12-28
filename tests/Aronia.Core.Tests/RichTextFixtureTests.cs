@@ -272,14 +272,55 @@ public sealed class RichTextFixtureTests
     /// <summary>
     /// <c>html-input/adversarial/cases.json</c>: hostile HTML up to the <c>$html</c> limit built from repeated parts. Each
     /// parses (or is refused as too large) in time linear in its size (at most <c>maxGrowth</c> times as long as the input
-    /// with every repeat count quartered), under the ceiling, and stays within the validator's depth.
+    /// with every repeat count quartered), under the ceiling.
     /// </summary>
     [Theory]
     [MemberData(nameof(HtmlAdversarialCases))]
+    [Trait("Timing", "true")]
     public void Parses_the_adversarial_html_in_bounded_time(string name)
     {
+        var run = RunHtmlAdversarial(name);
+        Assert.True(run.BestMilliseconds < (int)run.Fixtures["maxMilliseconds"]!, $"{name} took {run.BestMilliseconds:F0} ms");
+        var growth = run.BestMilliseconds / Math.Max(run.BestQuarterMilliseconds, 5);
+        Assert.True(growth <= (double)run.Fixtures["maxGrowth"]!,
+            $"{name} took {run.BestMilliseconds:F0} ms, {growth:F1} times as long as at a quarter of its size ({run.BestQuarterMilliseconds:F0} ms): not linear");
+    }
+
+    /// <summary>
+    /// Each of the same hostile HTML inputs allocates in linear proportion to its size (at most <c>maxGrowth</c> times as much
+    /// as the input with every repeat count quartered), stays within the ceiling and the validator's depth, and is parsed or
+    /// refused as too large.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HtmlAdversarialCases))]
+    public void Parses_the_adversarial_html_with_linear_allocations(string name)
+    {
+        var run = RunHtmlAdversarial(name);
+        Assert.True(run.BestBytes < (long)run.Fixtures["maxAllocatedBytes"]!, $"{name} allocated {run.BestBytes:N0} bytes");
+        var byteGrowth = (double)run.BestBytes / Math.Max(run.BestQuarterBytes, 4096);
+        Assert.True(byteGrowth <= (double)run.Fixtures["maxGrowth"]!,
+            $"{name} allocated {run.BestBytes:N0} bytes, {byteGrowth:F1} times as much as at a quarter of its size ({run.BestQuarterBytes:N0} bytes): not linear");
+        if ((string?)run.Fixture["error"] == "tooLarge")
+        {
+            Assert.Null(run.Result);
+            return;
+        }
+        Assert.NotNull(run.Result);
+        Assert.Equal((int)run.Fixture["blocks"]!, run.Result.Document["content"]!.AsArray().Count);
+        Assert.Equal((int)run.Fixture["depth"]!, Depth(run.Result.Document));
+        Assert.True(Depth(run.Result.Document) <= RichTextValidator.MaxDepth);
+        Assert.Equal(run.Fixture["unsupported"]!.AsArray().Select(u => (string)u!), run.Result.Unsupported);
+        Assert.True(run.Result.Issues.Count <= Html.MaxIssues);
+        RichTextValidator.Validate("body", run.Result.Document);
+    }
+
+    private sealed record HtmlAdversarialRun(JsonObject Fixture, JsonObject Fixtures, HtmlResult? Result, double BestMilliseconds,
+        double BestQuarterMilliseconds, long BestBytes, long BestQuarterBytes);
+
+    private static HtmlAdversarialRun RunHtmlAdversarial(string name)
+    {
         var fixtures = Load("html-input/adversarial", "cases");
-        var fixture = fixtures["cases"]!.AsArray().Single(c => (string)c!["name"]! == name)!;
+        var fixture = fixtures["cases"]!.AsArray().Single(c => (string)c!["name"]! == name)!.AsObject();
         string Build(int divisor)
         {
             if (fixture["attributes"] is JsonValue attributes)
@@ -335,26 +376,7 @@ public sealed class RichTextFixtureTests
             bestQuarter = Math.Min(bestQuarter, quartered.Milliseconds);
             bestQuarterBytes = Math.Min(bestQuarterBytes, quartered.Bytes);
         }
-        Assert.True(best < (int)fixtures["maxMilliseconds"]!, $"{name} took {best:F0} ms");
-        var growth = best / Math.Max(bestQuarter, 5);
-        Assert.True(growth <= (double)fixtures["maxGrowth"]!,
-            $"{name} took {best:F0} ms, {growth:F1} times as long as at a quarter of its size ({bestQuarter:F0} ms): not linear");
-        Assert.True(bestBytes < (long)fixtures["maxAllocatedBytes"]!, $"{name} allocated {bestBytes:N0} bytes");
-        var byteGrowth = (double)bestBytes / Math.Max(bestQuarterBytes, 4096);
-        Assert.True(byteGrowth <= (double)fixtures["maxGrowth"]!,
-            $"{name} allocated {bestBytes:N0} bytes, {byteGrowth:F1} times as much as at a quarter of its size ({bestQuarterBytes:N0} bytes): not linear");
-        if ((string?)fixture["error"] == "tooLarge")
-        {
-            Assert.Null(result);
-            return;
-        }
-        Assert.NotNull(result);
-        Assert.Equal((int)fixture["blocks"]!, result.Document["content"]!.AsArray().Count);
-        Assert.Equal((int)fixture["depth"]!, Depth(result.Document));
-        Assert.True(Depth(result.Document) <= RichTextValidator.MaxDepth);
-        Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
-        Assert.True(result.Issues.Count <= Html.MaxIssues);
-        RichTextValidator.Validate("body", result.Document);
+        return new HtmlAdversarialRun(fixture, fixtures, result, best, bestQuarter, bestBytes, bestQuarterBytes);
     }
 
     private static int Depth(JsonObject node)

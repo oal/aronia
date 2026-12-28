@@ -47,8 +47,11 @@ public sealed class PlanExportFaultTests
     private static string TranslationWarning(string kind, string id, string locale) =>
         $"The {kind} {id} has a '{locale}' translation that the plan doesn't make.";
 
+    private static List<string> Warnings(CliRun run) =>
+        [.. (run.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [])];
+
     private static List<string> TranslationWarnings(CliRun run) =>
-        [.. (run.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? []).Where(w => w.Contains("translation", StringComparison.Ordinal))];
+        [.. Warnings(run).Where(w => w.Contains("translation", StringComparison.Ordinal))];
 
     private static List<string> Locales(JsonNode entry) =>
         [.. entry["sys"]?["locales"]?.AsArray().Select(l => (string)l!) ?? []];
@@ -2147,5 +2150,324 @@ public sealed class PlanExportFaultTests
         (await cli.RunAsync("export", "--into", plan)).Ok();
 
         Assert.Equal(written, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    private static string FieldsText(JsonNode entry) => Stable(entry["fields"]);
+
+    private static string Stable(JsonNode? node) => StableNode(node)?.ToJsonString() ?? "null";
+
+    private static JsonNode? StableNode(JsonNode? node) => node switch
+    {
+        JsonObject obj => new JsonObject(obj.Where(p => p.Key != "key").Select(p => KeyValuePair.Create(p.Key, StableNode(p.Value)))),
+        JsonArray array => new JsonArray([.. array.Select(StableNode)]),
+        _ => node?.DeepClone(),
+    };
+
+    private static string Ref(string form, string assetId, string dotSha) => form switch
+    {
+        "id" => assetId,
+        "other-spelling" => assetId.Replace("-", "", StringComparison.Ordinal).ToUpperInvariant(),
+        "id-object" => $"{{ id: {assetId} }}",
+        "key-asset" => $"{{ $key: \"asset:{dotSha}\" }}",
+        "nested" => $"{{ $key: \"asset:{dotSha}\" }}",
+        _ => throw new ArgumentOutOfRangeException(nameof(form)),
+    };
+
+    private static string DocsRefArticle(string key, string form, string assetId, string dotSha)
+    {
+        if (form != "nested")
+        {
+            return DocsArticle(key, "en", Ref(form, assetId, dotSha));
+        }
+        var nested = $$"""{ type: hero, fields: { headline: Nested, background: {{Ref("key-asset", assetId, dotSha)}} } }""";
+        return $"  - create: article\n    key: {key}\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-03, author: {{ $key: kari }}, feature: {nested} }}\n";
+    }
+
+    [Theory]
+    [InlineData("lost")]
+    [InlineData("reverted")]
+    [InlineData("set-step")]
+    public async Task A_partial_export_that_takes_away_an_images_last_writer_keeps_the_sites_value(string shape)
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var steps = shape switch
+        {
+            "lost" => Page("front") + Journal
+                + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+                + Article("two", """{ $asset: "@files/dot.png" }"""),
+            "reverted" => Page("front") + Journal
+                + Article("one", """{ $asset: "@files/dot.png", alt: First }""")
+                + Article("two", """{ $asset: "@files/dot.png", alt: Second }"""),
+            "set-step" => Page("front") + Journal
+                + "  - create: article\n    key: one\n    site: main\n    fields: { slug: one, heading: one, publishedOn: 2026-01-02 }\n"
+                + "  - set: { $key: one }\n    locale: en\n    fields: { hero: { $asset: \"@files/dot.png\", alt: Dot } }\n"
+                + Article("two", """{ $asset: "@files/dot.png" }"""),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+        };
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        await ApplyAndPublishAsync(cli, plan);
+        var edited = shape == "reverted" ? Id("two") : Id("one");
+        await UpdateAsync(cli, edited, new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", edited);
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [asset] = FieldsText(await GetAsync(cli, asset)),
+            [Id("one")] = FieldsText(await GetAsync(cli, Id("one"))),
+            [Id("two")] = FieldsText(await GetAsync(cli, Id("two"))),
+        };
+        var beforeExport = await File.ReadAllTextAsync(plan, Ct);
+        var export = (await cli.RunAsync("export", edited, "--into", plan)).Ok();
+        Assert.Empty(Warnings(export));
+        Assert.NotEqual(beforeExport, await File.ReadAllTextAsync(plan, Ct));
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        foreach (var (id, fields) in expected)
+        {
+            Assert.Equal(fields, FieldsText(await GetAsync(to, id)));
+        }
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("other-spelling")]
+    [InlineData("id-object")]
+    [InlineData("key-asset")]
+    [InlineData("nested")]
+    public async Task A_partial_export_that_takes_away_the_asset_value_a_remaining_reference_names_gives_the_image_its_own_step(string form)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var asset = AssetId(dot);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + DocsRefArticle("two", form, asset, Sha(dot))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [asset] = FieldsText(await GetAsync(cli, asset)),
+            [Id("one")] = FieldsText(await GetAsync(cli, Id("one"))),
+            [Id("two")] = FieldsText(await GetAsync(cli, Id("two"))),
+        };
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        foreach (var (id, fields) in expected)
+        {
+            Assert.Equal(fields, FieldsText(await GetAsync(to, id)));
+        }
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("other-spelling")]
+    [InlineData("id-object")]
+    [InlineData("key-asset")]
+    [InlineData("nested")]
+    public async Task A_partial_export_of_the_entry_that_let_go_of_an_image_named_by_any_reference_still_makes_it(string form)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var asset = AssetId(dot);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png" }""")
+            + DocsRefArticle("two", form, asset, Sha(dot))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [asset] = FieldsText(await GetAsync(cli, asset)),
+            [Id("one")] = FieldsText(await GetAsync(cli, Id("one"))),
+            [Id("two")] = FieldsText(await GetAsync(cli, Id("two"))),
+        };
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain(Warnings(export), w => w.Contains("No step of the plan makes or names", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        foreach (var (id, fields) in expected)
+        {
+            Assert.Equal(fields, FieldsText(await GetAsync(to, id)));
+        }
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("other-spelling")]
+    [InlineData("id-object")]
+    [InlineData("key-asset")]
+    [InlineData("nested")]
+    public async Task A_full_export_makes_an_image_named_by_any_reference_before_a_later_maker_that_replaces_the_first(string form)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var asset = AssetId(dot);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png" }""")
+            + DocsRefArticle("two", form, asset, Sha(dot))
+            + DocsArticle("three", "en", """{ $asset: "@files/dot.png", caption: T }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [asset] = FieldsText(await GetAsync(cli, asset)),
+            [Id("one")] = FieldsText(await GetAsync(cli, Id("one"))),
+            [Id("two")] = FieldsText(await GetAsync(cli, Id("two"))),
+            [Id("three")] = FieldsText(await GetAsync(cli, Id("three"))),
+        };
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        foreach (var (id, fields) in expected)
+        {
+            Assert.Equal(fields, FieldsText(await GetAsync(to, id)));
+        }
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_partial_export_that_takes_away_an_earlier_writer_leaves_the_image_untouched()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: First }""")
+            + Article("two", """{ $asset: "@files/dot.png", alt: Second }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, asset, new JsonObject { ["alt"] = "Edited" });
+        await ConfirmedAsync(cli, "publish", asset);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var two = steps.Single(s => (string?)s["key"] == "two");
+        Assert.Equal("Second", (string?)two["fields"]!["hero"]!["alt"]);
+        Assert.DoesNotContain(steps, s => (string?)s["create"] == "image");
+    }
+
+    [Fact]
+    public async Task A_partial_export_leaves_an_unrelated_image_untouched()
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var two = AssetId(Convert.FromBase64String(Png2));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", """{ $asset: "@files/two.png", alt: Two }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, two, new JsonObject { ["alt"] = "Edited" });
+        await ConfirmedAsync(cli, "publish", two);
+        var before = await SnapshotAsync(folder);
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        AssertSameFiles(before, await SnapshotAsync(folder), "partial export of an unrelated image");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unchanged_export_into_leaves_the_plan_and_its_files_byte_for_byte(bool full)
+    {
+        await using var source = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + Article("two", """{ $asset: "@files/dot.png" }""")));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await SnapshotAsync(folder);
+
+        if (full)
+        {
+            (await cli.RunAsync("export", "--into", plan)).Ok();
+        }
+        else
+        {
+            (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+        }
+
+        AssertSameFiles(before, await SnapshotAsync(folder), full ? "unchanged full export" : "unchanged partial export");
+        await NothingChangesAsync(cli, plan);
+    }
+
+    // A key is a name, even when its text looks like the image's id.
+    [Theory]
+    [InlineData("reference")]
+    [InlineData("step")]
+    public async Task A_key_whose_text_is_an_images_id_does_not_name_the_image(string shape)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var other = DocsArticle("other", "en", "null");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + (shape == "step" ? other.Replace("key: other", $"key: \"{asset}\"", StringComparison.Ordinal)
+                : other.Replace("key: other", $"key: other\n    id: {Id(asset)}", StringComparison.Ordinal))
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + (shape == "step" ? "" : DocsArticle("two", "en", $"null, related: {{ $key: \"{asset}\" }}"))));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image");
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
     }
 }
