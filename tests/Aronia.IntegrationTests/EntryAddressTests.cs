@@ -181,6 +181,34 @@ public sealed class EntryAddressTests
         Assert.Equal((article, "/en/draft"), ((string?)hit["id"], (string?)hit["address"]));
     }
 
+    /// <summary>The slug itself, and a field the route is made of (<c>/{publishedOn:yyyy}/{slug}</c>).</summary>
+    [Theory]
+    [InlineData("slug")]
+    [InlineData("publishedOn")]
+    public async Task An_actor_that_withholds_personal_data_is_told_no_drafted_address_made_of_it(string personal)
+    {
+        await using var host = await Routes.StartAsync();
+        await MountedAsync(host);
+        await OlderHostTests.ApplyNewerAsync(host, m => OlderHostTests.Field(m, "story", personal)["personalData"] = true);
+        var drafted = Guid.Parse(await Entries.CreateAsync(host, Routes.Story("drafted")));
+        var known = Guid.Parse(await Entries.CreateAndPublishAsync(host, Routes.Story("known")));
+        var executor = host.Services.GetRequiredService<OperationExecutor>();
+        async Task<(string? Read, string? Listed)> ToldAsync(Guid entry, bool withholds)
+        {
+            var options = new ExecutionOptions(Actor.LocalDeveloper("test") with { WithholdsPersonalData = withholds });
+            var read = await executor.ExecuteAsync(new GetEntry { Entry = new EntryRef(entry) }, options, Ct);
+            var listed = await executor.ExecuteAsync(new FindEntries { Type = ["story"] }, options, Ct);
+            return (read.Sys.Address, listed.Items.Single(i => i.Id == entry).Address);
+        }
+
+        Assert.Equal(("/news/2027/drafted", "/news/2027/drafted"), await ToldAsync(drafted, withholds: false));
+        Assert.Equal((null, null), await ToldAsync(drafted, withholds: true));
+        // Where it is published is on the site for everyone.
+        Assert.Equal(("/news/2027/known", "/news/2027/known"), await ToldAsync(known, withholds: true));
+        (await Routes.SlugAsync(host, known.ToString(), "secret")).Expect(HttpStatusCode.OK);
+        Assert.Equal((null, null), await ToldAsync(known, withholds: true));
+    }
+
     [Fact]
     public async Task Someone_who_may_not_read_content_is_told_the_published_address_only()
     {

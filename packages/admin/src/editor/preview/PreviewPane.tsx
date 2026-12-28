@@ -29,7 +29,7 @@ import { typeLabel, type FormModel } from "../../model/form.js";
 import { addressOf, usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
+import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { useMediaQuery } from "./layout.js";
 import { ViewMenu, type ViewMenuProps } from "./ViewMenu.js";
@@ -182,6 +182,11 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     if (!routed && only !== null && chosen === null && carried === null && !listing) setChosen(only);
   }, [routed, only, chosen, carried, listing]);
 
+  // The entry's address changed (its slug, a section above it): its page loads there, and goes to where the person had it.
+  const at = useRef<{ target: string; own: string | null; moved: boolean; scroll: ScrollPosition | null }>({ target: targetKey, own, moved: false, scroll: null });
+  if (at.current.target !== targetKey) at.current = { target: targetKey, own, moved: false, scroll: null };
+  else if (at.current.own !== own) at.current = { ...at.current, moved: at.current.own !== null && own !== null && chosen === null, own };
+
   const start = chosen ?? (own !== null ? sitePath(own) : null) ?? carried;
   const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
   const homeRef = useRef<() => void>(() => undefined);
@@ -198,7 +203,15 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
       onFollow?.(place, homeRef.current);
     },
     onNowhere: setAway,
+    onScroll: (scroll) => {
+      at.current.scroll = scroll;
+    },
     onShowing: (path, own) => {
+      // Asks the page to say where the person scrolls it.
+      channel.outline(null);
+      if (own && at.current.moved && at.current.scroll !== null) channel.scrollTo(at.current.scroll);
+      else if (!own) at.current.scroll = null;
+      at.current.moved = false;
       setShowingNow(path);
       onShown?.(!own && showingNow !== null && !samePath(path, showingNow));
     },
@@ -239,8 +252,8 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   } else if (routed && own === null && chosen === null) {
     body = (
       <div className="preview-state" data-testid="preview-no-address">
-        <EmptyState icon="preview" title={t("preview.noAddress.title")}>
-          <p>{t("preview.noAddress.text")}</p>
+        <EmptyState icon="preview" title={t(changeset === null ? "preview.noAddress.title" : "preview.noAddress.changeset.title")}>
+          <p>{t(changeset === null ? "preview.noAddress.text" : "preview.noAddress.changeset.text")}</p>
           <div className="buttons">
             {onFields ? (
               <Button variant="primary" onPress={onFields}>

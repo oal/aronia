@@ -5,6 +5,7 @@
 // person navigates to inside the frame is resolved in the token's stack and the editor follows it, the frame kept. The
 // site is drawn at a device's width and scaled to fit. The stage holds no rule: the token, the site and the core decide.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ADDRESS_WAIT_MS } from "../src/editor/preview/pageEdits.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, fromMenu, keepDrawer, renderAt, type Call, type Json } from "./harness.js";
 import { markTarget } from "../src/editor/reveal.js";
@@ -123,10 +124,9 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     const path = pathOf(call);
     if (options.draft && path === `${BASE}/entries/${ID}`) {
       const page = article("en") as { [key: string]: Json };
-      const slug = (call.body as { set?: { slug?: string } } | null)?.set?.slug;
       if (call.method === "GET") return { status: 200, body: asDrafted(page, options.draft.address) };
       revision++;
-      return { status: 200, body: { entry: asDrafted({ ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), slug: slug ?? "hello" } }, slug ? `/news/2026/${slug}` : options.draft.address), warnings: [] } };
+      return { status: 200, body: { entry: asDrafted({ ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...(written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) }) } }, typeof written["slug"] === "string" ? `/news/2026/${written["slug"]}` : options.draft.address), warnings: [] } };
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       if (options.refuse?.()) {
@@ -703,6 +703,34 @@ describe("the preview pane", () => {
     cleanup();
     await open(host({ draft: { address: null } }));
     expect(await screen.findByTestId("preview-no-address")).toBeTruthy();
+  });
+
+  it("stays where it is while the heading its slug is made from is typed on the page, then goes to the new address, scrolled as it was", async () => {
+    const fake = host({ draft: { address: "/news/2026/hello" } });
+    await open(fake);
+    const first = await frame();
+    const shown = async () => new URL((await frame()).src).searchParams.get("path");
+    const features = ["stega", "patch", "edit", "compare"];
+    fromSite(first, { type: "aronia:ready", version: 2, path: "/news/2026/hello", features });
+    await waitFor(() => expect(siteOf(first).postMessage.mock.calls.some(([m]) => (m as { type: string }).type === "aronia:fields")).toBe(true));
+    const anchors = [{ entry: ID, path: "summary", occurrence: 0, text: null, offset: 12, height: 40 }];
+    fromSite(first, { type: "aronia:scroll", version: 2, anchors, ratio: 0.5 });
+    const edit = (phase: string, value: string) => fromSite(first, { type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+    const saved = (heading: string, slug: string) => waitFor(() => expect(fake.calls.filter((c) => c.method === "PATCH").at(-1)?.body).toMatchObject({ set: { heading, slug } }), { timeout: 5_000 });
+    edit("start", "Hello");
+    edit("input", "Hello one");
+    await saved("Hello one", "hello-one");
+    // Longer than a changed address waits once nothing is open.
+    await new Promise((r) => setTimeout(r, ADDRESS_WAIT_MS + 500));
+    expect(await shown()).toBe("/news/2026/hello");
+    edit("input", "Hello one two");
+    await saved("Hello one two", "hello-one-two");
+    edit("commit", "Hello one two");
+    await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-one-two"), { timeout: 5_000 });
+    const next = await frame();
+    fromSite(next, { type: "aronia:ready", version: 2, path: "/news/2026/hello-one-two", features });
+    expect(siteOf(next).postMessage.mock.calls.map(([m]) => m)).toContainEqual({ type: "aronia:scrollTo", version: 2, anchors, ratio: 0.5 });
+    expect(fake.calls.filter((c) => c.method === "PATCH").at(-1)?.body).toMatchObject({ set: { heading: "Hello one two" } });
   });
 
   it("lays the drawer over the page on a phone: closed each time, the page inert behind it, Escape back to the button", async () => {

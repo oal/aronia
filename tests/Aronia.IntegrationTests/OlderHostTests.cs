@@ -16,7 +16,7 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class OlderHostTests
 {
-    private static JsonObject Field(JsonObject manifest, string type, string key) =>
+    internal static JsonObject Field(JsonObject manifest, string type, string key) =>
         (JsonObject)SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
 
     internal static void Rename(JsonObject manifest, string type, string from, string to)

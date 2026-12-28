@@ -91,7 +91,6 @@ export interface SignedIn {
   signedIn?: Promise<unknown>;
 }
 
-/** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
 /** Entries and summaries with an address where the handler gives none: the one they are published at, as a page whose drafts don't move it has. */
 export function withAddresses(body: Json): Json {
   if (Array.isArray(body)) return body.map(withAddresses);
@@ -100,6 +99,7 @@ export function withAddresses(body: Json): Json {
   return "url" in out && "locales" in out && "title" in out && !("address" in out) && !("depth" in out) ? { ...out, address: out["url"]! } : out;
 }
 
+/** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
 export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = {}) {
   const handle = publishingTogether(answers);
   const calls: Call[] = [];
