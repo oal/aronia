@@ -511,10 +511,10 @@ public interface IPlatformStore
     /// Records the hash each entry of a sync changeset gone to review will have once it publishes (replacing what was
     /// recorded for the source before), so the sync after a person publishes it takes them as the bases.
     /// </summary>
-    ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct);
+    ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct);
 
-    /// <summary>The bases recorded for <paramref name="changeset"/> when it went to review (empty when none were).</summary>
-    ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct);
+    /// <summary>The hashes recorded for <paramref name="changeset"/> when it went to review (empty when none were).</summary>
+    ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct);
 
     /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
     ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
