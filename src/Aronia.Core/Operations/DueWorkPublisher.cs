@@ -9,6 +9,7 @@ using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
+using Aronia.Sync;
 
 namespace Aronia.Operations;
 
@@ -512,6 +513,7 @@ public sealed partial class DueWorkPublisher(
             await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
             await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
             var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct, parties: parties).ConfigureAwait(false);
+            await SyncApplier.RecordPublishedAsync(ctx, changeset, outcomes, ct).ConfigureAwait(false);
             await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
             var entries = publications

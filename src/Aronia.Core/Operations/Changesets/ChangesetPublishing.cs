@@ -7,6 +7,7 @@ using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
+using Aronia.Sync;
 
 namespace Aronia.Operations.Changesets;
 
@@ -667,6 +668,7 @@ internal static class ChangesetPublishing
         // Who sees it afterwards goes by the sites it had: read before the drafts that name them go.
         await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
         var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct).ConfigureAwait(false);
+        await SyncApplier.RecordPublishedAsync(ctx, changeset, outcomes, ct).ConfigureAwait(false);
         // Its derived routes go with the layer, under the lock whoever derives them holds (ADR 0022, #195).
         await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
