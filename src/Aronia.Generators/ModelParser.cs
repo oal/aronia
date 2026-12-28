@@ -3128,6 +3128,7 @@ internal static class ModelParser
         {
             getter = RedeclaredGetterKind.Other;
         }
+        var cannotTakeDefault = HasNoConstantDefault(accessor, kind) || (ownDefaultAttribute is null && !TakesDefault(accessor, itemAccessor));
         switch (getter)
         {
             case RedeclaredGetterKind.Backing:
@@ -3169,13 +3170,13 @@ internal static class ModelParser
                     return DefaultLookup.Found(fromAttribute);
                 }
                 // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
-                return baseLookup.Value is null && baseLookup.Problem is null && !HasNoConstantDefault(accessor, kind)
+                return baseLookup.Value is null && baseLookup.Problem is null && !cannotTakeDefault
                     ? baseLookup with { AdvisesDefaultAttribute = true }
                     : baseLookup;
 
             default:
-                // A kind without a constant default has no [Default] advice to give: keep the base's default as main did.
-                if (HasNoConstantDefault(accessor, kind))
+                // For a kind that can't take [Default], asking for one is no help: keep the base's default.
+                if (cannotTakeDefault)
                 {
                     if (baseField is not null)
                     {
@@ -3466,6 +3467,10 @@ internal static class ModelParser
             _ => null,
         };
     }
+
+    /// <summary>Whether <c>[Default(…)]</c> can name a value for the field: the kinds <see cref="DefaultFromValue"/> reads, and lists of them.</summary>
+    private static bool TakesDefault(string accessor, string? itemAccessor) =>
+        (accessor == "list" ? itemAccessor : accessor) is "string" or "slug" or "bool" or "int32" or "int64" or "double" or "decimal" or "enum";
 
     private static bool HasNoConstantDefault(string accessor, string kind) =>
         accessor == "object" || kind is "object" or "objects" ||

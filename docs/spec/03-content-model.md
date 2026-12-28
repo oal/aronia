@@ -855,9 +855,9 @@ them is a concept of its own: the manifest lists each content type with all of i
   only `base.X` records the base declaration's default by these rules through every level, ignores its initializer, and
   compares its own `[Default(…)]` with that default (`ARN0045` on a difference), accepted unchecked when the base's
   default wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records its own
-  `[Default(…)]` unchecked, and is `ARN0045` without one. A plain object, `Refs`, `Components` or rich text keeps the
-  base's default; required and nullable fields record none, without a message. A declaration without source (a library
-  or another project) keeps its effective `[Default(…)]`, else the C# default, with no new message; a partial property
+  `[Default(…)]` unchecked, and is `ARN0045` without one. A kind that can't have `[Default(…)]` (a plain object, `Refs`,
+  rich text or a date, say) keeps the base's default; required and nullable fields record none, without a message. A declaration without source (a library
+  or another project) keeps its effective `[Default(…)]`, else the C# default or an empty list, with no new message; a partial property
   has its getter in the implementation part and its initializer in either. A base's default is read only from its
   `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a
   non-backing getter or an unevaluable initializer leaves it unread. A constructor's assignment to a stored field isn't

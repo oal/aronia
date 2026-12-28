@@ -2108,10 +2108,16 @@ public sealed class OverriddenFieldsTests
     [Theory]
     [InlineData("RichText", "RichText.Empty")]
     [InlineData("Refs<Thing>", "[]")]
+    [InlineData("Components<IComponent>", "[]")]
     [InlineData("Settings", "new()")]
     public void A_kind_without_a_constant_default_keeps_the_nearest_base_default_and_gets_no_Default_advice(string type, string empty)
     {
         string Model(string root, string middle) => $$"""
+            [Component("note")]
+            public sealed record Note : IComponent
+            {
+                [Title] public string? Text { get; init; }
+            }
             public sealed record Settings
             {
                 public bool On { get; init; }
@@ -2153,5 +2159,37 @@ public sealed class OverriddenFieldsTests
             .Replace("[Entry(\"other\")]\npublic sealed record Other : Middle, IEntry", "public abstract record Other : Middle", StringComparison.Ordinal));
         Assert.Empty(alone.GeneratorDiagnostics);
         Assert.Equal(expected, Schema(alone).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("Link", "Link.External(\"https://example.com\")")]
+    [InlineData("DateOnly", "new(2020, 1, 1)")]
+    [InlineData("TimeOnly", "new(12, 0)")]
+    [InlineData("DateTimeOffset", "DateTimeOffset.UnixEpoch")]
+    [InlineData("GeoPoint", "new(59.9, 10.7)")]
+    [InlineData("System.Text.Json.JsonElement", "default")]
+    [InlineData("IReadOnlyList<DateOnly>", "[new(2020, 1, 1)]")]
+    public void A_kind_that_cannot_take_Default_is_never_asked_for_one(string type, string value)
+    {
+        foreach (var getter in new[] { "_own", "base.X" })
+        {
+            var inherits = getter == "base.X";
+            var run = Run($$"""
+                public abstract record Root
+                {
+                    [Title] public required string Name { get; init; }
+                    {{(inherits ? $"public virtual {type} X {{ get; init; }} = {value};" : "")}}
+                }
+                [Entry("thing")]
+                public sealed record Thing : Root, IEntry
+                {
+                    private {{type}} _own = {{value}};
+                    public {{(inherits ? "override " : "")}}{{type}} X { get => {{getter}}; init => {{(inherits ? "base.X" : "_own")}} = value; }
+                }
+                """);
+            var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+            Assert.Equal("ARN0012", diagnostic.Id);
+            Assert.DoesNotContain("[Default", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
     }
 }
