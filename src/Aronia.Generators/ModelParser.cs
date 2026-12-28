@@ -3092,6 +3092,7 @@ internal static class ModelParser
     {
         var part = property.PartialImplementationPart ?? property;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, part.DeclaringSyntaxReferences);
+        var initializer = InitializerOf(property, context.Compilation);
         var positional = syntax is null && IsPositionalParameterProperty(property, context.Compilation);
         var hasSource = syntax is not null || positional;
         var baseField = BaseFieldDeclaration(property);
@@ -3107,7 +3108,7 @@ internal static class ModelParser
                 {
                     return DefaultLookup.Unread(null, attributeProblem);
                 }
-                CompareDefaultWithField(property, syntax, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
+                CompareDefaultWithField(property, initializer, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
                 return DefaultLookup.Found(fromAttribute);
             }
             if (UsesPackageMetadata(property, context, syntax))
@@ -3124,13 +3125,12 @@ internal static class ModelParser
                 return DefaultLookup.Unread(CSharpFieldDefault(property, accessor, enumModel));
             }
             var backing = positional || (syntax is not null && RedeclaredGetterKindOf(syntax, property.Name) == RedeclaredGetterKind.Backing);
-            var initializer = syntax?.Initializer?.Value;
             if (initializer is not null)
             {
                 var evaluated = EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
                 return backing ? DefaultLookup.Found(evaluated) : DefaultLookup.Unread(evaluated);
             }
-            var csharpDefault = CSharpFieldDefault(property, accessor, enumModel);
+            var csharpDefault = DefaultWithoutInitializer(property, positional, accessor, enumModel);
             return backing ? DefaultLookup.Found(csharpDefault) : DefaultLookup.Unread(csharpDefault);
         }
 
@@ -3157,20 +3157,19 @@ internal static class ModelParser
                     {
                         return DefaultLookup.Unread(null, attributeProblem);
                     }
-                    CompareDefaultWithField(property, syntax, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
+                    CompareDefaultWithField(property, initializer, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
                     return DefaultLookup.Found(fromAttribute);
                 }
                 if (UsesPackageMetadata(property, context, syntax))
                 {
                     return DefaultLookup.Found(ResolveMetadataDefault(property, accessor, objectModel, enumModel));
                 }
-                var backingInitializer = syntax?.Initializer?.Value;
-                if (backingInitializer is not null)
+                if (initializer is not null)
                 {
-                    var evaluated = EvaluateSourceInitializer(property, backingInitializer, accessor, objectModel, enumModel, context, itemAccessor);
+                    var evaluated = EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
                     return DefaultLookup.Found(evaluated);
                 }
-                return DefaultLookup.Found(CSharpFieldDefault(property, accessor, enumModel));
+                return DefaultLookup.Found(DefaultWithoutInitializer(property, positional, accessor, enumModel));
 
             case RedeclaredGetterKind.Base:
                 // This property's initializer, if any, sets its own backing field, which its getter never reads.
@@ -3189,12 +3188,8 @@ internal static class ModelParser
                     }
                     return DefaultLookup.Found(fromAttribute);
                 }
-                if (baseLookup.Read && baseLookup.Value is not null)
-                {
-                    return DefaultLookup.Found(baseLookup.Value);
-                }
-                // The base's default wasn't read: the result is main's, without a new message.
-                return MainRecordedDefault(property, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType);
+                // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
+                return baseLookup;
 
             default:
                 // A kind without a constant default has no [Default] advice to give: keep the base's default as main did.
@@ -3230,6 +3225,20 @@ internal static class ModelParser
         return DefaultLookup.Unread(lookup.Value, lookup.Problem);
     }
 
+    /// <summary>A property's initializer. A partial property can have it on either part.</summary>
+    internal static ExpressionSyntax? InitializerOf(IPropertySymbol property, Compilation compilation)
+    {
+        foreach (var part in new[] { property, property.PartialImplementationPart, property.PartialDefinitionPart })
+        {
+            if (part is not null &&
+                SyntaxIn<PropertyDeclarationSyntax>(compilation, part.DeclaringSyntaxReferences)?.Initializer?.Value is { } initializer)
+            {
+                return initializer;
+            }
+        }
+        return null;
+    }
+
     private static bool IsPositionalParameterProperty(IPropertySymbol property, Compilation compilation)
     {
         foreach (var reference in property.DeclaringSyntaxReferences)
@@ -3255,7 +3264,7 @@ internal static class ModelParser
         return false;
     }
 
-    private static void CompareDefaultWithField(IPropertySymbol property, PropertyDeclarationSyntax? syntax, FieldDefault fromAttribute,
+    private static void CompareDefaultWithField(IPropertySymbol property, ExpressionSyntax? initializer, FieldDefault fromAttribute,
         string accessor, ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
     {
         if (context.Package is not null || property.ContainingAssembly is not { } ownAssembly ||
@@ -3263,9 +3272,9 @@ internal static class ModelParser
         {
             return;
         }
-        if (syntax?.Initializer?.Value is { } declared)
+        if (initializer is not null)
         {
-            var actual = EvaluateSourceInitializer(property, declared, accessor, objectModel, enumModel, context, itemAccessor);
+            var actual = EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
             if (actual is not null && !actual.Equals(fromAttribute))
             {
                 context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
@@ -3298,6 +3307,12 @@ internal static class ModelParser
             "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
             _ => null,
         };
+
+    /// <summary>The default of a field without an initializer. A positional list has no place for one, so it starts empty.</summary>
+    private static FieldDefault? DefaultWithoutInitializer(IPropertySymbol property, bool positional, string accessor, EnumModel? enumModel) =>
+        positional && accessor is ("refs" or "components" or "list")
+            ? FieldDefault.EmptyList
+            : CSharpFieldDefault(property, accessor, enumModel);
 
     private static FieldDefault? CSharpFieldDefault(IPropertySymbol property, string accessor, EnumModel? enumModel) =>
         accessor switch

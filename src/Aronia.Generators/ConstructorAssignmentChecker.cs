@@ -606,8 +606,7 @@ internal static class ConstructorAssignmentChecker
         {
             for (var at = property; at is not null; at = ModelParser.BaseFieldDeclaration(at))
             {
-                var syntax = ModelParser.SyntaxIn<PropertyDeclarationSyntax>(compilation, at.DeclaringSyntaxReferences);
-                if (syntax?.Initializer?.Value is { } initializer)
+                if (ModelParser.InitializerOf(at, compilation) is { } initializer)
                 {
                     return initializer;
                 }

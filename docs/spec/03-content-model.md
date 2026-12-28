@@ -858,7 +858,7 @@ them is a concept of its own: the manifest lists each content type with all of i
   its own `[Default(…)]` unchecked, and is `ARN0045` without one. A plain object, `Refs`, `Components` or rich text keeps
   the base's default, and a required or nullable field records none, without a message. A declaration without source (a
   library or another project) keeps its effective `[Default(…)]`, else what a non-redeclared field records, with no new
-  message; a partial property is read from its implementation part. A base's default is read only from its
+  message; a partial property has its getter in the implementation part and its initializer in either. A base's default is read only from its
   `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a non-backing
   getter or an unevaluable initializer leaves it unread. A constructor's assignment to a stored field isn't recorded in
   the manifest, and a site type's constructor that assigns one warns, including a base record's constructor in the same

@@ -1885,4 +1885,109 @@ public sealed class OverriddenFieldsTests
         Assert.Equal("true", Schema(run).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
         Assert.Equal("True", RunProbe(run, "Sample.Model.Probe", "Run"));
     }
+
+    [Theory]
+    [InlineData("int", "6", "{ get => base.X + 1; init => base.X = value; }", "ARN0045")]
+    [InlineData("bool", "true", "{ get => !base.X; init => base.X = value; }", "ARN0045")]
+    [InlineData("int", "6", "{ get; init; } = Compute();", "ARN0012")]
+    [InlineData("string", "\"base\"", "{ get; init; }", "ARN0012")]
+    public void A_getter_returning_the_base_field_reports_a_middle_declaration_whose_default_cant_be_read(string type, string root, string middle, string id)
+    {
+        foreach (var leaf in new[] { "", $"public override {type} X {{ get => base.X; init => base.X = value; }}" })
+        {
+            var run = Run($$"""
+                public abstract record Root
+                {
+                    [Title] public string? Name { get; init; }
+                    public virtual {{type}} X { get; init; } = {{root}};
+                }
+                public abstract record Middle : Root
+                {
+                    public override {{type}} X {{middle}}
+                    private static int Compute() => 4;
+                }
+                [Entry("thing")]
+                public sealed record Thing : Middle, IEntry
+                {
+                    {{leaf}}
+                }
+                """);
+            Assert.Equal(id, Assert.Single(run.GeneratorDiagnostics).Id);
+        }
+    }
+
+    [Fact]
+    public void Positional_lists_and_references_start_empty()
+    {
+        var run = Run("""
+            public abstract record BaseThing(IReadOnlyList<string> Tags);
+            [Entry("inherited")]
+            public sealed record Inherited() : BaseThing([]), IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            [Entry("own")]
+            public sealed record Own(IReadOnlyList<string> Tags, Refs<Own> Others) : IEntry
+            {
+                public Own() : this([], []) { }
+                [Title] public string? Name { get; init; }
+            }
+            public abstract record AbstractThing
+            {
+                public abstract IReadOnlyList<string> Tags { get; init; }
+            }
+            [Entry("redeclared")]
+            public sealed record Redeclared(IReadOnlyList<string> Tags) : AbstractThing, IEntry
+            {
+                public Redeclared() : this([]) { }
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var schema = Schema(run);
+        Assert.Equal("[]", schema.FindType("inherited")!.FindField("tags")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", schema.FindType("own")!.FindField("tags")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", schema.FindType("own")!.FindField("others")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", schema.FindType("redeclared")!.FindField("tags")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("", " = 5;", "")]
+    [InlineData("", "", " = 5;")]
+    [InlineData("override ", " = 5;", "")]
+    [InlineData("override ", "", " = 5;")]
+    [InlineData("[Default(5)] override ", " = 5;", "")]
+    [InlineData("[Default(5)] override ", "", " = 5;")]
+    public void A_partial_property_has_the_initializer_of_whichever_part_has_one(string modifier, string declaring, string implementing)
+    {
+        var attribute = modifier.StartsWith('[') ? "[Default(5)] " : "";
+        var redeclares = modifier.Contains("override", StringComparison.Ordinal);
+        var keyword = redeclares ? "override " : "";
+        var run = Run($$"""
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                {{(redeclares ? "public virtual int N { get; init; } = 6;" : "")}}
+            }
+            [Entry("thing")]
+            public sealed partial record Thing : BaseThing, IEntry
+            {
+                {{attribute}}public {{keyword}}partial int N { get; init; }{{declaring}}
+                public Thing() { N = 5; }
+            }
+            public sealed partial record Thing
+            {
+                public {{keyword}}partial int N { get => field; init => field = value; }{{implementing}}
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.N.ToString();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("5", Schema(run).FindType("thing")!.FindField("n")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("5", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
 }
