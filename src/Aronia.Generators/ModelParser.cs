@@ -480,6 +480,11 @@ internal static class ModelParser
 
             fields.Add(field);
         }
+        if (package is null && IsInCompilation(type, compilation))
+        {
+            CheckFieldDeclarations(type, compilation, diagnostics, location);
+            CheckConstructors(type, compilation, fields, diagnostics);
+        }
 
         var routeTokens = ImmutableArray<string>.Empty;
         if (isPage)
@@ -510,7 +515,7 @@ internal static class ModelParser
 
         // Computed properties: get-only, evaluated from the fields when the entry is published.
         var computed = new List<FieldModel>();
-        foreach (var property in DerivedProperties(type).Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => !p.IsStatic && HasOwnAttribute(p, "Aronia.ComputedAttribute")))
         {
             if (property.SetMethod is not null || property.DeclaredAccessibility != Accessibility.Public)
             {
@@ -608,9 +613,7 @@ internal static class ModelParser
         // [Title] only names a field: on anything else (a computed or get-only property) it would do nothing.
         // (A field property the parser refused has its own diagnostic already.)
         var fieldNames = new HashSet<string>(FieldProperties(type).Select(p => p.Name), StringComparer.Ordinal);
-        var checkedTitles = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        foreach (var property in DerivedProperties(type).Concat(type.GetMembers().OfType<IPropertySymbol>())
-            .Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fieldNames.Contains(p.Name) && checkedTitles.Add(p)))
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => HasOwnAttribute(p, "Aronia.TitleAttribute") && !fieldNames.Contains(p.Name)))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), HasAttribute(property, "Aronia.ComputedAttribute")
                 ? $"[Title] is on '{property.Name}', a computed property: the title is a text field's value (without [Title], the first text field with one)"
@@ -1451,7 +1454,8 @@ internal static class ModelParser
                         Add(reachable);
                     }
                 }
-                foreach (var property in DerivedProperties(type).Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+                foreach (var property in type.GetMembers().OfType<IPropertySymbol>()
+                    .Where(p => !p.IsStatic && HasOwnAttribute(p, "Aronia.ComputedAttribute")))
                 {
                     foreach (var reachable in PackageReachableTypes(property.Type, assembly))
                     {
@@ -3044,6 +3048,11 @@ internal static class ModelParser
                 fields.Add(field);
             }
         }
+        if (context.Package is null && IsInCompilation(type, context.Compilation))
+        {
+            CheckFieldDeclarations(type, context.Compilation, context.Diagnostics, usedAt ?? type.Locations.FirstOrDefault());
+            CheckConstructors(type, context.Compilation, fields, context.Diagnostics);
+        }
         var packageAssembly = context.Package is { Metadata: true }
             ? context.Package.AssemblyName
             : type.ContainingAssembly is { } objectAssembly && HasContentPackage(objectAssembly) && !AroniaAssemblies(context.Compilation).Contains(objectAssembly)
@@ -4010,21 +4019,21 @@ internal static class ModelParser
         return body is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax } access ? model.GetSymbolInfo(access).Symbol as IPropertySymbol : null;
     }
 
-    /// <summary>
-    /// The properties of <paramref name="type"/> and its bases, one per name, in the order each was first declared as a
-    /// field or computed property. The most derived declaration stands in that place: an override or a new declaration
-    /// replaces the base's without moving it, and is read for its type, nullability, requiredness, default and attributes.
-    /// </summary>
-    internal static List<IPropertySymbol> DerivedProperties(INamedTypeSymbol type)
+    private static bool IsInCompilation(INamedTypeSymbol type, Compilation compilation) =>
+        type.Locations.Any(l => l.IsInSource && l.SourceTree is { } tree && compilation.SyntaxTrees.Contains(tree));
+
+    private static bool IsFromContentPackage(IPropertySymbol property, HashSet<IAssemblySymbol> aronia) =>
+        property.ContainingAssembly is { } assembly && HasContentPackage(assembly) && !aronia.Contains(assembly);
+
+    private static void CheckFieldDeclarations(INamedTypeSymbol type, Compilation compilation, List<DiagnosticInfo> diagnostics, Location? location)
     {
+        var aronia = AroniaAssemblies(compilation);
         var chain = new List<INamedTypeSymbol>();
         for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
         {
             chain.Insert(0, current);
         }
-
-        var slots = new List<IPropertySymbol>();
-        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        var fields = new Dictionary<string, IPropertySymbol>(StringComparer.Ordinal);
         foreach (var t in chain)
         {
             foreach (var property in t.GetMembers().OfType<IPropertySymbol>())
@@ -4034,79 +4043,387 @@ internal static class ModelParser
                 {
                     continue;
                 }
-                var tracked = indexByName.TryGetValue(property.Name, out var at);
-                if (property.IsStatic)
+                if (fields.TryGetValue(property.Name, out var baseField))
                 {
-                    // A static member with a field's name hides it for simple access on this type, so it isn't a field either.
-                    if (tracked)
+                    if (IsFieldProperty(property))
                     {
-                        slots[at] = property;
+                        if (property.OverriddenProperty is null && !IsFromContentPackage(baseField, aronia))
+                        {
+                            WarnDroppedFieldRules(baseField, property, diagnostics);
+                        }
+                        fields[property.Name] = property;
                     }
+                    else if (!IsFromContentPackage(baseField, aronia))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.HiddenField, property.Locations.FirstOrDefault() ?? location,
+                            $"{property.ContainingType?.Name}.{property.Name}", $"{baseField.ContainingType?.Name}.{baseField.Name}"));
+                    }
+                }
+                else if (IsFieldProperty(property))
+                {
+                    fields[property.Name] = property;
+                }
+            }
+        }
+    }
+
+    private static void WarnDroppedFieldRules(IPropertySymbol baseField, IPropertySymbol derived, List<DiagnosticInfo> diagnostics)
+    {
+        var ownFamilies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in derived.GetAttributes())
+        {
+            if (attribute.AttributeClass is { } attributeClass)
+            {
+                ownFamilies.Add(ModelAttributes.Family(attributeClass));
+            }
+        }
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in EffectiveAttributes(baseField))
+        {
+            if (attribute.AttributeClass is not { } attributeClass)
+            {
+                continue;
+            }
+            var name = attributeClass.ToDisplayString();
+            if (name is not ("Aronia.VisibilityAttribute" or "Aronia.PersonalDataAttribute") &&
+                !name.StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var family = ModelAttributes.Family(attributeClass);
+            if (!ownFamilies.Contains(family) && reported.Add(family))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.HiddenFieldRule, derived.Locations.FirstOrDefault(),
+                    $"{derived.ContainingType?.Name}.{derived.Name}", baseField.ContainingType?.Name ?? "", baseField.Name, AttributeName(attributeClass)));
+            }
+        }
+    }
+
+    private static void CheckConstructors(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<DiagnosticInfo> diagnostics)
+    {
+        var fieldMap = new Dictionary<string, FieldModel>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            if (!field.BuiltIn)
+            {
+                fieldMap[field.PropertyName] = field;
+            }
+        }
+        if (fieldMap.Count == 0)
+        {
+            return;
+        }
+        var storedFields = FieldProperties(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            if (!IsInCompilation(current, compilation))
+            {
+                continue;
+            }
+            foreach (var reference in current.DeclaringSyntaxReferences)
+            {
+                var syntax = reference.GetSyntax();
+                if (!compilation.SyntaxTrees.Contains(syntax.SyntaxTree) || syntax is not TypeDeclarationSyntax typeSyntax)
+                {
                     continue;
                 }
-                if (tracked)
+                var model = compilation.GetSemanticModel(syntax.SyntaxTree);
+                CheckTypeConstructors(current, type, typeSyntax, model, fieldMap, storedFields, diagnostics);
+            }
+        }
+    }
+
+    private static void CheckTypeConstructors(INamedTypeSymbol current, INamedTypeSymbol target, TypeDeclarationSyntax syntax, SemanticModel model,
+        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields, List<DiagnosticInfo> diagnostics)
+    {
+        foreach (var constructor in syntax.Members.OfType<ConstructorDeclarationSyntax>())
+        {
+            if (model.GetDeclaredSymbol(constructor) is not IMethodSymbol symbol || IsCopyConstructor(symbol))
+            {
+                continue;
+            }
+            if (constructor.Initializer is { } initializer && initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.BaseKeyword))
+            {
+                CheckBaseArguments(current, initializer.ArgumentList, initializer, model, fieldMap, storedFields, diagnostics, current.Name);
+            }
+            CheckConstructorBody(current, constructor, symbol, model, fieldMap, storedFields, diagnostics);
+        }
+        if (syntax is not RecordDeclarationSyntax record)
+        {
+            return;
+        }
+        if (record.BaseList is { } baseList)
+        {
+            foreach (var primaryBase in baseList.Types.OfType<PrimaryConstructorBaseTypeSyntax>())
+            {
+                CheckBaseArguments(current, primaryBase.ArgumentList, primaryBase, model, fieldMap, storedFields, diagnostics, current.Name);
+            }
+        }
+        if (SymbolEqualityComparer.Default.Equals(current, target) && record.ParameterList is { } parameters)
+        {
+            foreach (var parameter in parameters.Parameters)
+            {
+                var name = parameter.Identifier.ValueText;
+                if (!fieldMap.TryGetValue(name, out var field))
                 {
-                    slots[at] = property;
+                    continue;
                 }
-                else if (IsFieldProperty(property) || HasAttribute(property, "Aronia.ComputedAttribute"))
+                var property = current.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+                if (property is null || !IsStoredFieldSymbol(storedFields, property))
                 {
-                    indexByName[property.Name] = slots.Count;
-                    slots.Add(property);
+                    continue;
+                }
+                if (parameter.Default is { } defaultValue && TryConstant(model, defaultValue.Value, out var constant) &&
+                    MatchesManifestDefault(field, property, constant))
+                {
+                    continue;
+                }
+                ReportConstructorAssignment(current.Name, field, parameter.Identifier.GetLocation(), diagnostics);
+            }
+        }
+    }
+
+    private static void CheckConstructorBody(INamedTypeSymbol current, ConstructorDeclarationSyntax syntax, IMethodSymbol symbol, SemanticModel model,
+        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields, List<DiagnosticInfo> diagnostics)
+    {
+        var body = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody;
+        if (body is null)
+        {
+            return;
+        }
+        foreach (var assignment in body.DescendantNodesAndSelf().OfType<AssignmentExpressionSyntax>())
+        {
+            if (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+            {
+                continue;
+            }
+            if (InNestedFunction(assignment, body, syntax))
+            {
+                continue;
+            }
+            var left = assignment.Left;
+            while (left is ParenthesizedExpressionSyntax parenthesized)
+            {
+                left = parenthesized.Expression;
+            }
+            var receiver = left switch
+            {
+                IdentifierNameSyntax => true,
+                MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax or BaseExpressionSyntax } => true,
+                _ => false,
+            };
+            if (!receiver || model.GetSymbolInfo(left).Symbol is not IPropertySymbol property)
+            {
+                continue;
+            }
+            if (!fieldMap.TryGetValue(property.Name, out var field))
+            {
+                continue;
+            }
+            if (!IsStoredFieldSymbol(storedFields, property))
+            {
+                continue;
+            }
+            if (TryConstant(model, assignment.Right, out var constant) && MatchesManifestDefault(field, property, constant))
+            {
+                continue;
+            }
+            ReportConstructorAssignment(symbol.ContainingType?.Name ?? current.Name, field, left.GetLocation(), diagnostics);
+        }
+    }
+
+    private static bool InNestedFunction(AssignmentExpressionSyntax assignment, SyntaxNode body, ConstructorDeclarationSyntax syntax)
+    {
+        for (var at = assignment.Parent; at is not null && at != body && at != syntax; at = at.Parent)
+        {
+            if (at is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void CheckBaseArguments(INamedTypeSymbol current, ArgumentListSyntax arguments, SyntaxNode call, SemanticModel model,
+        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields,
+        List<DiagnosticInfo> diagnostics, string owner)
+    {
+        if (current.BaseType is null || arguments.Arguments.Count == 0)
+        {
+            return;
+        }
+        var constructor = model.GetSymbolInfo(call).Symbol as IMethodSymbol
+            ?? model.GetSymbolInfo(call).CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault()
+            ?? current.BaseType.InstanceConstructors
+                .Where(c => !IsCopyConstructor(c) && c.Parameters.Length == arguments.Arguments.Count)
+                .OrderByDescending(c => c.Parameters.Count(p => p.Name is not null && fieldMap.ContainsKey(p.Name)))
+                .FirstOrDefault();
+        if (constructor is null || IsCopyConstructor(constructor))
+        {
+            return;
+        }
+        for (var i = 0; i < arguments.Arguments.Count; i++)
+        {
+            var argument = arguments.Arguments[i];
+            var parameter = argument.NameColon is { } named
+                ? constructor.Parameters.FirstOrDefault(p => p.Name == named.Name.Identifier.ValueText)
+                : i < constructor.Parameters.Length ? constructor.Parameters[i] : null;
+            if (parameter?.Name is not { } name || !IsPositionalStoredParameter(current.BaseType, name))
+            {
+                continue;
+            }
+            var property = current.BaseType.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+            if (property is null || !fieldMap.TryGetValue(name, out var field) || !IsStoredFieldSymbol(storedFields, property))
+            {
+                continue;
+            }
+            if (TryConstant(model, argument.Expression, out var constant) && MatchesManifestDefault(field, property, constant))
+            {
+                continue;
+            }
+            ReportConstructorAssignment(owner, field, argument.Expression.GetLocation(), diagnostics);
+        }
+    }
+
+    private static bool IsPositionalStoredParameter(INamedTypeSymbol type, string name)
+    {
+        if (type.TypeKind != TypeKind.Class)
+        {
+            return false;
+        }
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is RecordDeclarationSyntax { ParameterList: { } parameters } &&
+                parameters.Parameters.Any(p => p.Identifier.ValueText == name))
+            {
+                return type.GetMembers(name).OfType<IPropertySymbol>().Any();
+            }
+        }
+        return false;
+    }
+
+    private static bool IsCopyConstructor(IMethodSymbol constructor) =>
+        constructor.Parameters.Length == 1 &&
+        SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, constructor.ContainingType);
+
+    private static bool IsStoredFieldSymbol(IReadOnlyDictionary<string, IPropertySymbol> storedFields, IPropertySymbol property)
+    {
+        if (!storedFields.TryGetValue(property.Name, out var stored))
+        {
+            return false;
+        }
+        for (var at = stored; at is not null; at = at.OverriddenProperty)
+        {
+            if (SymbolEqualityComparer.Default.Equals(at, property))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void ReportConstructorAssignment(string owner, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
+        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, owner, field.PropertyName));
+
+    private static bool TryConstant(SemanticModel model, ExpressionSyntax expression, out object? value)
+    {
+        var constant = model.GetConstantValue(expression);
+        if (constant.HasValue)
+        {
+            value = constant.Value;
+            return true;
+        }
+        if (expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.NullLiteralExpression))
+        {
+            value = null;
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
+    private static bool MatchesManifestDefault(FieldModel field, IPropertySymbol property, object? value)
+    {
+        if (value is null)
+        {
+            return field.Nullable && field.Default.Kind == "null";
+        }
+        return field.Default.Kind switch
+        {
+            "bool" => value is bool flag && field.Default.Text == (flag ? "true" : "false"),
+            "string" => value is string text && field.Default.Text == text,
+            "number" or "decimal" => TryDecimal(value, out var number) &&
+                decimal.TryParse(field.Default.Text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var expected) && number == expected,
+            "enum" => MatchesEnumDefault(field, property, value),
+            _ => false,
+        };
+    }
+
+    private static bool MatchesEnumDefault(FieldModel field, IPropertySymbol property, object? value)
+    {
+        if (value is null)
+        {
+            return false;
+        }
+        var type = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : property.Type;
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+        {
+            return false;
+        }
+        var numeric = EnumValue(value);
+        var member = enumType.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(m => m.IsConst && m.HasConstantValue && EnumValue(m.ConstantValue) == numeric);
+        return member is not null && field.Default.Text == EnumMemberKey(member);
+    }
+
+    internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            chain.Insert(0, current);
+        }
+
+        var names = new List<string>();
+        var fields = new Dictionary<string, IPropertySymbol>(StringComparer.Ordinal);
+        foreach (var t in chain)
+        {
+            foreach (var property in t.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsIndexer || property.Name == "EqualityContract" ||
+                    property.ExplicitInterfaceImplementations.Length > 0)
+                {
+                    continue;
+                }
+                if (fields.TryGetValue(property.Name, out _))
+                {
+                    if (IsFieldProperty(property))
+                    {
+                        fields[property.Name] = property;
+                    }
+                }
+                else if (IsFieldProperty(property))
+                {
+                    fields[property.Name] = property;
+                    names.Add(property.Name);
                 }
             }
         }
-        return slots;
+        foreach (var name in names)
+        {
+            yield return fields[name];
+        }
     }
-
-    internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type) =>
-        DerivedProperties(type).Where(IsFieldProperty);
 
     /// <summary>
-    /// A property's attributes as inheritance uses them: an override inherits the attributes the base declares and
-    /// repeats replace them; a new declaration keeps only its own. For every other symbol, its own attributes.
+    /// A property's attributes as inheritance uses them: an override of a field inherits the attributes the base
+    /// declares and repeated attributes replace them, except <c>[RenamedFrom]</c> which adds earlier keys; a new
+    /// declaration keeps only its own. For every other symbol, its own attributes.
     /// </summary>
-    internal static IReadOnlyList<AttributeData> EffectiveAttributes(ISymbol symbol)
-    {
-        if (symbol is not IPropertySymbol property)
-        {
-            return symbol.GetAttributes();
-        }
-        var chain = new List<IPropertySymbol>();
-        for (var current = property; current is not null; current = current.OverriddenProperty)
-        {
-            chain.Add(current);
-        }
-        if (chain.Count == 1)
-        {
-            return property.GetAttributes();
-        }
-        List<AttributeData>? merged = null;
-        for (var i = chain.Count - 1; i >= 0; i--)
-        {
-            var own = chain[i].GetAttributes();
-            if (merged is null)
-            {
-                merged = [.. own];
-                continue;
-            }
-            if (own.Length == 0)
-            {
-                continue;
-            }
-            var repeated = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var attribute in own)
-            {
-                if (attribute.AttributeClass is { } attributeClass)
-                {
-                    repeated.Add(attributeClass.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
-                }
-            }
-            merged.RemoveAll(a => a.AttributeClass is { } attributeClass &&
-                repeated.Contains(attributeClass.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
-            merged.AddRange(own);
-        }
-        return merged ?? [];
-    }
+    internal static IReadOnlyList<AttributeData> EffectiveAttributes(ISymbol symbol) => ModelAttributes.Effective(symbol);
 
     /// <summary>The type itself, its base types and every interface it implements, as fully qualified names.</summary>
     private static IEnumerable<string> ImplementedNames(INamedTypeSymbol type)
@@ -4133,6 +4450,9 @@ internal static class ModelParser
 
     internal static bool HasAttribute(ISymbol symbol, string name) =>
         EffectiveAttributes(symbol).Any(a => a.AttributeClass?.ToDisplayString() == name);
+
+    private static bool HasOwnAttribute(ISymbol symbol, string name) =>
+        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
 
     /// <summary>An attribute's short name, without <c>Attribute</c> or a generic arity suffix, for messages.</summary>
     private static string AttributeName(INamedTypeSymbol type)

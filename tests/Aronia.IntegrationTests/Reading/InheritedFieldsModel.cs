@@ -11,9 +11,6 @@ public abstract record InheritedFieldsBase
     public virtual string NewNote { get; init; } = "base";
     [Visibility(Visibility.SignedIn), PersonalData]
     public virtual string? Contact { get; init; }
-
-    [Computed]
-    public virtual int NoteLength => Note.Length;
 }
 
 [Entry("inheritedFields")]
@@ -30,5 +27,4 @@ public sealed partial record InheritedFields : InheritedFieldsBase, IEntry
     public override string Note { get; init; } = "overridden";
     public new string NewNote { get; init; } = "own";
     public override string? Contact { get; init; }
-    public override int NoteLength => Note.Length + 1;
 }

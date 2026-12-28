@@ -72,7 +72,6 @@ public sealed class InheritedFieldsTests
         var entry = Assert.Single(await reader.Query<InheritedFields>().Where("id", Guid.Parse(id)).ToListAsync(Ct)).Entry;
         Assert.Equal((false, true, "sent note", "sent new note", "person@example.com"),
             (entry.On, entry.Auto, entry.Note, entry.NewNote, entry.Contact));
-        Assert.Equal("sent note".Length + 1, entry.NoteLength);
 
         // A new entry's omitted fields take the manifest's defaults, which are what a new instance holds.
         var fresh = new InheritedFields { Name = "Fresh" };

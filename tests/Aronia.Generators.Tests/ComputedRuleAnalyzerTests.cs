@@ -52,27 +52,23 @@ public sealed class ComputedRuleAnalyzerTests
         Assert.Equal(expected, await RunAsync(members));
 
     [Fact]
-    public async Task A_fields_rule_is_read_from_the_most_derived_declaration_with_an_overrides_inherited_attributes()
+    public async Task A_computed_properties_own_rules_do_not_inherit_its_bases()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
             using System;
             using Aronia;
-            [assembly: VisibilityGroup("members")]
             namespace Shop;
             public sealed partial class ShopModel : IContentModel;
             [Site("main", "en")] public sealed partial class MainSite : ISite;
             public abstract record BasePerson
             {
-                [Visibility("members")] public virtual string? Phone { get; init; }
-                [Visibility("members")] public string? Secret { get; init; }
+                [PersonalData] public string? Email { get; init; }
+                [Computed, PersonalData] public virtual string? Line => Email;
             }
             [Entry("person")] public sealed partial record Person : BasePerson, IEntry
             {
                 [Title] public string Name { get; init; } = "";
-                public override string? Phone { get; init; }
-                public new string? Secret { get; init; }
-                [Computed] public string? PhoneLine => Phone;
-                [Computed] public string? SecretLine => Secret;
+                [Computed] public override string? Line => Email;
             }
             """);
         Assert.Empty(run.GeneratorDiagnostics);
@@ -80,8 +76,8 @@ public sealed class ComputedRuleAnalyzerTests
         var found = await run.Output.WithAnalyzers([new ComputedRuleAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
         var diagnostic = Assert.Single(found);
         Assert.Equal("ARN0041", diagnostic.Id);
-        Assert.Contains("'PhoneLine'", diagnostic.GetMessage(), StringComparison.Ordinal);
-        Assert.Contains("'Phone'", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("'Line'", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("'Email'", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Theory]

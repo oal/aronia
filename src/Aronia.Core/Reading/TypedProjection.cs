@@ -174,7 +174,7 @@ internal sealed partial class ReadModel
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (node.Expression is not null && node.Member is PropertyInfo property && IsComputed(property))
+            if (node.Expression is not null && node.Member is PropertyInfo property && property.IsDefined(typeof(ComputedAttribute), true))
             {
                 var instance = Visit(node.Expression);
                 var call = Expression.Call(s_readComputed, Expression.Convert(instance, typeof(object)), Expression.Constant(FieldKey(property.Name)));
@@ -188,48 +188,6 @@ internal sealed partial class ReadModel
     private static readonly ConcurrentDictionary<Type, IReadOnlyDictionary<string, PropertyInfo>> s_properties = new();
     private static readonly MethodInfo s_readComputed = typeof(ReadModel).GetMethod(nameof(ReadComputed), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    /// <summary>
-    /// A property is computed when its own declaration carries <c>[Computed]</c> or, for an override, a property it
-    /// overrides does: an override inherits the attributes it doesn't repeat, as the manifest reads them.
-    /// </summary>
-    private static bool IsComputed(PropertyInfo property)
-    {
-        for (var current = property; current is not null; current = OverriddenProperty(current))
-        {
-            if (current.IsDefined(typeof(ComputedAttribute), false))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's types are generated and keep their public properties.")]
-    private static PropertyInfo? OverriddenProperty(PropertyInfo property)
-    {
-        var getter = property.GetGetMethod(nonPublic: true);
-        if (getter is null)
-        {
-            return null;
-        }
-        var root = getter.GetBaseDefinition();
-        if (root == getter)
-        {
-            return null;
-        }
-        for (var at = property.DeclaringType?.BaseType; at is not null; at = at.BaseType)
-        {
-            var candidate = at.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .FirstOrDefault(p => p.GetGetMethod(nonPublic: true) is { } baseGetter && (baseGetter == root || baseGetter.GetBaseDefinition() == root));
-            if (candidate is not null)
-            {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
     /// <summary>A property by its manifest key, such as <c>SEOHeadline</c> for <c>seoHeadline</c>.</summary>
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's types are generated and keep their public properties.")]
@@ -240,28 +198,11 @@ internal sealed partial class ReadModel
             var map = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
             foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                var propertyKey = FieldKey(property.Name);
-                if (!map.TryGetValue(propertyKey, out var existing) || Depth(type, property.DeclaringType) < Depth(type, existing.DeclaringType))
-                {
-                    map[propertyKey] = property;
-                }
+                map.TryAdd(FieldKey(property.Name), property);
             }
             return map;
         });
         return properties.GetValueOrDefault(key);
-
-        static int Depth(Type type, Type? declaring)
-        {
-            var depth = 0;
-            for (var at = type; at is not null; at = at.BaseType, depth++)
-            {
-                if (at == declaring)
-                {
-                    return depth;
-                }
-            }
-            return int.MaxValue;
-        }
     }
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]

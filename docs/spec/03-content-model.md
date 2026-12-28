@@ -776,10 +776,14 @@ them is a concept of its own: the manifest lists each content type with all of i
   own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
   attributed abstract type is `ARN0016`, since Aronia can't construct it). A field keeps the place its base chain first
   declares it, and its most derived declaration supplies its type, nullability, `required` modifier, default and
-  attributes. An `override` inherits the attributes it doesn't repeat, a repeated attribute replaces the base's, and a
-  `new` declaration is another property of the same key that contributes only its own attributes. An override without
+  attributes. A field declared with `override` inherits the attributes it doesn't repeat; a repeated attribute replaces
+  the base's, except `[RenamedFrom]`, which adds earlier keys. A `new` field is another property of the same key that
+  contributes only its own attributes, and warns when it drops `[Visibility]`, `[RequiresPermission<…>]` or
+  `[PersonalData]`. A derived declaration that isn't a field can't hide or override a base field. An override without
   an initializer records the C# default of a new instance, because an overriding auto-property has a backing field of
-  its own and the base's initializer only sets the base's field.
+  its own and the base's initializer only sets the base's field. A constructor's assignment to a stored field isn't
+  recorded in the manifest, and a site type's constructor that assigns one warns, including a base record's constructor
+  in the same compilation and base arguments passed to positional primary-constructor fields.
 
   ```csharp
   public abstract record Content : IEntry

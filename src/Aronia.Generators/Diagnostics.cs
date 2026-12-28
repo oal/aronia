@@ -192,6 +192,21 @@ internal static class Diagnostics
         "Content package '{0}' ships label files, but the project doesn't set AroniaContentPackage=true, so they won't be packed: add <AroniaContentPackage>true</AroniaContentPackage> to the package's project",
         Model, DiagnosticSeverity.Warning, true);
 
+    public static readonly DiagnosticDescriptor HiddenFieldRule = new(
+        "ARN0050", "A new field drops a base field's rule",
+        "The field '{0}' hides '{1}.{2}', which has the attribute [{3}], but doesn't repeat it: repeat [{3}], or suppress this warning with '#pragma warning disable ARN0050' if losing it is meant",
+        Model, DiagnosticSeverity.Warning, true);
+
+    public static readonly DiagnosticDescriptor HiddenField = new(
+        "ARN0051", "A derived declaration hides a base field",
+        "'{0}' hides or overrides the field '{1}' from a base type, but isn't a field itself: a field must be a public property with a getter and an init or set accessor",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor ConstructorAssignment = new(
+        "ARN0052", "A constructor assigns a stored field",
+        "A constructor of '{0}' assigns the stored field '{1}', which the manifest doesn't record: give the field an initializer matching what a new instance holds, or suppress this warning with '#pragma warning disable ARN0052' if a constructor value is meant",
+        Model, DiagnosticSeverity.Warning, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

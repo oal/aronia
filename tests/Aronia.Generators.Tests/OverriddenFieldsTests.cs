@@ -184,7 +184,8 @@ public sealed class OverriddenFieldsTests
                 }
             }
             """);
-        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Equal(2, run.GeneratorDiagnostics.Count(d => d.Id == "ARN0050"));
         var thing = Schema(run).FindType("thing")!;
         Assert.Null(thing.FindField("hidden")!.Manifest.Visibility);
         Assert.False(thing.FindField("hidden")!.Manifest.PersonalData);
@@ -214,7 +215,8 @@ public sealed class OverriddenFieldsTests
                 public new string? Email { get; init; }
             }
             """);
-        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Equal(2, run.GeneratorDiagnostics.Count(d => d.Id == "ARN0050" && d.GetMessage().Contains("Redeclared.Email", StringComparison.Ordinal)));
         var schema = Schema(run);
         var overridden = schema.FindType("overridden")!.FindField("email")!.Manifest;
         Assert.Equal(["members"], overridden.Visibility);
@@ -299,7 +301,7 @@ public sealed class OverriddenFieldsTests
     }
 
     [Fact]
-    public void An_overridden_computed_property_inherits_Computed_while_a_new_one_does_not()
+    public void An_overridden_computed_property_and_base_computed_properties_stay_as_on_main()
     {
         var run = Run("""
             public abstract record BaseThing
@@ -317,6 +319,235 @@ public sealed class OverriddenFieldsTests
             """);
         Assert.Empty(run.GeneratorDiagnostics);
         var thing = Schema(run).FindType("thing")!;
-        Assert.Equal(["length"], thing.Computed.Select(c => c.Key));
+        Assert.Empty(thing.Computed);
+    }
+
+    [Fact]
+    public void An_override_adds_RenamedFrom_to_its_bases()
+    {
+        var run = Run("""
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [RenamedFrom("old1"), RenamedFrom("old2")] public virtual string? Label { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [RenamedFrom("old3")] public override string? Label { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        var label = Schema(run).FindType("thing")!.FindField("label")!.Manifest;
+        Assert.Equal(["old1", "old2", "old3"], label.RenamedFrom);
+    }
+
+    [Fact]
+    public void AllowComponents_replace_as_one_family_across_arities_and_RequiresPermission_replaces_by_family()
+    {
+        var run = Run("""
+            public sealed class FirstPermission : IPermission;
+            public sealed class SecondPermission : IPermission;
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [AllowComponents<A>] [RequiresPermission<FirstPermission>]
+                public virtual Components<IComponent> Blocks { get; init; } = [];
+            }
+            public interface IBlock : IComponent;
+            [Component("a")] public sealed partial record A : IBlock;
+            [Component("b")] public sealed partial record B : IBlock;
+            [Component("c")] public sealed partial record C : IBlock;
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [AllowComponents<B, C>] [RequiresPermission<SecondPermission>]
+                public override Components<IComponent> Blocks { get; init; } = [];
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        var blocks = Schema(run).FindType("thing")!.FindField("blocks")!.Manifest;
+        Assert.Equal(["b", "c"], blocks.Components);
+        Assert.Equal("SecondPermission", blocks.RequiresPermission);
+    }
+
+    [Fact]
+    public void A_new_field_that_drops_a_base_rule_warns_and_repeating_it_does_not()
+    {
+        var dropped = Run("""
+            public sealed class FirstPermission : IPermission;
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [Visibility("members"), PersonalData, RequiresPermission<FirstPermission>]
+                public virtual string? Contact { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                public new string? Contact { get; init; }
+            }
+            """);
+        var warnings = dropped.GeneratorDiagnostics.Where(d => d.Id == "ARN0050" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        Assert.Equal(3, warnings.Count);
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing.Contact", StringComparison.Ordinal) && w.GetMessage().Contains("BaseThing", StringComparison.Ordinal) && w.GetMessage().Contains("Visibility", StringComparison.Ordinal) && w.GetMessage().Contains("ARN0050", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("PersonalData", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("RequiresPermission", StringComparison.Ordinal));
+
+        var repeated = Run("""
+            public sealed class FirstPermission : IPermission;
+            public sealed class SecondPermission : IPermission;
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                [Visibility("members"), PersonalData, RequiresPermission<FirstPermission>]
+                public virtual string? Contact { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Visibility(Visibility.Nobody), PersonalData, RequiresPermission<SecondPermission>]
+                public new string? Contact { get; init; }
+            }
+            """);
+        Assert.DoesNotContain(repeated.GeneratorDiagnostics, d => d.Id == "ARN0050");
+    }
+
+    [Theory]
+    [InlineData("public override bool On { get => true; }")]
+    [InlineData("public new bool On => true;")]
+    [InlineData("private new bool On { get; init; } = true;")]
+    [InlineData("protected new bool On { get; init; } = true;")]
+    [InlineData("internal new bool On { get; init; } = true;")]
+    [InlineData("public static new bool On => true;")]
+    public void A_non_field_derived_declaration_hiding_a_base_field_is_an_error(string member)
+    {
+        var run = Run($$"""
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual bool On { get; init; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                {{member}}
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0051" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Contains("Thing.On", error.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("BaseThing.On", error.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("a field must be a public property with a getter and an init or set accessor", error.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("aronia.schema.g.cs", run.HintNames);
+    }
+
+    [Fact]
+    public void A_constructor_assignment_to_own_and_inherited_stored_fields_warns()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool Inherited { get; init; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public bool Own { get; init; } = false;
+                public Thing()
+                {
+                    Own = true;
+                    Inherited = true;
+                }
+            }
+            """);
+        var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing", StringComparison.Ordinal) && w.GetMessage().Contains("Own", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing", StringComparison.Ordinal) && w.GetMessage().Contains("Inherited", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_base_record_constructor_in_the_same_compilation_assigning_a_stored_field_warns()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; init; } = false;
+                public BaseThing()
+                {
+                    On = true;
+                }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning);
+        Assert.Contains("BaseThing", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Primary_constructor_stored_fields_and_base_arguments_that_differ_from_the_manifest_warn()
+    {
+        var run = Run("""
+            public record BaseThing(bool On, string? Note);
+            [Entry("thing")]
+            public sealed record Thing() : BaseThing(true, "own"), IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(warnings, w => w.GetMessage().Contains("On", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Note", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Constructors_that_do_not_change_a_stored_fields_default_do_not_warn()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; init; } = false;
+            }
+            [Entry("same")]
+            public sealed record Same : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Same()
+                {
+                    On = false;
+                }
+            }
+            [Entry("copy")]
+            public sealed record Copy : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Copy()
+                {
+                }
+                protected Copy(Copy original) : base(original)
+                {
+                    On = original.On;
+                }
+            }
+            [Entry("helper")]
+            public sealed record Helper : BaseThing, IEntry
+            {
+                private bool _on;
+                public bool OnHelper => _on;
+                [Title] public string? Name { get; init; }
+                public Helper()
+                {
+                    _on = true;
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
     }
 }
