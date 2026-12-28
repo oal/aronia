@@ -21,12 +21,13 @@ import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
-import { getAt, pathOf, same } from "../model/patch.js";
+import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { useEntryCheck, type FoundProblem } from "./check.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { takeCreated } from "./created.js";
+import { decisionsOf } from "./decisions.js";
 import { DiscardDialog } from "./Discard.js";
 import { EntryActions, Holders, SaveIndicator, type MainAction } from "./EditorBar.js";
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
@@ -37,6 +38,8 @@ import { EntryPanel } from "./EntryPanel.js";
 import { useLeaveCheck } from "./leave.js";
 import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
+import { EarlierVersion } from "./versions/EarlierVersion.js";
+import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
@@ -190,6 +193,9 @@ interface ShownEntry {
   /** The locale the address names: for an entry without locales, the one it was opened from (a page in the preview). */
   locale: string | null;
 }
+
+/** How long a field to decide waits for the page to say whether it can show it. */
+const DECIDE_WAIT_MS = 4000;
 
 /** The language Translate last showed beside the form, for this tab. */
 const TRANSLATION_KEY = "aronia:translation";
@@ -369,6 +375,27 @@ function Editor({
       void queries.invalidateQueries({ queryKey: ["changeset", target.changeset] });
     }
   }, [closedRefusal, target.changeset, noteClosed, queries]);
+
+  // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
+  const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
+  const { close: closeEarlier } = earlier;
+  useEffect(() => {
+    if (away !== null) closeEarlier();
+  }, [away]);
+  // Back to the draft: the buttons over the version go with it, so the keyboard goes on where the version was chosen, or at
+  // the drawer's button where that is closed.
+  const shownVersion = earlier.version?.id ?? null;
+  const lastVersion = useRef(shownVersion);
+  useEffect(() => {
+    const was = lastVersion.current;
+    lastVersion.current = shownVersion;
+    if (was === null || shownVersion !== null) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      const row = document.querySelector<HTMLElement>(`#editor-drawer:not([hidden]) .history-pick[data-version="${CSS.escape(was)}"]`);
+      (row !== null && row.closest("[hidden], [inert]") === null ? row : frame.drawerButton.current)?.focus();
+    });
+  }, [shownVersion]);
 
   const surface = useRef<SurfaceControl | null>(null);
   const fieldDrawer = useFieldDrawer();
@@ -554,10 +581,27 @@ function Editor({
     return region !== null && region.rect !== undefined && !fieldsBeside && region.entry === target.entry && region.path === focusField ? region : null;
   });
   const arrivedRef = useRef(arrived);
+  // A field that waits for a decision, on its way to being opened: over the page once the page can say where it is.
+  const [deciding, setDeciding] = useState<string | null>(null);
+  // The one the person was led to: the next follows once it is decided.
+  const led = useRef<string | null>(null);
+  const decisions = decisionsOf(session, type);
+  const decisionKey = decisions.join("\n");
+  /** Goes to a field that waits for a decision, in Edit: Browse opens no field. */
+  const decide = useLatest((path: string) => {
+    if (!mayLeaveField()) return;
+    led.current = path;
+    session.decided.delete(path);
+    setDeciding(path);
+    if (mode === "browse" && modes.includes("edit"))
+      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
+  });
   useEffect(() => {
     if (!focusField) return;
     channel.highlight({ entry: target.entry, path: focusField });
-    if (arrivedRef.current === null) openAtField(focusField);
+    if (arrivedRef.current !== null) return;
+    if (decisions.includes(focusField)) decide(focusField);
+    else openAtField(focusField);
   }, [focusField, channel, target.entry, openAtField]);
   useEffect(() => {
     if (arrived === null || ownStage === null) return;
@@ -567,11 +611,50 @@ function Editor({
     if (overPage && nameable(arrived.path)) openOver(arrived);
     else openAtField(arrived.path);
   }, [arriving, arrived, ownStage, overPage]);
+  const [pageReady, setPageReady] = useState(0);
+  const openDecision = useLatest((path: string, now: boolean): boolean => {
+    if (!overPage || fieldsBeside || !nameable(path)) goToField(path);
+    else if (channel.has("open")) setOpenField((before) => ({ path, region: { path, locale: target.locale ?? usesLocale ?? "", rect: null }, switched: before !== null, decide: true }));
+    else if (now) goToField(path);
+    else return false;
+    return true;
+  });
+  useEffect(() => {
+    if (deciding === null || ownStage === null || mode === "browse" || frame.pending) return;
+    if (openDecision(deciding, false)) {
+      setDeciding(null);
+      return;
+    }
+    // A page that says nothing (an older one, or none that answers): the field opens among all the others.
+    const timer = setTimeout(() => {
+      openDecision(deciding, true);
+      setDeciding(null);
+    }, DECIDE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [deciding, ownStage, mode, frame.pending, pageReady, openDecision]);
+  // Decided by a button: the next one opens. After the last the field stays open, so the text can still be changed. Typing
+  // decides nothing, and one that went by itself moves nobody on.
+  const onDecided = useLatest(() => {
+    const was = led.current;
+    if (was === null || decisions.includes(was) || !session.decided.has(was)) return;
+    led.current = null;
+    if (readOnly) return;
+    if (decisions[0] !== undefined) return decide(decisions[0]);
+    announce(t("decide.done"));
+    // The button pressed went with the choice: the keyboard goes on in the field.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      if (surface.current !== null) surface.current.focus();
+      else revealPath(was);
+    });
+  });
+  useEffect(() => onDecided(), [decisionKey, onDecided]);
   /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
   const goToField = (path: string) => {
     if (!mayLeaveField()) return;
     flushSync(() => {
       setOpenField(null);
+      closeEarlier();
       if (!formOnStage) drawer.show("fields");
     });
     revealPath(path);
@@ -613,6 +696,7 @@ function Editor({
     // The one open: a press on its own region changes nothing.
     if (field !== null && here && focus.path === field.region.path) return;
     if (!mayLeaveField()) return;
+    led.current = null;
     setElsewhere(own ? null : focus);
     awaitSecondPress(channel.element, focus.rect ?? null);
     if (!here) {
@@ -633,12 +717,15 @@ function Editor({
       // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
       if (!fieldDrawer && mayLeaveField()) setOpenField((open) => (open?.region.path === region.path ? null : open));
     }
+    // A field to decide that the page doesn't show: it opens among all the others.
+    else if (field.decide === true && region.rect === null && field.region.rect === null) goToField(field.path);
     // The region moved: only that, of the field open now (it may have closed since this was drawn).
     else setOpenField((open) => (open?.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
   });
   // The page showed, or loaded again: the site renders what is saved, so text that isn't (refused, on its way) is drawn on
   // it again, and the draft is read again, so what is typed there is based on what the page shows.
   const onShown = useLatest((walked: boolean) => {
+    setPageReady((n) => n + 1);
     if (walked) {
       // Over what isn't finished in it the open field stays: going to the page's entry asks about it.
       if (surface.current?.unfinished() !== true) setOpenField(null);
@@ -654,12 +741,52 @@ function Editor({
   });
   /** The field closed: the page has the focus again, where nothing else took it. */
   const closeField = useCallback(() => {
+    led.current = null;
     setOpenField(null);
     requestAnimationFrame(() => {
       const at = document.activeElement;
       if (at === null || at === document.body || at === document.documentElement) channel.element?.focus();
     });
   }, [channel]);
+
+  // Done in a field: a third text typed there since it opened is the choice between the two, and the next one follows
+  // where the person was led to this one. What can't be saved keeps the field open, with why.
+  const [doneProblem, setDoneProblem] = useState<unknown>(null);
+  useEffect(() => setDoneProblem(null), [field?.path]);
+  const finishing = useRef(false);
+  const onDone = async (path: string, edited: boolean) => {
+    if (finishing.current) return;
+    const conflicts = session.conflictList().filter((c) => isWithin(c.path, path));
+    const typed = conflicts.filter((c) => c.typed && !c.gone);
+    // Nothing typed over one of them: it is still to be decided.
+    const chose = edited && typed.length === conflicts.length;
+    const marked = chose && session.markers.some((m) => m.field === path);
+    const wasLed = led.current === path && chose;
+    led.current = null;
+    for (const c of typed) session.keepTyped(c.path);
+    if (marked) {
+      finishing.current = true;
+      setDoneProblem(null);
+      try {
+        await session.flush();
+        if (session.unsavedAt(path)) {
+          if (wasLed) led.current = path;
+          return;
+        }
+        if (session.markers.some((m) => m.field === path)) await form.resolveMarker(path, "mine");
+      } catch (err) {
+        setDoneProblem(err);
+        if (wasLed) led.current = path;
+        return;
+      } finally {
+        finishing.current = false;
+      }
+    } else void session.flush();
+    const next = decisionsOf(session, type)[0];
+    if (wasLed && next !== undefined && next !== path) return decide(next);
+    if (wasLed && next === undefined) announce(t("decide.done"));
+    closeField();
+  };
 
   // A page the person navigated to in the preview: its entry (or this entry's other locale) opened, in this layer. The
   // router asks the open form first, as any navigation does; the frame stays on the page.
@@ -701,8 +828,10 @@ function Editor({
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
 
+  const compact = useCompactBar();
   // The bar's "…" menu: everything but the drawer and the main action.
   const menu: BarMenuItem[] = [
+    ...(compact !== null ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
     ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
@@ -711,7 +840,8 @@ function Editor({
     ...(mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
   ];
   const onMenu = (id: string) => {
-    if (id === "check") runCheck();
+    if (id === "history") frame.openTab("history");
+    else if (id === "check") runCheck();
     else if (id === "checkpoint") setCheckpointOpen(true);
     else if (id === "discard") setDiscardOpen(true);
     else if (id === "duplicate" || id === "unpublish" || id === "delete") {
@@ -721,7 +851,6 @@ function Editor({
   };
   const workingState = useWorkingState();
   // On a phone the menu has the language and the page's view too, each as a list of its own.
-  const compact = useCompactBar();
   const localeProps = { target, statuses, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
   const localized = target.locale !== null && type.localized;
   const morePages: BarMenuPage[] = [
@@ -783,7 +912,8 @@ function Editor({
         : null,
     [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
   );
-  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane }), [setChrome, ownStage, mode, modes, pane]);
+  const covered = earlier.version !== null;
+  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered }), [setChrome, ownStage, mode, modes, pane, covered]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const mayHistory = mayRun(access.data, "entries.versions");
@@ -799,31 +929,34 @@ function Editor({
   if (drawer.open && tab === "history" && !historyMade) setHistoryMade(true);
   const panel = (id: DrawerTab) => ({ className: "editor-drawer-panel", role: "tabpanel", id: tabIds(DRAWER_TABS, id).panel, "aria-labelledby": tabIds(DRAWER_TABS, id).tab, hidden: frame.pending || tab !== id });
 
-  // The main action: what stops the entry from publishing first, then publishing, and nothing where nothing is new. A
+  // The main action: what stops the entry from publishing first (two texts to choose between, then the rest), then publishing, and nothing where nothing is new. A
   // check's problems count until the draft is saved again.
-  const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...session.conflictList().map((c) => c.path), ...session.markers.map((m) => m.field)];
+  const waits = session.heldAt().map((h) => pathOf(h.change));
   const toFix = waits.length + (checkCurrent ? problems.length : 0);
   const nothing =
     target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
   const main: MainAction | null =
     compact !== null && session.state === "unsaved" && canWrite
       ? { kind: "retry" }
-      : toFix > 0 && !readOnly
-      ? { kind: "fix", count: toFix }
-      : publishAction === null
-        ? null
-        : nothing
-          ? { kind: "nothing" }
-          : {
-              kind: "publish",
-              label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
-              short: publishAction === "request" ? t("publish.request.short") : t("publish.entry.open"),
-              icon: publishAction === "request" ? "review" : "check",
-              disabled: session.state === "unsaved",
-            };
+      : decisions.length > 0 && !readOnly
+        ? { kind: "decide", count: decisions.length }
+        : toFix > 0 && !readOnly
+          ? { kind: "fix", count: toFix }
+          : publishAction === null
+            ? null
+            : nothing
+              ? { kind: "nothing" }
+              : {
+                  kind: "publish",
+                  label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
+                  short: publishAction === "request" ? t("publish.request.short") : t("publish.entry.open"),
+                  icon: publishAction === "request" ? "review" : "check",
+                  disabled: session.state === "unsaved",
+                };
   const onMain = () => leaveField(goMain);
   const goMain = () => {
     if (main?.kind === "retry") void session.retry();
+    else if (main?.kind === "decide") decide(decisions[0]!);
     else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
@@ -837,7 +970,7 @@ function Editor({
   return (
     <FormContext.Provider value={form}>
       {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
-      {away === null && compact === null && localized && frame.localeSlot
+      {away === null && !covered && compact === null && localized && frame.localeSlot
         ? createPortal(<LocaleSwitcher {...localeProps} />, frame.localeSlot)
         : null}
       {away !== null ? (
@@ -864,17 +997,33 @@ function Editor({
               </span>
             )}
           </BarSlot>
-          <BarSlot place="action">
-            <EntryActions
-              drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
-              main={main}
-              onMain={onMain}
-              menu={menu}
-              onMenu={(id) => leaveField(() => onMenu(id))}
-              busy={frame.pending}
-              compact={compact === null ? null : { modes: compact.modes || modes.length < 2 ? null : { modes, mode, onChange: frame.onMode }, pages: morePages }}
+          {earlier.version !== null ? (
+            <EarlierVersion
+              earlier={{ ...earlier, version: earlier.version }}
+              target={target}
+              type={type}
+              model={model}
+              title={title}
+              site={type.hasRoute ? (pages?.site ?? null) : null}
+              paned={frame.paned}
+              stage={frame.cover}
+              strip={frame.strip}
+              drawer={{ open: drawer.open, label: t("history.open"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+              compact={compact !== null}
             />
-          </BarSlot>
+          ) : (
+            <BarSlot place="action">
+              <EntryActions
+                drawer={{ open: drawer.open, label: formOnStage ? t("editor.details") : t("drawer.fields"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+                main={main}
+                onMain={onMain}
+                menu={menu}
+                onMenu={(id) => leaveField(() => onMenu(id))}
+                busy={frame.pending}
+                compact={compact === null ? null : { modes: compact.modes || modes.length < 2 ? null : { modes, mode, onChange: frame.onMode }, pages: morePages }}
+              />
+            </BarSlot>
+          )}
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
@@ -896,6 +1045,8 @@ function Editor({
           onWiden={(path) => setOpenField((open) => (open === null ? null : { ...open, path }))}
           onFields={() => goToField(field.path)}
           onClose={closeField}
+          onDone={(path, changed) => void onDone(path, changed)}
+          problem={doneProblem}
         />
       ) : null}
       {createPortal(
@@ -958,7 +1109,19 @@ function Editor({
           {mayHistory ? (
             <div {...panel("history")}>
               {historyMade ? (
-                <HistoryPanel target={target} entryType={type.key} session={session} readOnly={readOnly} onRestored={(v) => announce(t("history.restored", { number: v.number }))} onReread={() => void reread()} />
+                <HistoryPanel
+                  target={target}
+                  entryType={type.key}
+                  model={model}
+                  session={session}
+                  earlier={earlier}
+                  onChoose={(version, versions) =>
+                    leaveField(() => {
+                      earlier.choose(version, versions);
+                      drawer.uncover();
+                    })
+                  }
+                />
               ) : null}
             </div>
           ) : null}
@@ -1011,6 +1174,7 @@ function Editor({
           onFollow={onFollow}
         />
       ) : null}
+      <Toast message={earlier.message} onClose={earlier.closeMessage} />
       {leaving}
     </FormContext.Provider>
   );

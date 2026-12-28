@@ -79,6 +79,9 @@ export const NothingToPublish: Story = { args: { main: { kind: "nothing" }, mode
 /** Something stops it from publishing: how much, and the way there. */
 export const ToFix: Story = { args: { main: { kind: "fix", count: 2 }, open: true } };
 
+/** Fields with two texts to choose between: how many, and the way to the first. */
+export const ToDecide: Story = { args: { main: { kind: "decide", count: 2 } } };
+
 /** What is typed didn't arrive. */
 export const NotSaved: Story = { args: { state: "unsaved", main: { kind: "publish", label: "Publish…", short: "Publish…", icon: "check", disabled: true } } };
 

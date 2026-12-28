@@ -115,6 +115,8 @@ export interface ExtraEntries {
   /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
   moveInto: (id: string, changeset: string) => void;
   publishIn: (changeset: string) => void;
+  /** Drops what a changeset has of an entry (changesets.removeEntry). */
+  removeFrom: (id: string, changeset: string) => void;
 }
 
 /** One of the store's entries as a changeset holds it. */
@@ -455,7 +457,9 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     if (versionRestore) {
       const v = entry.versions.find((x) => x["id"] === versionRestore[1]);
       if (!v) return refused(404, "not_found", "versionNotFound", "No version has that id.");
-      const fields = copy(v["fields"] as Fields);
+      const whole = copy(v["fields"] as Fields);
+      const only = Array.isArray(body["fields"]) ? body["fields"].filter((f): f is string => typeof f === "string") : null;
+      const fields = only === null ? whole : ({ ...fieldsOf(entry, layer, locale), ...Object.fromEntries(only.map((f) => [f, whole[f] ?? null])) } as Fields);
       const changes = fieldChanges(fieldsOf(entry, layer, locale), fields);
       if (dry) return ok({ entry: viewOf(entry, layer, locale), target: { kind: layer === "shared" ? "shared" : "changeset" }, draft: { revision: 1, changedFields: changes.map((c) => c.path), conflicts: [] }, changes, sideEffects: [], unchanged: changes.length === 0, warnings: [] }, { "aronia-confirm-token": "ct_restore" });
       entry.fields.set(keyOf(layer, locale), fields);
@@ -514,6 +518,12 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
         entry.fields.delete(from);
       }
       options.notify();
+    },
+    removeFrom: (id, changeset) => {
+      const entry = entries.get(id);
+      if (!entry) return;
+      for (const locale of localesOf(entry)) entry.fields.delete(keyOf(changeset, locale));
+      if (entry.fields.size === 0 && entry.published.size === 0) entry.deleted = true;
     },
     publishIn: (changeset) => {
       for (const entry of entries.values()) for (const locale of localesOf(entry)) if (entry.fields.has(keyOf(changeset, locale))) publish(entry, changeset, locale, false);

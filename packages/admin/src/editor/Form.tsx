@@ -432,6 +432,14 @@ function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
           </div>
         </ConflictReferences>
       )}
+      {conflict.typed && !conflict.gone ? (
+        <div className="conflict-typed" data-testid="conflict-typed">
+          <p>{t("conflict.typed")}</p>
+          <Button size="sm" onPress={() => ctx.session.keepTyped(path)}>
+            {t("conflict.keepTyped")}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

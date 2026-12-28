@@ -129,6 +129,8 @@ export function Holders({ others }: { others: readonly Holder[] }) {
 /** The main action: what a press does now, or that there is nothing to do. */
 export type MainAction =
   | { kind: "publish"; label: string; /** What a phone has room for. */ short: string; icon: IconName; disabled?: boolean }
+  /** Two texts to choose between, in this many fields: the press goes to the first. */
+  | { kind: "decide"; count: number }
   /** Something stops it: how much, and the press goes to it. */
   | { kind: "fix"; count: number }
   /** What is typed didn't arrive, and the bar has no other room for the button that sends it again. */
@@ -206,6 +208,13 @@ export function EntryActions({
       ) : main.kind === "retry" ? (
         <Button variant="primary" onPress={onMain} data-testid="save-retry">
           {t("editor.save.retry")}
+        </Button>
+      ) : main.kind === "decide" ? (
+        <Button className="bar-fix" icon="alert" aria-label={t("bar.decide", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-decide">
+          <span className="bar-long">{t("bar.decide", { count: main.count })}</span>
+          <span className="bar-short" aria-hidden="true">
+            {t("bar.decide.short", { count: main.count })}
+          </span>
         </Button>
       ) : main.kind === "fix" ? (
         <Button className="bar-fix" icon="alert" aria-label={t("bar.fix", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">

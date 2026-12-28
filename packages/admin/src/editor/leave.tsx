@@ -220,6 +220,7 @@ export function unsavedText(session: EditorSession, model: FormModel, type: Type
   for (const c of session.conflictList()) {
     const where = pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path);
     lines.push(`${where}: ${valueAsText(c.mine, warnings)}`);
+    if (c.typed) lines.push(`${where}: ${valueAsText(c.typed.value, warnings)}`);
   }
   return lines.join("\n\n");
 }
@@ -455,6 +456,7 @@ export function UnsavedNotice({ session, model, type }: { session: EditorSession
             <div className="conflict-side">
               <span className="conflict-label">{t("conflict.yours")}</span>
               <ValuePreview field={looseField} value={c.mine} />
+              {c.typed ? <ValuePreview field={looseField} value={c.typed.value} /> : null}
             </div>
           )}
           {session.readOnly ? null : (

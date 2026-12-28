@@ -30,7 +30,7 @@ export function changeTargets(entry: string | null, current: EntryChange | null)
  * The outlines: the selected entry's changed fields, and its changed blocks inside the rich-text fields, labelled with its
  * type and the title it has on that side. Null for none.
  */
-export function useOutlines({ on, row, diff, changes, current, titleBefore }: { on: boolean; row: ReviewRow | null; diff: EntryDiff | undefined; changes: readonly EntryChange[]; current: string | null; titleBefore: string | null }): Record<CompareSide, OutlineSet> | null {
+export function useOutlines({ on, row, diff, changes, current, titleBefore }: { on: boolean; row: Pick<ReviewRow, "id" | "name" | "typeName"> | null; diff: EntryDiff | undefined; changes: readonly EntryChange[]; current: string | null; titleBefore: string | null }): Record<CompareSide, OutlineSet> | null {
   return useMemo(() => {
     if (!on || row === null) return null;
     const blocks = outlineBlocks(diff ? changes : [], current);

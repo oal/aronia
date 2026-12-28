@@ -11,6 +11,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
+import { ProblemNotice } from "../../components/Problem.js";
 import { Button } from "../../components/ui.js";
 import { FormContext, RowIds, useForm, type FormContextValue } from "../context.js";
 import { FieldProblems } from "../FieldProblems.js";
@@ -41,6 +42,8 @@ export interface OpenField {
   region: { path: string; locale: string; rect: RegionRect | null };
   /** It took the place of another one (no entrance). */
   switched?: boolean;
+  /** Opened to decide between two texts, from the bar: a page without its region leaves it to the form. */
+  decide?: boolean;
 }
 
 /** What the page around a surface asks of it. */
@@ -51,6 +54,8 @@ export interface SurfaceControl {
   mayLeave: () => boolean;
   /** Whether something typed isn't finished, for a question that is asked elsewhere. */
   unfinished: () => boolean;
+  /** Puts the keyboard in the field. */
+  focus: () => void;
 }
 
 export interface FieldSurfaceProps {
@@ -66,6 +71,10 @@ export interface FieldSurfaceProps {
   /** The field among all the entry's fields. */
   onFields: () => void;
   onClose: () => void;
+  /** Done, `changed` when the person changed something in it since it opened. */
+  onDone: (path: string, changed: boolean) => void;
+  /** Why Done didn't do what it says; null when nothing went wrong. */
+  problem: unknown;
 }
 
 /** What each surface draws: the parts are the same, their arrangement is its own. */
@@ -110,7 +119,7 @@ function focusField(root: HTMLElement, tries = 0): (() => void) | undefined {
   };
 }
 
-export function FieldSurface({ open, type, target, channel, why, control, onWiden, onFields, onClose }: FieldSurfaceProps) {
+export function FieldSurface({ open, type, target, channel, why, control, onWiden, onFields, onClose, onDone, problem }: FieldSurfaceProps) {
   const { t } = useI18n();
   const form = useForm();
   const { session } = form;
@@ -184,7 +193,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
     else if (changed) ask("changes");
     else close();
   };
-  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished }));
+  useImperativeHandle(control, () => ({ escape, mayLeave, unfinished: isUnfinished, focus: () => root.current !== null && void focusField(root.current) }));
   // The menu's marker is gone by the time the event bubbles (the menu closed in the meantime), so read it on the way
   // down, as WriteDocument does.
   const menuEscape = useRef<Element | null>(null);
@@ -266,6 +275,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
     fields: <Button size="sm" variant="quiet" icon="list" className="field-surface-fields" aria-label={t("drawer.fields")} onPress={leave(onFields)} data-testid="field-surface-fields" />,
     rows: (
       <UnfinishedContext.Provider value={addUnfinished}>
+        {problem === null ? null : <ProblemNotice error={problem} />}
         <Rows
           key={undone}
           ctx={ctx}
@@ -301,7 +311,7 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
           root.current?.focus({ preventScroll: true });
         }
       : null,
-    done: leave(close),
+    done: leave(() => onDone(path, changed)),
     wide: placed.rows.some((r) => WIDE.has(r.field.kind)),
   };
   return (
