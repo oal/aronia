@@ -265,15 +265,8 @@ internal static class FieldOps
         }
     }
 
-    /// <summary>Where a component with a key is in an entry's view: its path (<c>sections[k:7Hq2]</c>) and its value.</summary>
-    public static (string Path, JsonObject Component)? FindComponent(ContentTypeSchema type, JsonObject view, string key)
-    {
-        var found = FindComponentIn(type, view, key);
-        return found is { } match ? (match.Path, match.Component) : null;
-    }
-
-    /// <summary>As <see cref="FindComponent"/>, and whether the component is in a matched list or a matched item (so a
-    /// shared reference it takes is the same in every language).</summary>
+    /// <summary>Where a component with a key is in an entry's view: its path (<c>sections[k:7Hq2]</c>), its value, and
+    /// whether it is in a matched list or a matched item (so a shared reference it takes is the same in every language).</summary>
     public static (string Path, JsonObject Component, bool Matched)? FindComponentIn(ContentTypeSchema type, JsonObject view, string key)
     {
         (string, JsonObject, bool)? Search(IFieldSet set, JsonObject values, string prefix, int depth, MatchedContext context)

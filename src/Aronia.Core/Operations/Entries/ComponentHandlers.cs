@@ -21,7 +21,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
-        var view = loaded.CurrentFields(locale);
+        var view = loaded.WriterFields(locale);
         if (FieldOps.FindComponentIn(loaded.Type, view, op.Key) is not { } found)
         {
             throw Fail.NotFound(NotFoundReason.Component, $"The entry has no component with the key '{op.Key}'.", "Read the entry and use a key it returns.");
@@ -87,7 +87,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         };
         foreach (var locale in locales.Where(l => l != writerLocale))
         {
-            if (FieldOps.FindComponentIn(loaded.Type, loaded.CurrentFields(locale), op.Key) is not { } other || !other.Matched)
+            if (FieldOps.FindComponentIn(loaded.Type, loaded.WriterFields(locale), op.Key) is not { } other || !other.Matched)
             {
                 continue;
             }
@@ -214,8 +214,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
         // The authoring read carries each shared component's fields (as published), which is what gets embedded.
-        var read = await new GetEntryHandler().Handle(new GetEntry { Entry = new EntryRef(loaded.Entry.Id), Locale = locale, Changeset = target.Layer }, ctx, ct)
-            .ConfigureAwait(false);
+        var read = await ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
         if (FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key) is not { } found)
         {
             throw Fail.NotFound(NotFoundReason.Component, $"The entry has no component with the key '{op.Key}'.", "Read the entry and use a key it returns.");
@@ -261,8 +260,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         Guid? writerShared = null;
         foreach (var locale in locales.Order(StringComparer.Ordinal))
         {
-            var read = await new GetEntryHandler().Handle(new GetEntry { Entry = new EntryRef(loaded.Entry.Id), Locale = locale, Changeset = target.Layer }, ctx, ct)
-                .ConfigureAwait(false);
+            var read = await ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
             if (FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key) is not { } found || !found.Matched)
             {
                 continue;
@@ -289,6 +287,19 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         }
         var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, loaded, writerLocale, sets, stored, ct).ConfigureAwait(false);
         return new ComponentResult(written, writerShared.Value, writerPath);
+    }
+
+    /// <summary>The entry as the write in <paramref name="locale"/> starts from: a variant only in the shared drafts reads
+    /// from the shared drafts, which writing it in the changeset forks.</summary>
+    private static async ValueTask<EntryView> ReadAsync(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? locale, CancellationToken ct)
+    {
+        var sharedOnly = target.Layer is not null && loaded.Variant(locale) is { Draft: null, Published: null, SharedDraft: not null };
+        return await new GetEntryHandler().Handle(new GetEntry
+        {
+            Entry = new EntryRef(loaded.Entry.Id),
+            Locale = locale,
+            Changeset = sharedOnly ? null : target.Layer,
+        }, ctx, ct).ConfigureAwait(false);
     }
 
     /// <summary>The shared component's entry id, type and embedded fields as <paramref name="locale"/> reads the shared

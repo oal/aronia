@@ -994,83 +994,67 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   put it on a new field and move the content there; when the attribute comes from a package, it says to go back to the
   package's earlier version.
 - **Matched lists on write.** A matched-list write carries the difference between the written language's list before
-  and after into the entry's other languages. Added items keep the same key, type, shared component reference and
-  invariant values, with every other field at its default, except that when the other language's list before the write
-  already holds an item with the same key and type anywhere in that field, nested lists included, the new item takes
-  that item's texts and invariant values follow the writer. Removed items, moves within and between lists of matched
-  items, reorders, changed invariant values, and the same changes inside nested matched lists, single components and
-  plain objects carry too, including a single component or plain object set, cleared or changed in type. A single
-  component or plain object missing in another language stays missing when the write changes its fields without setting
-  or clearing it; setting it gives it the writer's shape with every per-language field at its default and invariant
-  values copied. Unknown item fields are kept in each existing language, and copied to a new item only when the applied
-  model marks them invariant in the matched item. A write that changes no item and no invariant value, such as editing
-  one language's texts, carries nothing; it still warns `textsLost` for texts lost and `matchedListKeys` as below.
-  It never copies one language's texts into another except as the reuse rule above says, leaves the other language's
-  own fields and texts alone, and keeps an ordinary reference per language unless it is invariant. A shared component
-  in a matched item always refers to the same entry in every language; its own fields stay per language. Every write
-  path that changes a matched list carries the change: `entries.update` and `entries.replacePart` (including a write
-  that creates a variant), `entries.addLocale` when the new language gives values that change items, restoring a
-  version, resolving conflicts, discarding one language's draft, `components.extract` and `components.inline`, plan
-  steps, and the paths that copy an entry's content. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report no other
-  language changed. A new language without `from` starts each matched list from the entry's default language, or the
-  first language it has when the default is missing, keeping each item's key, type, shared component reference and
-  invariant values and putting every other field at its default. Its source skips languages the layer's changeset takes
-  down, by the same rule carrying uses. A write into an entry with only one language asks for no other language. A write
-  compares the list its patch was applied to, including a changeset write that forks a language only in the shared
-  drafts, not the defaults the changeset shows before the write. A carry that would use a key twice in another
-  language's part is refused whole with `validation`/`fieldInvalid`, naming the language and the key.
-  - **Lists sent without keys.** Items of a matched list sent whole without keys take the stored keys by position when
-    the list has the same length and the same type at every position, each named key is the stored one there, and the
-    write names none of the keys to take elsewhere. The write then warns `matchedListKeys` at the field's pointer.
-    Otherwise named keys stay and the other items get new ones, with the same warning when an item is gone from the
-    field afterwards. The same rule applies at every nested matched list: a list inside an item is compared with the list the item with the same key, or the same position when
-    the outer list was paired so, held before, wherever in the field that item stood. A single component or plain
-    object without a key keeps the stored key when its type is the same. Lists that aren't matched keep the rule of
-    reusing keys by position without a warning. Stored lists always have unique keys.
-  - **Layers and revisions.** In the shared draft layer, the carried change goes to the shared drafts of the entry's
-    other languages. In a changeset, another language that is live comes into the changeset forked from its published
-    version; one the changeset unpublishes or deletes is skipped, and one that exists only in the shared drafts is
-    skipped until the changeset publishes. A carried change counts as one edit of the changeset: it shares the
-    operation's one revision, and a change to an approved changeset's content drops its approval once. Carrying into
-    shared drafts drops no approval.
-  - **Parts and results.** Every part changed by the carry is a draft edit in its own right. Each emits its own
-    `entry.draftSaved` event in the same layer, and the write result's `otherLocales` names each changed language, its
-    revision and the fields that language's draft changes. A carried change leaves an existing conflict marker on the
-    field in place. A stale edit of another language based on a revision before the carry is refused with
-    `conflict`/`fieldConflict` naming the field.
+  and after into the other languages. Added items keep their key, type, shared component reference and invariant
+  values, every other field at default; if the other language already holds an item with that key and type anywhere
+  in the field, nested lists included, it takes that item's texts and invariant values follow the writer. Removed
+  items, moves within and between nested matched lists, reorders, changed invariant values and set, cleared or
+  retyped single components and plain objects carry too. A single component or plain object missing in another
+  language stays missing while its fields change without being set or cleared; setting it gives the writer's shape,
+  per-language fields defaulted and invariant values copied. Unknown item fields stay in each existing language, and
+  go to a new item only when the applied model marks them invariant there. A write changing no item or invariant
+  value carries nothing; it warns `textsLost` for lost texts and `matchedListKeys` below. It never copies one
+  language's texts into another except by the reuse rule above, leaves other fields and texts alone, and keeps
+  ordinary references per language. A shared component is the same entry in every language; its fields stay per
+  language. Every write path carries: `entries.update`,
+  `entries.replacePart` (including creating a variant), `entries.addLocale` when its values change items, restore,
+  conflict resolution, discarding one language, `components.extract` and `components.inline`, plans and copying
+  paths. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other language. A new
+  language without `from` starts lists from the default language, or the first when the default is missing, keeping
+  keys, types, shared references and invariant values and defaulting other fields, skipping languages the layer's
+  changeset takes down. An entry with one language asks for no other. A write compares the list its patch applied to,
+  including a changeset write that forks a shared-draft-only language, not the defaults shown before. A key used
+  twice in another language's part refuses the whole carry with `validation`/`fieldInvalid`, naming language and key.
+  - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when
+    lengths and types match, named keys match those positions and the write names none elsewhere, warning
+    `matchedListKeys` at the field's pointer. Otherwise named keys stay, other items get new keys, and it warns when
+    an item leaves the field. Nested matched lists compare with the item of that key, or same position when the outer
+    list paired so, wherever it stood in the field. A keyless single component or plain object keeps its stored key of
+    the same type. Unmatched lists reuse keys by position without warning. Stored keys are unique.
+  - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
+    language forks from its published version; one unpublished or deleted by it, or only in shared drafts, is skipped
+    until it publishes. A carry counts as one edit: one revision, dropping approval once; shared carries drop none.
+  - **Parts and results.** Each changed part is a draft edit emitting its own `entry.draftSaved` in that layer, named
+    in `otherLocales` with revision and changed fields. A carry leaves existing conflict markers; a stale edit from
+    an earlier revision gets `conflict`/`fieldConflict` naming the field.
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
-    in it, unless an added or moved item takes them by key and type above. Replacing a component or plain object loses
-    its texts even same type. Replacing a shared reference with an embedded value
-    or clearing it also loses texts; removing a whole item holding one does not, as the shared entry keeps them.
-    Before texts are lost, a checkpoint of each losing language (the write's or another's) is written, even in the
-    same autosave interval, unless the latest already holds them; a part with no draft before a changeset fork has no
-    checkpoint, as its published version holds the texts. Its reason is `autosave`, with the draft's author and time,
-    for `entries.restoreVersion`. The result warns `textsLost` at the field's pointer, naming each losing language.
-  - **Leases and grants.** A lease on another language warns `leasedBy` or, with blocking leases, refuses the whole
-    write with `draftLeased`. A grant limited to some languages may edit texts in a covered language; a change that
-    alters another language outside the grant is refused whole with `missingPermission` before any part is saved, and
-    the refusal names every language the actor may not change and the operation's dry run gives the same answer.
-  - **Publishing.** Each language still publishes by itself. A new item's required text is empty in the other
-    languages, so those languages cannot publish until the text is written, and what they have live stays as it is.
-    A changeset that contains an untranslated language stops at validation with `requiredMissing` until it is
-    translated or taken out of the changeset.
-  - **Restore and discard.** Restoring one language's version brings back its texts: its items in order, then items
-    added since in current order with current values. Items match by key over the matched field, so
-    one moved to another nested list or into an added item returns to its version's place without duplication. A
-    restored item gone now carries elsewhere like an added item; added items stay in every language, without nested
-    items the version had. Resolving a conflict carries like any write, leaving another language's marker. Discarding
-    one language's draft puts back its published texts (defaults when never published) with its items as the other
-    languages in the layer have them, sharing their references and invariant values: published texts for previously
-    published items, defaults for added ones. Discarding every part discards to published.
-  - **Extracting and inlining a shared component.** A shared component in a matched item is the same entry in every
-    language, so `components.extract` and `components.inline` act in every language the layer has. Extracting makes
-    one shared entry with each language's fields in its variant (or its invariant fields when unlocalized), each
-    language replacing its embedded copy with the same reference. If an invariant field of the shared type differs
-    between languages, the texts can't share one value: refuse with `usage`/`notSupported` naming the fields, fixing
-    by keeping the component embedded or localizing the field. Inlining reads the shared entry in each language's
-    locale from the layer written and embeds those fields; each language keeps its own texts.
-  - **Plan steps.** Each plan step is an `entries.update` and carries its change; an exported plan applied in both
-    languages pairs items by key and adds none twice.
+    in it unless an added or moved item takes them by key and type. Replacing a component or plain object loses texts
+    even same type; replacing or clearing a shared reference does too, removing its whole item does not. A checkpoint
+    of each losing language (writer or other) is written first, even in one autosave interval, unless the latest
+    holds them; no draft before a changeset fork means none, as the published version holds the texts. Its reason is
+    `autosave`, with author and time, for `entries.restoreVersion`. The result warns `textsLost` at the field's
+    pointer, naming each losing language and whether a checkpoint or published version holds the texts.
+  - **Leases and grants.** A lease on another language warns `leasedBy`, or refuses the whole write with
+    `draftLeased` under blocking leases. A grant limited to some languages edits covered texts; changing another
+    language outside it refuses whole with `missingPermission` before any part saves, naming every language the actor
+    may not change; dry run gives the same answer.
+  - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so those
+    languages can't publish until it is written; what they have live stays. A changeset with an untranslated
+    language stops with `requiredMissing` until translated or taken out.
+  - **Restore and discard.** Restoring a version returns its items in order with version texts, then items added
+    since in current order with current values. Keys match over the whole matched field, single components and keys
+    inside plain objects included, so moved ones return without duplication. A restored item gone now carries like
+    an added item; added items stay everywhere, without nested items the version had. Resolving a conflict carries
+    like any write, leaving other markers. Discarding one language restores its published texts (defaults if never
+    published) with its items as other languages in the layer have them, keeping shared references and invariant
+    values, published texts for old items and defaults for added ones. Discarding every part discards to published.
+  - **Extracting and inlining.** A shared component is the same entry in every language, so
+    `components.extract` and `components.inline` act in every language the layer has; one only in shared drafts forks
+    from its shared draft when written in a changeset. Extracting makes one shared entry with each language's fields
+    in its variant (or invariant fields when unlocalized), each replacing its copy with the same reference; differing
+    invariant fields refuse with `usage`/`notSupported` naming fields, fixing by keeping embedded or localizing.
+    Inlining reads the shared entry in each language from the layer written and embeds its fields, keeping texts.
+  - **Plan steps.** Each step is an `entries.update` and carries; a plan exported once and applied in both languages
+    pairs items by key and adds none twice.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within

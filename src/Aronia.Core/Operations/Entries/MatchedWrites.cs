@@ -62,7 +62,7 @@ internal static class MatchedWrites
             if (probe.WriterLostTexts)
             {
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                    $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they were saved as a checkpoint in the entry's history."));
+                    $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(loaded.Variant(writerLocale))}."));
             }
             writerLost |= probe.WriterLostTexts;
             carries[field.Key] = probe.Changed;
@@ -92,7 +92,7 @@ internal static class MatchedWrites
                 if (carried.OtherLostTexts)
                 {
                     ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                        $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they were saved as a checkpoint in the entry's history."));
+                        $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(part)}."));
                 }
                 lost |= carried.OtherLostTexts;
             }
@@ -193,7 +193,7 @@ internal static class MatchedWrites
             if (target.Layer is not null && part.Draft is null)
             {
                 // A published language comes into the changeset from its published version.
-                part = Forking.Fork(ctx, part, Forking.FromPublished, revision, out _);
+                part = Forking.Fork(ctx, part, null, revision, out _);
             }
             if (target.Layer is null)
             {
@@ -206,7 +206,7 @@ internal static class MatchedWrites
             var saved = part with { Draft = draft };
             after = after.WithPart(saved);
             EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision, draft?.ChangedFields ?? [], carry.ChangedFields);
-            result.Add(new OtherLocale(carry.Locale, revision, draft?.ChangedFields ?? carry.ChangedFields));
+            result.Add(new OtherLocale(carry.Locale, revision, draft?.ChangedFields ?? []));
         }
         return (after, result);
     }
@@ -240,6 +240,13 @@ internal static class MatchedWrites
         }
         return visible.Order(StringComparer.Ordinal).First();
     }
+
+    /// <summary>Where the texts a write removed or replaced are still held.</summary>
+    private static string Where(PartState? part) =>
+        part is { Draft: not null } ? "a checkpoint in the entry's history"
+        : part is { Base: not null } ? "the published version"
+        : part is { SharedDraft: not null } ? "the shared draft"
+        : "the entry's history";
 
     private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission) =>
         RefuseForLocales(ctx, loaded, [.. carries.Select(c => c.Locale)], fields, permission);

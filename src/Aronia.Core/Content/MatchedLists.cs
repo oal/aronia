@@ -39,7 +39,8 @@ public static class MatchedLists
     /// A language's matched list after restoring an older version of it (rule 8): its version's items come back with
     /// the version's values, items added since stay after them, and nested matched lists union the same way. The
     /// written language keeps each version item's texts and added items' values; carrying the difference brings the
-    /// restored items back in the other languages.
+    /// restored items back in the other languages. Keys are matched across the whole matched field, single components
+    /// and keys inside plain objects included.
     /// </summary>
     internal static JsonArray Restore(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? version, JsonArray? current)
     {
@@ -47,7 +48,6 @@ public static class MatchedLists
         ArgumentNullException.ThrowIfNull(field);
         JsonArray versionList = version ?? [];
         JsonArray currentList = current ?? [];
-        // A key is unique in a part across every list and component, so items are matched over the whole matched field.
         var versionKeys = IndexItems(schema, field, context, versionList).Keys.ToHashSet(StringComparer.Ordinal);
         var currentIndex = IndexItems(schema, field, context, currentList);
         return RestoreList(schema, field, context, versionList, currentList, versionKeys, currentIndex);
@@ -64,8 +64,7 @@ public static class MatchedLists
                 result.Add(node?.DeepClone());
                 continue;
             }
-            var key = Text(item["key"]);
-            var existing = key is null ? null : currentIndex.GetValueOrDefault(key);
+            var existing = Text(item["key"]) is { } key ? currentIndex.GetValueOrDefault(key) : null;
             result.Add((JsonNode?)RestoreItem(schema, field, context, item, existing, versionKeys, currentIndex));
         }
         foreach (var node in current)
@@ -76,7 +75,7 @@ public static class MatchedLists
                 continue;
             }
             if (Text(item["key"]) is { } key && versionKeys.Contains(key)) continue;
-            result.Add((JsonNode?)PruneRestoredItem(schema, field, context, item, versionKeys));
+            result.Add((JsonNode?)PruneItem(schema, field, context, item, versionKeys.Contains));
         }
         return result;
     }
@@ -90,103 +89,51 @@ public static class MatchedLists
         {
             return result;
         }
-        result["fields"] = RestoreFields(schema, set, field.ChildContext(context), versionFields, currentFields, result["fields"] as JsonObject,
+        result["fields"] = RestoreFields(schema, set, field.ChildContext(context), versionFields, currentFields, (JsonObject)result["fields"]!,
             versionKeys, currentIndex);
         return result;
     }
 
-    /// <summary>
-    /// Prunes items whose keys the version had from an item added since: they belong at the version's place and are
-    /// restored there, whether they still stand there or moved into a nested list or another item.
-    /// </summary>
-    private static JsonObject PruneRestoredItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject item, HashSet<string> versionKeys)
-    {
-        var result = (JsonObject)item.DeepClone();
-        if (Shared(item) || ItemSet(schema, field, item) is not { } set || result["fields"] is not JsonObject fields)
-        {
-            return result;
-        }
-        result["fields"] = PruneRestoredFields(schema, set, field.ChildContext(context), fields, versionKeys);
-        return result;
-    }
-
-    private static JsonObject PruneRestoredFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject fields, HashSet<string> versionKeys)
-    {
-        var kept = (JsonObject)fields.DeepClone();
-        foreach (var inner in set.Fields)
-        {
-            if (inner.IsItemInvariant(context) || !fields.TryGetPropertyValue(inner.Key, out var value)) continue;
-            if (inner.IsMatchedList(context) && value is JsonArray list)
-            {
-                var items = new JsonArray();
-                foreach (var node in list)
-                {
-                    if (node is not JsonObject item)
-                    {
-                        items.Add(node?.DeepClone());
-                        continue;
-                    }
-                    if (Text(item["key"]) is { } key && versionKeys.Contains(key)) continue;
-                    items.Add((JsonNode?)PruneRestoredItem(schema, inner, context, item, versionKeys));
-                }
-                kept[inner.Key] = items;
-            }
-            else if (inner.Kind == FieldKind.Component && value is JsonObject component && !Shared(component) &&
-                FindType(schema, TypeOf(component)) is { } type && component["fields"] is JsonObject componentFields)
-            {
-                var copy = (JsonObject)component.DeepClone();
-                copy["fields"] = PruneRestoredFields(schema, type, inner.ChildContext(context), componentFields, versionKeys);
-                kept[inner.Key] = copy;
-            }
-            else if (inner.Kind == FieldKind.Object && inner.Object is { } obj && value is JsonObject plain)
-            {
-                kept[inner.Key] = PruneRestoredFields(schema, obj, inner.ChildContext(context), plain, versionKeys);
-            }
-        }
-        return kept;
-    }
-
-    private static JsonObject RestoreFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject version, JsonObject current, JsonObject? result,
+    private static JsonObject RestoreFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject version, JsonObject current, JsonObject kept,
         HashSet<string> versionKeys, Dictionary<string, JsonObject> currentIndex)
     {
-        var kept = result ?? new JsonObject();
         foreach (var field in set.Fields)
         {
             if (!version.TryGetPropertyValue(field.Key, out var prior))
             {
                 // A field the version doesn't have was added since: its value stays as the entry has it.
-                kept[field.Key] = current.TryGetPropertyValue(field.Key, out var added) ? added?.DeepClone() : field.CreateDefault();
+                kept[field.Key] = current.TryGetPropertyValue(field.Key, out var added)
+                    ? added is null ? null : PruneField(schema, field, context, added, versionKeys.Contains)
+                    : field.CreateDefault();
+                continue;
+            }
+            if (prior is null)
+            {
+                kept[field.Key] = field.CreateDefault();
                 continue;
             }
             var now = current.TryGetPropertyValue(field.Key, out var c) ? c : null;
+            var childContext = field.ChildContext(context);
             if (field.IsItemInvariant(context))
             {
-                kept[field.Key] = prior?.DeepClone() ?? field.CreateDefault();
                 continue;
             }
             if (field.IsMatchedList(context))
             {
                 kept[field.Key] = RestoreList(schema, field, context, prior as JsonArray ?? [], now as JsonArray ?? [], versionKeys, currentIndex);
-                continue;
             }
-            if (field.Kind == FieldKind.Component && prior is JsonObject component && now is JsonObject currentComponent &&
-                !Shared(component) && !Shared(currentComponent) && SameSingleShape(component, currentComponent) &&
-                FindType(schema, TypeOf(component)) is { } type && component["fields"] is JsonObject componentFields &&
-                currentComponent["fields"] is JsonObject currentComponentFields)
+            else if (field.Kind == FieldKind.Component && prior is JsonObject component && now is JsonObject currentComponent &&
+                SameSingleShape(component, currentComponent) && !Shared(component) && FindType(schema, TypeOf(component)) is { } type &&
+                component["fields"] is JsonObject componentFields && currentComponent["fields"] is JsonObject currentComponentFields)
             {
-                var restored = (JsonObject)component.DeepClone();
-                restored["fields"] = RestoreFields(schema, type, field.ChildContext(context), componentFields, currentComponentFields, restored["fields"] as JsonObject,
-                    versionKeys, currentIndex);
-                kept[field.Key] = restored;
-                continue;
+                var restored = (JsonObject)kept[field.Key]!;
+                restored["fields"] = RestoreFields(schema, type, childContext, componentFields, currentComponentFields,
+                    (JsonObject)restored["fields"]!, versionKeys, currentIndex);
             }
-            if (field.Kind == FieldKind.Object && field.Object is { } obj && prior is JsonObject plain && now is JsonObject currentPlain)
+            else if (field.Kind == FieldKind.Object && field.Object is { } obj && prior is JsonObject plain && now is JsonObject currentPlain)
             {
-                kept[field.Key] = RestoreFields(schema, obj, field.ChildContext(context), plain, currentPlain, (JsonObject?)plain.DeepClone(),
-                    versionKeys, currentIndex);
-                continue;
+                kept[field.Key] = RestoreFields(schema, obj, childContext, plain, currentPlain, (JsonObject)kept[field.Key]!, versionKeys, currentIndex);
             }
-            kept[field.Key] = prior?.DeepClone() ?? field.CreateDefault();
         }
         return kept;
     }
@@ -428,39 +375,108 @@ public static class MatchedLists
     internal static Dictionary<string, JsonObject> IndexItems(ContentSchema schema, FieldSchema rootField, MatchedContext rootContext, JsonNode? root)
     {
         var map = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        WalkList(rootField, rootContext, root as JsonArray);
+        WalkKeyed(schema, rootField, rootContext, root, item =>
+        {
+            if (Text(item["key"]) is { } key) map.TryAdd(key, item);
+        });
         return map;
+    }
 
-        void WalkList(FieldSchema listField, MatchedContext listContext, JsonArray? list)
+    /// <summary>Visits every keyed component, shared reference and keyed list item in a matched field, nested ones included.</summary>
+    private static void WalkKeyed(ContentSchema schema, FieldSchema field, MatchedContext context, JsonNode? value, Action<JsonObject> visit)
+    {
+        switch (field.Kind)
         {
-            foreach (var node in list ?? [])
-            {
-                if (node is not JsonObject item) continue;
-                if (Text(item["key"]) is { } key) map.TryAdd(key, item);
-                if (!Shared(item) && ItemSet(schema, listField, item) is { } set)
+            case FieldKind.Components or FieldKind.Objects when value is JsonArray list:
+                foreach (var node in list)
                 {
-                    WalkFields(set, listField.ChildContext(listContext), item["fields"] as JsonObject);
+                    if (node is not JsonObject item) continue;
+                    visit(item);
+                    if (!Shared(item) && ItemSet(schema, field, item) is { } set && item["fields"] is JsonObject fields)
+                    {
+                        WalkFields(schema, set, field.ChildContext(context), fields, visit);
+                    }
                 }
-            }
+                break;
+            case FieldKind.Component when value is JsonObject component:
+                visit(component);
+                if (!Shared(component) && ItemSet(schema, field, component) is { } type && component["fields"] is JsonObject componentFields)
+                {
+                    WalkFields(schema, type, field.ChildContext(context), componentFields, visit);
+                }
+                break;
+            case FieldKind.Object when field.Object is { } objectSchema && value is JsonObject objectValue:
+                WalkFields(schema, objectSchema, field.ChildContext(context), objectValue, visit);
+                break;
         }
+    }
 
-        void WalkFields(IFieldSet set, MatchedContext context, JsonObject? fields)
+    private static void WalkFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject fields, Action<JsonObject> visit)
+    {
+        foreach (var (inner, value) in FieldValues(set, fields))
         {
-            if (fields is null) return;
-            foreach (var inner in set.Fields)
-            {
-                if (inner.IsItemInvariant(context)) continue;
-                if (inner.IsMatchedList(context)) WalkList(inner, context, fields[inner.Key] as JsonArray);
-                else if (inner.Kind == FieldKind.Component && fields[inner.Key] is JsonObject component && !Shared(component))
-                {
-                    if (ItemSet(schema, inner, component) is { } type) WalkFields(type, inner.ChildContext(context), component["fields"] as JsonObject);
-                }
-                else if (inner.Kind == FieldKind.Object && inner.Object is { } plain && fields[inner.Key] is JsonObject value)
-                {
-                    WalkFields(plain, inner.ChildContext(context), value);
-                }
-            }
+            WalkKeyed(schema, inner, context, value, visit);
         }
+    }
+
+    private static IEnumerable<(FieldSchema Field, JsonNode? Value)> FieldValues(IFieldSet set, JsonObject fields)
+    {
+        foreach (var inner in set.Fields)
+        {
+            if (fields.TryGetPropertyValue(inner.Key, out var value)) yield return (inner, value);
+        }
+    }
+
+    /// <summary>
+    /// Prunes every keyed component whose key <paramref name="drop"/> accepts from a field's value: list items are
+    /// removed, single components become their default, and nested lists, components and plain objects are walked.
+    /// </summary>
+    private static JsonNode? PruneField(ContentSchema schema, FieldSchema field, MatchedContext context, JsonNode? value, Func<string, bool> drop)
+    {
+        switch (field.Kind)
+        {
+            case FieldKind.Components or FieldKind.Objects when value is JsonArray list:
+                var items = new JsonArray();
+                foreach (var node in list)
+                {
+                    if (node is not JsonObject item)
+                    {
+                        items.Add(node?.DeepClone());
+                        continue;
+                    }
+                    if (Text(item["key"]) is { } key && drop(key)) continue;
+                    items.Add((JsonNode?)PruneItem(schema, field, context, item, drop));
+                }
+                return items;
+            case FieldKind.Component when value is JsonObject component:
+                return Text(component["key"]) is { } componentKey && drop(componentKey)
+                    ? field.CreateDefault()
+                    : PruneItem(schema, field, context, component, drop);
+            case FieldKind.Object when field.Object is { } objectSchema && value is JsonObject plain:
+                return PruneFields(schema, objectSchema, field.ChildContext(context), plain, drop);
+            default:
+                return value?.DeepClone();
+        }
+    }
+
+    private static JsonObject PruneItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject item, Func<string, bool> drop)
+    {
+        var copy = (JsonObject)item.DeepClone();
+        if (!Shared(item) && ItemSet(schema, field, item) is { } set && item["fields"] is JsonObject fields)
+        {
+            copy["fields"] = PruneFields(schema, set, field.ChildContext(context), fields, drop);
+        }
+        return copy;
+    }
+
+    private static JsonObject PruneFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject fields, Func<string, bool> drop)
+    {
+        var kept = (JsonObject)fields.DeepClone();
+        foreach (var (inner, value) in FieldValues(set, fields))
+        {
+            kept[inner.Key] = PruneField(schema, inner, context, value, drop);
+        }
+        return kept;
     }
 
     private sealed class CarryState
@@ -490,6 +506,12 @@ public static class MatchedLists
 
         public JsonObject? Other(string? key, Dictionary<string, JsonObject> local) =>
             key is null ? null : local.TryGetValue(key, out var item) ? item : Index(_other, ref _otherIndex).GetValueOrDefault(key);
+
+        public JsonObject? PriorByKey(string? key) => key is null ? null : Index(_before, ref _beforeIndex).GetValueOrDefault(key);
+
+        public JsonObject? OtherByKey(string? key) => key is null ? null : Index(_other, ref _otherIndex).GetValueOrDefault(key);
+
+        public bool DropsLeftoverKey(string key) => IsUsed(key) || WriterAfterHas(key) || WriterBeforeHas(key);
 
         public bool WriterAfterHas(string key, Dictionary<string, JsonObject> local) => local.ContainsKey(key) || WriterAfterHas(key);
 
@@ -545,64 +567,12 @@ public static class MatchedLists
         return (result, !SameNode(otherArray, result));
     }
 
-    private static JsonObject CarryLeftover(CarryState state, FieldSchema field, MatchedContext context, JsonObject other)
-    {
-        var result = (JsonObject)other.DeepClone();
-        if (!Shared(other) && ItemSet(state.Schema, field, other) is { } set && other["fields"] is JsonObject fields)
-        {
-            result["fields"] = PruneLeftovers(state, set, field.ChildContext(context), fields);
-        }
-        return result;
-    }
+    private static JsonObject CarryLeftover(CarryState state, FieldSchema field, MatchedContext context, JsonObject other) =>
+        PruneItem(state.Schema, field, context, other, state.DropsLeftoverKey);
 
-    /// <summary>
-    /// Keeps another language's fields while it has a component or object the writer doesn't, but removes items of
-    /// matched lists inside them whose keys the write has elsewhere (or had and removed): keys are unique in a part,
-    /// so leaving one would make carrying an item with that key duplicate it.
-    /// </summary>
-    private static JsonObject PruneLeftovers(CarryState state, IFieldSet set, MatchedContext context, JsonObject fields)
+    private static (JsonNode? Value, bool Changed) PruneSingle(CarryState state, FieldSchema field, MatchedContext context, JsonObject other)
     {
-        var kept = (JsonObject)fields.DeepClone();
-        foreach (var inner in set.Fields)
-        {
-            if (inner.IsItemInvariant(context) || !fields.TryGetPropertyValue(inner.Key, out var value)) continue;
-            if (inner.IsMatchedList(context) && value is JsonArray list)
-            {
-                var items = new JsonArray();
-                foreach (var node in list)
-                {
-                    if (node is not JsonObject item) continue;
-                    var key = Text(item["key"]);
-                    if (key is not null && (state.IsUsed(key) || state.WriterAfterHas(key) || state.WriterBeforeHas(key))) continue;
-                    items.Add((JsonNode?)CarryLeftover(state, inner, context, item));
-                }
-                kept[inner.Key] = items;
-            }
-            else if (inner.Kind == FieldKind.Component && value is JsonObject component && !Shared(component))
-            {
-                kept[inner.Key] = CarryLeftover(state, inner, context, component);
-            }
-            else if (inner.Kind == FieldKind.Object && inner.Object is not null && value is JsonObject obj)
-            {
-                kept[inner.Key] = CarryLeftover(state, inner, context, obj);
-            }
-        }
-        return kept;
-    }
-
-    private static (JsonNode? Value, bool Changed) PruneSingleComponent(CarryState state, FieldSchema field, MatchedContext context, JsonObject other)
-    {
-        var result = (JsonObject)other.DeepClone();
-        if (!Shared(other) && FindType(state.Schema, TypeOf(other)) is { } type && other["fields"] is JsonObject fields)
-        {
-            result["fields"] = PruneLeftovers(state, type, field.ChildContext(context), fields);
-        }
-        return (result, !SameNode(result, other));
-    }
-
-    private static (JsonNode? Value, bool Changed) PruneSingleObject(CarryState state, ObjectSchema type, MatchedContext context, JsonObject other)
-    {
-        var result = PruneLeftovers(state, type, context, other);
+        var result = PruneField(state.Schema, field, context, other, state.DropsLeftoverKey);
         return (result, !SameNode(result, other));
     }
 
@@ -693,55 +663,72 @@ public static class MatchedLists
     }
 
     private static (JsonNode? Value, bool Changed) CarrySingleComponent(CarryState state, FieldSchema field, MatchedContext context,
-        ItemMode mode, JsonObject? prior, JsonObject? current, JsonObject? other)
+        ItemMode mode, JsonObject? prior, JsonObject? current, JsonObject? otherField)
     {
         if (mode == ItemMode.Fresh)
         {
             var fresh = current is null ? field.CreateDefault() : FreshItem(state, field, context, current);
-            return (fresh, !SameNode(fresh, other));
+            return (fresh, !SameNode(fresh, otherField));
+        }
+        var key = Text(current?["key"]);
+        var priorMatch = key is null ? prior : state.PriorByKey(key) ?? prior;
+        var otherMatch = key is null ? otherField : state.OtherByKey(key) ?? otherField;
+        (JsonNode? Value, bool Changed) Done(JsonNode? value, bool keptOther = false)
+        {
+            if (ReplacedOtherLost(state, field, context, otherField, otherMatch, current, keptOther)) state.MarkReplacementLost();
+            return (value, !SameNode(value, otherField));
         }
         if (mode == ItemMode.Reuse)
         {
-            if (current is null) return other is null ? ((JsonNode?)null, false) : PruneSingleComponent(state, field, context, other);
-            if (other is not null && SameSingleShape(current, other))
+            if (current is null) return otherField is null ? ((JsonNode?)null, false) : PruneSingle(state, field, context, otherField);
+            if (otherMatch is not null && SameSingleShape(current, otherMatch))
             {
-                var reused = CarryPairedComponent(state, field, context, mode, null, current, other);
-                return (reused, !SameNode(reused, other));
+                return Done(CarryPairedComponent(state, field, context, mode, null, current, otherMatch), keptOther: true);
             }
-            var fresh = FreshItem(state, field, context, current);
-            if (HasComponentTexts(state, field, context, other)) state.MarkReplacementLost();
-            return (fresh, !SameNode(fresh, other));
+            return Done(FreshItem(state, field, context, current));
         }
-        if (prior is null && current is null) return other is null ? ((JsonNode?)null, false) : PruneSingleComponent(state, field, context, other);
-        if (prior is null || current is null || !SameSingleShape(prior, current) || (Shared(current) && !SameNode(prior["ref"], current["ref"])))
+        if (priorMatch is null && current is null) return otherMatch is null ? ((JsonNode?)null, false) : PruneSingle(state, field, context, otherMatch);
+        if (priorMatch is null || current is null || !SameSingleShape(priorMatch, current) || (Shared(current) && !SameNode(priorMatch["ref"], current["ref"])))
         {
-            var fresh = current is null ? field.CreateDefault() : FreshItem(state, field, context, current);
-            if (HasComponentTexts(state, field, context, other)) state.MarkReplacementLost();
-            return (fresh, !SameNode(fresh, other));
+            return Done(current is null ? field.CreateDefault() : FreshItem(state, field, context, current));
         }
         if (Shared(current))
         {
-            if (other is null || !Shared(other) || TypeOf(other) != TypeOf(current))
+            if (otherMatch is null || !Shared(otherMatch) || TypeOf(otherMatch) != TypeOf(current))
             {
-                var fresh = FreshItem(state, field, context, current);
-                if (HasComponentTexts(state, field, context, other)) state.MarkReplacementLost();
-                return (fresh, !SameNode(fresh, other));
+                return Done(FreshItem(state, field, context, current));
             }
-            var shared = (JsonObject)other.DeepClone();
+            var shared = (JsonObject)otherMatch.DeepClone();
             shared["key"] = current["key"]?.DeepClone();
             shared["type"] = current["type"]?.DeepClone();
             shared["ref"] = current["ref"]?.DeepClone();
             shared.Remove("fields");
-            return (shared, !SameNode(shared, other));
+            return Done(shared, keptOther: true);
         }
-        if (other is null || Shared(other) || TypeOf(other) != TypeOf(current))
+        if (otherMatch is null || Shared(otherMatch) || TypeOf(otherMatch) != TypeOf(current))
         {
-            return other is not null && !Shared(other) && TypeOf(other) != TypeOf(current)
-                ? PruneSingleComponent(state, field, context, other)
-                : (other, false);
+            return otherMatch is not null && !Shared(otherMatch) && TypeOf(otherMatch) != TypeOf(current)
+                ? PruneSingle(state, field, context, otherMatch)
+                : (otherMatch, false);
         }
-        var carried = CarryPairedComponent(state, field, context, mode, prior, current, other);
-        return (carried, !SameNode(carried, other));
+        return Done(CarryPairedComponent(state, field, context, mode, priorMatch, current, otherMatch), keptOther: true);
+    }
+
+    /// <summary>Whether replacing or clearing the component at this field loses other's texts rather than moving its key.</summary>
+    private static bool ReplacedOtherLost(CarryState state, FieldSchema field, MatchedContext context, JsonObject? otherField,
+        JsonObject? otherMatch, JsonObject? current, bool keptOther)
+    {
+        bool Lost(JsonObject? otherNode, bool kept)
+        {
+            if (otherNode is null || kept || !HasComponentTexts(state, field, context, otherNode)) return false;
+            var otherKey = Text(otherNode["key"]);
+            var moved = otherKey is not null && state.WriterBeforeHas(otherKey) && state.WriterAfterHas(otherKey) &&
+                (current is null || Text(current["key"]) != otherKey);
+            return !moved;
+        }
+        var same = ReferenceEquals(otherField, otherMatch);
+        if (Lost(otherField, keptOther && same)) return true;
+        return !same && Lost(otherMatch, keptOther);
     }
 
     private static JsonObject CarryPairedComponent(CarryState state, FieldSchema field, MatchedContext context, ItemMode mode,
@@ -767,14 +754,14 @@ public static class MatchedLists
             var fresh = current is null ? field.CreateDefault() : FreshFields(state, objectSchema, childContext, current);
             return (fresh, !SameNode(fresh, other));
         }
-        if (mode == ItemMode.Reuse && current is null) return other is null ? ((JsonNode?)null, false) : PruneSingleObject(state, objectSchema, childContext, other);
+        if (mode == ItemMode.Reuse && current is null) return other is null ? ((JsonNode?)null, false) : PruneSingle(state, field, context, other);
         if (mode == ItemMode.Reuse && other is null || mode == ItemMode.Carry && prior is null && current is not null)
         {
             var fresh = FreshFields(state, objectSchema, childContext, current!);
             if (other is not null && HasDirectLanguageTexts(state, objectSchema, childContext, other)) state.MarkReplacementLost();
             return (fresh, !SameNode(fresh, other));
         }
-        if (mode == ItemMode.Carry && prior is null && current is null) return other is null ? ((JsonNode?)null, false) : PruneSingleObject(state, objectSchema, childContext, other);
+        if (mode == ItemMode.Carry && prior is null && current is null) return other is null ? ((JsonNode?)null, false) : PruneSingle(state, field, context, other);
         if (current is null)
         {
             if (other is not null && HasDirectLanguageTexts(state, objectSchema, childContext, other)) state.MarkReplacementLost();
@@ -824,42 +811,8 @@ public static class MatchedLists
     private static bool HasLost(CarryState state, FieldSchema field, MatchedContext context, JsonArray beforeRoot, JsonArray afterRoot, bool otherResult)
     {
         if (beforeRoot.Count == 0) return false;
-        var result = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var afterKeys = new HashSet<string>(StringComparer.Ordinal);
-        CollectList(field, context, afterRoot);
+        var result = IndexItems(state.Schema, field, context, afterRoot);
         return WalkList(field, context, beforeRoot);
-
-        void CollectList(FieldSchema listField, MatchedContext listContext, JsonArray list)
-        {
-            foreach (var node in list)
-            {
-                if (node is not JsonObject item) continue;
-                if (Text(item["key"]) is { } key) afterKeys.Add(key);
-                if (Identity(listField, item) is { } id) result[id] = item;
-                if (!Shared(item) && ItemSet(state.Schema, listField, item) is { } set)
-                {
-                    CollectFields(set, listField.ChildContext(listContext), item["fields"] as JsonObject);
-                }
-            }
-        }
-
-        void CollectFields(IFieldSet set, MatchedContext fieldsContext, JsonObject? fields)
-        {
-            foreach (var inner in set.Fields)
-            {
-                if (fields is null || inner.IsItemInvariant(fieldsContext)) continue;
-                if (inner.IsMatchedList(fieldsContext)) CollectList(inner, fieldsContext, fields[inner.Key] as JsonArray ?? []);
-                else if (inner.Kind == FieldKind.Component && fields[inner.Key] is JsonObject component && !Shared(component) &&
-                    ItemSet(state.Schema, inner, component) is { } type)
-                {
-                    CollectFields(type, inner.ChildContext(fieldsContext), component["fields"] as JsonObject);
-                }
-                else if (inner.Kind == FieldKind.Object && inner.Object is { } plain && fields[inner.Key] is JsonObject value)
-                {
-                    CollectFields(plain, inner.ChildContext(fieldsContext), value);
-                }
-            }
-        }
 
         bool WalkList(FieldSchema listField, MatchedContext listContext, JsonArray list)
         {
@@ -867,14 +820,15 @@ public static class MatchedLists
             {
                 if (node is not JsonObject item) continue;
                 var key = Text(item["key"]);
-                var resultItem = Identity(listField, item) is { } id && result.TryGetValue(id, out var found) ? found : null;
-                var removed = key is not null ? !afterKeys.Contains(key) : resultItem is null;
+                var afterNode = key is not null && result.TryGetValue(key, out var found) ? found : null;
+                var removed = afterNode is null;
                 if (Shared(item))
                 {
                     if (removed) continue;
-                    if (resultItem is null || !Shared(resultItem)) return true;
+                    if (!Shared(afterNode!) || TypeOf(afterNode!) != TypeOf(item)) return true;
                     continue;
                 }
+                var resultItem = afterNode is not null && SameItemShape(listField, item, afterNode) ? afterNode : null;
                 if (resultItem is null && HasDirectTexts(state, listField, listContext, item)) return true;
                 if (ItemSet(state.Schema, listField, item) is { } set &&
                     WalkFields(set, listField.ChildContext(listContext), item["fields"] as JsonObject, resultItem?["fields"] as JsonObject, removed)) return true;
@@ -885,10 +839,10 @@ public static class MatchedLists
         bool WalkFields(IFieldSet set, MatchedContext fieldsContext, JsonObject? beforeFields, JsonObject? afterFields, bool removed = false)
         {
             if (beforeFields is null) return false;
-            foreach (var inner in set.Fields)
+            foreach (var (inner, beforeValue) in FieldValues(set, beforeFields))
             {
-                if (inner.IsItemInvariant(fieldsContext) || !beforeFields.TryGetPropertyValue(inner.Key, out var beforeValue)) continue;
-                var afterValue = afterFields is not null && afterFields.TryGetPropertyValue(inner.Key, out var value) ? value : null;
+                if (inner.IsItemInvariant(fieldsContext)) continue;
+                var afterValue = Field(afterFields, inner);
                 if (inner.IsMatchedList(fieldsContext) && beforeValue is JsonArray list && WalkList(inner, fieldsContext, list)) return true;
                 if (inner.Kind == FieldKind.Component && beforeValue is JsonObject component &&
                     WalkComponent(inner, fieldsContext, component, afterValue as JsonObject, removed)) return true;
@@ -900,14 +854,14 @@ public static class MatchedLists
 
         bool WalkComponent(FieldSchema componentField, MatchedContext fieldsContext, JsonObject beforeComponent, JsonObject? afterComponent, bool removed)
         {
+            if (Text(beforeComponent["key"]) is { } key && result.TryGetValue(key, out var matched))
+            {
+                afterComponent = matched;
+            }
             if (Shared(beforeComponent))
             {
                 if (removed) return false;
-                if (afterComponent is not null && Shared(afterComponent) && TypeOf(afterComponent) == TypeOf(beforeComponent))
-                {
-                    return false;
-                }
-                return true;
+                return afterComponent is null || !Shared(afterComponent) || TypeOf(afterComponent) != TypeOf(beforeComponent);
             }
             var sameType = afterComponent is not null && !Shared(afterComponent) && TypeOf(afterComponent) == TypeOf(beforeComponent);
             if (!sameType)
@@ -939,10 +893,6 @@ public static class MatchedLists
             return WalkFields(objectSchema, childContext, beforeObject, afterObject, removed);
         }
     }
-
-    private static string? Identity(FieldSchema field, JsonObject item) =>
-        Text(item["key"]) is not { } key ? null :
-        field.Kind == FieldKind.Objects ? "o:" + key : $"c:{key}:{(Shared(item) ? "s" : "e")}:{TypeOf(item)}";
 
     private static bool HasDirectTexts(CarryState state, FieldSchema field, MatchedContext context, JsonObject item) =>
         !Shared(item) && ItemSet(state.Schema, field, item) is { } set &&

@@ -36,7 +36,8 @@ public sealed class MatchedListsTests
                 { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
                 { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] },
-                { "key": "shared", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["hero"] }
+                { "key": "shared", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["hero"] },
+                { "key": "bag", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "bag" }
               ]
             },
             {
@@ -74,6 +75,13 @@ public sealed class MatchedListsTests
               "fields": [
                 { "key": "value", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
                 { "key": "text", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+              ]
+            },
+            {
+              "name": "bag",
+              "fields": [
+                { "key": "value", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] }
               ]
             }
           ]
@@ -125,6 +133,7 @@ public sealed class MatchedListsTests
             ["fixed"] = @fixed ?? new JsonArray(),
             ["tree"] = tree,
             ["shared"] = shared,
+            ["bag"] = null,
         },
     };
 
@@ -146,6 +155,15 @@ public sealed class MatchedListsTests
 
     private static MatchedListCarry Carry(JsonArray? before, JsonArray? after, JsonArray? other) =>
         MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other);
+
+    private static JsonArray Restore(JsonArray? version, JsonArray? current) =>
+        MatchedLists.Restore(Schema, Inputs, MatchedContext.Entry, version, current);
+
+    private static JsonObject Bag(string value, JsonObject? extra) => new()
+    {
+        ["value"] = value,
+        ["extra"] = extra,
+    };
 
     private static JsonObject? Item(JsonArray list, string key) =>
         list.OfType<JsonObject>().SingleOrDefault(i => (string?)i["key"] == key);
@@ -611,6 +629,72 @@ public sealed class MatchedListsTests
         Assert.Empty(result.List);
         Assert.False(result.OtherLostTexts);
         Assert.False(result.WriterLostTexts);
+    }
+
+    [Fact]
+    public void Restore_keeps_a_field_the_version_lacks_and_copies_values_that_are_not_objects()
+    {
+        var versionItem = FieldSet("a", "input", "Version", "n", options: List(Option("o1", "v1", "Version option")));
+        var versionFields = versionItem["fields"]!.AsObject();
+        versionFields.Remove("label");
+        var current = List(FieldSet("a", "input", "Current", "n", options: List(Option("o1", "v1", "Current option"), Option("o2", "v2", "Added option"))),
+            FieldSet("c", "input", "Added", "n-c"));
+        var version = new JsonArray("version non-object", versionItem, new JsonObject { ["not"] = "an item" });
+        current.Insert(0, "current non-object");
+
+        var result = Restore(version, current);
+
+        Assert.Equal("version non-object", (string?)result[0]);
+        var restoredA = Item(result, "a")!;
+        Assert.Equal("Current", (string?)Nested(restoredA, "label"));
+        Assert.Equal(["o1", "o2"], Nested(restoredA, "options")!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.Contains(result.OfType<JsonObject>(), item => (string?)item["not"] == "an item");
+        Assert.Equal("current non-object", (string?)result[3]);
+        var addedC = Item(result, "c")!;
+        Assert.Equal("Added", (string?)Nested(addedC, "label"));
+    }
+
+    [Fact]
+    public void Restore_prunes_version_keys_from_components_and_objects_inside_an_added_item()
+    {
+        var versionItem = FieldSet("a", "input", "Version", "n", extra: Extra("x1", "code-1", "Extra version"));
+        versionItem["fields"]!["bag"] = Bag("Bag version", Extra("x2", "code-2", "Bag extra version"));
+        var draftItem = FieldSet("a", "input", "Draft", "n");
+        var added = FieldSet("c", "input", "Added", "n-c", extra: Extra("x1", "code-1", "Extra added"));
+        added["fields"]!["bag"] = Bag("Bag added", Extra("x2", "code-2", "Bag extra added"));
+        var current = List(draftItem, added);
+
+        var result = Restore(List(versionItem), current);
+
+        var restoredA = Item(result, "a")!;
+        Assert.Equal("x1", (string?)Nested(restoredA, "extra")!["key"]);
+        Assert.Equal("Bag extra version", (string?)Nested(restoredA, "bag")!["extra"]!["fields"]!["title"]);
+        var keptC = Item(result, "c")!;
+        Assert.Equal("Added", (string?)Nested(keptC, "label"));
+        Assert.Null(Nested(keptC, "extra"));
+        Assert.Equal("Bag added", (string?)Nested(keptC, "bag")!["value"]);
+        Assert.Null(Nested(keptC, "bag")!["extra"]);
+        var formType = Schema.FindType("form")!;
+        Assert.Null(ComponentKeys.FindDuplicate(Schema, formType.Variant, new JsonObject { ["inputs"] = result }));
+    }
+
+    [Fact]
+    public void Restore_merges_a_single_component_and_a_plain_object_inside_a_restored_item()
+    {
+        var version = List(FieldSet("a", "input", "Version", "n", extra: Extra("x1", "code-1", "Extra version")));
+        version[0]!["fields"]!["bag"] = Bag("Bag version", Extra("x2", "code-2", "Bag extra version"));
+        var current = List(FieldSet("a", "input", "Current", "n", extra: Extra("x1", "code-changed", "Extra current")));
+        current[0]!["fields"]!["bag"] = Bag("Bag current", Extra("x2", "code-changed", "Bag extra current"));
+
+        var result = Restore(version, current);
+
+        var restored = Item(result, "a")!;
+        var extra = Nested(restored, "extra")!.AsObject();
+        Assert.Equal("Extra version", (string?)extra["fields"]!["title"]);
+        Assert.Equal("code-1", (string?)extra["fields"]!["code"]);
+        var bag = Nested(restored, "bag")!.AsObject();
+        Assert.Equal("Bag version", (string?)bag["value"]);
+        Assert.Equal("Bag extra version", (string?)bag["extra"]!["fields"]!["title"]);
     }
 
 }

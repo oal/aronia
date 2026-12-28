@@ -381,7 +381,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             {
                 Forking.EnsureNotTakenDown(part, entryChanges ?? []);
             }
-            var current = loaded.CurrentFields(locale);
+            var current = loaded.WriterFields(locale);
             var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
             var outcome = await EntryWrites.PatchAsync(ctx, loaded, current, sets[locale], null, rights, ct, storedByLocale?.GetValueOrDefault(locale), ctx.PlanEntries?.Heads)
                 .ConfigureAwait(false);
@@ -396,7 +396,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             revision ??= await ctx.Content.NextRevisionAsync(entryId, ct).ConfigureAwait(false);
             if (target.Layer is not null && part.Draft is null)
             {
-                part = Forking.Fork(ctx, part, Forking.FromPublished, revision.Value, out _);
+                part = Forking.Fork(ctx, part, null, revision.Value, out _);
             }
             if (target.Layer is null)
             {
@@ -411,7 +411,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision.Value, draft?.ChangedFields ?? [], outcome.ChangedFields);
             if (locale != writerLocale)
             {
-                otherLocales.Add(new OtherLocale(locale, revision.Value, draft?.ChangedFields ?? outcome.ChangedFields));
+                otherLocales.Add(new OtherLocale(locale, revision.Value, draft?.ChangedFields ?? []));
             }
         }
         if (revision is null)
