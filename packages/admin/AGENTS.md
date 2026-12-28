@@ -70,7 +70,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   changes once something is typed. Flow: `m23`.
   - Undo is the session's (`EditorSession.trackUndo`), one three-way merge (`model/undo.ts`) that keeps others' changes. Never compute it in the surface.
   - An editor whose text can be something that isn't a value yet says so with `useUnfinished`, or closing loses it unasked. One that takes Escape for
-    something of its own prevents the event's default, or the surface asks its question.
+    something of its own prevents the event's default, or the surface asks its question. ProseMirror prevents every Escape, so its text is the exception there.
   - The form stays mounted, so a field's rows exist twice: scope a test's queries to `form.editor-form` or the surface. Mark a rich-text transaction
     that comes from outside with `TAKEN_IN`, or both editors open their menus.
   - A press's second press (500 ms, `secondPress.ts`) must reach nothing of the admin's.
@@ -87,7 +87,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   `drawer.show`; `drawer.choose` is their own choice and is remembered. The frame's parts (`components/Shell.tsx`, `Bar.tsx`, `FramePanel.tsx`) take what a page adds through `BarSlot`
   and `PanelSlot`. An earlier version (`editor/versions`) covers the stage and never replaces it. In the browser flows `watch` reads a model without write mode;
   `writeMode(context)` gives a flow the real one.
-- **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects).** `redirects.list` and `redirects.check`
+- **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects)).** `redirects.list` and `redirects.check`
   (`Operations/Entries/Redirects.cs`) read redirect entries and route history together, and follow an address by the query engine's own answer
   (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,
   with `AddressTrace.tsx` and `RedirectForm.tsx`. Tests: `RedirectReadTests`, `test/redirects.test.tsx` on `testing/redirectFixtures.ts` (the stories', the demonstration's

@@ -87,9 +87,9 @@ Each step is one pull request, reviewed on its own.
 
 - **Built:** the frame (A1), the tree in the panel (A2), Today (A3), Find and the assistant's tab (A4), the entry on the stage (B1), a field over the
   page (B2), the phone (B4), the publish dialog (C1), the review on the stage (C2), and history, conflicts and taking one entry out of a scheduled
-  changeset (C3).
-- **B3, in review:** writing. The `[WriteMode]` document on the stage in Edit, the strip of tools over the bar in every rich text, and the
-  picker of links that keeps the chosen words lit, says where a link leads and can remove it.
+  changeset (C3). From B3, the `[WriteMode]` document on the stage and the picker of links.
+- **B3, the rest, in review:** the strip of tools over the bar in every rich text, the caret at the end of the text from **Carry on writing**, and the note
+  that says who has the page for approval.
 
 ### D. The rest
 

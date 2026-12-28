@@ -252,7 +252,7 @@ The main action is the next thing to do, one at a time:
 3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
 4. **Nothing to publish**, as text.
 
-Where the bar has no room for another button, a save that failed makes it **Try again**. A person who may not publish has none.
+Where the bar has no room for another button, a save that failed makes it **Try again**. A person who may neither publish nor ask has only the first two.
 
 ### Notes
 
@@ -323,10 +323,11 @@ assets never use the document, and a region of the page can't be edited in place
   valid.
 - **The slug follows the title at every key press**, by a copy of the core's rule. Shared cases hold the two together
   (`tests/fixtures/slugs`).
+- **A text that is emptied** is stored as `null` when the field is nullable, else as an empty text.
 - **References** show the title in the form's layer, so an entry that isn't published has its draft's title.
 
 **The entry picker** searches entries of the allowed types in the current layer and shows title, type, status and locale. **Create new…** makes
-an entry of a type the field takes: the title and slug first, and the parent for a page, then the entry's own form in the same dialog. It is written where
+an entry of a type the field takes: the title and slug first, and the parent for a page, then the entry's own form in the same dialog. Once the entry exists, the dialog closes only by **Done**. It is written where
 the form's edits go, and is picked by **Done**. A create that is tried again after a lost answer doesn't make a second entry.
 
 ### Rich text
@@ -384,13 +385,15 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 - **Autosave.** A change is written about a second after typing stops, and at once when the person leaves the field, goes elsewhere or
   hides the tab. Each write is `entries.update` with only the paths that changed, never `replacePart`, the draft revision the form last saw, and
-  an idempotency key, so a retry after a lost answer writes once. The bar says Saving, Saved or Not saved. Leaving with something unsaved asks first.
+  an idempotency key, so a retry after a lost answer writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
+  connection comes back. The bar says Saving, Saved or Not saved. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
   if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. So nobody's save is overwritten unseen, and
   the form never shows an older state than it showed.
 - **A value is compared by what it refers to**, never by a title a read filled in, so publishing a referenced entry is no conflict.
-- **A refused change is held** in its field with the core's reason, and the rest is sent. The person tries it again, changes it or
-  discards it.
+- **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
+  are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a closed changeset, a blocking lease, a missing permission) holds them all. The person tries a held
+  change again, changes it or discards it.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note. Autosave's own history is the core's
   ([03](03-content-model.md#history)).
 - **Undo** is the field's own while it has the focus. There is no undo across the form. Anything larger is History.
@@ -438,7 +441,8 @@ problems show on their fields as they come back.
 ### Publishing
 
 - **From the shared draft**, Publish… opens a dialog about the entry it was opened from, which is ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked. One dry run of `entries.publish` for everything ticked says what each
+  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site. An entry whose shared draft holds nothing, since it
+  moved into a changeset, is left out. One dry run of `entries.publish` for everything ticked says what each
   entry would publish or its problems, each linked to its field.
 - **A ticked entry with a problem stops the publish** until the person unticks it. The dialog never leaves one out by itself, and the
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
@@ -452,6 +456,7 @@ problems show on their fields as they come back.
   shown first.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on from
   there. When the last answer is lost, the changeset is read before anything is said about it.
+  A changeset that nothing moved into, because of a lease warning or an entry saved since, is abandoned again.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. An entry that moved stays open, in that changeset.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
@@ -579,7 +584,8 @@ The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22).
 - **New conversation** asks whether to keep or abandon the changeset the old one made, when that is unpublished and has changes. A changeset the
   person chose is left as it is.
 - **The conversation** shows the person's messages, the assistant's text (Markdown rendered as rich text, never as HTML), each tool call as a row that links
-  to its entry, and a refusal in words. A confirmation is a card with what the dry run showed, and **Apply** or **Don't**. Enter sends, Shift+Enter is a new
+  to its entry, and a refusal in words. A confirmation is a card with what the dry run showed, and **Apply** or **Don't**. The one of a module's tool shows what the
+  tool was given and what its dry run answered, and says that it may change things outside the changeset at once. Enter sends, Shift+Enter is a new
   line, and **Stop** ends a turn.
 - **Its changeset** is a card at the top, with **Open** and **Preview**. After the first write the panel offers to **work in it**, so that the stage shows the
   changes. The admin never switches by itself.
@@ -655,6 +661,8 @@ The library is **Media** under Also on the site (`/admin/assets`).
   `assetKind` matches the file. The admin decides nothing about what is allowed: a refusal shows on its file with the core's reason, and the rest go on. An upload can be
   cancelled, and then no asset is made. Leaving while files upload asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
+  In a field, the question belongs to the value the field had when it asked. If the value changes meanwhile, whoever changed it, the waiting file is dropped, so an answer never replaces what the
+  person didn't see.
 - **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
 - **The picker** in a field shows thumbnails, and takes an upload.
@@ -682,7 +690,9 @@ a schema plan.
 | Has something that stops it | See what stops it | |
 | Waits for someone else's review | none: it says so | Publish…, where the person may |
 | Can be published | Publish… | Schedule… when it is approved, else Ask for approval… |
+| Can be published, by someone else | Ask for approval…, where the person may | |
 | Is scheduled | none: it says when | Unschedule |
+| Failed to publish | Unschedule | |
 | Is published or abandoned | none: it says so | |
 
 - **Approve sends the content hash the person opened.** If the changeset has changed since, the review says so, and approving waits until they say that they have looked at the latest changes. The dialog names the entries
@@ -713,7 +723,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 **The panel** has the changeset's state and authors, what stops it, its entries with their changes, its history and its content hash.
 
 - **The selected entry** lists its changes, its own page, the pages that use it one step out (`entries.whereUsed`), a link to edit it, and its conflicts.
-- **Ticks** are the reviewer's own notes on where they are, kept in the browser per person and changeset. Each is bound to what the changeset changes in the entry, so an edit clears that entry's tick
+- **Ticks** are the reviewer's own notes on where they are, kept in the browser per person and changeset. Signing out forgets them. Each is bound to what the changeset changes in the entry, so an edit clears that entry's tick
   and no other. An approval stays the only decision the host stores: a stored tick would be a second, weaker one that others could mistake for a review.
 - **Reviewed, next entry** ticks the entry and goes to the next unticked one. For a published changeset the word is Checked.
 
@@ -729,6 +739,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 
 - **Before and after.** For an open changeset, before is what is published now, and after is the changeset's preview stack. For a published one both are a [version overlay](03-content-model.md#preview) on today's site: the
   entries at the versions the changeset replaced and at those it published. An abandoned changeset, and a publish without a changeset, have no pages to compare.
+  A version overlay made before a schema plan was applied is made again once, unasked. Only if that one is outdated too does the side say so.
 - **A side where the page doesn't exist** says so. A page the changeset moves opens at each side's own address. An entry published again since says so, and still shows the changeset's version. One whose
   replaced version the database doesn't have shows as published.
 - **The changed fields are outlined** wherever the entry shows on the page, solid after and dashed before, the current change stronger. In rich text each changed block or table row is outlined by itself. A block that isn't found
@@ -774,7 +785,7 @@ login.example.com"; built-in roles by their names in the UI language), how they 
 login.example.com"), and the last sign-in or, for someone invited, until when the invitation is open. A row's menu
 offers what `access.mine`'s operations allow:
 
-- **Set roles…**: the roles `roles.list` gives, with their permissions. A role held through configuration or an
+- **Set roles…** (not for someone disabled): the roles `roles.list` gives, with their permissions. A role held through configuration or an
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
   description. Saving sends only the roles stored here; an assigned role that is also held otherwise stays as it is.
 - **Recovery link…** (active users): `users.recover`, by email or as a link to share (below).
@@ -926,12 +937,12 @@ the dry run answers.
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
 operations. Each word and state is in the [plan](../plans/statistics.md#12-the-admin).
 
-- **The section** (`/admin/statistics`) follows the site switcher and opens on **To do**: findings, each with a count, why it matters and an action, in three
+- **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens on **To do**: findings, each with a count, why it matters and an action, in three
   groups (people can't find it; AI may be out of date; popular, but not updated in a year). A finding can be dismissed, for everyone on the site; it comes back when its count has
   doubled or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for the last 7, 28 or 90 days.
 - **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
   fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
-- **Elsewhere**: Today shows the first findings; the entry editor's Details tab has the page's numbers, with its publishes marked on the chart;
+- **Elsewhere**: Today shows the first four findings, under All sites taken from each site in turn; the entry editor's Details tab has the page's numbers, with its publishes marked on the chart;
   unpublishing or deleting an entry says how much it was read and fetched in the last 28 days.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
@@ -963,7 +974,8 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 
 - **The tree** says once why part of it is read-only. A page outside the actor's limits is marked *Read-only*, can't be dragged or moved, and its menu offers only Open and Duplicate. New
   page at the top level is offered only for types the actor changes everywhere.
-- **The editor** opens such an entry read-only with the reason, takes no lease, and offers no publish, unpublish, request for approval or delete. With a locale limit, only the shared fields are read-only.
+- **The editor** opens such an entry read-only with the reason, takes no lease, and offers no publish, unpublish, request for approval or delete. With a locale limit, the shared fields are read-only, and
+  the page can't be moved.
 - **Type lists** don't carry rights per entry, so an entry opened from one is judged in the editor.
 
 ## Languages
@@ -1008,10 +1020,11 @@ uses the language it was sent in. Content locales are separate: the form's local
   (`preferences: null`) and is refused with `userRequired`.
 - **An invitation's `language`** becomes the invited person's preference. Inviting again sets it again.
 - **A change** writes `user.preferencesChanged` to the audit log.
-- `no` and `nn` choose `nb`.
+- `no` and `nn` choose `nb`. In the admin, a shipped language anywhere in the browser's list comes before that. The choice also sets the page's `lang`.
 - **A problem's `detail` and `hint`** come from the host in English. The admin has its own words for the reasons.
 - **The host's pages** use the language of the person they know, else `Accept-Language`. The invitation page and email are in the invitation's language, a recovery email in the person's.
-  A refusal is shown in the page's language, while logs and the API have English.
+  A refusal is shown in the page's language, while logs and the API have English. Dates and lists are written
+  the language's way.
 
 ## Look and layout
 
@@ -1024,9 +1037,9 @@ components, is `packages/admin/DESIGN.md`.
   same colour marks what the changeset changes.
 - **Agents** are always named, with a spark beside the name. They get no colour of their own.
 - **Attention** (a conflict to decide, a problem to fix) is amber, errors are red, and green is used sparingly. No state is told by colour alone.
-- **Type** is Figtree, bundled with the admin, for everything but code. No label is set in capitals.
+- **Type** is Figtree, bundled with the admin and its licence, for everything but code. No label is set in capitals.
 - **Light and dark** follow the system.
-- **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark.
+- **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark, from files of their own under `/auth/assets/`, since their CSP allows no inline style.
 
 **Storybook.** Every component has stories, on the fake host the tests use, in both languages and themes. They are local, not published.
 
@@ -1035,11 +1048,12 @@ components, is `packages/admin/DESIGN.md`.
 WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 - **Every action works from the keyboard**, including moves in the tree, reordering in lists and components, and the rich-text toolbar. Every drag has a press that does the same.
-- **Focus is visible, never lost and never hidden** behind what stays in place. It goes into a dialog and back to what opened it. When a list item is removed it goes to the next one. Every Tab stop shows a ring, the preview's
+- **Focus is visible, never lost and never hidden** behind what stays in place. It goes into a dialog and back to what opened it. When a list item is removed it goes to the next one, else the one
+  before, else the list's Add. Every Tab stop shows a ring, the preview's
   frame included.
 - **Status changes are announced**: saved, a conflict, a lease taken over, a move, a finished upload. Refusals are alerts.
 - **No page scrolls sideways** at 320 px, or at 400 % zoom.
-- **Targets** are at least 24 px, and 44 px under a finger.
+- **Targets** are at least 24 px, and 44 px under a finger. A checkbox's whole label is its target.
 - **Reduced motion** stops every transition and animation.
 - The building blocks are React Aria Components, styled with the admin's tokens. **No inline `<style>` or `style` attribute**, which the CSP blocks.
 - **Known gap:** on iOS a modal dialog's scroll lock adds a `<style>`, which the CSP blocks, so the page behind the dialog can scroll.
