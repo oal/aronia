@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Content;
 using Aronia.Cli.Manifest;
 using Aronia.Cli.Plans;
 
@@ -25,6 +26,7 @@ public sealed class PlanValuesTests
                     new ManifestField { Key = "wide", Kind = "boolean" },
                     new ManifestField { Key = "tags", Kind = "list" },
                     new ManifestField { Key = "note", Kind = "text" },
+                    new ManifestField { Key = "price", Kind = "decimal" },
                     new ManifestField { Key = "label", Kind = "text", RenamedFrom = ["oldLabel"] },
                     new ManifestField { Key = "body", Kind = "richText" },
                 ],
@@ -58,10 +60,13 @@ public sealed class PlanValuesTests
         Assert.Null(shaped["fields"]!["oldLabel"]);
     }
 
+    private static PlanValueMapper Mapper(string folder = "/plan") =>
+        new(Schema, folder, "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), [], new Dictionary<JsonObject, string?>(), [], [], [],
+            key => key, [], connection: null!, []);
+
     /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
     private static JsonNode? Exported(string stored, string before, ManifestField field) =>
-        new PlanValueMapper(Schema, "/plan", "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), [], new Dictionary<JsonObject, string?>(), [], [], [],
-            key => key, [], connection: null!, []).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
+        Mapper().MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
 
     [Theory]
     [InlineData("paragraph", true)]
@@ -77,18 +82,203 @@ public sealed class PlanValuesTests
     }
 
     [Theory]
-    [InlineData("\"0.50\"", true)]
-    [InlineData("0.5", true)]
-    [InlineData("5e-1", true)]
-    [InlineData("\".5\"", false)]
-    [InlineData("\"5e-1\"", false)]
-    [InlineData("\"+0.5\"", false)]
-    [InlineData("\"00.5\"", false)]
-    [InlineData("\" 0.5\"", false)]
-    public void A_decimal_stays_only_where_the_host_accepts_it(string before, bool stays)
+    [InlineData("\"0.5\"", "\"0.50\"", true)]
+    [InlineData("\"0.5\"", "0.5", true)]
+    [InlineData("\"0.5\"", "5e-1", true)]
+    [InlineData("\"0.5\"", "\".5\"", false)]
+    [InlineData("\"0.5\"", "\"5e-1\"", false)]
+    [InlineData("\"0.5\"", "\"+0.5\"", false)]
+    [InlineData("\"0.5\"", "\"00.5\"", false)]
+    [InlineData("\"0.5\"", "\" 0.5\"", false)]
+    [InlineData("\"1\"", "\"1.00000000000000000000000000001\"", false)]
+    [InlineData("\"1\"", "1.00000000000000000000000000001", false)]
+    [InlineData("\"0\"", "1e-40", false)]
+    public void A_decimal_stays_only_where_the_host_accepts_it(string stored, string before, bool stays)
     {
-        var written = Exported("\"0.5\"", before, new ManifestField { Key = "price", Kind = "decimal" });
+        var written = Exported(stored, before, new ManifestField { Key = "price", Kind = "decimal" });
 
-        Assert.Equal(stays ? JsonNode.Parse(before)!.ToJsonString() : "\"0.5\"", written!.ToJsonString());
+        Assert.Equal(stays ? JsonNode.Parse(before)!.ToJsonString() : stored, written!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("\"1\"", "\"1.00000000000000000000000000001\"")]
+    [InlineData("\"1\"", "1.00000000000000000000000000001")]
+    [InlineData("\"0\"", "1e-40")]
+    public void A_decimal_in_a_list_stays_only_where_the_host_accepts_it(string stored, string before)
+    {
+        var storedList = new JsonArray(JsonNode.Parse(stored)).ToJsonString();
+        var beforeList = new JsonArray(JsonNode.Parse(before)).ToJsonString();
+
+        var written = Exported(storedList, beforeList, new ManifestField { Key = "prices", Kind = "list", Item = new ManifestItem { Kind = "decimal" } });
+
+        Assert.Equal(storedList, written!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("\"1\"", "\"1.00000000000000000000000000001\"")]
+    [InlineData("\"1\"", "1.00000000000000000000000000001")]
+    [InlineData("\"0\"", "1e-40")]
+    public void A_decimal_in_a_component_in_Markdown_stays_only_where_the_host_accepts_it(string stored, string before)
+    {
+        var storedDoc = new JsonObject
+        {
+            ["type"] = "doc",
+            ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject
+                {
+                    ["key"] = "c1",
+                    ["componentType"] = "card",
+                    ["fields"] = new JsonObject { ["price"] = JsonNode.Parse(stored) },
+                },
+            }),
+        }.ToJsonString();
+        var beforeValue = before.StartsWith('"') ? before.Trim('"') : before;
+        var markdown = new JsonObject { ["$markdown"] = $":::card{{#c1 price={beforeValue}}}\n:::\n" };
+
+        var written = Exported(storedDoc, markdown.ToJsonString(), RichTextField("price"));
+
+        Assert.True(written is JsonObject { } document && (string?)document["type"] == "doc", written?.ToJsonString());
+        var price = written!["content"]![0]!["attrs"]!["fields"]!["price"]!.ToJsonString();
+        Assert.Equal(JsonNode.Parse(stored)!.ToJsonString(), price);
+        Assert.DoesNotContain(beforeValue, written.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    private static readonly string Mark = Stega.Encode("00000000-0000-0000-0000-000000000001:en:body");
+
+    private static string Marked(string text) => text + Mark;
+
+    private static ManifestField RichTextField(string? key = null) =>
+        new() { Key = key ?? "body", Kind = "richText", Components = ["card"] };
+
+    private static JsonObject TextNode(string text, params JsonObject[] marks)
+    {
+        var node = new JsonObject { ["type"] = "text", ["text"] = text };
+        if (marks.Length > 0)
+        {
+            node["marks"] = new JsonArray([.. marks]);
+        }
+        return node;
+    }
+
+    private static JsonObject Paragraph(params JsonObject[] content) => new()
+    {
+        ["type"] = "doc",
+        ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+        ["content"] = new JsonArray(new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray([.. content]) }),
+    };
+
+    private static JsonObject LinkMark(string href, string title) => new()
+    {
+        ["type"] = "link",
+        ["attrs"] = new JsonObject { ["kind"] = "external", ["href"] = href, ["title"] = title },
+    };
+
+    public static IEnumerable<object[]> PreviewMarkCases()
+    {
+        yield return [new JsonObject { ["$markdown"] = $"Hello {Marked("world")}" }.ToJsonString(), Paragraph(TextNode("Hello world")).ToJsonString()];
+        yield return [new JsonObject { ["$html"] = $"<p>Hello {Marked("world")}</p>" }.ToJsonString(), Paragraph(TextNode("Hello world")).ToJsonString()];
+        yield return
+        [
+            Paragraph(TextNode($"Hello {Marked("world")}")).ToJsonString(),
+            Paragraph(TextNode("Hello world")).ToJsonString(),
+        ];
+        yield return
+        [
+            new JsonObject { ["$markdown"] = $"Hello **{Marked("bold")}**" }.ToJsonString(),
+            Paragraph(
+                TextNode("Hello "),
+                TextNode("bold", new JsonObject { ["type"] = "bold" })).ToJsonString(),
+        ];
+        yield return
+        [
+            new JsonObject { ["$markdown"] = $"Hello **bold**{Mark}" }.ToJsonString(),
+            Paragraph(
+                TextNode("Hello "),
+                TextNode("bold", new JsonObject { ["type"] = "bold" })).ToJsonString(),
+        ];
+        yield return
+        [
+            new JsonObject { ["$markdown"] = $"[text](https://example.org \"title{Mark}\")" }.ToJsonString(),
+            Paragraph(TextNode("text", LinkMark("https://example.org", "title"))).ToJsonString(),
+        ];
+        yield return
+        [
+            new JsonObject { ["$markdown"] = $":::card{{#c1 note=\"Hello {Marked("note")}\"}}\nHello {Marked("body")}\n:::\n" }.ToJsonString(),
+            new JsonObject
+            {
+                ["type"] = "doc",
+                ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject
+                    {
+                        ["key"] = "c1",
+                        ["componentType"] = "card",
+                        ["fields"] = new JsonObject
+                        {
+                            ["note"] = "Hello note",
+                            ["body"] = Paragraph(TextNode("Hello body")),
+                        },
+                    },
+                }),
+            }.ToJsonString(),
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(PreviewMarkCases))]
+    public void A_preview_mark_is_removed_before_rich_text_compares(string before, string stored)
+    {
+        var written = Exported(stored, before, RichTextField());
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(before), written), $"{before} became {written?.ToJsonString()}");
+    }
+
+    [Fact]
+    public void A_preview_mark_in_Markdown_from_a_file_is_removed_before_rich_text_compares()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"aronia-plan-values-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(folder, "texts"));
+            var text = $"Hello {Marked("world")}\n";
+            var path = Path.Combine(folder, "texts", "body.md");
+            File.WriteAllText(path, text);
+            var before = new JsonObject { ["$markdown"] = "@texts/body.md" };
+            var mapper = Mapper(folder);
+
+            var written = mapper.MapField(
+                Paragraph(TextNode("Hello world")), before, beforePresent: true, RichTextField(), "/steps/0");
+
+            Assert.True(JsonNode.DeepEquals(before, written));
+            Assert.Empty(mapper.TextWrites);
+            Assert.Equal(text, File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    public static IEnumerable<object[]> DifferentTextCases()
+    {
+        yield return [$"Hello there{Mark}"];
+        yield return [$"Hello world{Stega.Delimiter}"];
+    }
+
+    [Theory]
+    [MemberData(nameof(DifferentTextCases))]
+    public void A_real_edit_or_an_invalid_mark_still_differs_from_the_host(string markdown)
+    {
+        var before = new JsonObject { ["$markdown"] = markdown };
+        var stored = Paragraph(TextNode("Hello world"));
+
+        var written = Exported(stored.ToJsonString(), before.ToJsonString(), RichTextField());
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "$markdown": "Hello world" }"""), written), written?.ToJsonString());
     }
 }
