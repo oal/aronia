@@ -483,6 +483,15 @@ public interface IContentStore
     /// <summary>Inserts or replaces a draft: the shared draft when its changeset is null, otherwise that changeset's.</summary>
     ValueTask SaveDraftAsync(DraftRow draft, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Records what the layer's drafts written at <paramref name="revision"/> stand beside (<see cref="DraftRow.Beside"/>), as the entry's
+    /// parts are now. <see cref="SaveDraftAsync"/> leaves it unknown: a write of several parts is whole only after its last one.
+    /// </summary>
+    ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken cancellationToken);
+
+    /// <summary>The checkpoints that hold an entry's drafts as they were at these revisions, newest first, without their values.</summary>
+    ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken cancellationToken);
+
     /// <summary>Removes a draft (the shared draft when <paramref name="changesetId"/> is null) and its rows in the reference index.</summary>
     ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
 
@@ -1053,6 +1062,9 @@ public interface IContentStore
 
     /// <summary>A changeset's review history (requests, approvals, rejections, approvals dropped by edits), oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken cancellationToken);
+
+    /// <summary>A changeset's last approval or rejection with a record of what the reviewer saw (<see cref="ChangesetReviewRow.Seen"/>), with it.</summary>
+    ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken cancellationToken);
 
     /// <summary>The review histories of several changesets (a list's page: one query), each oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);

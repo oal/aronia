@@ -132,15 +132,18 @@ internal static class Publisher
             var published = new List<(PartState, PartState)>();
             // Now, unless the entry was never published and came with its original publish time.
             var publishedAt = OriginalPublishTimes.For(ctx, before);
+            var versions = plan.Publish.ToDictionary(p => p.Locale, _ => ctx.NewId(), StringComparer.Ordinal);
+            var taken = plan.Unpublish.Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
             foreach (var part in plan.Publish)
             {
                 var raw = part.RawCurrent;
                 var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
                 var version = new VersionRow(
-                    ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
+                    versions[part.Locale], entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.VersionHash,
                     part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now)
                 {
                     Visibility = part.IsInvariant ? entry.Visibility : null,
+                    Beside = Checkpoints.Beside(before, part, other => versions.TryGetValue(other.Locale, out var made) ? made : taken.Contains(other.Locale) ? null : other.Part.PublishedVersionId),
                 };
                 var row = part.Part with
                 {

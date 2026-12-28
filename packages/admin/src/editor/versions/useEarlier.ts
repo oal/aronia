@@ -1,22 +1,25 @@
 // An earlier version of the open entry (docs/spec/13-admin.md#saving): the one chosen in the history, what bringing it back
-// would change in the draft, and bringing back all of it or one field. What it changes is the restore's own dry run, so what
-// the page marks is what a press does. A restore is a write like any other: what was typed is written first, and when the
+// would change in the draft, and bringing back all of it, one of its parts or one field. The language's text and the shared
+// fields go in one write, which the core does or refuses whole. What it changes is the restore's own dry run, so what
+// the page marks is what a press does; where the two are refused together, each is asked alone, so one can still be
+// brought back. A restore is a write like any other: what was typed is written first, and when the
 // draft isn't the one the person saw the differences of, nothing is written and the new differences show. Undo writes
 // back what the restored fields held, through the session, and keeps what anyone changed in them since. Holds no rule.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
 import { useApp } from "../../app.js";
 import { fieldNameOf } from "../../components/FieldDiff.js";
 import type { ToastMessage } from "../../components/Toast.js";
-import { useI18n } from "../../i18n/i18n.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { listEntryChanges, type EntryChange } from "../../model/changes.js";
 import { isObject, topField, type Change, type JsonObject } from "../../model/diff.js";
 import type { FormModel, TypeDef } from "../../model/form.js";
 import type { EntryDiff } from "../../pages/changeset/decision.js";
 import { useSteps, type Steps } from "../../pages/review/steps.js";
 import type { EditorSession, EditorTarget } from "../session.js";
+import { partsOf, type VersionPart } from "./parts.js";
 import type { Version } from "./versionPage.js";
 
 /** A field that differs, with the changes in it, in reading order. */
@@ -24,14 +27,24 @@ export interface DifferingField {
   field: string;
   label: string;
   keys: string[];
+  /** Shared by the entry's languages, of which it has more than the open one. */
+  shared: boolean;
+}
+
+/** One part of the version (the language's text, or the shared fields) against the draft. */
+export interface DifferingPart {
+  part: VersionPart;
+  changes: readonly Change[];
+  /** Why it can't be brought back; null when it can (or the person may bring back nothing). */
+  refused: unknown;
 }
 
 export interface Differences {
   /** Which version they are of, against the draft at which revision. */
   version: string;
   revision: number;
-  changes: readonly Change[];
-  /** Why the version can't be brought back whole; null when it can (or the person may bring back nothing). */
+  parts: readonly DifferingPart[];
+  /** Why no part of it can be brought back; null when one can (or the person may bring back nothing). */
   refused: unknown;
 }
 
@@ -52,14 +65,31 @@ export interface Earlier {
   steps: Steps;
   textRef: React.RefObject<HTMLElement | null>;
   mayBringBack: boolean;
-  /** Brings back one field, or all of it. */
-  bringBack: (field: string | null) => void;
+  /** The entry's other languages, which its shared fields change too. */
+  others: readonly string[];
+  /** Whether to ask which parts first: both differ, one is refused, or the shared fields change other languages too. */
+  asks: boolean;
+  /** Brings back these parts, all of each. */
+  bringBack: (parts: readonly DifferingPart[]) => void;
+  /** Brings back one field. */
+  bringBackField: (field: string) => void;
   busy: boolean;
   /** Why bringing it back didn't work; `moved`: the draft changed since its differences were shown. */
   problem: unknown;
   moved: boolean;
   message: ToastMessage | null;
   closeMessage: () => void;
+}
+
+/** What a part is called: the language it is the text of, or the shared fields. */
+export function partName(part: VersionPart, { t, languageName }: Pick<I18n, "t" | "languageName">): string {
+  return part.locale === null ? t("history.sharedFields") : t("version.partText", { language: languageName(part.locale, true) });
+}
+
+/** The parts as entries.restoreVersion takes them: one, and the other with it. */
+function versionsOf(parts: readonly VersionPart[]): { version: string; with?: string } {
+  const [first, second] = parts;
+  return { version: first!.id, ...(second ? { with: second.id } : {}) };
 }
 
 /** The draft changed since the person saw what bringing the version back does. */
@@ -79,24 +109,31 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
   const say = (text: string, action?: ToastMessage["action"]) => setMessage({ id: ++messages.current, text, action });
   const layer = target.changeset ? { changeset: target.changeset } : { target: "shared" };
   const { revision } = session.buffer;
+  const isShared = useCallback((path: string) => type.localized && type.fields.find((f) => f.key === topField(path))?.localized !== true, [type]);
+  const languages = type.localized && target.locale !== null ? (session.sys.locales ?? []) : [];
+  const others = useMemo(() => languages.filter((l) => l !== target.locale), [languages.join(","), target.locale]);
   const read = useQuery({
     queryKey: ["history", target.entry, "earlier", version?.id ?? null, target.changeset, mayBringBack, revision],
     enabled: version !== null,
     retry: false,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<Differences> => {
-      const { id, locale } = version!;
-      let refused: unknown = null;
-      if (mayBringBack) {
-        try {
-          const result = await api.call("entries.restoreVersion", { entry: target.entry, version: id, ...layer, baseRevision: revision }, { dryRun: true });
-          return { version: id, revision, changes: result.changes, refused };
-        } catch (err) {
-          refused = err;
-        }
+      const { id } = version!;
+      const whole = partsOf(version!);
+      const compared = async (part: VersionPart, refused: unknown): Promise<DifferingPart> => {
+        const result = await api.call("entries.diff", { entry: target.entry, from: "draft", to: part.id, ...(part.locale ? { locale: part.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) });
+        return { part, changes: result.parts.flatMap((p) => p.changes), refused };
+      };
+      if (!mayBringBack) return { version: id, revision, parts: await Promise.all(whole.map((part) => compared(part, null))), refused: null };
+      const tried = async (parts: readonly VersionPart[]) => (await api.call("entries.restoreVersion", { entry: target.entry, ...versionsOf(parts), ...layer, baseRevision: revision }, { dryRun: true })).changes;
+      try {
+        const changes = await tried(whole);
+        return { version: id, revision, parts: whole.map((part) => ({ part, changes: whole.length === 1 ? changes : changes.filter((c) => isShared(c.path) === (part.locale === null)), refused: null })), refused: null };
+      } catch (err) {
+        if (whole.length === 1) return { version: id, revision, parts: [await compared(whole[0]!, err)], refused: err };
+        const parts = await Promise.all(whole.map((part) => tried([part]).then((changes): DifferingPart => ({ part, changes, refused: null }), (why: unknown) => compared(part, why))));
+        return { version: id, revision, parts, refused: parts.some((p) => p.refused === null && p.changes.length > 0) ? null : err };
       }
-      const result = await api.call("entries.diff", { entry: target.entry, from: "draft", to: id, ...(locale ? { locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) });
-      return { version: id, revision, changes: result.parts.flatMap((p) => p.changes), refused };
     },
   });
   const differences = version !== null && read.data?.version === version.id ? read.data : null;
@@ -104,7 +141,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     (): EntryDiff | null =>
       differences === null || version === null
         ? null
-        : { entry: target.entry, type: type.key, title, created: false, parts: [{ locale: version.locale, changes: [...differences.changes], conflicts: [] }], changes: [], visibility: null },
+        : { entry: target.entry, type: type.key, title, created: false, parts: differences.parts.map((p) => ({ locale: p.part.locale, changes: [...p.changes], conflicts: [] })), changes: [], visibility: null },
     [differences, version, target.entry, type.key, title],
   );
   const changes = useMemo(() => (diff ? listEntryChanges(diff, model) : []), [diff, model]);
@@ -114,10 +151,10 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
       const field = topField(change.path);
       const known = out.get(field);
       if (known) known.keys.push(change.key);
-      else out.set(field, { field, label: fieldNameOf(model, type.key, field, t), keys: [change.key] });
+      else out.set(field, { field, label: fieldNameOf(model, type.key, field, t), keys: [change.key], shared: others.length > 0 && isShared(field) });
     }
     return [...out.values()];
-  }, [changes, model, type.key, t]);
+  }, [changes, model, type.key, t, others, isShared]);
   const textRef = useRef<HTMLElement>(null);
   const steps = useSteps({ entry: version?.id ?? "", changes, start: null, neighbour: () => null, onEntry: () => undefined, container: () => textRef.current, shown: "text" });
 
@@ -141,9 +178,11 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     void session.flush();
     say(t(wrote ? "version.undone" : "version.undoNothing"));
   };
-  const bringBack = (field: string | null) => {
-    if (version === null || differences === null || busy) return;
-    const tops = field === null ? [...new Set(differences.changes.map((c) => topField(c.path)))] : [field];
+  const restore = (parts: readonly DifferingPart[], field: string | null) => {
+    if (version === null || differences === null || busy || parts.length === 0) return;
+    const tops = field === null ? [...new Set(parts.flatMap((p) => p.changes.map((c) => topField(c.path))))] : [field];
+    // Said of the part alone where the other was left as it is in the draft.
+    const left = differences.parts.some((p) => p.changes.length > 0 && !parts.includes(p));
     const label = fields.find((f) => f.field === field)?.label ?? field;
     let before = session.buffer.server;
     let after: JsonObject = {};
@@ -155,7 +194,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
       .serverWrite(async (baseRevision) => {
         if (baseRevision !== differences.revision) throw new DraftMoved();
         before = session.buffer.server;
-        const input = { entry: target.entry, version: version.id, ...layer, baseRevision, ...(field === null ? {} : { fields: [field] }) };
+        const input = { entry: target.entry, ...versionsOf(parts.map((p) => p.part)), ...layer, baseRevision, ...(field === null ? {} : { fields: [field] }) };
         let token: string | null = null;
         await api.call("entries.restoreVersion", input, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
         // What it left, as it was answered: a read after it may hold someone's later save, which isn't this one's to undo.
@@ -167,7 +206,8 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
         if (session.buffer.revision < restored) await session.reread();
         const held = new Map(tops.map((top) => [top, { before: before[top], after: after[top] }]));
         if (field === null) close();
-        say(field === null ? t("version.broughtBack", { when: i18n.dateTime(version.createdAt) }) : t("version.broughtField", { field: label ?? "" }), { label: t("version.undo"), run: () => undo(held) });
+        const when = i18n.dateTime(version.createdAt);
+        say(field !== null ? t("version.broughtField", { field: label ?? "" }) : left ? t("version.broughtPart", { part: partName(parts[0]!.part, i18n), when }) : t("version.broughtBack", { when }), { label: t("version.undo"), run: () => undo(held) });
       })
       .catch((err: unknown) => {
         if (err instanceof DraftMoved || dryRunOutdated(err) || (isAroniaError(err) && (err.reason === "fieldConflict" || err.reason === "revisionMismatch"))) setMoved(true);
@@ -176,6 +216,8 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
       })
       .finally(() => setBusy(false));
   };
+
+  const differing = differences?.parts.filter((p) => p.changes.length > 0) ?? [];
 
   return {
     version,
@@ -190,7 +232,10 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     steps,
     textRef,
     mayBringBack,
-    bringBack,
+    others,
+    asks: differing.length > 1 || (others.length > 0 && differing.some((p) => p.part.locale === null)),
+    bringBack: (parts) => restore(parts, null),
+    bringBackField: (field) => restore(differing.filter((p) => p.changes.some((c) => topField(c.path) === field)), field),
     busy: busy || read.isPlaceholderData,
     problem,
     moved,

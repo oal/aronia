@@ -105,6 +105,10 @@ internal static class Sql
 
     public static SqliteParameter NullTextArray() => Of(null);
 
+    public static SqliteParameter NullableLong(long? value) => Of(value);
+
+    public static SqliteParameter LongArray(IEnumerable<long> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
+
     public static SqliteParameter UuidArray(IEnumerable<Guid> values) => TextArray(values.Select(Id));
 
     public static Guid? GetUuid(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);

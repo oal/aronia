@@ -67,6 +67,7 @@ public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableO
     Summary = "Send a changeset under review back to open, with a comment saying why. Its approvals stop counting.")]
 [HttpEndpoint("POST", "changesets/{changeset}/reject")]
 [OperationExample("Ask for changes", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "comment": "The hero image is the old logo." }""")]
+[OperationExample("Ask for changes to what you read", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "comment": "The hero image is the old logo.", "contentHash": "sha256:0f1e2d" }""")]
 [OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RejectChangeset : IOperation<ChangesetView>, IValidatableOperation
@@ -76,6 +77,12 @@ public sealed record RejectChangeset : IOperation<ChangesetView>, IValidatableOp
     /// <summary>Why (1 to 2000 characters): the author reads it.</summary>
     [MaxLength(2000)]
     public required string Comment { get; init; }
+
+    /// <summary>
+    /// The content hash the reviewer read (from changesets.get or changesets.diff). While it is still the changeset's, the next
+    /// changesets.diff says what changed since; otherwise the changeset is sent back all the same, and nothing is recorded as seen.
+    /// </summary>
+    public string? ContentHash { get; init; }
 
     public IEnumerable<ProblemError> Validate()
     {
@@ -770,7 +777,7 @@ internal sealed class RequestChangesetReviewHandler : IOperationHandler<RequestC
             foreach (var part in loaded.AllParts.Where(p => p.Draft is not null && p.Layer == changeset.Id))
             {
                 var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Review, op.Comment is { } c ? c[..Math.Min(c.Length, 500)] : null, loaded.CurrentParent,
-                    ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+                    ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
                 ctx.Emit(EventTypes.EntryCheckpointSaved, id, changeset.Id,
                     new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);
             }
@@ -799,6 +806,7 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
                 ? "Request a review first (changesets.requestReview)."
                 : "Only a changeset under review can be approved.");
         }
+        await ReviewSeen.LockEntriesAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         if (ctx.Approvals.Options.FourEyes &&
             (await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false)).Any(a => a.Kind == ctx.Actor.Kind && a.Id == ctx.Actor.Id))
@@ -821,7 +829,8 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
         // to change every entry where the publish leaves it: four-eyes never means "approved the part I could see" (ADR 0033).
         var outcomes = await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
         await Entries.EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
-        await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Approved, hash, ctx.Actor, method, op.Comment, ctx.Now), ct)
+        var seen = await ReviewSeen.KeepAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Approved, hash, ctx.Actor, method, op.Comment, ctx.Now) { Seen = seen }, ct)
             .ConfigureAwait(false);
         var approved = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.Approved };
         await ctx.Content.UpdateChangesetAsync(approved, ct).ConfigureAwait(false);
@@ -839,11 +848,16 @@ internal sealed class RejectChangesetHandler : IOperationHandler<RejectChangeset
         {
             throw ChangesetRules.NotOpen(changeset, "Only a changeset under review (or approved) can be rejected.");
         }
+        await ReviewSeen.LockEntriesAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         // A rejection voids every approval given before it: only someone who could approve every entry decides it
         // (grant limits, docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
         await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Rejected, hash, ctx.Actor, null, op.Comment.Trim(), ctx.Now), ct)
+        // Only what they say they read, and all of it: whoever doesn't read every site was shown some entries without their changes.
+        var seen = op.ContentHash == hash && await ChangesetAccess.ReadsAllSitesAsync(ctx, changeset.Id, ctx.Actor, ct).ConfigureAwait(false)
+            ? await ReviewSeen.KeepAsync(ctx, changeset, hash, ct).ConfigureAwait(false)
+            : null;
+        await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Rejected, hash, ctx.Actor, null, op.Comment.Trim(), ctx.Now) { Seen = seen }, ct)
             .ConfigureAwait(false);
         var open = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.Open };
         await ctx.Content.UpdateChangesetAsync(open, ct).ConfigureAwait(false);

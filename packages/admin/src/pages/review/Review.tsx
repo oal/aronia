@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite, type ChangesetRecord } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { BarSlot, PanelSlot, useCompactBar, useLentPanel } from "../../components/frame.js";
+import { fieldNameOf } from "../../components/FieldDiff.js";
 import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, EmptyState, HashDetails, Notice } from "../../components/ui.js";
@@ -31,7 +32,7 @@ import type { FrameStatus, RevealRequest } from "../compare/CompareFrame.js";
 import { CompareNotes } from "../compare/CompareNotes.js";
 import { usePublishedDiff, type Comparison } from "../compare/published.js";
 import { relayScroll, type CompareSide } from "../compare/scroll.js";
-import type { CompareDevice, CompareSearch, CompareView } from "../compare/search.js";
+import type { CompareDevice, CompareSearch, CompareView, SinceShow } from "../compare/search.js";
 import { useReviewRows, useTicks, type ReviewRow } from "./entries.js";
 import { useReviewPages, type ReviewPage } from "./pages.js";
 import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
@@ -42,6 +43,8 @@ import { ReviewHistory } from "./ReviewHistory.js";
 import { ReviewMessage } from "./ReviewMessage.js";
 import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
 import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
+import { sinceDiff, sinceMarks, useSinceReview } from "./since.js";
+import { SinceNote } from "./SinceNote.js";
 import { useLetterKeys, useSteps } from "./steps.js";
 import { changeTargets, useOutlines } from "./targets.js";
 
@@ -117,8 +120,13 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   );
 
   // The entries, the selected one and its changes.
-  const rows = useReviewRows(view, published?.entries ?? null, loaded, model);
-  const { ticked, tick } = useTicks(id, rows);
+  const allRows = useReviewRows(view, published?.entries ?? null, loaded, model);
+  const { ticked, tick } = useTicks(id, allRows);
+  // Reviewed before: only what changed since then, or everything with that marked.
+  const since = useSinceReview(loaded, allRows, search, published === null && view.state !== "abandoned");
+  const onlyChanged = since?.show === "changed";
+  const rows = useMemo(() => (since === null || !onlyChanged ? allRows : allRows.filter((r) => since.changed.has(r.id)).map((r) => (r.diff === null ? r : { ...r, diff: sinceDiff(r.diff) }))), [allRows, since, onlyChanged]);
+  const done = rows.filter((r) => ticked.has(r.id)).length;
   const wording = published ? "looked" : "reviewed";
   const row = rows.find((r) => r.id === search.entry) ?? rows[0] ?? null;
   const selected = row?.id ?? "";
@@ -129,6 +137,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const diffPending = retry === null && row !== null && (published ? publishedDiff.pending : row.diff === null);
   const diff = diffPending || retry !== null ? undefined : ((published ? publishedDiff.diff : row?.diff) ?? undefined);
   const changes = useMemo(() => (diff ? listEntryChanges(diff, model) : []), [diff, model]);
+  const marks = useMemo(() => (since !== null && !onlyChanged && diff ? sinceMarks(diff, changes, model) : null), [since, onlyChanged, diff, changes, model]);
   const values = useMemo(() => (diff?.parts ?? []).flatMap((part) => part.changes.flatMap((c) => [c.before, c.after])), [diff]);
   const titles = useReferenceTitles(values, id);
 
@@ -143,8 +152,9 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const viewEntry = row === null || diffPending || retry !== null ? null : (diff ?? { type: row.type, created: row.created, parts: [], changes: [] });
   // A page that is new has nothing to stand beside.
   const fallbackView: CompareView | null = retry !== null ? "text" : viewEntry === null ? null : viewEntry.created ? "page" : defaultCompareView(viewEntry, model, !narrow, phone);
+  const sinceView = onlyChanged && fallbackView === "pages" ? "page" : fallbackView;
   const lastView = useRef<CompareView | null>(null);
-  const wanted = search.view ?? fallbackView ?? lastView.current;
+  const wanted = search.view ?? sinceView ?? lastView.current;
   if (wanted !== null && pages.none === null && retry === null) lastView.current = wanted;
   const fits = (v: CompareView): CompareView => (v === "pages" && !roomForSides ? "page" : v === "both" && phone ? "text" : v);
   const shows: CompareView | null = pages.none !== null ? "text" : wanted === null ? null : fits(wanted);
@@ -169,8 +179,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const [asked, setAsked] = useState(0);
   const select = (entry: string) => {
     if (entry === selected) setAsked((n) => n + 1);
-    const { device, view: chosen } = searchRef.current;
-    replace({ entry, ...(device ? { device } : {}), ...(chosen ? { view: chosen } : {}) });
+    const { device, view: chosen, show } = searchRef.current;
+    replace({ entry, ...(show ? { show } : {}), ...(device ? { device } : {}), ...(chosen ? { view: chosen } : {}) });
   };
   const start = useRef(search.change ?? null).current;
   const enterRef = useRef<(entry: string, edge: "first" | "last" | null) => void>(() => {});
@@ -253,7 +263,9 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const beforeRef = row === null || row.created || page === null ? null : published ? (replaced === null ? null : `${selected}@${replaced}`) : selected;
   const [wasTitled] = useQueries({ queries: (beforeRef === null ? [] : [beforeRef]).map((ref) => entryTitleQuery(api, ref)) });
   const current = steps.current?.key ?? null;
-  const outlines = useOutlines({ on: outlined, row, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
+  const changedOutlines = useOutlines({ on: outlined, row, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
+  // What changed since the review isn't marked on the page as it is on the site, which the reviewer's isn't either.
+  const outlines = useMemo(() => (changedOutlines !== null && onlyChanged ? { ...changedOutlines, before: { ...changedOutlines.before, entries: [] } } : changedOutlines), [changedOutlines, onlyChanged]);
   const targets = useMemo(() => changeTargets(row?.id ?? null, steps.current), [row?.id, steps.current]);
   const seq = useRef({ token: "", value: 0 });
   const token = `${selected}|${current ?? ""}|${shows ?? ""}|${asked}`;
@@ -317,6 +329,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
 
   const builtIn = builtInLabel(t);
   const summaryLine = (r: ReviewRow) => {
+    if (onlyChanged && r.diff !== null && r.diff.parts.length === 0) return null;
     const parts = r.diff ? r.diff.parts.map((p) => ({ locale: p.locale, changedFields: [...new Set(p.changes.map((c) => topField(c.path)))] })) : (r.held?.parts ?? null);
     return parts === null ? null : summaryOf({ type: r.type, parts }, model, builtIn, i18n);
   };
@@ -333,7 +346,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     unread ? (
       unread
     ) : diff ? (
-      <EntryChanges entry={diff} changeset={id} model={model} titles={titles} currentChange={current} level={level} />
+      <EntryChanges entry={diff} changeset={id} model={model} titles={titles} currentChange={current} level={level} {...(marks ? { since: marks.keys } : {})} />
     ) : diffPending ? (
       <Loading label={t("review.entryLoading")} />
     ) : (
@@ -351,9 +364,29 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           : t(!anyPreview ? "review.noPage.host" : !mayPreview ? "compare.noPreview.text" : "compare.noPage.text")}
       </p>
     );
+  // Of the selected entry: what of it the last review hadn't, beyond what its changes say.
+  const sinceOf = since !== null && row !== null ? (allRows.find((r) => r.id === row.id)?.diff ?? null) : null;
+  const sinceNotes =
+    since === null || sinceOf === null || !since.changed.has(sinceOf.entry)
+      ? []
+      : !sinceOf.since?.read
+        ? [t("since.unread")]
+        : [
+            ...(onlyChanged ? [t("since.text")] : []),
+            ...(sinceOf.since.around ? [t("since.around")] : []),
+            ...(marks && marks.back.length > 0 ? [t("since.back", { fields: i18n.list(marks.back.map((f) => fieldNameOf(model, sinceOf.type, f, t))) })] : []),
+          ];
+  const onShow = (show: SinceShow) => {
+    setAsked((n) => n + 1);
+    replace({ ...searchRef.current, show });
+  };
+  // As it was when this person last decided. Without a tick, Approve names it too, apart from the others.
+  const asRead = (r: ReviewRow) => since !== null && since.mine && !since.changed.has(r.id);
+  const sinceNote = since === null ? null : <SinceNote since={since} onShow={onShow} />;
+  const noteFirst = compact || (phone && !panelShows);
   const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
   const againNote = row?.compared?.changedAgain ? t("compare.note.againShort", { who: actorName(row.compared.changedAgain.by, i18n), when: i18n.dateTime(row.compared.changedAgain.at) }) : null;
-  const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done: ticked.size, count: rows.length });
+  const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: rows.length });
   const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(actions.canApprove && !mayApprove ? [t("review.cannotApprove")] : [])];
 
   const stepsProps: ChangeStepsProps = { index: Math.max(0, steps.index), count: changes.length, before, after, onMove: steps.move, hints };
@@ -404,7 +437,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           decision={decision}
           busy={busy}
           previewable={previewable}
-          unticked={rows.filter((r) => !ticked.has(r.id)).map((r) => r.name)}
+          unticked={allRows.filter((r) => !ticked.has(r.id) && !asRead(r)).map((r) => r.name)}
+          unchanged={since?.mine ? { kind: since.kind, names: allRows.filter((r) => !ticked.has(r.id) && asRead(r)).map((r) => r.name) } : null}
           dialog={dialog}
           onDialog={setDialog}
           removing={removing}
@@ -428,14 +462,15 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           problems={published || view.state === "abandoned" ? null : <ReviewProblems changeset={id} rows={rows} conflicts={view.conflicts} {...validation} />}
           history={loaded.review ? <ReviewHistory review={loaded.review} /> : null}
           count={rows.length}
-          ticked={ticked.size}
+          ticked={done}
           wording={wording}
           onNext={onNext}
           onAdd={offers.addEntry && lead.main !== "addEntry" ? () => setDialog("addEntry") : null}
           showsWording={showsText ? null : showsWording}
           onShowWording={onShowWording}
+          since={panelShows && !compact ? sinceNote : null}
           entries={
-            <ReviewEntries rows={rows} selected={selected} onSelect={pick} ticked={ticked} wording={wording} onTick={tick} summary={summaryLine}>
+            <ReviewEntries since={since} rows={rows} selected={selected} onSelect={pick} ticked={ticked} wording={wording} onTick={tick} summary={summaryLine}>
               {wordingInPanel ? (
                 <div className="review-wording" data-testid="review-wording">
                   {entryChanges(4)}
@@ -443,12 +478,17 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
               ) : unread ? (
                 unread
               ) : diff ? (
-                <ReviewChanges diff={diff} changes={changes} current={current} model={model} onGo={go} />
+                <ReviewChanges diff={diff} changes={changes} current={current} model={model} onGo={go} since={marks?.keys ?? null} />
               ) : diffPending ? (
                 <p className="review-note">{t("review.entryLoading")}</p>
               ) : (
                 <p className="review-note">{t("review.noFieldChanges")}</p>
               )}
+              {sinceNotes.map((note) => (
+                <p key={note} className="review-note" data-testid="since-entry-note">
+                  {note}
+                </p>
+              ))}
               {againNote ? <p className="review-note">{againNote}</p> : null}
               {pagesOn ? <ReviewPages title={row?.name ?? ""} pages={pages.pages} withoutPage={pages.withoutPage} current={pages.chosen?.key ?? null} onPage={onPage} /> : null}
               <div className="review-entry-actions">
@@ -490,6 +530,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             )}
       </header>
       <div className="review-notices">
+        {/* First where the space is short: what the review leaves out is said before what was asked. */}
+        {noteFirst ? sinceNote : null}
         {phone || compact ? (
           <ReviewMessage view={view}>
             {canReject && lead.main !== "reject" ? (
@@ -524,7 +566,14 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             </div>
           </Notice>
         ) : null}
+        {noteFirst || (panelShows && !compact) ? null : sinceNote}
         {row?.compared ? <CompareNotes entry={row.compared} moved={moved} /> : null}
+        {showsPage && row?.created && page?.key === "own" && page.entry === row.id && published === null ? (
+          <p className="review-older" data-testid="compare-new-page">
+            <Icon name="info" />
+            {t("compare.newPage")}
+          </p>
+        ) : null}
         {showsPage && (older || unsynced) ? (
           <p className="review-older" role="status" data-testid={older ? "compare-older" : "compare-unsynced"}>
             <Icon name="info" />
@@ -549,6 +598,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
                   <span className="muted">{row.typeName}</span>
                 </header>
                 {noPage}
+                {compact ? sinceNotes.map((note) => <p key={note} className="review-no-page">{note}</p>) : null}
                 {entryChanges(3)}
               </div>
             </section>

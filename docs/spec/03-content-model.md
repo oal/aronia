@@ -403,7 +403,11 @@ hash the approver sent, refused when the content changed since (`contentChanged`
 the approver (the whole actor), the time, how they stepped up (`passkey`, `oidc:{provider}`, `local`) and the comment
 (`changeset.approved`, the approver as the actor). `changesets.reject` (a `comment` of 1 to 2000 characters, needs
 `changesets.approve`) sends `in_review` or `approved` back to `open` (`changeset.rejected`); approvals before a rejection
-stop counting. **Any edit after approval drops it**: a write into an approved changeset (drafts, structural changes,
+stop counting. **The next review can tell what changed since a decision.** An approval records what its reviewer read: each
+entry's drafts as checkpoints, and a hash of what else publishing it goes by. A rejection does so when it names the
+`contentHash` the reviewer read, it is still the changeset's, and they read every site in it. `changesets.diff` compares
+with the last such record in `since`. What isn't recorded, or whose checkpoint the retention removed, counts as not read:
+it is never reported as unchanged. **Any edit after approval drops it**: a write into an approved changeset (drafts, structural changes,
 added or removed entries, from any surface) takes the changeset's lock exclusively before its entry locks, and when the
 operation ends, if the content hash no longer matches an approval, the changeset goes back to `in_review`, a `dropped`
 step is recorded and `changeset.approvalDropped` is emitted; publishing it then answers `conflict`/`approvalStale` until
@@ -767,7 +771,10 @@ comes due.
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
     `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
     publishes now. Checkpoints of a changeset the actor doesn't see are left out before paging, and a published version is
-    never left out ([09](09-security.md#changesets-and-sites)). With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
+    never left out ([09](09-security.md#changesets-and-sites)). With `together` there is one item for each save or publish of a
+    language and the shared fields, with the fields it changed and the versions that together are the entry as it was then
+    (`whole`). A version records what the other part was when it was written, so an item names only versions the entry had at one time.
+    Where no version holds that state, the item says so (`wholeKnown`) and names its own part alone. With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
     there is found. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
     read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
     (a conflict marker's base side reads this way), and reads the entry in the layer of the version. Both check the
@@ -780,7 +787,8 @@ comes due.
   - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
-    same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
+    same as for any edit. `with` names the version of the entry's other part, and both are restored in one write or
+    neither. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
     key never changes. Restoring is a draft write: nothing is published or changed in place. It checks the entry and
     the actor's site in the layer the write goes to first, answering `not_found`/`entry` for any failure there as
     for an id that doesn't exist, whatever version or fields are named; then the version (`not_found`/`version`), then

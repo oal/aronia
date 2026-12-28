@@ -57,6 +57,7 @@ export const E2E_FLOWS = {
   m24: { fns: ["m24Flow"], news: true },
   multisite: { fns: ["multisiteFlow"], article: true },
   writemode: { fns: ["writemodeFlow"], news: true },
+  "review-again": { fns: ["reviewAgainFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
   kept: { fns: ["keptFlow"] },
   week: { fns: ["weekFlow"], news: true },
@@ -83,7 +84,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode", "stage", "kept"],
+  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept"],
   fields: ["m18c", "m23", "week", "statistics"],
 };
 
@@ -1643,6 +1644,9 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   ok("translation mode showed the other locale beside localized fields only (nested ones too); Copy wrote a patch");
 
   // 3. History: versions and saved drafts with who and why, a diff between two versions with rich text rendered.
+  // A shared field differs too, so that the version is of both the text and the shared fields.
+  const sharedWas = (await read(article)).publishedOn;
+  await asOla("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { publishedOn: "2027-02-14" } });
   await asOla("POST", `entries/${article}/checkpoints`, { locale: "en", target: "shared", note: "Before the spring rewrite" });
   const h = await open();
   await h.page.goto(editorUrl(article));
@@ -1652,7 +1656,12 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const versions = drawer.getByTestId("history-versions");
   await versions.locator("li").first().waitFor({ timeout: 15_000 });
   await drawer.getByText("Ola Nordmann").first().waitFor({ timeout: 5_000 });
-  const oldest = versions.locator('li[data-kind="published"]').filter({ hasText: "English" }).last();
+  const oldest = versions.locator('li[data-kind="published"]').last();
+  const together = await asDev("GET", `entries/${article}/versions?locale=en&together=true&limit=100`);
+  const rows = await versions.locator("li[data-kind]").count();
+  if (rows !== Math.min(20, together.items.length)) fail(`the history has ${rows} rows for ${together.items.length} saves and publishes`);
+  if (new Set(together.items.filter((v) => v.kind === "published").map((v) => v.createdAt)).size !== together.items.filter((v) => v.kind === "published").length) fail("a publish is in the history more than once");
+  await oldest.getByText(/^(The first version|Changed )/).waitFor({ timeout: 5_000 }).catch(() => fail("a row of the history doesn't say what changed"));
   await oldest.getByTestId("history-pick").click();
   await h.page.getByTestId("version-stage").waitFor({ timeout: 15_000 });
   await h.page.getByTestId("version-note").getByText("Published").waitFor({ timeout: 5_000 });
@@ -1675,7 +1684,18 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await h.page.getByRole("button", { name: "Undo", exact: true }).click();
   await until("undoing didn't put the draft's summary back", async () => (await read(article)).summary === draftSummary);
   await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
-  await until("the version isn't in the draft", async () => (await read(article)).summary === wanted);
+  // The text and the shared fields differ, and the shared ones change Norwegian too: which, is asked. Both come back in one write.
+  const parts = h.page.getByTestId("bring-back-dialog");
+  await parts.getByText(/this also changes Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
+  await check(h.page, h.errors, "which parts to bring back (en, light, desktop)");
+  await shoot(h.page, "bring-back-parts-en-light-desktop");
+  const revision = (await asDev("GET", `entries/${article}?locale=en`)).sys.revision;
+  await parts.getByTestId("bring-back-confirm").click();
+  await until("the version's text and shared fields aren't both in the draft", async () => {
+    const now = await read(article);
+    return now.summary === wanted && now.publishedOn === sharedWas;
+  });
+  if ((await asDev("GET", `entries/${article}?locale=en`)).sys.revision !== revision + 1) fail("the text and the shared fields weren't brought back in one write");
   await h.page.getByTestId("version-stage").waitFor({ state: "detached", timeout: 15_000 });
   await h.page.frameLocator('[data-testid="preview-frame"]').getByText(wanted).first().waitFor({ timeout: 15_000 }).catch(() => fail("the page doesn't show what was brought back"));
   await shoot(h.page, "brought-back-en-light-desktop");
@@ -6663,7 +6683,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const v = await start({ ...options });
     await openDrawer(v.page, "history");
     // The version the changeset replaced: its page is the changeset's side before.
-    await v.page.getByTestId("history-pick").filter({ hasText: "Published #" }).nth(1).click();
+    await v.page.locator('[data-testid="history-versions"] li[data-kind="published"]').nth(1).getByTestId("history-pick").click();
     const stage = v.page.getByTestId("version-stage");
     const old = stage.frameLocator("iframe");
     await old.getByText("What to wear when the day starts with frost.").first().waitFor({ timeout: 30_000 }).catch(() => fail(`the earlier version's page isn't on the stage (${name})`));
@@ -7724,7 +7744,8 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const e = await open({ passkeys, storageState });
   const streams = [];
   e.context.on("request", (r) => void (r.url().includes("/preview/stream") && streams.push(r.url())));
-  await e.page.goto(`${host}/admin/changesets/${cs}?entry=${article}&view=text`);
+  // Approved above by the same person, so the review would open on this one edit: everything is asked for.
+  await e.page.goto(`${host}/admin/changesets/${cs}?entry=${article}&view=text&show=all`);
   const body = e.page.locator('[data-field="body"] .rich-diff');
   await body.locator(".block-edited ins").first().waitFor({ timeout: 20_000 }).catch(() => fail("the edited paragraph isn't diffed inline"));
   const insertedWord = (await body.locator(".block-edited ins").first().textContent())?.trim();
@@ -8752,6 +8773,124 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * A changeset reviewed twice (`review-again`): an article edited and one made in it. The new article shows on its page, with nothing before, its page
+ * said to be new once and only the change the person is on outlined, and as text without a mark on every word. Sent back
+ * from the review, one sentence is changed and one page untouched: the same person sees that sentence alone, from what they
+ * read, then everything with it marked. On a desktop, a phone, at 320 px, and in Norwegian and dark; axe and the CSP on each.
+ * Screenshots in artifacts/admin-shots/review-again/.
+ */
+export async function reviewAgainFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const suffix = randomUUID().slice(0, 8);
+  const paragraphs = (third) => ["The greenhouse opens on the first Saturday in March, and the first seedlings are ready.", "Tomatoes and peppers want warmth from below, so ask for a tray with a heating mat.", third, "Everything we sell is grown here, without peat."];
+  const text = (...lines) => md(lines.join("\n\n"));
+  const make = async (fields, changeset) => (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", ...(changeset ? { changeset } : {}), fields })).entry.id;
+  const old = await make({ slug: `greenhouse-${suffix}`, heading: "The greenhouse in March", summary: "What is ready, and when.", body: text(...paragraphs("Bring a box for the plants.")), publishedOn: "2027-02-20" });
+  await asDev("POST", `entries/${old}/publish`, {});
+  const cs = (await asDev("POST", "changesets", { title: "Spring in the greenhouse" })).id;
+  await asDev("PATCH", `entries/${old}`, { changeset: cs, locale: "en", set: { heading: "The greenhouse opens in March", body: text(...paragraphs("Bring a box for the plants, or buy one for 5 euros."), "Dogs are welcome on a lead.") } });
+  const fresh = await make({ slug: `sowing-${suffix}`, heading: "What to sow in April", summary: "Four vegetables that manage a cold night.", body: text("Peas, spinach, radishes and broad beans can all go straight into the bed in April.", "Cover them with fleece when the forecast says frost."), publishedOn: "2027-03-20" }, cs);
+  await asDev("POST", `changesets/${cs}/request-review`, { comment: "Ready for a look." });
+
+  const at = (entry, more = "") => `${host}/admin/changesets/${cs}?entry=${entry}${more}`;
+  const frame = (page, side) => page.getByTestId(`compare-frame-${side}`).locator('[data-testid="preview-frame"]');
+  const site = (page, side) => page.frameLocator(`[data-testid="compare-frame-${side}"] [data-testid="preview-frame"]`);
+  const outlined = (page, side) => site(page, side).locator("#aronia-regions > .aronia-compare-outline").count().catch(() => 0);
+  const loaded = (page, side, what) => frame(page, side).and(page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the ${side} page didn't load`));
+
+  // 1. The article made in the changeset, on its page and as text, on a desktop and a phone.
+  const views = [["desktop", {}], ["phone", { device: "phone" }]];
+  for (const [name, options] of views) {
+    const n = await open({ storageState, ...options });
+    await n.page.goto(at(fresh));
+    await loaded(n.page, "after", `the new article (${name})`);
+    await site(n.page, "after").getByRole("heading", { name: "What to sow in April" }).first().waitFor({ timeout: 15_000 }).catch(() => fail(`the new article isn't on its page (${name})`));
+    await n.page.getByTestId("compare-new-page").waitFor({ timeout: 5_000 }).catch(() => fail(`the review doesn't say that the page is new (${name})`));
+    if ((await outlined(n.page, "after")) !== 0) fail(`the new page is marked before anyone stepped to a change (${name})`);
+    await shoot(n.page, `new-article-page-${name}`);
+    // The address's part of the page has no place on it: the steps go on to the heading's.
+    for (let step = 0; step < 4 && (await outlined(n.page, "after")) !== 1; step++) {
+      await n.page.getByTestId("compare-next-change").filter({ visible: true }).first().click();
+      await n.page.waitForTimeout(700);
+    }
+    if ((await outlined(n.page, "after")) !== 1) fail(`the change stepped to on a new page has ${await outlined(n.page, "after")} outlines, not one (${name})`);
+    await shoot(n.page, `new-article-step-${name}`);
+    await check(n.page, n.errors, `a new article's page in a review (${name})`);
+    await n.page.getByTestId("compare-side-before").click();
+    await n.page.getByTestId("compare-placeholder-before").waitFor({ timeout: 10_000 }).catch(() => fail(`nothing says that the new article has no page before (${name})`));
+    await shoot(n.page, `new-article-before-${name}`);
+    await n.page.getByTestId("compare-view-text").click();
+    const diff = n.page.getByTestId("compare-diff");
+    await diff.getByText("Cover them with fleece").waitFor({ timeout: 10_000 });
+    if ((await diff.locator("ins, del, .block-added").count()) !== 0) fail(`a new article's text is marked word by word (${name})`);
+    await shoot(n.page, `new-article-text-${name}`);
+    await check(n.page, n.errors, `a new article's text in a review (${name})`);
+    await n.context.close();
+  }
+  ok("a new article showed on its page, said to be new once, with nothing before, and as text without marks, on a desktop and a phone");
+
+  // 2. Read and sent back, in the review.
+  const r = await open({ storageState });
+  await r.page.goto(at(old));
+  await r.page.getByTestId("compare-rail").waitFor({ timeout: 15_000 });
+  if ((await r.page.getByTestId("review-since").count()) !== 0) fail("a changeset nobody reviewed says what changed since a review");
+  await r.page.getByRole("button", { name: "Send back…" }).first().click();
+  const dialog = r.page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Say what a box costs with VAT.");
+  await dialog.getByRole("button", { name: "Send back" }).click();
+  await until("the changeset wasn't sent back", async () => (await asDev("GET", `changesets/${cs}`)).state === "open");
+  await r.context.close();
+  await asDev("PATCH", `entries/${old}`, { changeset: cs, locale: "en", set: { body: text(...paragraphs("Bring a box for the plants, or buy one for 6 euros with VAT."), "Dogs are welcome on a lead.") } });
+  await asDev("POST", `changesets/${cs}/request-review`, { comment: "The price has VAT now, and I wrote that dogs are welcome on a lead. The new article is as it was. Please look before Friday, when the newsletter goes out." });
+
+  // 3. Again: only the sentence, from what was read; then everything, with it marked.
+  for (const [name, options] of [...views, ["phone-nb-dark", { device: "phone", lang: "nb", theme: "dark" }], ["320", { viewport: { width: 320, height: 640 }, touch: true }], ["landscape", { viewport: { width: 844, height: 390 }, touch: true }]]) {
+    const s = await open({ storageState, ...options });
+    await s.page.goto(`${host}/admin/changesets/${cs}`);
+    const note = s.page.getByTestId("review-since").filter({ visible: true }).first();
+    await note.waitFor({ timeout: 20_000 }).catch(() => fail(`a second review doesn't say what changed since the first (${name})`));
+    const wide = name === "desktop";
+    if (wide && (await s.page.getByTestId("compare-entry").count()) !== 1) fail("a second review lists more than the entry that changed");
+    await s.page.waitForTimeout(600);
+    await shoot(s.page, `since-${name}`);
+    if (!wide) {
+      // All of the note and its choice in view without scrolling, under a long comment too, and the choice a finger's size.
+      const placed = await note.evaluate((el) => {
+        const [box, own] = [(el.closest(".review-notices") ?? document.body).getBoundingClientRect(), el.getBoundingClientRect()];
+        const buttons = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+        return { inView: own.top >= box.top && own.bottom <= Math.min(box.bottom, innerHeight), least: Math.min(...buttons.map((b) => Math.min(b.height, b.width))), own: [own.top, own.bottom], box: [box.top, box.bottom] };
+      });
+      if (!placed.inView) fail(`what the second review leaves out isn't in view (${name}): ${JSON.stringify(placed)}`);
+      if (placed.least < 44) fail(`the choice of what a second review shows is ${placed.least} px, not 44 (${name})`);
+    }
+    if (!wide) await s.page.getByTestId("compare-view-text").click();
+    const diff = s.page.getByTestId("compare-diff");
+    await diff.waitFor({ timeout: 15_000 });
+    await until(`the text isn't the one change since the review (${name})`, async () => (await diff.locator("[data-change-key]").count()) === 1 && /6/.test((await diff.locator("ins").allTextContents()).join("")));
+    await noSidewaysScroll(s.page, `a second review (${name})`);
+    await check(s.page, s.errors, `a second review, only what changed (${name})`);
+    await shoot(s.page, `since-text-${name}`);
+    if (wide) {
+      await loaded(s.page, "after", "a second review");
+      await until("the page doesn't outline the changed paragraph alone", async () => (await outlined(s.page, "after")) === 1);
+    }
+    await note.getByTestId("since-all").click();
+    await until(`everything doesn't mark the one new change (${name})`, async () => (await diff.locator("[data-change-since]").count()) === 1 && (await diff.locator("[data-change-key]").count()) === 3);
+    if (wide && (await s.page.getByTestId("compare-entry").count()) !== 2) fail("Everything doesn't list both entries");
+    await diff.locator("[data-change-since]").scrollIntoViewIfNeeded();
+    await check(s.page, s.errors, `a second review, everything (${name})`);
+    await shoot(s.page, `since-everything-${name}`);
+    await s.context.close();
+  }
+  ok("sent back and changed, the review showed its reviewer the one new sentence, then everything with it marked");
+  await asDev("POST", `changesets/${cs}/abandon`, {});
   return written;
 }
 
@@ -10308,7 +10447,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
     await menu(s.page, "editor-menu-history");
     await s.page.getByTestId("history-pick").nth(2).waitFor({ timeout: 15_000 });
     await thumbs(s.page, `History (${name})`);
-    await s.page.getByTestId("history-pick").filter({ hasText: "#" }).nth(1).tap();
+    await s.page.getByTestId("history-pick").nth(1).tap();
     const stage = s.page.getByTestId("version-stage");
     await stage.waitFor({ timeout: 15_000 });
     await s.page.getByTestId("version-bring-back").and(s.page.locator(":enabled")).waitFor({ timeout: 15_000 });

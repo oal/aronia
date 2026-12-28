@@ -205,7 +205,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    approved. Any operation that changes shared publishing state (including a create, duplicate or re-key of a tree page
    in the shared draft) takes the publish lock before its entry and placement locks, so it waits behind an in-progress
    publish as a move does, and a publish holding a changeset row and waiting for an entry can't deadlock with that
-   writer waiting for the changeset row. A transaction that holds a
+   writer waiting for the changeset row. A review's decision (`changesets.approve`, `changesets.reject`) keeps checkpoints and then
+   writes the row, so it locks all of the changeset's entries in one call right after the changeset's lock, before it writes anything. A transaction that holds a
    user's access lock exclusively (`users.delete`, `users.disable`, a replacing recovery) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.

@@ -410,12 +410,14 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
         var entries = new List<ChangesetEntryDiff>();
         var total = 0;
         string? next = null;
+        ReviewSeen? seen = null;
         if (ChangesetStates.Writable.Contains(changeset.State) || changeset.State is ChangesetStates.Scheduled or ChangesetStates.Failed)
         {
             // One page of entries (and one more id, to know whether a next page exists): only their plans are loaded.
             var (ids, count) = await ctx.Content.ListChangesetEntriesAsync(changeset.Id, after, limit + 1, ct).ConfigureAwait(false);
             total = count;
             var page = ids.Take(limit).ToList();
+            seen = await ReviewSeen.LastAsync(ctx, changeset.Id, page, ct).ConfigureAwait(false);
             next = ids.Count > limit ? DiffCursor.Encode(changeset.Id, page[^1]) : null;
             var plans = (await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, page).ConfigureAwait(false))
                 .ToDictionary(p => p.Before.Entry.Id);
@@ -455,16 +457,19 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
                 {
                     Visibility = visibility,
+                    Since = seen?.Since(ctx, loaded),
                 });
             }
         }
-        var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
-            ? stored
-            : await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+        var content = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
+            ? new ChangesetRules.ChangesetContent(stored, new Dictionary<Guid, string>())
+            : await ChangesetRules.ContentAsync(ctx, changeset.Id, null, null, null, ct).ConfigureAwait(false);
+        var hash = content.Hash;
         var review = await ChangesetReviews.ViewAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        return new ChangesetDiff(changeset.Id, hash, entries)
+        return new ChangesetDiff(changeset.Id, hash, seen is null ? entries : [.. entries.Select(e => e with { Since = seen.Around(e.Entry, e.Since, content) })])
         {
             Total = total,
+            Since = seen is null ? null : await seen.ViewAsync(ctx, content, first: after is null, ct).ConfigureAwait(false),
             Next = next,
             State = ChangesetReviews.ShownState(changeset.State, review),
             Review = review,

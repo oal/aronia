@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:2428fc56023461a2b1fd4517416c8374ed0b7705849301f12801c425294c52e6"
+    "x-aronia-catalog-hash": "sha256:b8b8be75a5609cbd43b0c2a69395449fcfc2d6cf0c7ebc2918a023bcb78f4354"
   },
   "servers": [
     {
@@ -894,7 +894,7 @@
     "/changesets/{changeset}/diff": {
       "get": {
         "operationId": "changesets.diff",
-        "summary": "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page.",
+        "summary": "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. After a review, since says which one, and each entry's since what changed in it since the reviewer read it.",
         "tags": [
           "changesets"
         ],
@@ -1440,6 +1440,13 @@
                   "summary": "Ask for changes",
                   "value": {
                     "comment": "The hero image is the old logo."
+                  }
+                },
+                "example2": {
+                  "summary": "Ask for changes to what you read",
+                  "value": {
+                    "comment": "The hero image is the old logo.",
+                    "contentHash": "sha256:0f1e2d"
                   }
                 }
               }
@@ -5668,7 +5675,7 @@
     "/entries/{entry}/versions": {
       "get": {
         "operationId": "entries.versions",
-        "summary": "List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion.",
+        "summary": "List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. With together, one item for what one save or publish made of a language and the shared fields: which fields it changed, and the versions that together are the entry as it was then (whole). Read one with entries.getVersion.",
         "tags": [
           "entries"
         ],
@@ -5723,6 +5730,18 @@
                 "null"
               ],
               "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "together",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "explode": false
           },
@@ -5803,6 +5822,14 @@
               "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
               "locale": "en",
               "kind": "published"
+            }
+          },
+          {
+            "summary": "The entry in en as it was, a row for each save or publish",
+            "value": {
+              "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "locale": "en",
+              "together": true
             }
           },
           {
@@ -5899,7 +5926,7 @@
     "/entries/{entry}/versions/{version}/restore": {
       "post": {
         "operationId": "entries.restoreVersion",
-        "summary": "Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are.",
+        "summary": "Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are. A version holds one part: with names a language's beside the shared fields', and both are restored in one write, or neither.",
         "tags": [
           "entries"
         ],
@@ -5981,6 +6008,13 @@
                   }
                 },
                 "example2": {
+                  "summary": "Restore a language's text and the shared fields together",
+                  "value": {
+                    "with": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a71",
+                    "target": "shared"
+                  }
+                },
+                "example3": {
                   "summary": "Restore two fields into a changeset",
                   "value": {
                     "fields": [
@@ -6030,6 +6064,7 @@
           "not_found/entry",
           "not_found/version",
           "not_found/changeset",
+          "usage/badInput",
           "usage/unknownField",
           "usage/badRef",
           "validation/fieldInvalid",
@@ -16787,6 +16822,53 @@
                     "pages",
                     "count"
                   ]
+                },
+                "since": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "read": {
+                      "type": "boolean"
+                    },
+                    "around": {
+                      "type": "boolean"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "read": {
+                            "type": "boolean"
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ChangesetsDiffResult/properties/entries/items/properties/parts/items/properties/changes/items"
+                            }
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "read",
+                          "changes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "read",
+                    "around",
+                    "parts"
+                  ]
                 }
               },
               "required": [
@@ -17106,6 +17188,86 @@
               "approved",
               "approvalStale",
               "approvalPath"
+            ]
+          },
+          "since": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "contentHash": {
+                "type": "string"
+              },
+              "removed": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "title"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "by",
+              "at",
+              "contentHash",
+              "removed"
             ]
           }
         },
@@ -18748,6 +18910,12 @@
           "comment": {
             "type": "string",
             "maxLength": 2000
+          },
+          "contentHash": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -19380,6 +19548,12 @@
           "comment": {
             "type": "string",
             "maxLength": 2000
+          },
+          "contentHash": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false,
@@ -25822,6 +25996,60 @@
                 },
                 "current": {
                   "type": "boolean"
+                },
+                "whole": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "number": {
+                        "type": "integer"
+                      },
+                      "locale": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "current": {
+                        "type": "boolean"
+                      },
+                      "made": {
+                        "type": "boolean"
+                      },
+                      "first": {
+                        "type": "boolean"
+                      },
+                      "changedFields": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "number",
+                      "locale",
+                      "current",
+                      "made",
+                      "first",
+                      "changedFields"
+                    ]
+                  }
+                },
+                "wholeKnown": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -26101,6 +26329,60 @@
                     },
                     "current": {
                       "type": "boolean"
+                    },
+                    "whole": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "current": {
+                            "type": "boolean"
+                          },
+                          "made": {
+                            "type": "boolean"
+                          },
+                          "first": {
+                            "type": "boolean"
+                          },
+                          "changedFields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "number",
+                          "locale",
+                          "current",
+                          "made",
+                          "first",
+                          "changedFields"
+                        ]
+                      }
+                    },
+                    "wholeKnown": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -32550,6 +32832,60 @@
               },
               "current": {
                 "type": "boolean"
+              },
+              "whole": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "current": {
+                      "type": "boolean"
+                    },
+                    "made": {
+                      "type": "boolean"
+                    },
+                    "first": {
+                      "type": "boolean"
+                    },
+                    "changedFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "number",
+                    "locale",
+                    "current",
+                    "made",
+                    "first",
+                    "changedFields"
+                  ]
+                }
+              },
+              "wholeKnown": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -36420,6 +36756,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "fields": {
             "type": [
               "array",
@@ -37319,6 +37662,13 @@
       "EntriesRestoreVersionBody": {
         "type": "object",
         "properties": {
+          "with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "fields": {
             "type": [
               "array",
@@ -41416,6 +41766,12 @@
             ],
             "format": "uuid"
           },
+          "together": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "limit": {
             "type": [
               "integer",
@@ -41525,6 +41881,60 @@
                 },
                 "current": {
                   "type": "boolean"
+                },
+                "whole": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "number": {
+                        "type": "integer"
+                      },
+                      "locale": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "current": {
+                        "type": "boolean"
+                      },
+                      "made": {
+                        "type": "boolean"
+                      },
+                      "first": {
+                        "type": "boolean"
+                      },
+                      "changedFields": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "number",
+                      "locale",
+                      "current",
+                      "made",
+                      "first",
+                      "changedFields"
+                    ]
+                  }
+                },
+                "wholeKnown": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [

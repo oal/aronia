@@ -317,7 +317,7 @@ public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidata
 }
 
 [Operation("changesets.diff", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page.")]
+    Summary = "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. After a review, since says which one, and each entry's since what changed in it since the reviewer read it.")]
 [HttpEndpoint("GET", "changesets/{changeset}/diff")]
 [OperationExample("What publishing would change", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("The next page", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "limit": 200, "cursor": "AQGV87AaK3w9jk9aa3yNngEBlfOiWxx9Lo86S1xtfo-QXCF5DA" }""")]
@@ -512,7 +512,33 @@ public sealed record ChangesetDiff(Guid Changeset, string ContentHash, IReadOnly
     public string? State { get; init; }
 
     public ChangesetReview? Review { get; init; }
+
+    /// <summary>
+    /// The last approval or rejection whose reviewer is known to have read the changeset as it was, which each entry's
+    /// <see cref="ChangesetEntryDiff.Since"/> is compared with. Null when there is none: nothing in it is known to have been read.
+    /// </summary>
+    public ReviewedBefore? Since { get; init; }
 }
+
+/// <summary>
+/// The review a changeset is compared with: <c>approved</c> or <c>rejected</c>, by whom and when, and the content hash they read.
+/// <see cref="Removed"/> are the entries it had then and hasn't now, on the diff's first page.
+/// </summary>
+public sealed record ReviewedBefore(string Kind, ActorView By, DateTimeOffset At, string ContentHash, IReadOnlyList<RemovedEntry> Removed);
+
+/// <summary>An entry taken out of a changeset since a review; no title when it is gone, or not the reader's to see.</summary>
+public sealed record RemovedEntry(Guid Entry, string? Title);
+
+/// <summary>
+/// What changed in an entry since the last review (<see cref="ChangesetDiff.Since"/>). <see cref="Read"/>: the reviewer read it; an entry
+/// they didn't, or whose record is no longer kept, is new to them whole, and has no parts here. <see cref="Around"/>: what
+/// publishing it goes by apart from its fields changed (what is published of it, its address, its place, who can read it, or its
+/// structural changes). <see cref="Parts"/>: each part's field changes, from what the reviewer read to its draft now.
+/// </summary>
+public sealed record EntrySince(bool Read, bool Around, IReadOnlyList<EntryPartSince> Parts);
+
+/// <summary>A part's changes since the last review: <see cref="Read"/> is false for a part the reviewer didn't read, whose every change is new.</summary>
+public sealed record EntryPartSince(string? Locale, bool Read, IReadOnlyList<FieldChange> Changes);
 
 public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes)
 {
@@ -522,6 +548,9 @@ public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, 
     /// <c>entries.setVisibility</c>'s dry run reports them, against what is published now). Null without one.
     /// </summary>
     public VisibilityInfo? Visibility { get; init; }
+
+    /// <summary>What changed in it since the last review; null when there is no such review, and for an entry whose changes aren't shown.</summary>
+    public EntrySince? Since { get; init; }
 }
 
 /// <summary>

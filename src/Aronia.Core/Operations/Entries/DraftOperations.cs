@@ -146,7 +146,7 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
             VersionRow? checkpoint = null;
             if (draft.ChangedFields.Count > 0)
             {
-                checkpoint = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Discard, null, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+                checkpoint = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Discard, null, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
             }
             if (target.Changeset is { } changeset)
             {
@@ -190,6 +190,7 @@ internal static class DraftDiscards
                 Data = (JsonObject?)part.Base?.Data.DeepClone() ?? part.Schema.CreateDefaults(), ChangedFields = [], Bases = [], Conflicts = [], Revision = revision, UpdatedAt = ctx.Now,
             }, ct).ConfigureAwait(false);
             await ctx.Content.ReplaceDraftReferencesAsync(part.Part.EntryId, part.Locale, null, [], ct).ConfigureAwait(false);
+            await ctx.Content.RecordBesideAsync(part.Part.EntryId, null, revision, ct).ConfigureAwait(false);
         }
         else
         {

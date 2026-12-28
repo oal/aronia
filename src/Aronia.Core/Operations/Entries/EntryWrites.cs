@@ -490,6 +490,8 @@ internal static class EntryWrites
         if (changed.Count == 0 && part.Published is not null && layer is null)
         {
             await ctx.Content.DeleteDraftAsync(entryId, part.Locale, null, ct).ConfigureAwait(false);
+            // The other parts this write changed stand beside what is published.
+            await ctx.Content.RecordBesideAsync(entryId, null, revision, ct).ConfigureAwait(false);
             return null;
         }
 
@@ -513,6 +515,7 @@ internal static class EntryWrites
             FieldRevisions = fieldRevisions,
         };
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
+        await ctx.Content.RecordBesideAsync(entryId, layer, revision, ct).ConfigureAwait(false);
         await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed), ct).ConfigureAwait(false);
         return draft;
     }

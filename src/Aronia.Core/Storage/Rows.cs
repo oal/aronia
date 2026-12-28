@@ -90,6 +90,13 @@ public sealed record DraftRow(
     /// shared draft, whose view revisions live on the part.
     /// </summary>
     public JsonObject? FieldRevisions { get; init; }
+
+    /// <summary>
+    /// The state of the entry's other parts this draft stood beside, by locale: the revision of a part's draft in this layer, or the
+    /// id of the version last published of it; null for a part with neither. A variant names the invariant part, which names every variant.
+    /// Null when it isn't known. Read only: <see cref="IContentStore.RecordBesideAsync"/> writes it.
+    /// </summary>
+    public JsonObject? Beside { get; init; }
 }
 
 /// <summary>
@@ -132,6 +139,12 @@ public sealed record VersionRow(
 
     /// <summary>The entry's own visibility an invariant part's published version went live with (M20); null for variants and checkpoints.</summary>
     public string? Visibility { get; init; }
+
+    /// <summary>The revision of the draft a checkpoint holds; null for a published version, and where it isn't known.</summary>
+    public long? DraftRevision { get; init; }
+
+    /// <summary>What it stood beside: a checkpoint what its draft did (<see cref="DraftRow.Beside"/>), a published version the others' published ones. Null where it isn't known.</summary>
+    public JsonObject? Beside { get; init; }
 }
 
 /// <summary>An entry in a preview stack's tree: its parent there (null at the top, and for one that isn't in the tree), and whether a layer has a document of it.</summary>
@@ -566,6 +579,12 @@ public sealed record ChangesetReviewRow(Guid Id, Guid ChangesetId, string Kind, 
 {
     /// <summary>When an approval was voided (the token it was given with was revoked): it never counts again.</summary>
     public DateTimeOffset? VoidedAt { get; init; }
+
+    /// <summary>
+    /// What an approval or a rejection was made of (<see cref="Operations.Changesets.ReviewSeen"/>), null when what the reviewer saw isn't
+    /// known. Only <see cref="IContentStore.GetLastSeenReviewAsync"/> reads it.
+    /// </summary>
+    public System.Text.Json.Nodes.JsonArray? Seen { get; init; }
 }
 
 /// <summary>Someone who wrote to a changeset (an agent's writes count for its user, whose id it acts with).</summary>

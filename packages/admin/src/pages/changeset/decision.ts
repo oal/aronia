@@ -27,6 +27,8 @@ export interface LoadedDiff {
   contentHash: string;
   state: Diff["state"];
   review: Diff["review"];
+  /** The review it is compared with; null when nothing in it is known to have been read. */
+  since: Diff["since"];
   entries: EntryDiff[];
   total: number;
   complete: boolean;
@@ -41,6 +43,8 @@ function mergePages(pages: readonly Diff[]): LoadedDiff | undefined {
     contentHash: last.contentHash,
     state: last.state,
     review: last.review,
+    // The first page has the entries taken out since.
+    since: pages[0]?.since ?? null,
     entries: pages.flatMap((p) => p.entries),
     total: last.total,
     complete: consistent && (last.next ?? null) === null,
@@ -174,7 +178,8 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   });
 
   const reject = useMutation({
-    mutationFn: () => api.call("changesets.reject", { changeset: id, comment: rejectComment.trim() }),
+    // With the hash of what they read, so the next review can say what changed since. It isn't kept for content they hadn't.
+    mutationFn: () => api.call("changesets.reject", { changeset: id, comment: rejectComment.trim(), ...(reviewedHash === null ? {} : { contentHash: reviewedHash }) }),
     onSuccess: async () => {
       setProblem(null);
       setRejectComment("");
