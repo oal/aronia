@@ -857,7 +857,13 @@ them is a concept of its own: the manifest lists each content type with all of i
   difference), accepted unchecked when the base's default can't be read. Any other getter ignores its initializer and an
   inherited `[Default(…)]`, records its own `[Default(…)]` unchecked, and is `ARN0045` without one; a plain object, `Refs`,
   `Components` or rich text keeps the base's default without a message, and a required or nullable field records no default
-  without one. A constructor's assignment to a stored field isn't recorded in the manifest, and a site type's constructor
+  without one. A redeclared field whose declaration has no source (a library or another project) keeps its effective
+  `[Default(…)]`, else what a non-redeclared field records, without a new message. A positional record parameter that
+  redeclares a field returns its own backing field, and a partial property is read from its implementation part. A base's
+  default is read only when its `[Default(…)]`, backing-field initializer or C# default is visible: a source-less
+  declaration without `[Default(…)]`, a non-backing getter or an initializer that can't be evaluated leaves it unread,
+  so an own `[Default(…)]` stands unchecked and without one the result is the non-redeclared field's. A constructor's
+  assignment to a stored field isn't recorded in the manifest, and a site type's constructor
   that assigns one warns, including a base record's constructor in the same compilation and base arguments passed to
   positional primary-constructor fields.
 

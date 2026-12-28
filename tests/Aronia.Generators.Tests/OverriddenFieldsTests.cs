@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Text.Json.Nodes;
 using Aronia.Schema;
 
@@ -32,13 +33,32 @@ public sealed class OverriddenFieldsTests
 
     private static ContentSchema Schema(GeneratorHarness.Run run) => ContentSchema.Parse(ManifestOf(run.Source("aronia.schema.g.cs")));
 
-    private static string RunProbe(GeneratorHarness.Run run, string type, string method)
+    private static string RunProbe(GeneratorHarness.Run run, string type, string method, params (string Name, byte[] Image)[] dependencies)
     {
         using var stream = new MemoryStream();
         var emitted = run.Output.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
-        var assembly = Assembly.Load(stream.ToArray());
-        return (string)assembly.GetType(type)!.GetMethod(method)!.Invoke(null, null)!;
+        if (dependencies.Length == 0)
+        {
+            var assembly = Assembly.Load(stream.ToArray());
+            return (string)assembly.GetType(type)!.GetMethod(method)!.Invoke(null, null)!;
+        }
+        var images = dependencies.ToDictionary(d => d.Name, d => d.Image, StringComparer.Ordinal);
+        var context = new AssemblyLoadContext("probe", isCollectible: true);
+        try
+        {
+            context.Resolving += (loading, name) =>
+                name.Name is { } assemblyName && images.TryGetValue(assemblyName, out var image)
+                    ? loading.LoadFromStream(new MemoryStream(image))
+                    : null;
+            using var output = new MemoryStream(stream.ToArray());
+            var assembly = context.LoadFromStream(output);
+            return (string)assembly.GetType(type)!.GetMethod(method)!.Invoke(null, null)!;
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     [Fact]
@@ -416,6 +436,7 @@ public sealed class OverriddenFieldsTests
 
     [Theory]
     [InlineData("public override bool On { get => true; }")]
+    [InlineData("public override bool On => base.On;")]
     [InlineData("public new bool On => true;")]
     [InlineData("private new bool On { get; init; } = true;")]
     [InlineData("protected new bool On { get; init; } = true;")]
@@ -1477,5 +1498,391 @@ public sealed class OverriddenFieldsTests
             """);
         Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
         Assert.Empty(run.CompileErrors);
+    }
+
+    [Theory]
+    [InlineData("emitted")]
+    [InlineData("reference")]
+    [InlineData("compilation")]
+    public void A_library_base_without_source_records_its_inherited_Default_or_what_main_records_without_a_message(string kind)
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Library", """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Library;
+            public abstract record A
+            {
+                public virtual bool On { get; init; } = true;
+                [Default(true)] public virtual bool Flag { get; init; } = true;
+                public virtual IReadOnlyList<string> L { get; init; } = [];
+            }
+            public abstract record B : A
+            {
+                public override bool On { get; init; }
+                public override bool Flag { get; init; } = true;
+                public override IReadOnlyList<string> L { get; init; } = [];
+            }
+            """);
+        var reference = kind switch
+        {
+            "emitted" => compiled.Reference,
+            "reference" => compiled.ReferenceAssemblyReference,
+            _ => compiled.CompilationReference,
+        };
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], Source("""
+            [Entry("thing")]
+            public sealed record Thing : Sample.Library.B, IEntry
+            {
+                [Title] public required string Name { get; init; }
+            }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var thing = new Thing { Name = "x" };
+                    return thing.On + "|" + thing.Flag + "|" + string.Join(",", thing.L);
+                }
+            }
+            """));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var thing = Schema(run).FindType("thing")!;
+        Assert.Equal("false", thing.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("true", thing.FindField("flag")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", thing.FindField("l")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("False|True|", RunProbe(run, "Sample.Model.Probe", "Run", ("Sample.Library", compiled.Image)));
+    }
+
+    [Fact]
+    public void A_library_generic_base_without_source_records_its_inherited_Default_without_a_message()
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Generic.Library", """
+            using System.Collections.Generic;
+            using Aronia;
+            namespace Sample.Generic.Library;
+            public abstract record A<T>
+            {
+                [Default(true)] public virtual bool On { get; init; } = true;
+                public virtual IReadOnlyList<string> L { get; init; } = [];
+            }
+            public abstract record B<T> : A<T>
+            {
+                public override bool On { get; init; } = true;
+                public override IReadOnlyList<string> L { get; init; } = [];
+            }
+            """);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Source("""
+            [Entry("thing")]
+            public sealed record Thing : Sample.Generic.Library.B<int>, IEntry
+            {
+                [Title] public required string Name { get; init; }
+            }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var thing = new Thing { Name = "x" };
+                    return thing.On + "|" + string.Join(",", thing.L);
+                }
+            }
+            """));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var thing = Schema(run).FindType("thing")!;
+        Assert.Equal("true", thing.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", thing.FindField("l")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True|", RunProbe(run, "Sample.Model.Probe", "Run", ("Sample.Generic.Library", compiled.Image)));
+    }
+
+    [Fact]
+    public void A_positional_parameter_that_overrides_a_base_field_is_a_backing_field()
+    {
+        var run = Run("""
+            public abstract record BaseThing
+            {
+                public abstract bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing(bool On) : BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public Thing() : this(false)
+                {
+                }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.On.ToString();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("false", Schema(run).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("False", RunProbe(run, "Sample.Model.Probe", "Run"));
+
+        var differs = Run("""
+            public abstract record BaseThing
+            {
+                public abstract bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing(bool On) : BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public Thing() : this(true)
+                {
+                }
+            }
+            """);
+        Assert.DoesNotContain(differs.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        var warning = Assert.Single(differs.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("emitted")]
+    [InlineData("compilation")]
+    public void A_Default_on_a_base_returning_getter_stands_unchecked_when_the_base_is_a_library(string kind)
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Readless.Library", """
+            using Aronia;
+            namespace Sample.Readless.Library;
+            public abstract record BaseThing
+            {
+                public virtual bool On { get; init; } = true;
+                public virtual int N { get; init; } = 7;
+            }
+            """);
+        var reference = kind == "emitted" ? compiled.Reference : compiled.CompilationReference;
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], Source("""
+            [Entry("thing")]
+            public sealed record Thing : Sample.Readless.Library.BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(true)] public override bool On { get => base.On; init => base.On = value; }
+                [Default(7)] public override int N { get => base.N; init => base.N = value; }
+            }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var thing = new Thing { Name = "x" };
+                    return thing.On + "|" + thing.N;
+                }
+            }
+            """));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var thing = Schema(run).FindType("thing")!;
+        Assert.Equal("true", thing.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("7", thing.FindField("n")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True|7", RunProbe(run, "Sample.Model.Probe", "Run", ("Sample.Readless.Library", compiled.Image)));
+
+        var quiet = GeneratorHarness.RunGenerator(new ModelGenerator(), [reference], Source("""
+            [Entry("quiet")]
+            public sealed record Quiet : Sample.Readless.Library.BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public override bool On { get => base.On; init => base.On = value; }
+                public override int N { get => base.N; init => base.N = value; }
+            }
+            """));
+        Assert.Empty(quiet.GeneratorDiagnostics);
+        var quietType = Schema(quiet).FindType("quiet")!;
+        Assert.Equal("false", quietType.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("0", quietType.FindField("n")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_Default_on_a_base_returning_getter_stands_unchecked_over_a_source_getter_that_is_not_a_backing_field()
+    {
+        var run = Run("""
+            public abstract record BaseThing
+            {
+                private bool _on = true;
+                public virtual bool On { get => _on; init => _on = value; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(true)] public override bool On { get => base.On; init => base.On = value; }
+            }
+            [Entry("quiet")]
+            public sealed record Quiet : BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public override bool On { get => base.On; init => base.On = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.On.ToString();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var schema = Schema(run);
+        Assert.Equal("true", schema.FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("false", schema.FindType("quiet")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void A_partial_property_reads_its_getter_and_initializer_from_the_implementation_part()
+    {
+        var run = Run("""
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual bool On { get; init; } = true;
+            }
+            [Entry("thing")]
+            public sealed partial record Thing : BaseThing, IEntry
+            {
+                public override partial bool On { get; init; }
+            }
+            public sealed partial record Thing
+            {
+                public override partial bool On { get => base.On; init => base.On = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.On.ToString();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("true", Schema(run).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void Every_declaration_form_lands_in_the_expected_row()
+    {
+        var run = Run("""
+            public abstract record BaseThing<T>
+            {
+                [Title] public string? Name { get; init; }
+                [Default(true)] public virtual bool BlockBacking { get; init; } = true;
+                [Default(true)] public virtual bool BlockBase { get; init; } = true;
+                [Default(true)] public virtual bool ExpressionBacking { get; init; } = true;
+                [Default(true)] public virtual bool ExpressionBase { get; init; } = true;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing<string>, IEntry
+            {
+                [Default(true)] public override bool BlockBacking { get { return field; } init { field = value; } } = true;
+                [Default(true)] public override bool BlockBase { get { return base.BlockBase; } init { base.BlockBase = value; } }
+                [Default(true)] public override bool ExpressionBacking { get => field; init => field = value; } = true;
+                [Default(true)] public override bool ExpressionBase { get => base.ExpressionBase; init => base.ExpressionBase = value; }
+            }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var thing = new Thing { Name = "x" };
+                    return $"{thing.BlockBacking}|{thing.BlockBase}|{thing.ExpressionBacking}|{thing.ExpressionBase}";
+                }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var thing = Schema(run).FindType("thing")!;
+        foreach (var key in new[] { "blockBacking", "blockBase", "expressionBacking", "expressionBase" })
+        {
+            Assert.Equal("true", thing.FindField(key)!.Manifest.Default!.ToJsonString());
+        }
+        Assert.Equal("True|True|True|True", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void A_library_base_Default_is_read_and_a_difference_is_reported()
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.Defaulted.Library", """
+            using Aronia;
+            namespace Sample.Defaulted.Library;
+            public abstract record BaseThing
+            {
+                [Default(true)] public virtual bool On { get; init; } = true;
+            }
+            """);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Source("""
+            [Entry("thing")]
+            public sealed record Thing : Sample.Defaulted.Library.BaseThing, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(false)] public override bool On { get => base.On; init => base.On = value; }
+            }
+            """));
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("On", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_initializer_that_cannot_be_evaluated_leaves_the_base_default_not_read()
+    {
+        var run = Run("""
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual int N { get; init; } = Compute();
+                private static int Compute() => 7;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Default(7)] public override int N { get => base.N; init => base.N = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.N.ToString();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("7", Schema(run).FindType("thing")!.FindField("n")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("7", RunProbe(run, "Sample.Model.Probe", "Run"));
+    }
+
+    [Fact]
+    public void A_generated_partial_implementation_in_another_source_tree_is_read()
+    {
+        var model = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using Aronia;
+            [assembly: VisibilityGroup("members")]
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual bool On { get; init; } = true;
+            }
+            [Entry("thing")]
+            public sealed partial record Thing : BaseThing, IEntry
+            {
+                public override partial bool On { get; init; }
+            }
+            """;
+        var generated = """
+            // <auto-generated/>
+            namespace Sample.Model;
+            public sealed partial record Thing
+            {
+                public override partial bool On { get => base.On; init => base.On = value; }
+            }
+            public static class Probe
+            {
+                public static string Run() => new Thing { Name = "x" }.On.ToString();
+            }
+            """;
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), model, generated);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("true", Schema(run).FindType("thing")!.FindField("on")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("True", RunProbe(run, "Sample.Model.Probe", "Run"));
     }
 }
