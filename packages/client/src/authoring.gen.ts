@@ -7551,7 +7551,7 @@ export interface AuthoringOperations {
   "sync.push": { input: SyncPushInput; result: SyncPushResult };
   /** The environments this one has synced from: each source's environment, the cursor in its change feed applied so far, and the sync changeset being written or waiting for approval; and the sources configured for sync pull. */
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };
-  /** Whether the database has any entry, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database. */
+  /** Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database. */
   "system.hasEntries": { input: SystemHasEntriesInput; result: SystemHasEntriesResult };
   /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run. */
   "system.reset": { input: SystemResetInput; result: SystemResetResult };

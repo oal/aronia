@@ -36,7 +36,7 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 public sealed record GetSystemStatus : IOperation<SystemStatus>;
 
 [Operation("system.hasEntries", Effect = Effect.Read, Scope = Scopes.ContentWrite,
-    Summary = "Whether the database has any entry, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.")]
+    Summary = "Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.")]
 [HttpEndpoint("GET", "system/has-entries")]
 [OperationExample("Whether the database has entries", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

@@ -10742,7 +10742,7 @@
     "/system/has-entries": {
       "get": {
         "operationId": "system.hasEntries",
-        "summary": "Whether the database has any entry, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.",
+        "summary": "Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.",
         "tags": [
           "system"
         ],
