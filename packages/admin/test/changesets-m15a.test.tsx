@@ -3,8 +3,8 @@
 // review where publishing needs approval), and entries that exist only as a shared draft are marked in a changeset's
 // view with Add to changeset. The admin holds no rules: these check what it sends and what it shows of the answers.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { browserZone, formatInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browserZone, formatInZone, formatShortInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
 import { sourcesFor } from "../src/pages/changeset/ChangesetEntries.js";
 import { publishesDirectly, topField } from "../src/editor/PublishEntry.js";
 import { changesetOffers } from "../src/model/review.js";
@@ -87,7 +87,7 @@ function view(state: string, extra: { [key: string]: Json } = {}): Json {
     publishedAt: null,
     failure: null,
     entries: [
-      { id: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", revision: 3, changedFields: ["heading", "summary"], conflicts: [{ path: "heading" }] }], changes: [] },
+      { id: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", revision: 3, changedFields: ["heading", "summary"], conflicts: [{ field: "heading" }] }], changes: [] },
       { id: E2, type: "article", title: "Bulbs for autumn", created: true, parts: [{ locale: "en", revision: 1, changedFields: ["heading"], conflicts: [] }], changes: [{ kind: "create", locale: null }] },
     ],
     conflicts: 1,
@@ -136,6 +136,16 @@ describe("dates and times in a named time zone", () => {
     expect(zonedInstant("2026-12-08", "09:00", "Not/AZone")).toBeNull();
     expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Oslo", "en")).toContain("09:00");
     expect(browserZone().length).toBeGreaterThan(0);
+  });
+
+  it("says a moment shortly for a phone's bar, with the year where it isn't this one", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-01T12:00:00Z"), toFake: ["Date"] });
+    try {
+      expect(formatShortInZone("2026-12-30T02:05:00Z", "Europe/Oslo", "en")).toBe("30\u00a0Dec,\u00a003:05");
+      expect(formatShortInZone("2026-12-31T23:30:00Z", "Europe/Oslo", "en")).toContain("2027");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names a zone by its place and its offset on the day, keeping the IANA name as the value", () => {
@@ -201,18 +211,18 @@ describe("a changeset under review", () => {
     expect(within(rows[1]!).getByText("New entry")).toBeTruthy();
     // The entry that isn't selected says what it changes in a line.
     expect(within(rows[1]!).getByText(/Heading in English/)).toBeTruthy();
-    expect(within(rows[0]!).getByTestId("entry-conflict").getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
+    expect(within(rows[0]!).getByTestId("entry-conflict").getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en&mode=edit&field=heading`);
     // By name among what stops it, where the bar's main action leads.
     const conflicts = screen.getByTestId("changeset-conflicts");
     expect(conflicts.textContent).toContain("1 field has a conflict");
-    expect(within(conflicts).getByRole("link", { name: "Planning a spring garden" }).getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
+    expect(within(conflicts).getByRole("link", { name: "Planning a spring garden" }).getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en&mode=edit&field=heading`);
     fireEvent.click(screen.getByTestId("review-fix"));
     await waitFor(() => expect(document.activeElement?.id).toBe("review-problems"));
     expect(await axeViolations()).toEqual([]);
   });
 
   it("shows an entry's changes in full on the stage where it has no page, under their language", async () => {
-    const changed: Json = { entry: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Planning a garden", after: "Planning a spring garden", component: null }], conflicts: [{ path: "heading" }] }], changes: [], visibility: null };
+    const changed: Json = { entry: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Planning a garden", after: "Planning a spring garden", component: null }], conflicts: [{ field: "heading" }] }], changes: [], visibility: null };
     renderAt(
       `/admin/changesets/${CS}`,
       host("open", (call) =>

@@ -145,11 +145,40 @@ describe("the demonstration's scenes", () => {
     expect((await ask(host, "POST", `/changesets/${asked}/request-review`, {}))["state"]).toBe("in_review");
     const both = await make([second!]);
     await ask(host, "POST", `/changesets/${both}/schedule?dryRun=true`, { publishAt: "2027-03-01T08:00:00Z" });
-    expect((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["state"]).toBe("scheduled");
+    expect(((await ask(host, "POST", `/changesets/${both}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["state"]).toBe("scheduled");
     await ask(host, "POST", `/changesets/${both}/unschedule`, {});
     expect(((await ask(host, "POST", `/changesets/${both}/publish`, {}))["changeset"] as Body)["state"]).toBe("published");
     expect(((await ask(host, "GET", `/entries/${second}`))["sys"] as Body)["status"]).toBe("published");
     expect((await ask(host, "POST", `/entries/${second}/publish?dryRun=true`, {}))["warnings"]).toMatchObject([{ code: "nothingToPublish" }]);
+  });
+
+  it("takes an entry out of the library's scheduled changeset, and schedules the rest for the same time", async () => {
+    const host = libraryWorld();
+    const at = `/changesets/${changesets.summer}`;
+    const before = await ask(host, "GET", at);
+    const [first, ...rest] = (before["entries"] as Body[]).map((e) => e["id"]);
+    const off = await ask(host, "POST", `${at}/unschedule`, { version: before["version"] ?? null });
+    expect(off).toMatchObject({ state: "open", publishAt: null, version: Number(before["version"]) + 1 });
+    await ask(host, "POST", `${at}/entries/${String(first)}/remove?dryRun=true`, {});
+    await ask(host, "POST", `${at}/entries/${String(first)}/remove`, {});
+    const out = await ask(host, "GET", at);
+    expect((out["entries"] as Body[]).map((e) => e["id"])).toEqual(rest);
+    expect(((await ask(host, "GET", `${at}/diff`))["entries"] as Body[]).map((e) => e["entry"])).not.toContain(first);
+    await ask(host, "POST", `${at}/schedule`, { publishAt: before["publishAt"] ?? null, contentHash: out["contentHash"] ?? null });
+    expect(await ask(host, "GET", at)).toMatchObject({ state: "scheduled", publishAt: before["publishAt"], entries: rest.map((id) => ({ id })) });
+  });
+
+  it("takes one of the journal's entries out of a scheduled changeset", async () => {
+    const host = demoHost().handler;
+    const edits = (await ask(host, "GET", "/entries?status=changed&sort=-updatedAt&limit=20"))["items"] as Body[];
+    const id = String((await send(host, "POST", "/changesets", { title: "Together" })).body["id"]);
+    const [first, second] = edits.map((e) => String(e["id"]));
+    for (const entry of [first, second]) await ask(host, "POST", `/changesets/${id}/entries`, { entry: entry!, move: true });
+    await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" });
+    expect((await ask(host, "POST", `/changesets/${id}/unschedule`, {}))["state"]).toBe("open");
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove?dryRun=true`, {}))["entries"] as Body[]).length).toBe(1);
+    expect(((await ask(host, "POST", `/changesets/${id}/entries/${first}/remove`, {}))["entries"] as Body[]).map((e) => e["id"])).toEqual([second]);
+    expect(((await ask(host, "POST", `/changesets/${id}/schedule`, { publishAt: "2027-03-01T08:00:00Z" }))["changeset"] as Body)["entries"]).toHaveLength(1);
   });
 
   it("names the section a grant is limited to", async () => {
@@ -302,7 +331,7 @@ describe("the demonstration's unsupported features", () => {
     const host = offlineDemo(libraryWorld());
     const answer = await host({
       method: "POST",
-      path: `${BASE}/changesets/${changesets.newsletter}/entries/${ids.gardenTalk}/remove`,
+      path: `${BASE}/sites/main/export`,
       body: {},
       authorization: null,
       idempotencyKey: null,

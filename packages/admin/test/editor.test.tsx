@@ -412,7 +412,7 @@ describe("conflicts", () => {
     expect(screen.queryByTestId("field-conflict")).toBeNull();
   });
 
-  it("shows both values on the field when someone else changed it, and Keep yours writes yours again", async () => {
+  it("shows both values on the field when someone else changed it, and Keep mine writes yours again", async () => {
     const theirs = { ...startFields(), heading: "Kari's heading" };
     let reads = 0;
     const fake = host({
@@ -431,7 +431,7 @@ describe("conflicts", () => {
     expect(within(box).getByText("Kari's heading")).toBeTruthy();
     expect(within(box).getByText("My heading")).toBeTruthy();
     expect(updates(fake)).toHaveLength(1);
-    fireEvent.click(within(box).getByRole("button", { name: "Keep yours" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Keep mine" }));
     fireEvent.blur(heading);
     await waitFor(() => expect(updates(fake)).toHaveLength(2));
     expect(updates(fake)[1]!.body).toMatchObject({ set: { heading: "My heading" }, baseRevision: 9 });

@@ -142,6 +142,24 @@ export function formatInZone(instant: Date | string, zone: string, lang: string)
   }).format(date);
 }
 
+/** The same moment where there is little room: "30 Dec, 03:05", kept on one line, with the year where it isn't this one. */
+export function formatShortInZone(instant: string, zone: string, lang: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return "—";
+  const locale = lang === "nb" ? "nb-NO" : "en-GB";
+  const year = (d: Date) => new Intl.DateTimeFormat(locale, { timeZone: zone, year: "numeric" }).format(d);
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    day: "numeric",
+    month: "short",
+    ...(year(date) === year(new Date()) ? {} : { year: "numeric" as const }),
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+    .format(date)
+    .replaceAll(" ", "\u00a0");
+}
+
 /** The weekday of a date input's value ("Monday"), or "" when it isn't a date. */
 export function weekdayOf(date: string, lang: string): string {
   const clock = parseWallClock(date, "12:00");

@@ -1,12 +1,12 @@
 // What a person can do with the changeset under review: one main action in the bar with at most one beside it, the rest in the
 // "…" menu, and the dialogs they open. Which one leads is `reviewMain`'s; every call is the core's to refuse, and Approve
 // sends the content hash the person opened (changeset/decision.ts). Holds no rule.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { describeProblem } from "../../api.js";
-import { useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
+import { describeProblem, type ProblemView } from "../../api.js";
+import { mayRun, useAccess, useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
 import { BarMenu, type BarMenuItem, type BarMenuPage } from "../../components/BarMenu.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
@@ -17,9 +17,11 @@ import { useI18n } from "../../i18n/i18n.js";
 import { changesetTitle, type ChangesetOffers, type ReviewMain, type ReviewStep } from "../../model/review.js";
 import { AbandonDialog, EditDetailsDialog, RequestReviewDialog, ScheduleDialog } from "../changeset/ChangesetActions.js";
 import { AddEntryDialog, RemoveEntryDialog, type Held } from "../changeset/ChangesetEntries.js";
+import { isOffSchedule } from "../changeset/takeOut.js";
+import { TakeOutDialog } from "../changeset/TakeOutDialog.js";
 import type { useChangesetDecision } from "../changeset/decision.js";
 import { PublishChangesetDialog } from "../changeset/PublishChangeset.js";
-import { browserZone, formatInZone } from "../changeset/zones.js";
+import { browserZone, formatInZone, formatShortInZone } from "../changeset/zones.js";
 
 export type Decision = ReturnType<typeof useChangesetDecision>;
 
@@ -43,6 +45,9 @@ export interface ReviewActionsProps {
   onDialog: (dialog: ReviewDialog) => void;
   removing: Held | null;
   onRemoving: (entry: Held | null) => void;
+  /** The entry to take out of the scheduled changeset. */
+  takingOut: Held | null;
+  onTakingOut: (entry: Held | null) => void;
   /** Goes to what stops it, in the panel. */
   onFix: () => void;
   /** Opens the selected entry in the editor; null for none. */
@@ -58,20 +63,42 @@ interface Item extends BarMenuItem {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
+  const access = useAccess();
   const client = useQueryClient();
   const navigate = useNavigate();
   const hasPreview = useHasPreview();
   const { changeset: workingIn, setChangeset } = useWorkingIn();
   const { setDone, setProblem } = decision;
-  const said = (words: string) => {
+  const said = (words: string, about?: string) => {
     setProblem(null);
-    setDone(words);
+    setDone(words, about);
   };
   const close = () => onDialog(null);
+  // What the review says after "Take out" was left with the changeset off its schedule, as long as that is so: until someone
+  // schedules or publishes it. Where the changeset couldn't be read, until it is.
+  const [left, setLeft] = useState<{ says: ProblemView; version: number | null; at: number } | null>(null);
+  const { dataUpdatedAt } = useQuery({ queryKey: ["changeset", view.id, "get"], queryFn: () => api.call("changesets.get", { changeset: view.id }), enabled: false });
+  const leave = (now: ChangesetRecord | null) => {
+    const says: ProblemView = { title: t(now === null ? "takeOut.unknownLeft.title" : "takeOut.left.title"), message: t(now === null ? "takeOut.unknownLeft.text" : "takeOut.left.text"), hint: null, reason: null, code: "", stepUp: null, pages: [] };
+    setDone(null);
+    setProblem(says);
+    setLeft({ says, version: now?.version ?? null, at: dataUpdatedAt });
+  };
+  useEffect(() => {
+    if (left === null) return;
+    const off = isOffSchedule(view);
+    if (left.version === null ? dataUpdatedAt <= left.at : off || view.version <= left.version) return;
+    if (decision.problem !== left.says) setLeft(null);
+    else if (off) leave(view);
+    else {
+      setLeft(null);
+      setProblem(null);
+    }
+  }, [left, view, dataUpdatedAt]);
 
   const unschedule = useMutation({
     mutationFn: () => api.call("changesets.unschedule", { changeset: view.id, version: view.version }),
@@ -122,13 +149,23 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   const all = [...first, ...last];
   const main = lead.main === null ? null : steps[lead.main];
   const second = beside === null ? null : steps[beside];
-  const when = view.state === "scheduled" && view.publishAt ? t("changesets.publishesAt", { when: formatInZone(view.publishAt, browserZone(), i18n.lang) }) : null;
+  const at = view.state === "scheduled" ? view.publishAt : null;
+  const when = at ? t("changesets.publishesAt", { when: formatInZone(at, browserZone(), i18n.lang) }) : null;
   return (
     <>
       <BarMenu testId="review-more" items={all} pages={pages} onAction={(id) => all.find((item) => item.id === id)?.act()} />
       {lead.says ? (
         <span className="review-says" data-testid="review-says">
-          {when ?? t(lead.says)}
+          {when !== null && at ? (
+            <>
+              <span className="bar-long">{when}</span>
+              <span className="bar-short" aria-hidden="true">
+                {t("changesets.publishesAt", { when: formatShortInZone(at, browserZone(), i18n.lang) })}
+              </span>
+            </>
+          ) : (
+            t(lead.says)
+          )}
         </span>
       ) : null}
       {second ? (
@@ -149,6 +186,15 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
       <AbandonDialog view={view} isOpen={dialog === "abandon"} onClose={close} />
       <AddEntryDialog view={view} isOpen={dialog === "addEntry"} onClose={close} />
       <RemoveEntryDialog view={view} entry={removing} onClose={() => onRemoving(null)} onRemoveInstead={onRemoving} />
+      <TakeOutDialog
+        view={view}
+        entry={takingOut}
+        onClose={() => onTakingOut(null)}
+        onDone={said}
+        onLeft={leave}
+        onNext={onDialog}
+        mayRequestReview={mayRun(access.data, "changesets.requestReview")}
+      />
     </>
   );
 }

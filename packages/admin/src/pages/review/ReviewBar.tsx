@@ -162,7 +162,7 @@ export function DisplayMenu(props: DisplayMenuProps) {
 export interface ReviewStripProps {
   steps: ChangeStepsProps;
   /** What the stage shows: a side of the page, or another view. Null where only the text can show. */
-  shows: { side: CompareSide; view: CompareView; views: readonly CompareView[]; labels: Readonly<Record<CompareSide, string>>; onSide: (side: CompareSide) => void; onView: (view: CompareView) => void } | null;
+  shows: { /** Null where there is one page, with no other side. */ side: { shown: CompareSide; labels: Readonly<Record<CompareSide, string>>; onSide: (side: CompareSide) => void } | null; view: CompareView; views: readonly CompareView[]; onView: (view: CompareView) => void } | null;
 }
 
 /** On a phone, over the bar and in reach of the thumb: the steps from change to change, and what the stage shows as one control. */
@@ -178,23 +178,25 @@ export function ReviewStrip({ steps, shows }: ReviewStripProps) {
           aria-label={t("compare.view")}
           selectionMode="single"
           disallowEmptySelection
-          selectedKeys={[shows.view === "page" ? shows.side : shows.view]}
+          selectedKeys={[shows.view === "page" && shows.side !== null ? shows.side.shown : shows.view]}
           onSelectionChange={(keys) => {
             const [next] = [...keys];
-            if (next === "before" || next === "after") shows.onSide(next);
+            if (next === "before" || next === "after") shows.side?.onSide(next);
             else {
               const view = shows.views.find((v) => v === next);
               if (view) shows.onView(view);
             }
           }}
         >
-          {(["before", "after"] as const).map((side) => (
-            <ToggleButton key={side} id={side} className="review-show" aria-label={`${sides[side]}: ${shows.labels[side]}`} data-testid={`compare-side-${side}`}>
-              {sides[side]}
-            </ToggleButton>
-          ))}
+          {shows.side === null
+            ? null
+            : (["before", "after"] as const).map((side) => (
+                <ToggleButton key={side} id={side} className="review-show" aria-label={`${sides[side]}: ${shows.side?.labels[side] ?? ""}`} data-testid={`compare-side-${side}`}>
+                  {sides[side]}
+                </ToggleButton>
+              ))}
           {shows.views
-            .filter((v) => v !== "page")
+            .filter((v) => v !== "page" || shows.side === null)
             .map((v) => (
               <ToggleButton key={v} id={v} className="review-show" data-testid={VIEWS[v].testId}>
                 {t(VIEWS[v].label)}

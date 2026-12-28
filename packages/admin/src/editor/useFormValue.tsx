@@ -155,19 +155,20 @@ export function useFormValue({
   const conflicts =
     session.buffer.conflicts.size === 0
       ? ""
-      : JSON.stringify(session.conflictList().map((c) => [c.path, c.mine, c.theirs ?? null, c.gone === true, c.unset === true, c.by ?? null]));
+      : JSON.stringify(session.conflictList().map((c) => [c.path, c.mine, c.theirs ?? null, c.typed !== undefined, c.gone === true, c.unset === true, c.by ?? null]));
 
   const resolveMarker = useCallback(
     async (field: string, take: "mine" | "theirs") => {
-      await session.serverWrite((baseRevision) =>
-        api.call("drafts.resolveConflicts", {
+      await session.serverWrite(async (baseRevision) => {
+        await api.call("drafts.resolveConflicts", {
           entry: target.entry,
           locale: target.locale,
           ...(target.changeset ? { changeset: target.changeset } : {}),
           resolutions: [{ field, take }],
           baseRevision,
-        }),
-      );
+        });
+        session.decided.add(field);
+      });
     },
     [api, session, target.entry, target.locale, target.changeset],
   );

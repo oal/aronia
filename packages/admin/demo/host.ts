@@ -514,6 +514,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "changesets.get",
     "changesets.create",
     "changesets.addEntry",
+    "changesets.removeEntry",
     "changesets.schedule",
     "changesets.unschedule",
     "changesets.abandon",
@@ -777,8 +778,11 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     if (segments[2] === "versions" && segments[4] === "restore") {
       const v = versions.find((x) => x.id === segments[3]);
       if (!v) return refused(404, "not_found", "versionNotFound", "No version has that id.");
-      const changes = changesBetween(fieldsIn(layer, v.locale), v.fields);
-      if (!dryRun && changes.length > 0) write(layer, v.locale, copy(v.fields), changes.map((c) => c.path));
+      const only = Array.isArray(body["fields"]) ? body["fields"].filter((f): f is string => typeof f === "string") : null;
+      const held = (fieldsIn(layer, v.locale) ?? {}) as Fields;
+      const next = only === null ? copy(v.fields) : ({ ...held, ...Object.fromEntries(only.map((f) => [f, copy(v.fields)[f] ?? null])) } as Fields);
+      const changes = changesBetween(held, next);
+      if (!dryRun && changes.length > 0) write(layer, v.locale, next, changes.map((c) => c.path));
       const view = entryView(layer, v.locale)!;
       return ok({ entry: view, target: { kind: layer === SHARED ? "shared" : "changeset" }, draft: { revision: view.sys.revision, changedFields: changes.map((c) => c.path), conflicts: [] }, changes, sideEffects: [], unchanged: changes.length === 0, warnings: [] }, dryRun ? { "aronia-confirm-token": "ct_restore" } : undefined);
     }
@@ -882,6 +886,18 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: null, publishedBy: null, visibility: "current" });
     }
     if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id), problems: [], problemCount: 0 });
+    if (action === "entries" && segments[4] === "remove") {
+      const entry = segments[3] ?? "";
+      const entries = changesetView(cs).entries.filter((e) => e.id !== entry);
+      if (!dryRun) {
+        if (entry === ids.article) for (const l of LOCALES) drafts.delete(`${cs.id}|${l}`);
+        else extra.removeFrom(entry, cs.id);
+        cs.version++;
+        cs.updatedAt = now();
+        notify();
+      }
+      return ok({ ...changesetView(cs), entries, warnings: [] });
+    }
     if (action === "entries" && call.method === "POST") {
       const entry = String(body["entry"] ?? "");
       if (!dryRun) {
@@ -895,7 +911,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const publishAt = action === "schedule" && typeof body["publishAt"] === "string" ? body["publishAt"] : null;
       const state = action === "schedule" ? "scheduled" : cs.steps.some((s) => s.kind === "approved") ? "approved" : "open";
       if (!dryRun) Object.assign(cs, { state, publishAt });
-      return ok({ ...changesetView(cs), state, publishAt, warnings: [] }, confirmed("ct_schedule"));
+      const view = { ...changesetView(cs), state, publishAt, warnings: [] };
+      return ok(action === "schedule" ? { changeset: view, warnings: [] } : view, confirmed("ct_schedule"));
     }
     if (action === "abandon") {
       if (!dryRun) cs.state = "abandoned";

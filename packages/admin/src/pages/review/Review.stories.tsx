@@ -84,7 +84,12 @@ export const Strip: Story = {
   render: () => (
     <ReviewStrip
       steps={{ index: 0, count: 4, before: false, after: true, onMove: () => undefined, hints: false }}
-      shows={{ side: "after", view: "page", views: ["page", "text"], labels: { before: "Live now", after: "With this changeset" }, onSide: () => undefined, onView: () => undefined }}
+      shows={{ side: { shown: "after", labels: { before: "Live now", after: "With this changeset" }, onSide: () => undefined }, view: "page", views: ["page", "text"], onView: () => undefined }}
     />
   ),
+};
+
+/** Over an earlier version: one page, as itself or as text. */
+export const StripOfOnePage: Story = {
+  render: () => <ReviewStrip steps={{ index: 1, count: 4, before: true, after: true, onMove: () => undefined, hints: false }} shows={{ side: null, view: "page", views: ["page", "text"], onView: () => undefined }} />,
 };

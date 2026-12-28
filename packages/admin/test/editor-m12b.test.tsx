@@ -1,5 +1,5 @@
 // M12-B in the entry editor against the fake host: locales and Add locale, translation mode and Copy, the history with
-// a diff and Restore, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
+// a version on the stage and Bring back, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
 // rules; these check what it sends (dry runs first, confirm tokens, base revisions) and how it shows what comes back.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
@@ -262,23 +262,22 @@ const VERSIONS: Json = {
 };
 
 describe("history", () => {
-  it("lists versions with who and why, diffs two states, and restores after a dry run with its confirm token and base revision", async () => {
+  it("lists versions with who and why; one pressed takes the stage with what differs, and is brought back after a dry run", async () => {
     let restored = false;
     const h = host(
       ((call, state) => {
         const path = pathOf(call);
         if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: VERSIONS };
-        if (path === `${BASE}/entries/${ID}/diff`) {
-          return { status: 200, body: { entry: ID, type: "article", from: "v-1", to: "draft", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "summary", before: "Old summary", after: "In English" }] }] } };
-        }
-        if (path === `${BASE}/entries/v-1/restore` || path === `${BASE}/entries/${ID}/versions/v-1/restore`) {
+        if (path === `${BASE}/entries/${ID}/versions/v-1/restore`) {
           const dry = url(call).searchParams.get("dryRun") === "true";
+          const before = String(state.fields["en"]!["summary"]);
           if (!dry) {
             restored = true;
             state.fields["en"] = { ...state.fields["en"]!, summary: "Old summary" };
             state.revision++;
           }
-          return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), unchanged: false, changes: [{ path: "summary", before: "In English", after: "Old summary" }], warnings: [] }, headers: dry ? { "aronia-confirm-token": "ct-restore" } : {} };
+          const same = before === "Old summary";
+          return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), unchanged: same, changes: same ? [] : [{ path: "summary", before, after: "Old summary" }], warnings: [] }, headers: dry ? { "aronia-confirm-token": "ct-restore" } : {} };
         }
         return undefined;
       }),
@@ -289,21 +288,21 @@ describe("history", () => {
     const list = await within(drawer).findByTestId("history-versions");
     expect(within(list).getByText(/Kari Nordmann/)).toBeTruthy();
     expect(within(list).getByText(/First cut/)).toBeTruthy();
-    const diff = await within(drawer).findByTestId("history-diff");
-    expect(await within(diff).findByText("Old summary")).toBeTruthy();
+    fireEvent.click(within(list).getAllByTestId("history-pick")[1]!);
+    const text = await screen.findByTestId("version-text");
+    expect(await within(text).findByText("Old summary")).toBeTruthy();
+    expect(screen.getByTestId("version-note").textContent).toContain("Ola Nordmann");
     expect(await axeViolations()).toEqual([]);
-    const published = within(list).getAllByRole("listitem").find((li) => li.dataset["kind"] === "published")!;
-    fireEvent.click(within(published).getByRole("button", { name: "Restore…" }));
-    const dialog = await screen.findByTestId("restore-dialog");
-    expect(await within(dialog).findByTestId("restore-changes")).toBeTruthy();
-    expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+    fireEvent.click(await screen.findByTestId("version-bring-back"));
     await waitFor(() => expect(restored).toBe(true));
     const real = h.fake.calls.filter((c) => pathOf(c).endsWith("/restore") && url(c).searchParams.get("dryRun") !== "true");
+    expect(real).toHaveLength(1);
     expect(real[0]!.body).toMatchObject({ target: "shared", baseRevision: 3 });
-    // The form reads the draft again and shows the restored value.
+    expect(real[0]!.confirmToken).toBe("ct-restore");
+    // The form reads the draft again and shows what came back, and the version leaves the stage.
     await waitFor(() => expect(screen.getByRole("textbox", { name: /^Summary/ })).toHaveProperty("value", "Old summary"));
-    expect(await screen.findByText("Version #1 restored into the draft.")).toBeTruthy();
+    expect(screen.queryByTestId("version-stage")).toBeNull();
+    expect(screen.getByTestId("toast").textContent).toContain("is back in the draft");
   });
 });
 
@@ -323,7 +322,9 @@ describe("history in a changeset", () => {
     }));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     await openDrawer("history");
-    expect(await within(await screen.findByTestId("history-diff")).findByText("Ingrid Berg")).toBeTruthy();
+    fireEvent.click((await screen.findAllByTestId("history-pick"))[1]!);
+    // Restoring isn't answered here, so the differences are entries.diff's.
+    expect(await within(await screen.findByTestId("version-text")).findByText("Ingrid Berg")).toBeTruthy();
     // The entry wasn't created in the changeset: its versions are asked by id alone, so shared versions aren't filtered out.
     expect(calls(h, "GET", `${BASE}/entries/${ID}/versions`).map((c) => url(c).searchParams.get("changeset"))).toEqual([null]);
   });
@@ -504,7 +505,7 @@ describe("conflict markers", () => {
     expect(within(box).getByText("Published by Kari")).toBeTruthy();
     expect(await within(box).findByText("The base")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(box).getByRole("button", { name: "Take the published" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
     await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)).toHaveLength(1));
     expect(calls(h, "POST", `${BASE}/entries/${ID}/conflicts`)[0]!.body).toMatchObject({ locale: "en", resolutions: [{ field: "summary", take: "theirs" }], baseRevision: 3 });
     await waitFor(() => expect(screen.queryByTestId("field-marker")).toBeNull());

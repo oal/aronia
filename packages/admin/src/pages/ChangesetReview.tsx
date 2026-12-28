@@ -58,7 +58,7 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
   // The changeset's content changed (an edit, an entry added or removed, an agent's write): the diff and the validation are
   // read again for it, and the approval state comes with them. Only a change of the hash changesets.get reports counts (not
   // a difference from the diff's, which may be newer).
-  const { setDone } = decision;
+  const { outdateDone } = decision;
   const currentHash = changeset.data?.contentHash;
   const seenHash = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -66,11 +66,11 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
     seenHash.current = currentHash;
     if (before === undefined || currentHash === undefined || before === currentHash) return;
     // What the last decision said ("Approved…") was about the content before.
-    setDone(null);
+    outdateDone(currentHash);
     if (loaded?.contentHash === currentHash) return;
     void client.invalidateQueries({ queryKey: ["changeset", id, "diff"] });
     void client.invalidateQueries({ queryKey: ["changeset", id, "validate"] });
-  }, [currentHash, loaded?.contentHash, client, id, setDone]);
+  }, [currentHash, loaded?.contentHash, client, id, outdateDone]);
   // The other way: the changes are newer than the changeset beside them. What is ticked and approved comes from the changes
   // alone; its state, conflicts and what can be done with its entries follow. Asked once for each reading.
   const asked = useRef<string | null>(null);

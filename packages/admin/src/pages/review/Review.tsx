@@ -17,6 +17,7 @@ import { entriesWithPages } from "../../editor/preview/changesetPage.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { PreviewChannel, samePath, type FocusRequest, type ScrollPosition } from "../../editor/preview/link.js";
 import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
+import type { EditorSearch } from "../../editor/search.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { defaultCompareView, listEntryChanges } from "../../model/changes.js";
 import { topField } from "../../model/diff.js";
@@ -39,7 +40,7 @@ import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
 import { ReviewFrames } from "./ReviewFrames.js";
 import { ReviewHistory } from "./ReviewHistory.js";
 import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
-import { isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
+import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
 import { useLetterKeys, useSteps } from "./steps.js";
 import { changeTargets, useOutlines } from "./targets.js";
 
@@ -288,6 +289,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   const [removing, setRemoving] = useState<Held | null>(null);
+  const [takingOut, setTakingOut] = useState<Held | null>(null);
   const touched = view.sites ?? [];
   const previewable = pagesOn && published === null && rows.length > 0 && (touched.length === 0 || touched.some(hasPreview)) ? entriesWithPages(loaded.entries) : null;
 
@@ -295,19 +297,19 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const gone = row?.compared?.kind === "deleted";
   const edits = !published && offers.workIn;
   const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}) };
-  const toEditor = (to: { changeset?: string; locale?: string }) => {
+  const toEditor = (to: EditorSearch) => {
     void (async () => {
       await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(current ? { change: current } : {}) }, replace: true });
       await navigate({ to: "/entries/$id", params: { id: selected }, search: to });
     })();
   };
-  const leaving = (to: { changeset?: string; locale?: string }) => (event: MouseEvent) => {
+  const leaving = (to: EditorSearch) => (event: MouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     toEditor(to);
   };
   const conflicts = (row?.held?.parts ?? []).filter((p) => p.conflicts.length > 0);
-  const conflictSearch = { changeset: id, ...(conflicts[0]?.locale ? { locale: conflicts[0].locale } : {}) };
+  const toConflict = conflicts[0] ? conflictSearch(id, conflicts[0]) : null;
 
   const builtIn = builtInLabel(t);
   const summaryLine = (r: ReviewRow) => {
@@ -403,6 +405,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           onDialog={setDialog}
           removing={removing}
           onRemoving={setRemoving}
+          takingOut={takingOut}
+          onTakingOut={setTakingOut}
           onFix={() => panel.show("today", PROBLEMS_ID)}
           onEdit={edits && row !== null ? () => toEditor(editorSearch) : null}
           narrow={phone || compact}
@@ -444,8 +448,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
               {againNote ? <p className="review-note">{againNote}</p> : null}
               {pagesOn ? <ReviewPages title={row?.name ?? ""} pages={pages.pages} withoutPage={pages.withoutPage} current={pages.chosen?.key ?? null} onPage={onPage} /> : null}
               <div className="review-entry-actions">
-                {conflicts.length > 0 ? (
-                  <Link to="/entries/$id" params={{ id: selected }} search={conflictSearch} onClick={leaving(conflictSearch)} className="text-link review-conflict" data-testid="entry-conflict">
+                {toConflict !== null ? (
+                  <Link to="/entries/$id" params={{ id: selected }} search={toConflict} onClick={leaving(toConflict)} className="text-link review-conflict" data-testid="entry-conflict">
                     {t("csEntries.conflicts", { count: conflicts.reduce((n, p) => n + p.conflicts.length, 0) })}
                   </Link>
                 ) : null}
@@ -457,6 +461,11 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
                 {offers.removeEntry && row?.held ? (
                   <Button size="sm" variant="quiet" onPress={() => setRemoving(row.held)} aria-label={t("csEntries.removeNamed", { title: row.name })} data-testid="review-remove">
                     {t("csEntries.remove")}
+                  </Button>
+                ) : null}
+                {offers.takeOut && row?.held ? (
+                  <Button size="sm" variant="quiet" onPress={() => setTakingOut(row.held)} aria-label={t("takeOut.actionNamed", { title: row.name })} data-testid="review-take-out">
+                    {t("takeOut.action")}
                   </Button>
                 ) : null}
               </div>
@@ -558,14 +567,16 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             pages.none !== null || shows === null
               ? null
               : {
-                  side,
+                  side: {
+                    shown: side,
+                    labels,
+                    onSide: (next) => {
+                      setSide(next);
+                      if (shows !== "page") onView("page");
+                    },
+                  },
                   view: shows,
                   views,
-                  labels,
-                  onSide: (next) => {
-                    setSide(next);
-                    if (shows !== "page") onView("page");
-                  },
                   onView,
                 }
           }

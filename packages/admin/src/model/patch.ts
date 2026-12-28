@@ -111,7 +111,7 @@ export function intoItem(at: Position, item: JsonValue | undefined): Position {
 }
 
 /** The value at a path: `found` is false where a step leads nowhere (an item that isn't there, a holder that is null). */
-function locate(fields: JsonObject, path: string, shape: Shape | undefined): { found: boolean; value: JsonValue | undefined } {
+function locate(fields: JsonObject, path: string, shape: Shape | undefined): { found: boolean; value: JsonValue | undefined; field?: FieldShape | undefined } {
   let current: JsonValue | undefined = fields;
   let at = rootOf(shape);
   for (const s of parsePath(path)) {
@@ -129,7 +129,7 @@ function locate(fields: JsonObject, path: string, shape: Shape | undefined): { f
       at = intoField(shape, at, s.field, current);
     }
   }
-  return { found: true, value: current };
+  return { found: true, value: current, field: at.field };
 }
 
 /** The value at a path (undefined where the path leads nowhere). Items' and components' fields are under their `fields`. */
@@ -295,6 +295,8 @@ export interface FieldConflict {
   gone?: boolean;
   unset?: boolean;
   op?: ListOp;
+  /** What the person typed in the field since: shown there, and sent only once they say so (`keepTyped`). */
+  typed?: { value: JsonValue; unset?: boolean };
 }
 
 /** What `rebase` decided. */
@@ -656,7 +658,20 @@ export class EditBuffer {
 
   /** What the form would show over these fields of the draft. */
   over(fields: JsonObject): JsonObject {
-    return applyChanges(fields, [...(this.inflight?.changes ?? []), ...this.pending, ...this.held.map((h) => h.change)], this.shape);
+    return this.withTyped(applyChanges(fields, [...(this.inflight?.changes ?? []), ...this.pending, ...this.held.map((h) => h.change)], this.shape));
+  }
+
+  /** These fields with what was typed over conflicts, which waits for a decision. */
+  private withTyped(fields: JsonObject): JsonObject {
+    return [...this.conflicts.values()].reduce((acc, c) => (c.typed && !c.gone && reachable(acc, c.path, this.shape) ? setAt(acc, c.path, c.typed.value, this.shape) : acc), fields);
+  }
+
+  /** Whether typing at a path is typing over a conflict there: a component or a list has places of its own inside it. */
+  private overConflict(path: string): FieldConflict | null {
+    const c = this.conflicts.get(path);
+    if (!c || c.gone || c.op) return null;
+    const { kind } = locate(this.server, path, this.shape).field ?? {};
+    return kind === "component" || kind === "components" || kind === "object" || kind === "objects" ? null : c;
   }
 
   /** What the form shows but for the refused changes. */
@@ -673,7 +688,7 @@ export class EditBuffer {
   withoutHeld(dropped: ReadonlySet<Held>): JsonObject {
     const under = this.withoutRefused();
     const held = heldAsShown(this.held.filter((h) => !dropped.has(h)), under, this.local(), this.shape);
-    return applyChanges(under, held.map((h) => h.change), this.shape);
+    return this.withTyped(applyChanges(under, held.map((h) => h.change), this.shape));
   }
 
   /**
@@ -755,8 +770,13 @@ export class EditBuffer {
     this.keepOrder(shown);
   }
 
-  /** Sets (or unsets) a value. The lists are replaced, never changed in place, so what the form shows can be cached by identity. */
+  /** Sets (or unsets) a value; typed over a conflict it waits there, so a key never decides one. The lists are replaced, never changed in place, so what the form shows can be cached by identity. */
   set(path: string, value: JsonValue, unset = false, back = false): void {
+    const over = back ? null : this.overConflict(path);
+    if (over !== null) {
+      this.conflicts.set(path, { ...over, typed: { value, ...(unset ? { unset } : {}) } });
+      return;
+    }
     for (const key of [...this.conflicts.keys()]) if (isWithin(key, path)) this.conflicts.delete(key);
     this.release(path);
     this.push({ kind: unset ? "unset" : "set", path, value, base: getAt(this.sentView(), path, this.shape), ...(back ? { back } : {}) });
@@ -792,6 +812,11 @@ export class EditBuffer {
       const { theirs: _, op, ...mine } = c;
       if (op) this.conflicts.delete(path);
       else this.conflicts.set(path, { ...mine, theirs: undefined, gone: true });
+    }
+    // Saved again by someone since: theirs is what the draft holds now, so nobody chooses over a text they weren't shown.
+    for (const [path, c] of this.conflicts) {
+      const theirs = getAt(this.server, path, this.shape);
+      if (!c.gone && !c.op && !same(theirs, c.theirs)) this.conflicts.set(path, { ...c, theirs });
     }
     const byPath = new Map<string, FieldConflict>();
     for (const c of conflicts) byPath.set(c.path, c);
@@ -983,6 +1008,14 @@ export class EditBuffer {
     this.conflicts.delete(path);
     if (conflict.op) this.op(conflict.op);
     else this.set(path, conflict.mine, conflict.unset === true);
+  }
+
+  /** Keeps what was typed in the field since the conflict came: a third value, sent now. */
+  keepTyped(path: string): void {
+    const conflict = this.conflicts.get(path);
+    if (!conflict?.typed || conflict.gone) return;
+    this.conflicts.delete(path);
+    this.set(path, conflict.typed.value, conflict.typed.unset === true);
   }
 
   /** Takes theirs after a conflict: yours goes, the form shows what is saved. */

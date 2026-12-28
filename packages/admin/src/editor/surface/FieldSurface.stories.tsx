@@ -74,6 +74,8 @@ function Surface({ path: first, rect, why }: SurfaceProps) {
               onWiden={setPath}
               onFields={() => undefined}
               onClose={() => setPath(first)}
+              onDone={() => setPath(first)}
+              problem={null}
             />
           </Locked>
         )}

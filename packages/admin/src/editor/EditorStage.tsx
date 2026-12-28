@@ -36,6 +36,8 @@ export interface EditorChrome {
   pane: PaneSpec | null;
   /** The person can write rich text here: its tools have their strip over the bar. */
   tools: boolean;
+  /** An earlier version has the stage, over what is there. */
+  covered: boolean;
 }
 
 /** The page's part that is the form's: what it previews, and what a region clicked or a page followed does. */
@@ -98,6 +100,8 @@ interface Places {
   drawerPanels: HTMLElement;
   /** What the person must know now, over the bar. */
   strip: HTMLElement;
+  /** What an earlier version draws into while it has the stage (`EditorChrome.covered`). */
+  cover: HTMLElement;
 }
 
 /** The frame around the form, which outlives it: its places, the page's channel, the drawer and the announcer. */
@@ -105,6 +109,8 @@ export interface EditorFrame extends Places {
   channel: PreviewChannel;
   /** What has the stage now. */
   stage: StageView | null;
+  /** The entry's page is in a frame of its own already, shown or not. */
+  paned: boolean;
   /** The next entry is being read: the form shows that instead of its fields. */
   pending: boolean;
   /** The person went to a page that is no entry's: nothing is offered for the entry before it, whose form is kept. */
@@ -138,17 +144,9 @@ export function useEditorFrame(): EditorFrame {
   return frame;
 }
 
-interface Chrome {
-  stage: StageView | null;
-  mode: EditorMode;
-  modes: readonly EditorMode[];
-  pane: PaneSpec | null;
-  tools: boolean;
-}
-
 export function EditorLayout({ pending, editorKey, onMode, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; children: ReactNode }) {
   const { t } = useI18n();
-  const [chrome, setChromeState] = useState<Chrome>({ stage: null, mode: "browse", modes: [], pane: null, tools: false });
+  const [chrome, setChromeState] = useState<EditorChrome>({ stage: null, mode: "browse", modes: [], pane: null, covered: false, tools: false });
   // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
   // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
   const channel = useMemo(() => new PreviewChannel(), []);
@@ -156,14 +154,15 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     setChromeState((before) => {
       const stage = next.stage ?? before.stage;
       const modes = next.modes.join() === before.modes.join() ? before.modes : next.modes;
-      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.tools === before.tools && samePane(before.pane, next.pane)) return before;
-      return { stage, mode: next.mode, modes, pane: next.pane, tools: next.tools };
+      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.covered === before.covered && next.tools === before.tools && samePane(before.pane, next.pane)) return before;
+      return { stage, mode: next.mode, modes, pane: next.pane, covered: next.covered, tools: next.tools };
     });
   }, []);
   const { stage, pane } = chrome;
   const page = stage === "page";
   const [strayed, setAway] = useState<Away | null>(null);
   const away = page ? strayed : null;
+  const covered = chrome.covered && away === null;
   const compact = useCompactBar();
   const view = useRef<ViewMenuProps | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -203,6 +202,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
   const [drawerPanels, setDrawerPanels] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const [cover, setCover] = useState<HTMLElement | null>(null);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [localeSlot, setLocaleSlot] = useState<HTMLElement | null>(null);
 
@@ -258,24 +258,24 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
 
   const value = useMemo(
     (): EditorFrame | null =>
-      heading && drawerHead && drawerPanels && strip
-        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
+      heading && drawerHead && drawerPanels && strip && cover
+        ? { heading, form, drawerHead, drawerPanels, strip, cover, channel, stage, paned: paneMade, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
-    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
+    [heading, form, drawerHead, drawerPanels, strip, cover, channel, stage, paneMade, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
     <TextToolsSlot element={toolsSlot}>
-      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-drawer={open ? "open" : "closed"}>
+      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-covered={covered ? "true" : undefined} data-drawer={open ? "open" : "closed"}>
         <div className="editor-main">
           <div ref={stageRef} className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
             <div className="editor-heading" ref={setHeading} />
             {stage === null ? <Loading label={t("common.loading")} /> : null}
             {/* Both always there: the form and the page change places without either being drawn again. */}
-            <div className="editor-document" hidden={inDrawer} ref={documentRef} />
+            <div className="editor-document" hidden={inDrawer || covered} ref={documentRef} />
             {pane !== null ? (
-              <div className="editor-canvas" data-testid="editor-canvas" hidden={!page}>
+              <div className="editor-canvas" data-testid="editor-canvas" hidden={!page || covered}>
                 {paneMade ? (
                   <PreviewPane
                     channel={channel}
@@ -296,14 +296,15 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     onRegion={pane.onRegion}
                     onShown={pane.onShown}
                     pointValues={pane.pointValues}
-                    visible={page && !covers}
-                    viewSlot={page && compact === null ? viewSlot : null}
+                    visible={page && !covers && !covered}
+                    viewSlot={page && !covered && compact === null ? viewSlot : null}
                     view={view}
                     onFields={() => openTab("fields")}
                   />
                 ) : null}
               </div>
             ) : null}
+            <div className="editor-cover" hidden={!covered} ref={setCover} />
           </div>
           <aside ref={drawerRef} id="editor-drawer" className="editor-drawer" aria-label={t("editor.inspector")} data-testid="editor-drawer" hidden={!open}>
             <div className="editor-slot" ref={setDrawerHead} />
@@ -314,13 +315,13 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         <div className="editor-strip" data-testid="editor-strip">
           <div className="editor-slot" ref={setStrip} />
         </div>
-        {chrome.tools && away === null ? <TextToolsStrip slot={setToolsSlot} page={page} /> : null}
+        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} page={page} /> : null}
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>
       </div>
       <BarSlot place="modes">
-        {chrome.modes.length > 1 && away === null ? (
+        {chrome.modes.length > 1 && away === null && !covered ? (
           compact === null || compact.modes ? (
             <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} />
           ) : (

@@ -28,7 +28,8 @@ export function EntryChanges({
   currentChange = null,
 }: {
   entry: EntryDiff;
-  changeset: string;
+  /** The changeset the values are read in; null for the shared drafts. */
+  changeset: string | null;
   model: FormModel;
   titles: Titles;
   level?: 3 | 4;

@@ -160,6 +160,8 @@ export interface ChangesetOffers {
   workIn: boolean;
   addEntry: boolean;
   removeEntry: boolean;
+  /** One entry out of a scheduled changeset: off the schedule, out, and scheduled again. */
+  takeOut: boolean;
   requestReview: boolean;
   schedule: boolean;
   unschedule: boolean;
@@ -179,6 +181,7 @@ export function changesetOffers(state: string | null | undefined, may: (operatio
     workIn: writable && may("entries.update"),
     addEntry: writable && may("changesets.addEntry"),
     removeEntry: writable && may("changesets.removeEntry"),
+    takeOut: state === "scheduled" && ["changesets.unschedule", "changesets.removeEntry", "changesets.schedule"].every(may),
     requestReview: state === "open" && may("changesets.requestReview"),
     schedule: writable && may("changesets.schedule"),
     unschedule: (state === "scheduled" || state === "failed") && may("changesets.unschedule"),
