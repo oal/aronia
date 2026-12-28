@@ -40,6 +40,9 @@ export const EverythingSinceMarked: Story = { args: { search: { show: "all", vie
 /** A new entry as text: its values as they are, with nothing marked as added. */
 export const NewEntryAsText: Story = { args: { search: { entry: ids.springHours, view: "text" } } };
 
+/** When the entry comes off the site changes with it, for the whole entry and sooner for one language. */
+export const EndTimeChanged: Story = { args: { search: { view: "text" } }, parameters: { fakeHost: compareHost(changesets.newsletter, { endTimes: true }) } };
+
 /** Side by side: the page as it is and as it will be. */
 export const SideBySide: Story = { args: { search: { view: "pages" } } };
 

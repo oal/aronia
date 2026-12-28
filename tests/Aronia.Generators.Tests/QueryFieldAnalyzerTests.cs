@@ -107,8 +107,21 @@ public sealed class QueryFieldAnalyzerTests
                 .OrderBy("-publishedAt").OrderBy("heading, -title").OrderBy("sku").Where("sku", "x").OrderBy(a => a.SKU)
                 .WhereIn("id", Guid.Empty).WhereIn("locale", "nb", "nn").Where(comparison.ToString(), "x").OrderBy(comparison.ToString());
             site.Query<IListed>().Where(l => l.Heading, "x");
-            // The model reads a base type's declaration of a field, and its attributes, as the engine does.
-            site.Query<Listed>().Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
+            // An override inherits the base field's [Filterable] and [Sortable]; a new declaration keeps only its own attributes.
+            site.Query<Listed>().Where(l => l.Teaser, "x").OrderBy(l => l.Teaser);
+            """, modelApart));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_field_declaration_does_not_inherit_its_bases_filter_or_sort(bool modelApart)
+    {
+        Assert.Equal([
+            "ARN0038 Error WhereIn on 'weight' fails whenever the query is read: it isn't [Filterable] on Listed; mark the field [Filterable] [l.Weight]",
+            "ARN0038 Error OrderBy on 'weight' fails whenever the query is read: it isn't [Sortable] on Listed; mark the field [Sortable] [l.Weight]",
+        ], await RunAsync("""
+            site.Query<Listed>().WhereIn(l => l.Weight, 1, 2).OrderBy(l => l.Weight);
             """, modelApart));
     }
 
@@ -256,7 +269,7 @@ public sealed class QueryFieldAnalyzerTests
             site.Query<Note>().Select(n => new Guide { Heading = n.Heading, Rank = n.Rank }).Where(n => n.Rank, Is.AtLeast, 1);
             // Heading is [Sortable] on every type but Note, which only one site has.
             site.Query<IListed>().Select(l => l.Rank).Where(l => l.Heading, "x").OrderBy(l => l.Heading);
-            site.Query<Listed>().Select(l => l.Name).Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
+            site.Query<Listed>().Select(l => l.Name).Where(l => l.Teaser, "x").OrderBy(l => l.Teaser);
             // The entries once read are a list of objects, not a query.
             site.Query<Article>().Select(a => a.Rank).ToListAsync().Result.Where(r => r.Value > 1).OrderBy(r => r.Value).ToList();
             """, modelApart));

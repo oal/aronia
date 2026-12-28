@@ -177,6 +177,13 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         {
             throw new PropertyFailure("A scheduled changeset is due but the worker left it scheduled.");
         }
+        await using var parts = connection.Command(
+            "SELECT count(*) FROM aronia.parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 AND publish_until_retry_at IS NULL");
+        parts.Bind(now);
+        if ((long)(await parts.ExecuteScalarAsync())! != 0)
+        {
+            throw new PropertyFailure("A part is due to end but the worker left it published.");
+        }
     }
 
     /// <summary>

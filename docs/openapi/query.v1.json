@@ -3096,6 +3096,8 @@
               "personRequired",
               "previewOutdated",
               "providerSignInRequired",
+              "publishUntilConflict",
+              "publishUntilPassed",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -3948,6 +3950,18 @@
             "reason": "referenceRestricted",
             "description": "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
             "hint": "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."
+          },
+          {
+            "code": "validation",
+            "reason": "publishUntilConflict",
+            "description": "The change would make an end time impossible: something that stays published longer needs it.",
+            "hint": "Change the end times so what is needed stays live while it is needed, or remove the reference."
+          },
+          {
+            "code": "validation",
+            "reason": "publishUntilPassed",
+            "description": "The entry's end time has already passed, so it would not stay published.",
+            "hint": "Publish with a later publishUntil, or cancel the end time first with entries.setPublishUntil."
           },
           {
             "code": "validation",

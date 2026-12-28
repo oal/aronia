@@ -304,6 +304,25 @@ public sealed partial record Note : IEntry
     public Components<ISection> Blocks { get; init; } = [];
 }
 
+/// <summary>A note-shaped entry with a required reference to another, for the property suite's end-time rules.</summary>
+[Entry("linkedNote"), Localized]
+public sealed partial record LinkedNote : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Summary { get; init; }
+
+    [Invariant]
+    public string Tagline { get; init; } = "Welcome";
+
+    [Invariant]
+    public Components<ISection> Sections { get; init; } = [];
+
+    [Invariant]
+    public required Ref<LinkedNote> Target { get; init; }
+}
+
 /// <summary>A shared, localized form whose inputs are a matched list (for matched lists' writes and the property suite).</summary>
 [Entry("form"), Localized]
 public sealed partial record Form : IEntry
@@ -405,6 +424,7 @@ public sealed partial record FormNote : IFormItem
     [Invariant]
     public string? Code { get; init; }
 }
+
 
 /// <summary>Editing SEO fields needs this permission.</summary>
 public sealed class SeoPermission : IPermission;

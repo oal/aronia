@@ -128,8 +128,8 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         // Placements and drafted places in one read: a tree page has one or the other.
         var places = await ListAsync(
             $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
-            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
-            r => r.GetBoolean(5) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
+            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
+            r => r.GetBoolean(6) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var placements = places.OfType<PlacementRow>().ToDictionary(p => p.EntryId);
         var drafted = places.OfType<DraftPlaceRow>().ToDictionary(p => p.EntryId);
@@ -490,17 +490,45 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     }
 
     private const string PartColumns =
-        "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions";
+        "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions, " +
+        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts";
 
     private static PartRow MapPart(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt64(5), r.GetObject(6), r.GetTime(7), r.GetTime(8))
         {
             PublishedRevision = r.GetInt64(9),
             PublishedFieldRevisions = r.GetObject(10),
+            PublishUntil = r.GetTimeOrNull(11),
+            PublishUntilFailure = r.IsDBNull(12) ? null : r.GetObject(12),
+            PublishUntilRetryAt = r.GetTimeOrNull(13),
+            PublishUntilAttempts = r.GetInt32(14),
         };
 
     public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = $1 ORDER BY locale COLLATE \"C\"", MapPart, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<PartUntilRow>> GetPublishUntilAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            "SELECT entry_id, locale, published_version_id IS NOT NULL, publish_until, publish_until_retry_at, publish_until_attempts, publish_until_failure " +
+            "FROM parts WHERE entry_id = ANY($1) AND publish_until IS NOT NULL",
+            r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
+            ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<PartUntilRow>> GetDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id, locale, published_version_id IS NOT NULL, publish_until, publish_until_retry_at, publish_until_attempts, publish_until_failure " +
+            "FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
+            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) ORDER BY publish_until, entry_id, locale COLLATE \"C\"",
+            r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
+            ct, Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct,
+            "SELECT EXISTS (SELECT 1 FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
+            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1))", Sql.Time(now));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
 
     private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside";
 
@@ -651,10 +679,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "INSERT INTO parts (entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, " +
-            "published_revision, published_field_revisions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.CreatedAt), Sql.Time(part.UpdatedAt),
-            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
     }
 
     public async ValueTask UpdatePartAsync(PartRow part, CancellationToken ct)
@@ -662,10 +692,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "UPDATE parts SET published_version_id = $3, published_at = $4, first_published_at = $5, revision = $6, field_revisions = $7, updated_at = $8, " +
-            "published_revision = $9, published_field_revisions = $10 WHERE entry_id = $1 AND locale = $2",
+            "published_revision = $9, published_field_revisions = $10, publish_until = $11, publish_until_failure = $12, publish_until_retry_at = $13, " +
+            "publish_until_attempts = $14 WHERE entry_id = $1 AND locale = $2",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.UpdatedAt),
-            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
     }
 
     public async ValueTask SaveDraftAsync(DraftRow draft, CancellationToken ct)
@@ -774,13 +806,16 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)),
             ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<LiveDocumentRow>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var rows = ids.Count == 0 ? [] : await ListAsync(
-            "SELECT entry_id, site_id, locale FROM published_documents WHERE entry_id = ANY($1)",
-            r => (Id: r.GetGuid(0), Key: new DocumentKey(r.GetText(1), r.GetString(2))),
+            "SELECT d.entry_id, d.site_id, d.locale, " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = ''), " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = d.locale) " +
+            "FROM published_documents d WHERE d.entry_id = ANY($1)",
+            r => new LiveDocumentRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4)),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
-        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
+        return rows.GroupBy(r => r.EntryId).ToDictionary(g => g.Key, g => (IReadOnlyList<LiveDocumentRow>)[.. g]);
     }
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,

@@ -4,6 +4,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -139,7 +140,7 @@ public sealed class ScheduledMoveTests
         for (var hour = 0; hour < hours; hour++)
         {
             site.Host.Clock.Advance(TimeSpan.FromHours(1));
-            await site.Host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+            await site.Host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
         }
         Assert.Equal(0, await Database.ScalarAsync(site.Host, "SELECT count(*) FROM aronia.changesets WHERE state IN ('failed', 'scheduled')"));
         Assert.Equal(0, await Database.ScalarAsync(site.Host, PropertyTests.Invariants.SharedUrlsSql));
@@ -420,7 +421,7 @@ public sealed class ScheduledMoveTests
         (await ScheduleAsync(host, clears, 1)).Expect(HttpStatusCode.OK);
         Taken(await ScheduleAsync(host, takes, 2));
         host.Clock.Advance(TimeSpan.FromHours(1));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
         Assert.Equal(bikes, await Database.ScalarTextAsync(host, "SELECT anchor_entry_id::text FROM aronia.routes WHERE kind = 'anchor' AND path = '/nb/products/sykler'"));
         Taken(await ScheduleAsync(host, takes, 2));
 
@@ -469,7 +470,7 @@ public sealed class ScheduledMoveTests
         for (var hour = 0; hour < 5; hour++)
         {
             host.Clock.Advance(TimeSpan.FromHours(1));
-            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+            await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
         }
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets WHERE state IN ('failed', 'scheduled')"));
         Assert.Equal(bikes, await PrefixHolderAsync("/nb/products/bikes"));

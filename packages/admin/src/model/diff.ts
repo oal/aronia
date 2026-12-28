@@ -1265,7 +1265,7 @@ export function referencedIds(value: JsonValue | undefined, into: Set<string> = 
 }
 
 /** The message key for a structural change's kind, or null for one the page doesn't know. */
-export function changeKey(kind: string): "change.move" | "change.unpublish" | "change.delete" | "change.restore" | "change.create" | "change.visibility" | null {
+export function changeKey(kind: string): "change.move" | "change.unpublish" | "change.delete" | "change.restore" | "change.create" | "change.visibility" | "change.publishUntil" | null {
   switch (kind) {
     case "move":
       return "change.move";
@@ -1279,6 +1279,8 @@ export function changeKey(kind: string): "change.move" | "change.unpublish" | "c
       return "change.create";
     case "visibility":
       return "change.visibility";
+    case "publishUntil":
+      return "change.publishUntil";
     default:
       return null;
   }

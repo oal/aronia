@@ -31,6 +31,8 @@ const EVENTS: { readonly [type: string]: PlainKey } = {
   "entry.variantCreated": "history.event.variantCreated",
   "entry.published": "history.event.published",
   "entry.unpublished": "history.event.unpublished",
+  "entry.publishUntilChanged": "history.event.publishUntilChanged",
+  "entry.publishUntilFailed": "history.event.publishUntilFailed",
   "entry.deleted": "history.event.deleted",
   "entry.restored": "history.event.restored",
   "entry.draftRebased": "history.event.draftRebased",

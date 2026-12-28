@@ -4,6 +4,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -177,7 +178,7 @@ public sealed class DisallowedValuesTests
 
         // The scheduled one fails when it comes due, and what was published is still served.
         host.Clock.Advance(TimeSpan.FromHours(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         Assert.Equal("failed", (string?)(await Cs.GetAsync(host, scheduled))["state"]);
         var served = (await host.Query.GetJson($"entries/{note}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Equal(("Welcome", 2), ((string?)served["tagline"], served["sections"]!.AsArray().Count));

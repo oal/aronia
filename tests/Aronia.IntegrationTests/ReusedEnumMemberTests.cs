@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -473,7 +474,7 @@ public sealed class ReusedEnumMemberTests
             Assert.Empty(await StepsAsync(host));
 
             host.Clock.Advance(TimeSpan.FromHours(2));
-            Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
             await AssertServedAsync(host, inScheduled, "quiet");
             (await host.Authoring.PostJson($"entries/{drafted}/publish")).Expect(HttpStatusCode.OK);
             await AssertServedAsync(host, drafted, "quiet");

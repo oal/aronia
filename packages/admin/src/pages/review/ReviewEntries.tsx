@@ -82,7 +82,7 @@ interface ChangeGroup {
   keys: string[];
 }
 
-/** The selected entry's changes by what they are in (a field, a move, who can read it), in reading order. */
+/** The selected entry's changes by what they are in (a field, a move, who can read it, when it comes off the site), in reading order. */
 function groupsOf(diff: EntryDiff, changes: readonly EntryChange[], model: FormModel, i18n: ReturnType<typeof useI18n>): ChangeGroup[] {
   const { t } = i18n;
   const structural = structuralChanges(diff);
@@ -96,7 +96,7 @@ function groupsOf(diff: EntryDiff, changes: readonly EntryChange[], model: FormM
       groups.push({ id: change.key, label: `${key ? t(key) : (what?.kind ?? "")}${what?.locale ? ` (${i18n.languageName(what.locale)})` : ""}`, keys: [change.key] });
       continue;
     }
-    const field = change.kind === "visibility" ? null : topField(change.path);
+    const field = change.kind === "visibility" || change.kind === "publishUntil" ? null : topField(change.path);
     const id = field === null ? change.key : `${change.part}:${field}`;
     const last = groups.find((g) => g.id === id);
     if (last) {
@@ -104,7 +104,7 @@ function groupsOf(diff: EntryDiff, changes: readonly EntryChange[], model: FormM
       continue;
     }
     const locale = diff.parts[change.part]?.locale ?? null;
-    const name = field === null ? t("change.visibility") : fieldNameOf(model, diff.type, field, t);
+    const name = field === null ? t(change.kind === "publishUntil" ? "change.publishUntil" : "change.visibility") : fieldNameOf(model, diff.type, field, t);
     groups.push({ id, label: languages.size > 1 && locale !== null ? `${name} (${i18n.languageName(locale)})` : name, keys: [change.key] });
   }
   return groups;

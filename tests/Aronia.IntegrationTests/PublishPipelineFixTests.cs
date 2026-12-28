@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -6,6 +7,7 @@ using Aronia.TestStorage;
 using Aronia.Operations.Changesets;
 using Aronia.Storage;
 using Aronia.Testing;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -140,7 +142,7 @@ public sealed class PublishPipelineFixTests
         Assert.Null(await Cs.PublishedHeadingAsync(host, "/a"));
 
         host.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         Assert.Equal("published", (string?)(await Cs.GetAsync(host, cs))["state"]);
         var published = (await host.Query.GetJson("sites/main/resolve?path=/a")).Json["entry"]!["fields"]!;
         Assert.Equal("Heading a", (string?)published["heading"]);
@@ -172,7 +174,7 @@ public sealed class PublishPipelineFixTests
             cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
         });
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
-        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+        var publisher = host.Services.GetRequiredService<DueWorkPublisher>();
 
         var first = await Cs.CreateAsync(host, "First");
         (await Cs.PatchAsync(host, pages[0], first, new JsonObject { ["heading"] = "Scheduled" })).Expect(HttpStatusCode.OK);
@@ -251,12 +253,15 @@ public sealed class PublishPipelineFixTests
     }
 }
 
-/// <summary>Storage whose next commit throws an exception the test chooses.</summary>
+/// <summary>Storage whose next commit throws an exception the test chooses, or whose content store can throw one.</summary>
 internal sealed class FaultyStorage(IStorage inner, FaultyStorage.Faults faults) : IStorage
 {
     public sealed class Faults
     {
         public Exception? NextCommit { get; set; }
+
+        /// <summary>Called for every content call; an exception it returns is thrown instead of the call running.</summary>
+        public Func<string, object?[]?, Exception?>? OnContent { get; set; }
     }
 
     public IQueryStore Query => inner.Query;
@@ -274,13 +279,37 @@ internal sealed class FaultyStorage(IStorage inner, FaultyStorage.Faults faults)
     // Not async: a session begun inside another finds that one through the caller's own context.
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => WrapAsync(inner.BeginAsync(cancellationToken));
 
-    private async ValueTask<IStorageSession> WrapAsync(ValueTask<IStorageSession> session) => new Session(await session, faults);
+    private async ValueTask<IStorageSession> WrapAsync(ValueTask<IStorageSession> session) => Wrap(await session, faults);
 
-    public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => inner.BeginReadAsync(cancellationToken);
+    public async ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => Wrap(await inner.BeginReadAsync(cancellationToken), faults);
 
-    private sealed class Session(IStorageSession inner, Faults faults) : IStorageSession
+    private static IStorageSession Wrap(IStorageSession inner, Faults faults)
     {
-        public IContentStore Content => inner.Content;
+        var content = DispatchProxy.Create<IContentStore, FaultyContent>();
+        ((FaultyContent)(object)content).Inner = inner.Content;
+        ((FaultyContent)(object)content).Faults = faults;
+        return new Session(inner, content, faults);
+    }
+
+    private class FaultyContent : DispatchProxy
+    {
+        internal IContentStore Inner { get; set; } = null!;
+
+        internal Faults Faults { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (Faults.OnContent?.Invoke(targetMethod!.Name, args) is { } fault)
+            {
+                throw fault;
+            }
+            return targetMethod!.Invoke(Inner, BindingFlags.DoNotWrapExceptions, null, args, null);
+        }
+    }
+
+    private sealed class Session(IStorageSession inner, IContentStore content, Faults faults) : IStorageSession
+    {
+        public IContentStore Content => content;
 
         public ISchemaStore Schema => inner.Schema;
 

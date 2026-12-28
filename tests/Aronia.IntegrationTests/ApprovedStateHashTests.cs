@@ -417,7 +417,7 @@ public sealed class ApprovedStateHashTests
         (await client.PostJson($"changesets/{b}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(2).ToString("O"), ["contentHash"] = hashB }))
             .Expect(HttpStatusCode.OK);
 
-        var scheduler = host.Services.GetRequiredService<ScheduledPublisher>();
+        var scheduler = host.Services.GetRequiredService<DueWorkPublisher>();
         host.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1));
         Assert.True(await scheduler.RunDueAsync(Ct) > 0);
         var viewB = (await host.Authoring.GetJson($"changesets/{b}")).Expect(HttpStatusCode.OK).Json;

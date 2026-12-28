@@ -173,7 +173,10 @@ public sealed class PackageStructureTests
                 public SiteEntry() { On = true; }
             }
             """);
-        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("SiteEntry", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
         Assert.Contains("\"default\": false", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
     }
 

@@ -5,6 +5,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -156,7 +157,7 @@ public sealed class EnumRouteTests
 
         // The scheduled changeset publishes there, and a correction later moves nothing.
         host.Clock.Advance(TimeSpan.FromHours(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
         Assert.Equal(inChangeset, await Routes.EntryAtAsync(host, "/news/advice/created"));
         Assert.Equal("Scheduled", (string?)(await Routes.ResolveAsync(host, "/news/advice/a")).Json["entry"]!["fields"]!["heading"]);
     }

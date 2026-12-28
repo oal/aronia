@@ -32,6 +32,7 @@ export interface EntryLike {
   parts: readonly PartLike[];
   changes: readonly { kind: string; locale?: string | null }[];
   visibility?: unknown;
+  publishUntil?: unknown;
 }
 
 /** A changed block's place on a page: its field path, a fingerprint of its text, and which match of that text it is. */
@@ -42,7 +43,7 @@ export interface BlockRef {
 }
 
 /**
- * One change in reading order: a structural or visibility change, a field change (text, reference, image, component, a
+ * One change in reading order: a structural, visibility or end-time change, a field change (text, reference, image, component, a
  * whole rich-text field), a block in rich text, a component node in it, or a table row in it. `before`/`after` are the
  * block's place on each side where it has a text fingerprint; a component's own address (`body[k:q]`) is in
  * `beforeComponent`/`afterComponent` instead (its rendered text isn't stored). `scrollBefore`/`scrollAfter` are where
@@ -51,10 +52,10 @@ export interface BlockRef {
  */
 export interface EntryChange {
   key: string;
-  /** The part it is in, or -1 for a structural or visibility change. */
+  /** The part it is in, or -1 for a structural, visibility or end-time change. */
   part: number;
   path: string;
-  kind: "structure" | "visibility" | "field" | "block" | "tableRow";
+  kind: "structure" | "visibility" | "publishUntil" | "field" | "block" | "tableRow";
   before?: BlockRef | undefined;
   after?: BlockRef | undefined;
   /** A rich-text component's own address on the side that has it (no block text to fingerprint). */
@@ -151,7 +152,7 @@ function hasComponent(value: JsonValue | undefined): boolean {
 }
 
 function changesAreTextOnly(entry: EntryLike, model: FormModel | undefined): boolean {
-  if (entry.created || entry.visibility) return false;
+  if (entry.created || entry.visibility || entry.publishUntil) return false;
   if (entry.changes.some((c) => !(entry.created && c.kind === "create"))) return false;
   let changed = 0;
   for (const part of entry.parts) {
@@ -344,13 +345,13 @@ function valueChanges(
   }
 }
 
-/** The structural changes EntryChanges shows (not the create a New entry badge already says, nor visibility shown separately). */
-export function shownStructuralChanges(entry: Pick<EntryLike, "created" | "changes" | "visibility">): EntryLike["changes"] {
-  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility"));
+/** The structural changes EntryChanges shows (not the create a New entry badge already says, nor a visibility or end-time change shown separately). */
+export function shownStructuralChanges(entry: Pick<EntryLike, "created" | "changes" | "visibility" | "publishUntil">): EntryLike["changes"] {
+  return entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility") && !(entry.publishUntil && c.kind === "publishUntil"));
 }
 
 /**
- * An entry's changes in reading order: structural changes, a visibility change, then each change per part as the entry's
+ * An entry's changes in reading order: structural changes, a visibility change, an end-time change, then each change per part as the entry's
  * changes render (grouped per top-level field and component item), with rich text split into its changed blocks and
  * table rows. A new entry's fields are each one change: none of its text is new beside other text.
  */
@@ -358,6 +359,7 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
   const changes: EntryChange[] = [];
   shownStructuralChanges(entry).forEach((_, i) => changes.push({ key: `s${i}`, part: -1, path: "", kind: "structure" }));
   if (entry.visibility) changes.push({ key: "vis", part: -1, path: "", kind: "visibility" });
+  if (entry.publishUntil) changes.push({ key: "until", part: -1, path: "", kind: "publishUntil" });
   entry.parts.forEach((part, partIndex) => {
     if (part.changes.length === 0 && (part.conflicts?.length ?? 0) === 0) return;
     for (const group of groupChanges(part.changes)) {
