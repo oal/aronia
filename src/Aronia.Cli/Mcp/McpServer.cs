@@ -337,25 +337,22 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
         CanElicitUrl = elicitation?["url"] is JsonObject;
         CanElicit = elicitation is not null && (elicitation["form"] is JsonObject || !elicitation.ContainsKey("url"));
         string instructions;
+        string? versionWarning = null;
         try
         {
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             var meta = await connection.MetaAsync(cancellationToken).ConfigureAwait(false);
             instructions = McpTools.Instructions(meta, connection.Name);
-            var warnings = new List<string>();
-            if (Connection.VersionWarning(meta.Version) is { } versionWarning)
-            {
-                warnings.Add(versionWarning);
-            }
-            warnings.AddRange(_connectionWarnings);
-            if (warnings.Count > 0)
-            {
-                instructions += "\n\n" + string.Join("\n", warnings.Distinct(StringComparer.Ordinal).Select(warning => "warning: " + warning));
-            }
+            versionWarning = Connection.VersionWarning(meta.Version);
         }
         catch (CliProblemException e)
         {
             instructions = McpTools.Instructions(null, connection.Name) + $"\n\nNot connected yet: {e.Problem.Message} {e.Problem.Hint}";
+        }
+        string[] warnings = [.. versionWarning is null ? [] : new[] { versionWarning }, .. _connectionWarnings];
+        if (warnings.Length > 0)
+        {
+            instructions += "\n\n" + string.Join("\n", warnings.Select(warning => "warning: " + warning));
         }
         return new JsonObject
         {

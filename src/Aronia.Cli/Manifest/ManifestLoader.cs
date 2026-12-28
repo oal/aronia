@@ -1,7 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Aronia.Cli.Host;
 
 namespace Aronia.Cli.Manifest;
 
@@ -15,9 +14,6 @@ internal sealed record LoadedManifest(SchemaManifest Manifest, string Text, Mani
 internal static class ManifestLoader
 {
     public const string SchemaPath = "api/query/v1/schema";
-    public const string MetaPath = "api/authoring/v1/meta";
-
-    private static readonly TimeSpan MetaWaitAfterSchema = TimeSpan.FromSeconds(2);
 
     public const int SupportedFormatVersion = 1;
 
@@ -42,80 +38,35 @@ internal static class ManifestLoader
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("aronia-cli", Output.CliOutput.Version));
 
-        using var metaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var versionTask = HostVersionAsync(client, MetaUrl(baseUrl), metaCancel.Token);
+        HttpResponseMessage response;
         try
         {
-            HttpResponseMessage response;
-            try
-            {
-                response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException e)
-            {
-                throw Unreachable(url, "unreachable", $"Can't reach the Aronia host at {baseUrl}: {e.Message}");
-            }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw Unreachable(url, "timeout", $"The Aronia host at {baseUrl} didn't answer within {context.HttpTimeout.TotalSeconds:0} s.");
-            }
-
-            using (response)
-            {
-                var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, url));
-                }
-                var loaded = new LoadedManifest(Parse(text, url.ToString()), text, new ManifestOrigin("url", url.ToString()));
-                try
-                {
-                    var version = await versionTask.WaitAsync(MetaWaitAfterSchema, cancellationToken).ConfigureAwait(false);
-                    if (Connection.VersionWarning(version ?? "") is { } warning)
-                    {
-                        context.Say("warning: " + warning);
-                    }
-                }
-                catch (TimeoutException)
-                {
-                    // The host didn't answer about its version in time: codegen still has the schema.
-                }
-                return loaded;
-            }
+            response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
         }
-        finally
+        catch (HttpRequestException e)
         {
-            await metaCancel.CancelAsync().ConfigureAwait(false);
+            throw Unreachable(url, "unreachable", $"Can't reach the Aronia host at {baseUrl}: {e.Message}");
         }
-    }
-
-    public static Uri SchemaUrl(Uri baseUrl) => Url(baseUrl, SchemaPath);
-
-    public static Uri MetaUrl(Uri baseUrl) => Url(baseUrl, MetaPath);
-
-    private static Uri Url(Uri baseUrl, string path)
-    {
-        var withSlash = baseUrl.AbsoluteUri.EndsWith('/') ? baseUrl : new Uri(baseUrl.AbsoluteUri + "/");
-        return new Uri(withSlash, path);
-    }
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A host that doesn't answer its version is silent; codegen still has the schema.")]
-    private static async Task<string?> HostVersionAsync(HttpClient client, Uri metaUrl, CancellationToken cancellationToken)
-    {
-        try
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            using var response = await client.GetAsync(metaUrl, cancellationToken).ConfigureAwait(false);
+            throw Unreachable(url, "timeout", $"The Aronia host at {baseUrl} didn't answer within {context.HttpTimeout.TotalSeconds:0} s.");
+        }
+
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, url));
             }
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return JsonNode.Parse(text) is JsonObject meta && meta["version"] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null;
+            return new LoadedManifest(Parse(text, url.ToString()), text, new ManifestOrigin("url", url.ToString()));
         }
-        catch (Exception)
-        {
-            return null;
-        }
+    }
+
+    public static Uri SchemaUrl(Uri baseUrl)
+    {
+        var withSlash = baseUrl.AbsoluteUri.EndsWith('/') ? baseUrl : new Uri(baseUrl.AbsoluteUri + "/");
+        return new Uri(withSlash, SchemaPath);
     }
 
     public static SchemaManifest Parse(string text, string location)

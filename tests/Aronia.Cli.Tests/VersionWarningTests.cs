@@ -12,8 +12,6 @@ public sealed class VersionWarningTests : IDisposable
     private readonly Dictionary<string, string> _env = new(StringComparer.Ordinal);
     private string _serverVersion = CliOutput.Version;
     private bool _metaUnreachable;
-    private TimeSpan _metaDelay = TimeSpan.Zero;
-    private readonly List<string> _requestPaths = [];
     private string? _processPath = "/usr/local/bin/aronia";
 
     public VersionWarningTests()
@@ -255,88 +253,28 @@ public sealed class VersionWarningTests : IDisposable
     }
 
     [Fact]
-    public async Task Codegen_from_a_host_warns_on_stderr_when_the_versions_differ()
+    public async Task Mcp_initialize_has_the_version_warning_first_and_the_connections_own_also_without_an_answer()
     {
-        _serverVersion = "999.999.999";
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
-        Assert.Equal(0, exit);
-        Assert.True(File.Exists(target));
-        Assert.Contains("warning: " + Connection.VersionWarning("999.999.999")!, error.ToString(), StringComparison.Ordinal);
-    }
+        const string environment = "http://cms.example.com";
+        async Task<string> InstructionsAsync()
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            await AroniaCli.RunAsync(["mcp", "--env", environment], Context(output, error,
+                input: """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}""" + "\n"),
+                TestContext.Current.CancellationToken);
+            return (string)JsonNode.Parse(output.ToString().Trim())!["result"]!["instructions"]!;
+        }
 
-    [Fact]
-    public async Task Codegen_from_a_host_still_works_when_the_host_does_not_answer_its_version()
-    {
+        _serverVersion = "999.999.999";
+        var warnings = (await InstructionsAsync()).Split('\n').Where(line => line.StartsWith("warning: ", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Equal("warning: " + Connection.VersionWarning(_serverVersion), warnings[0]);
+
         _metaUnreachable = true;
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
-        Assert.Equal(0, exit);
-        Assert.True(File.Exists(target));
-        Assert.DoesNotContain("warning:", error.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Codegen_without_a_token_only_reads_the_schema_and_meta_and_writes_no_credentials()
-    {
-        _env.Remove("ARONIA_TOKEN");
-        _serverVersion = "999.999.999";
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
-        Assert.Equal(0, exit);
-        Assert.True(File.Exists(target));
-        Assert.Contains("warning: " + Connection.VersionWarning("999.999.999")!, error.ToString(), StringComparison.Ordinal);
-        Assert.Equal(
-            ["GET /api/authoring/v1/meta", "GET /api/query/v1/schema"],
-            _requestPaths.Order(StringComparer.Ordinal));
-        Assert.False(File.Exists(Path.Combine(_dir, "config", "credentials.json")));
-    }
-
-    [Fact]
-    public async Task Codegen_from_a_host_that_needs_no_token_still_warns_when_the_versions_differ()
-    {
-        _env.Remove("ARONIA_TOKEN");
-        _serverVersion = "0.0.0-0";
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
-        Assert.Equal(0, exit);
-        Assert.Contains("warning: " + Connection.VersionWarning("0.0.0-0")!, error.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Codegen_watch_from_a_host_makes_no_request()
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--watch", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
-        Assert.NotEqual(0, exit);
-        Assert.Contains("conflictingOptions", output.ToString(), StringComparison.Ordinal);
-        Assert.Empty(_requestPaths);
-        Assert.False(File.Exists(target));
-    }
-
-    [Fact]
-    public async Task Codegen_from_a_host_does_not_wait_long_for_a_slow_meta_answer()
-    {
-        _serverVersion = "999.999.999";
-        _metaDelay = TimeSpan.FromSeconds(30);
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var target = Path.Combine(_dir, "aronia.gen.ts");
-        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken)
-            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        Assert.Equal(0, exit);
-        Assert.True(File.Exists(target));
-        Assert.Empty(error.ToString());
+        var unanswered = await InstructionsAsync();
+        Assert.Contains("Not connected yet", unanswered, StringComparison.Ordinal);
+        Assert.Equal([warnings[1]], unanswered.Split('\n').Where(line => line.StartsWith("warning: ", StringComparison.Ordinal)));
     }
 
     private Task<JsonNode> DoctorVersionFindingAsync() => DoctorFindingAsync("version");
@@ -371,20 +309,12 @@ public sealed class VersionWarningTests : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
-            lock (owner._requestPaths)
-            {
-                owner._requestPaths.Add($"{request.Method.Method} {path}");
-            }
             if (path == "/api/query/v1/health")
             {
                 return Json(new JsonObject { ["status"] = "healthy" });
             }
             if (path == "/api/authoring/v1/meta")
             {
-                if (owner._metaDelay > TimeSpan.Zero)
-                {
-                    await Task.Delay(owner._metaDelay, cancellationToken).ConfigureAwait(false);
-                }
                 if (owner._metaUnreachable)
                 {
                     throw new HttpRequestException("The host didn't answer.");
@@ -404,10 +334,6 @@ public sealed class VersionWarningTests : IDisposable
             if (path == "/api/authoring/v1/operations")
             {
                 return Json(new JsonObject { ["items"] = new JsonArray() });
-            }
-            if (path == "/api/query/v1/schema")
-            {
-                return Json((JsonNode)JsonNode.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")))!);
             }
             return Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound);
         }

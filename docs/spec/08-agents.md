@@ -117,8 +117,7 @@ Aronia enforces every rule in the domain core.
   Every command reads
   `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose version differs from the CLI's gets a warning
   that says which is older (a semantic version comparison, build metadata ignored; an unreadable version gets no warning and never
-  fails the command; operations still bind, from the server's catalog, cached per host and catalog hash). `aronia codegen --from`
-  asks for the host's version beside the schema request and warns on stderr; a missing answer doesn't fail it.
+  fails the command; operations still bind, from the server's catalog, cached per host and catalog hash).
   One sign-in runs at a time (the stdio MCP handles requests concurrently), so one agent token is minted, and it is
   minted with a client of its own: the person's token never goes out on the agent's requests. The config folder is
   created readable by the user only (mode 0700).
@@ -1309,8 +1308,8 @@ yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came
 approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
 alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
-rules below plus the actor, the environment and what its token may do. Connection warnings come once in the
-`initialize` instructions, the version warning first.
+rules below plus the actor, the environment and what its token may do. The version warning and the
+warnings about the connection known when the server starts come once in the `initialize` instructions.
 
 To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aronia.Cli/AGENTS.md`): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
