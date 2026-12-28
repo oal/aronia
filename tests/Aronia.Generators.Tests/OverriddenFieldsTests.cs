@@ -2104,4 +2104,54 @@ public sealed class OverriddenFieldsTests
         Assert.Equal("5", Schema(run).FindType("thing")!.FindField("n")!.Manifest.Default!.ToJsonString());
         Assert.Equal("5", RunProbe(run, "Sample.Model.Probe", "Run"));
     }
+
+    [Theory]
+    [InlineData("RichText", "RichText.Empty")]
+    [InlineData("Refs<Thing>", "[]")]
+    [InlineData("Settings", "new()")]
+    public void A_kind_without_a_constant_default_keeps_the_nearest_base_default_and_gets_no_Default_advice(string type, string empty)
+    {
+        string Model(string root, string middle) => $$"""
+            public sealed record Settings
+            {
+                public bool On { get; init; }
+            }
+            public abstract record Root
+            {
+                private {{type}} _root = {{empty}};
+                public virtual {{type}} X {{root}}
+            }
+            public abstract record Middle : Root
+            {
+                {{middle}}
+            }
+            [Entry("thing")]
+            public sealed record Thing : Middle, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                private {{type}} _own = {{empty}};
+                public override {{type}} X { get => _own; init => _own = value; }
+            }
+            [Entry("other")]
+            public sealed record Other : Middle, IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public override {{type}} X { get => base.X; init => base.X = value; }
+            }
+            """;
+
+        var direct = Run(Model($"{{ get; init; }} = {empty};", ""));
+        Assert.Empty(direct.GeneratorDiagnostics);
+        var expected = Schema(direct).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString();
+
+        // Only the declaration in between has no default. The field that returns it says so, the other one skips it.
+        var skipped = Run(Model($"{{ get; init; }} = {empty};", $"public override {type} X {{ get; init; }}"));
+        var diagnostic = Assert.Single(skipped.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        Assert.DoesNotContain("[Default", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var alone = Run(Model($"{{ get; init; }} = {empty};", $"public override {type} X {{ get; init; }}")
+            .Replace("[Entry(\"other\")]\npublic sealed record Other : Middle, IEntry", "public abstract record Other : Middle", StringComparison.Ordinal));
+        Assert.Empty(alone.GeneratorDiagnostics);
+        Assert.Equal(expected, Schema(alone).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
+    }
 }

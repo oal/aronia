@@ -2447,7 +2447,7 @@ internal static class ModelParser
         if (!required && !clrNullable)
         {
             var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
-            var lookup = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType);
+            var lookup = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor);
             var resolved = lookup.Value;
             var defaultProblem = lookup.Problem;
             if (resolved is null)
@@ -3091,7 +3091,7 @@ internal static class ModelParser
     /// its source or <c>[Default]</c> makes it visible.
     /// </summary>
     private static DefaultLookup ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType)
+        FieldContext context, string kind, string? itemKind, string? itemAccessor)
     {
         var part = property.PartialImplementationPart ?? property;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, part.DeclaringSyntaxReferences);
@@ -3153,7 +3153,7 @@ internal static class ModelParser
 
             case RedeclaredGetterKind.Base:
                 // This property's initializer, if any, sets its own backing field, which its getter never reads.
-                var baseLookup = ResolveDefault(baseField!, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType);
+                var baseLookup = ResolveDefault(baseField!, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
                 if (ownDefaultAttribute is not null)
                 {
                     var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
@@ -3169,7 +3169,7 @@ internal static class ModelParser
                     return DefaultLookup.Found(fromAttribute);
                 }
                 // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
-                return baseLookup.Value is null && baseLookup.Problem is null
+                return baseLookup.Value is null && baseLookup.Problem is null && !HasNoConstantDefault(accessor, kind)
                     ? baseLookup with { AdvisesDefaultAttribute = true }
                     : baseLookup;
 
@@ -3179,7 +3179,13 @@ internal static class ModelParser
                 {
                     if (baseField is not null)
                     {
-                        return ResolveDefault(baseField, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType);
+                        // The nearest base declaration that has one: a declaration in between may leave it out.
+                        var fromBase = ResolveDefault(baseField, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
+                        for (var next = BaseFieldDeclaration(baseField); fromBase.Value is null && next is not null; next = BaseFieldDeclaration(next))
+                        {
+                            fromBase = ResolveDefault(next, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
+                        }
+                        return fromBase;
                     }
                     if (ownDefaultAttribute is not null)
                     {
