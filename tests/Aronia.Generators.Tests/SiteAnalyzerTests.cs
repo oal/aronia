@@ -180,6 +180,29 @@ public sealed class SiteAnalyzerTests
         return [.. found.Select(d => $"{d.Id} {d.Severity} {d.GetMessage(null)}").Order(StringComparer.Ordinal)];
     }
 
+    [Fact]
+    public async Task Reads_AllowComponents_through_an_override()
+    {
+        const string model = """
+            using Aronia;
+            namespace Shop;
+            [Entry("person")] public sealed record Person : IEntry { public string Name { get; init; } = ""; public Ref<Person>? Boss { get; init; } }
+            public interface IPart : IComponent;
+            public abstract record ArticleBase
+            {
+                [AllowComponents<Quote>] public virtual RichText Plain { get; init; } = RichText.Empty;
+            }
+            [Page("article")] public sealed record Article : ArticleBase, IPage<Article>
+            {
+                public override RichText Plain { get; init; } = RichText.Empty;
+            }
+            [Component("quote")] public sealed record Quote : IPart { public Ref<Person>? By { get; init; } }
+            [Component("banner")] public sealed record Banner : IPart;
+            """;
+        var found = await RunAsync(model, true, Template("[Include(\"Plain\", \"By\")]") + "public sealed class P : PageTemplate<Aronia.IPage>; public sealed class V : ComponentView<IPart>;");
+        Assert.Empty(found);
+    }
+
     [Theory]
     [InlineData("nameof(Article.Author)")]
     [InlineData("\"author\", \"Boss\", \"Boss\"")]

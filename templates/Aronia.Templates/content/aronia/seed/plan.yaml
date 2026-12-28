@@ -1,4 +1,4 @@
-# The starter content. `aspire run` applies it once the host is ready, and `aronia seed` repairs it later: ids are
+# The starter content. `aspire run` applies it when the database is empty, and `aronia seed` applies it later: ids are
 # UUIDv5(namespace, key), so applying it again finds every entry and changes only what drifted.
 version: 1
 namespace: 9b1e5c2a-7d34-4f0e-8a61-2c5d9e7f3b10

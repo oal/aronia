@@ -25,7 +25,7 @@ internal static class DevCommand
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
         var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
-        var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
+        var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan when the host is ready (an empty database stays empty)." };
         var reset = new Option<bool>("--reset")
         {
             Description = "Start from an empty database (losing all content, local users, passkeys and API tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; elsewhere it stops with what will be lost and needs --confirm with the token a first call returns.",
@@ -38,7 +38,7 @@ internal static class DevCommand
         };
         var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
         var command = new Command("dev",
-            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
+            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed when the database is empty, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
         {
             noWeb, noSeed, reset, dryRun, confirm, pgPort,
         };
@@ -381,10 +381,7 @@ internal static class DevCommand
             StartHost();
             await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
 
-            if (!noSeed && File.Exists(config.SeedPlan))
-            {
-                await SeedAsync(context, log, baseUrl, token, config.SeedPlan, stop.Token).ConfigureAwait(false);
-            }
+            await SeedAsync(context, log, baseUrl, token, config.SeedPlan, noSeed, stop.Token).ConfigureAwait(false);
 
             // Codegen runs only for a project with a front end to generate for (codegen.output in aronia.json).
             var codegen = config.ManifestPath is not null && config.CodegenOutput is not null
@@ -925,15 +922,45 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Applies the seed plan. A plan that fails is printed and aronia dev goes on (the host and front end keep running),
-    /// so the plan can be fixed and applied with <c>aronia seed</c>.
+    /// Applies the seed plan on an empty database, according to <paramref name="noSeed"/> and whether the database has
+    /// any entry, which it reads through <c>system.hasEntries</c>. Returns whether the plan was applied. A failure of
+    /// that check says nothing was seeded and never suggests running <c>aronia seed</c>, which could overwrite content.
+    /// A plan that fails is printed and aronia dev goes on (the host and front end keep running), so the plan can be
+    /// fixed and applied with <c>aronia seed</c>.
     /// </summary>
-    internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, CancellationToken cancellationToken)
+    internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, bool noSeed, CancellationToken cancellationToken)
     {
+        if (noSeed || !File.Exists(seedPlan))
+        {
+            return false;
+        }
+        var connection = Connection.Open(context, log, baseUrl, agent: false);
+        connection.Client.Token = token;
+        bool hasEntries;
         try
         {
-            var connection = Connection.Open(context, log, baseUrl, agent: false);
-            connection.Client.Token = token;
+            hasEntries = await PlanCommands.HasEntriesAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is CliProblemException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
+            var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
+            if (e is CliProblemException { Problem: { Code: "not_found", Reason: "operation" } })
+            {
+                log.Note($"Seed: nothing was seeded: the host is older than the CLI, so it can't say whether the database is empty. Update the host's packages to {CliOutput.Version}, then start again.");
+            }
+            else
+            {
+                log.Note($"Seed: nothing was seeded: couldn't check whether the database is empty: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
+            }
+            return false;
+        }
+        if (hasEntries)
+        {
+            log.Note($"Seed: skipped: the database has entries; apply the seed plan with {Invocation.Prefix} seed.");
+            return false;
+        }
+        try
+        {
             var plan = PlanFile.Read(context, seedPlan);
             await PlanAssets.UploadAsync(connection, plan, cancellationToken).ConfigureAwait(false);
             var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan },
@@ -950,7 +977,7 @@ internal static class DevCommand
         {
             var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
             log.Note($"Seed: {context.Display(seedPlan)} failed: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
-            log.Note($"Seed: the rest keeps running; fix the plan and apply it with {Invocation.Prefix} seed.");
+            log.Note($"Seed: the rest keeps running; fix the plan and run {Invocation.Prefix} seed.");
             return false;
         }
     }

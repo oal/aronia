@@ -146,6 +146,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items, excludedComponents.Count > 0 ? excludedComponents : null);
         var types = resolved.Types;
         var hasErrors = false;
+        var seen = new HashSet<DiagnosticInfo>();
         foreach (var diagnostic in ModelParser.CheckVisibility(declaredAll, groups))
         {
             context.ReportDiagnostic(diagnostic);
@@ -153,8 +154,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
         }
         foreach (var diagnostic in includeDiagnostics.Concat(declaredAll.SelectMany(t => t.Diagnostics)).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
         {
-            context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
+            if (seen.Add(diagnostic))
+            {
+                context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            }
         }
         foreach (var diagnostic in resolved.Diagnostics)
         {

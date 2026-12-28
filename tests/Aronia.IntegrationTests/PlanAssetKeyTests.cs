@@ -29,12 +29,13 @@ public sealed class PlanAssetKeyTests : IDisposable
     {
         private const string Hash = "sha256:assetreferences000000000000";
 
-        public static ContentModel Model { get; } = Make();
+        public static ContentModel Model { get; } = Make(computed: false);
 
-        private static ContentModel Make()
+        internal static ContentModel Make(bool computed)
         {
             var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
-            var fields = SchemaPlanTests.Type(manifest, "image")["fields"]!.AsArray();
+            var image = SchemaPlanTests.Type(manifest, "image");
+            var fields = image["fields"]!.AsArray();
             foreach (var (key, kind) in new[] { ("photographer", "ref"), ("pictured", "refs") })
             {
                 fields.Add(new JsonObject
@@ -54,6 +55,21 @@ public sealed class PlanAssetKeyTests : IDisposable
                 });
             }
             fields.First(f => (string?)f!["key"] == "special")!["requiresPermission"] = "SeoPermission";
+            if (computed)
+            {
+                var info = SchemaPlanTests.Type(manifest, "article")["fields"]!.AsArray().OfType<JsonObject>()
+                    .Single(f => (string?)f["key"] == "seo").DeepClone().AsObject();
+                info["key"] = "info";
+                info["localized"] = false;
+                info["renamedFrom"] = new JsonArray("meta");
+                fields.Add(info);
+                var values = image["computed"] as JsonArray ?? new JsonArray();
+                foreach (var key in new[] { "altText", "meta" })
+                {
+                    values.Add(new JsonObject { ["key"] = key, ["kind"] = "text", ["format"] = null, ["nullable"] = false });
+                }
+                image["computed"] = values;
+            }
             var fileFields = SchemaPlanTests.Type(manifest, "file")["fields"]!.AsArray();
             fileFields.Add(new JsonObject
             {
@@ -65,13 +81,19 @@ public sealed class PlanAssetKeyTests : IDisposable
                 ["key"] = "note", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true,
                 ["localized"] = true, ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
             });
-            manifest["hash"] = Hash;
+            var hash = computed ? "sha256:assetreferencescomputed0000" : Hash;
+            manifest["hash"] = hash;
             var model = TestModel.TestModel.Model;
-            return new ContentModel(manifest.ToJsonString(), Hash, model.Types, model.Sites);
+            return new ContentModel(manifest.ToJsonString(), hash, model.Types, model.Sites);
         }
     }
 
-    private Task<AroniaTestHost> StartAsync(bool inChunks, Dictionary<string, string?>? extra = null)
+    private sealed class ComputedPhotographerModel : IContentModel
+    {
+        public static ContentModel Model { get; } = PhotographerModel.Make(computed: true);
+    }
+
+    private Task<AroniaTestHost> StartAsync(bool inChunks, Dictionary<string, string?>? extra = null, bool computed = false)
     {
         var configuration = new Dictionary<string, string?>
         {
@@ -88,8 +110,11 @@ public sealed class PlanAssetKeyTests : IDisposable
         {
             configuration[key] = value;
         }
-        return AroniaTestHost.StartAsync<PhotographerModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
-            configuration: configuration);
+        return computed
+            ? AroniaTestHost.StartAsync<ComputedPhotographerModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
+                configuration: configuration)
+            : AroniaTestHost.StartAsync<PhotographerModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
+                configuration: configuration);
     }
 
     private static async Task<HttpClient> WriterAsync(AroniaTestHost host) =>
@@ -668,6 +693,47 @@ public sealed class PlanAssetKeyTests : IDisposable
         Assert.False((bool)second["published"]!);
         Assert.All(second["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
         Assert.Equal("Two", (string?)(await AssetFieldsAsync(host, sha))["alt"]);
+    }
+
+    [Fact]
+    public async Task A_computed_values_key_does_not_take_a_renamed_fields_old_key_in_asset_values()
+    {
+        await using var host = await StartAsync(inChunks: false, computed: true);
+        var sha = await UploadAsync(host);
+        var first = await ApplyAsync(host, Request([PortraitWith(sha, "one", null, FieldAsset(sha, "alt", "Old"))], publish: true));
+        Assert.True((bool)first["published"]!);
+        Assert.Equal("Old", (string?)(await AssetFieldsAsync(host, sha))["alt"]);
+
+        JsonArray Steps() =>
+        [
+            PortraitWith(sha, "one", null, FieldAsset(sha, "alt", "New")),
+            PortraitWith(sha, "two", null, FieldAsset(sha, "altText", "Computed value")),
+        ];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Steps(), publish: true))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)check["valid"]!, check.ToJsonString());
+        Assert.DoesNotContain(check["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+
+        var applied = await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.True((bool)applied["published"]!);
+        Assert.DoesNotContain(applied["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+        var fields = await AssetFieldsAsync(host, sha);
+        Assert.Equal("New", (string?)fields["alt"]);
+        Assert.NotEqual("Computed value", (string?)fields["altText"]);
+    }
+
+    [Fact]
+    public async Task A_path_inside_an_old_key_writes_while_the_whole_key_is_a_computed_value()
+    {
+        await using var host = await StartAsync(inChunks: false, computed: true);
+        var sha = await UploadAsync(host);
+        var applied = await ApplyAsync(host, Request(
+            [PortraitWith(sha, "one", null, AssetOf(sha, "image", ("meta.title", JsonValue.Create("Nested"))))], publish: true));
+        Assert.True((bool)applied["published"]!);
+        Assert.Equal("Nested", (string?)(await AssetFieldsAsync(host, sha))["info"]!["title"]);
+
+        await ApplyAsync(host, Request(
+            [PortraitWith(sha, "one", null, AssetOf(sha, "image", ("meta", new JsonObject { ["title"] = "Computed value" })))], publish: true));
+        Assert.Equal("Nested", (string?)(await AssetFieldsAsync(host, sha))["info"]!["title"]);
     }
 
     [Fact]

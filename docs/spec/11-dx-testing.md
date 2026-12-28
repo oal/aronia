@@ -17,7 +17,7 @@ Example/
 ├── Example.Model/              # content types + aronia.schema.json (committed)
 ├── Example.Tests/              # integration tests on Aronia.Testing
 ├── web/                        # front-end starter: aronia.gen.ts, catch-all route, templates, preview, revalidate
-├── seed/plan.yaml              # starter content (idempotent)
+├── seed/plan.yaml              # starter content (seeded on an empty database)
 └── .claude/skills/aronia/      # with --skill
 ```
 
@@ -238,11 +238,18 @@ Then the loop is:
   process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
   mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
-- **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
-  and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
-  seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
-  nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
-  tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
+- **The seed is idempotent and applied only to an empty database.** `aronia dev` and the AppHost apply it when the
+  database has no entries. Deleted entries, drafts, entries in a changeset and entries of another site count;
+  `system.hasEntries` answers for them whatever the caller may read. Users, sites and the schema are not entries.
+  `aronia dev --no-seed` leaves an empty database empty. A start that skips the seed says so and names the command
+  that applies it (`aronia seed`). `aronia seed --if-empty` makes the same check: it skips with
+  `{ "seeded": false, "reason": "hasEntries" }` in JSON and exit code 0; `aronia seed` without it applies the plan
+  again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
+  starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
+  `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
+  `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
+  publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
+  and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
   operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
   from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
@@ -276,8 +283,7 @@ Then the loop is:
   the reset environment gets `conflict`/`syncSourceChanged` from its next `sync pull` (nothing starts over by itself:
   pulling from the start would keep there what the source deleted): reset it too and pull again, or pull with
   `--reset` to keep what it has. A push from the reset environment reads its own feed from the target's cursor, so
-  it is refused (`badCursor`) until it is sent with `--reset`. Since M6, Aspire and the template
-  apply the seed on a host's first run.
+  it is refused (`badCursor`) until it is sent with `--reset`.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):
@@ -289,9 +295,8 @@ As built (M6-B):
   Aspire generates is kept in the AppHost's user secrets, so the volume keeps working), its database
   (`ConnectionStrings:aronia`), the host with a generated development token (`Aronia:Authoring:DevelopmentToken`),
   asset URLs on its own endpoint (`Aronia:Media:BaseUrl`), on the port of `aronia.json`'s local environment, and
-  readiness from `/health/ready`; then `dotnet tool restore`, `aronia seed` once the host is ready (idempotent, so
-  every start repairs the seed content) and `aronia codegen --watch`. `AroniaResourceOptions.Cli` runs the seed and
-  codegen with another CLI instead of the local tool (an executable path, relative to the project root: a CLI built
+  readiness from `/health/ready`; then `dotnet tool restore` and `aronia codegen --watch`. `AroniaResourceOptions.Cli`
+  takes another CLI instead of the local tool (an executable path, relative to the project root: a CLI built
   from source), and `AroniaResources.WebPort` is `aronia.json`'s `dev.webPort`. `WithAronia` gives the front end `ARONIA_URL` and `ARONIA_REVALIDATE_SECRET` (and
   `ARONIA_READ_TOKEN` when a read-token parameter is passed, and `ASTRO_TELEMETRY_DISABLED=1`, as `aronia dev` does), waits for the host, and configures the host's revalidate
   webhook to the front end (`Aronia:Webhooks:Endpoints:web:{Url,Secret,Kind=revalidate}`, posting to
@@ -308,7 +313,7 @@ As built (M6-B):
   listen_addresses=127.0.0.1`, because rootless Podman's published ports stall results of about 8 to 32 KB for a
   delayed-ACK interval, about 40 ms a read; `ARONIA_DEV_HOST_NETWORK=0` or `1` decides instead), the host under `dotnet watch` at the `local` environment's URL with a development
   token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of
-  the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
+  the host's own pages), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
   address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
   front end) wired as Aspire does.

@@ -6907,6 +6907,12 @@ export interface SyncSourcesResult {
   configured: string[];
 }
 
+export type SystemHasEntriesInput = { [key: string]: never };
+
+export interface SystemHasEntriesResult {
+  hasEntries: boolean;
+}
+
 export type SystemResetInput = { [key: string]: never };
 
 export interface SystemResetResult {
@@ -7949,6 +7955,8 @@ export interface AuthoringOperations {
   "sync.push": { input: SyncPushInput; result: SyncPushResult };
   /** The environments this one has synced from: each source's environment, the cursor in its change feed applied so far, and the sync changeset being written or waiting for approval; and the sources configured for sync pull. */
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };
+  /** Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database. */
+  "system.hasEntries": { input: SystemHasEntriesInput; result: SystemHasEntriesResult };
   /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run. */
   "system.reset": { input: SystemResetInput; result: SystemResetResult };
   /** The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50). */
@@ -8109,6 +8117,7 @@ export const AUTHORING_ROUTES = {
   "sync.pull": { method: "POST", path: "sync/pull", params: [], status: 200, dryRun: true, file: false },
   "sync.push": { method: "POST", path: "sync/push", params: [], status: 200, dryRun: true, file: false },
   "sync.sources": { method: "GET", path: "sync/sources", params: [], status: 200, dryRun: false, file: false },
+  "system.hasEntries": { method: "GET", path: "system/has-entries", params: [], status: 200, dryRun: false, file: false },
   "system.reset": { method: "POST", path: "system/reset", params: [], status: 200, dryRun: true, file: false },
   "system.status": { method: "GET", path: "status", params: [], status: 200, dryRun: false, file: false },
   "tokens.create": { method: "POST", path: "tokens", params: [], status: 201, dryRun: true, file: false },

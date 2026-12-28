@@ -695,6 +695,8 @@ limits narrow the role it gives:
   a page out of it.
 - **No escalation.** Giving a grant needs `roles.manage`, every permission the role grants, and a grant of your own
   that covers those permissions with limits no narrower than the new grant's.
+- **Whether the database has any entry** (`system.hasEntries`) is told to whoever has `content:write`, whatever site
+  limits apply, because seeding depends on it.
 - **One check.** The executor's policy decides limits, from one function over the entry's place in the layer; every
   authoring path that writes or decides goes through it (the research's advisories were endpoints that checked the
   section and not the page). `access.mine` reports the limits in the shape it already has. The property suite runs

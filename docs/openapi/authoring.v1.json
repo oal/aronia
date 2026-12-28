@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:9b3a1ce9258533466dfa58ec7d4eef0e19b71e1633c1df1f48a62760bd45cf3a"
+    "x-aronia-catalog-hash": "sha256:014c2b848777431b1606b1c4eb4b7bc9f86220c68afc1c8e022b3c40d24fd8ac"
   },
   "servers": [
     {
@@ -11146,6 +11146,55 @@
         "x-aronia-examples": [
           {
             "summary": "Every sync source",
+            "value": {}
+          }
+        ]
+      }
+    },
+    "/system/has-entries": {
+      "get": {
+        "operationId": "system.hasEntries",
+        "summary": "Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.",
+        "tags": [
+          "system"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHasEntriesResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [],
+        "x-aronia-examples": [
+          {
+            "summary": "Whether the database has entries",
             "value": {}
           }
         ]
@@ -49169,6 +49218,21 @@
         "required": [
           "items",
           "configured"
+        ]
+      },
+      "SystemHasEntriesInput": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SystemHasEntriesResult": {
+        "type": "object",
+        "properties": {
+          "hasEntries": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hasEntries"
         ]
       },
       "SystemResetInput": {
