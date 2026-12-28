@@ -25,7 +25,7 @@ internal static class DevCommand
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
         var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
-        var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
+        var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan when the host is ready (an empty database stays empty)." };
         var reset = new Option<bool>("--reset")
         {
             Description = "Start from an empty database (losing all content, local users, passkeys and API tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; elsewhere it stops with what will be lost and needs --confirm with the token a first call returns.",
@@ -38,7 +38,7 @@ internal static class DevCommand
         };
         var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
         var command = new Command("dev",
-            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
+            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed when the database is empty, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
         {
             noWeb, noSeed, reset, dryRun, confirm, pgPort,
         };
@@ -925,7 +925,8 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Applies the seed plan. A plan that fails is printed and aronia dev goes on (the host and front end keep running),
+    /// Applies the seed plan on an empty database and skips a nonempty one, which keeps its content; returns whether
+    /// the plan was applied. A plan that fails is printed and aronia dev goes on (the host and front end keep running),
     /// so the plan can be fixed and applied with <c>aronia seed</c>.
     /// </summary>
     internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, CancellationToken cancellationToken)
@@ -934,6 +935,12 @@ internal static class DevCommand
         {
             var connection = Connection.Open(context, log, baseUrl, agent: false);
             connection.Client.Token = token;
+            var (entries, empty) = await PlanCommands.EntryCountAsync(connection, cancellationToken).ConfigureAwait(false);
+            if (!empty)
+            {
+                log.Note($"Seed: skipped, the database has {entries} {(entries == 1 ? "entry" : "entries")}; apply the seed plan with {Invocation.Prefix} seed.");
+                return false;
+            }
             var plan = PlanFile.Read(context, seedPlan);
             await PlanAssets.UploadAsync(connection, plan, cancellationToken).ConfigureAwait(false);
             var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan },
@@ -950,7 +957,7 @@ internal static class DevCommand
         {
             var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
             log.Note($"Seed: {context.Display(seedPlan)} failed: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
-            log.Note($"Seed: the rest keeps running; fix the plan and apply it with {Invocation.Prefix} seed.");
+            log.Note($"Seed: the rest keeps running; fix the plan and run {Invocation.Prefix} seed.");
             return false;
         }
     }

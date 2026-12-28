@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:98bfab5df4e16500b2f8cb98a678f673e8734565f668fe1c2daacf23217a3202"
+    "x-aronia-catalog-hash": "sha256:18d838317eeb9d38121aa77ac398b8df8e2a1c482d0790112ae4fcd074908001"
   },
   "servers": [
     {
@@ -10734,6 +10734,55 @@
         "x-aronia-examples": [
           {
             "summary": "Every sync source",
+            "value": {}
+          }
+        ]
+      }
+    },
+    "/system/entry-count": {
+      "get": {
+        "operationId": "system.entryCount",
+        "summary": "Whether the database is empty: how many entries it holds, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included), and empty when there are none. aronia dev and aronia seed --if-empty read it to seed only an empty database.",
+        "tags": [
+          "system"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemEntryCountResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [],
+        "x-aronia-examples": [
+          {
+            "summary": "Count the database's entries",
             "value": {}
           }
         ]
@@ -46504,6 +46553,25 @@
         "required": [
           "items",
           "configured"
+        ]
+      },
+      "SystemEntryCountInput": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SystemEntryCountResult": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "integer"
+          },
+          "empty": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries",
+          "empty"
         ]
       },
       "SystemResetInput": {

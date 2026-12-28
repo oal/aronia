@@ -35,6 +35,25 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GetSystemStatus : IOperation<SystemStatus>;
 
+[Operation("system.entryCount", Effect = Effect.Read, Scope = Scopes.ContentWrite,
+    Summary = "Whether the database is empty: how many entries it holds, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included), and empty when there are none. aronia dev and aronia seed --if-empty read it to seed only an empty database.")]
+[HttpEndpoint("GET", "system/entry-count")]
+[OperationExample("Count the database's entries", "{}")]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CountEntries : IOperation<EntryCountResult>;
+
+/// <summary>How many entries the database holds, and whether it is empty (<c>system.entryCount</c>).</summary>
+public sealed record EntryCountResult(long Entries, bool Empty);
+
+internal sealed class CountEntriesHandler : IOperationHandler<CountEntries, EntryCountResult>
+{
+    public async ValueTask<EntryCountResult> Handle(CountEntries op, OperationContext ctx, CancellationToken ct)
+    {
+        var (entries, _, _) = await ctx.Content.GetResetStateAsync(lockForReset: false, ct).ConfigureAwait(false);
+        return new EntryCountResult(entries, entries == 0);
+    }
+}
+
 /// <summary>The host's status (<c>system.status</c>).</summary>
 /// <param name="Scheduler">Whether this process runs the worker loops (scheduled publishing, runs, the search indexer).</param>
 /// <param name="Restored">

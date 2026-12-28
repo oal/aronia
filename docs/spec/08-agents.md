@@ -185,13 +185,13 @@ Aronia enforces every rule in the domain core.
 | Plans | `apply <plan> [--dry-run] [--no-publish] [--title <text>] [--description <text>]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
-| Dev | `dev`, `doctor`, `seed [--no-publish] [--title <text>] [--description <text>]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
+| Dev | `dev`, `doctor`, `seed [--no-publish] [--if-empty] [--title <text>] [--description <text>]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
 | Access | `login`, `logout`, `token create`, `users`, `roles`, `connections`, `clients` |
 
 - **Built (M5-B):** `codegen` ([07 Frontend](07-frontend.md#codegen)); `get` (with `--select`, `--path`, `--full`),
   `find` (over `entries.find`), `refs`, `types`, `type`, `whoami`; `create`, `set`, `move`, `locale add`, `delete`,
   `restore`, `publish`, `unpublish`; `cs new|ls|show|diff|use|add|validate|schedule|unschedule|publish|abandon|preview`;
-  `apply`, `export`; `schema status|plan|apply`; `doctor`, `seed`, `reset`, `skill install|print`, `mcp`, `op`, `ops`;
+  `apply`, `export`; `schema status|plan|apply`; `doctor`, `seed [--if-empty]`, `reset`, `skill install|print`, `mcp`, `op`, `ops`;
   `login`, `logout`, `token create|ls|revoke`; M6-A added `upload <file>` (streams a file to `uploads.create` unless
   the host has its bytes: `uploads.get`), `jobs ls|show|run` and `webhooks ls|test|deliveries`; the v0 gap phase added
   `history <ref> [<version>]` (`entries.versions`, or `entries.getVersion` for one), `checkpoint <ref> [--note]`
@@ -836,7 +836,9 @@ publish: true
   host's to judge when the plan is applied. The result names the keys `added` and `removed` and the `texts` rewritten. The YAML writer puts a
   short mapping or list of scalars or short mappings on one line (`{ $key: front }`, `[{ $key: a }, { $key: b }]`),
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
-  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's (Halvard Outdoor's site, in en
+  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); `aronia seed --if-empty` applies it only when
+  the database has no entries (`system.entryCount`), skips a database with any with `skipped: true` in JSON and names
+  `aronia seed` for applying it later. The sample's (Halvard Outdoor's site, in en
   and nb) seeds its pages, the journal's articles with their fact boxes, sections and lead images (`$asset`), authors,
   tags, settings, the `main` and `footer` menus and redirects, with bodies as the document format, as Markdown from
   `@texts` (its internal links as key links) and with directives for components, and the E2E script seeds through it. `--no-publish` on

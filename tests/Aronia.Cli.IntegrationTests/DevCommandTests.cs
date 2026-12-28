@@ -40,8 +40,54 @@ public sealed class DevCommandTests
         Assert.False(applied);
         Assert.Contains("Seed: plan.yaml failed: ", stderr.ToString(), StringComparison.Ordinal);
         Assert.Contains("noSuchField", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("aronia seed", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("fix the plan and run aronia seed", stderr.ToString(), StringComparison.Ordinal);
         Assert.Equal("", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Dev_seeds_an_empty_database_and_skips_a_nonempty_one_keeping_the_edit()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+        var log = CliOutput.Log(context);
+        var plan = Repo.PathOf("samples", "seed", "plan.yaml");
+
+        Assert.True(await DevCommand.SeedAsync(context, log, "http://localhost", AroniaTestHost.DevelopmentToken, plan, TestContext.Current.CancellationToken));
+        Assert.Contains("Seed: ", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains(" applied ", stderr.ToString(), StringComparison.Ordinal);
+
+        var root = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
+        var rootId = Guid.Parse((string)root["entry"]!["id"]!);
+        await host.ExecuteAsync(new Operations.Entries.UpdateEntry
+        {
+            Entry = new Aronia.Content.EntryRef(rootId), Target = "shared", Set = new JsonObject { ["heading"] = "Edited locally" },
+        });
+        await host.PublishAsync(rootId);
+
+        using var secondOut = new StringWriter();
+        using var secondErr = new StringWriter();
+        var secondContext = cli.CreateContext(secondOut, secondErr);
+        Assert.False(await DevCommand.SeedAsync(secondContext, CliOutput.Log(secondContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            TestContext.Current.CancellationToken));
+        Assert.Contains("Seed: skipped", secondErr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("aronia seed", secondErr.ToString(), StringComparison.Ordinal);
+        var resolved = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Edited locally", (string?)resolved["entry"]!["fields"]!["heading"]);
+        Assert.Equal("", secondOut.ToString());
+
+        // After a reset the database is empty again, so the seed applies as on a first start.
+        await host.ExecuteAsync(new Operations.ResetContent());
+        using var thirdOut = new StringWriter();
+        using var thirdErr = new StringWriter();
+        var thirdContext = cli.CreateContext(thirdOut, thirdErr);
+        Assert.True(await DevCommand.SeedAsync(thirdContext, CliOutput.Log(thirdContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            TestContext.Current.CancellationToken));
+        var seeded = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Halvard Outdoor", (string?)seeded["entry"]!["fields"]!["heading"]);
     }
 
     [Fact]

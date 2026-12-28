@@ -12,7 +12,7 @@ public sealed class AroniaResourceOptions
     /// <summary>The Postgres image tag. Aronia needs PostgreSQL 18 or later. Default <c>18</c>.</summary>
     public string PostgresTag { get; set; } = "18";
 
-    /// <summary>Apply the seed plan (<c>aronia seed</c>) once the host is ready. Default true; the seed is idempotent.</summary>
+    /// <summary>Apply the seed plan (<c>aronia seed --if-empty</c>) once the host is ready when the database is empty. Default true; after the first start, <c>aronia seed</c> applies it again.</summary>
     public bool Seed { get; set; } = true;
 
     /// <summary>Run <c>aronia codegen --watch</c>, so a change to the model reaches the front end's types. Default true.</summary>
@@ -85,8 +85,8 @@ public static class AroniaResourceExtensions
     /// aronia.json's <c>dev.storage</c> is <c>sqlite</c>, as the host opens its file itself), the
     /// project with a generated development token (<c>Aronia:Authoring:DevelopmentToken</c>) and asset URLs on its own
     /// endpoint (<c>Aronia:Media:BaseUrl</c>), ready when <c>/health/ready</c> answers; then <c>dotnet tool restore</c>,
-    /// <c>aronia seed</c> once the host is ready (idempotent, so every start repairs the seed content) and
-    /// <c>aronia codegen --watch</c>, from the project root. The host listens on the port of aronia.json's
+    /// <c>aronia seed --if-empty</c> once the host is ready (only an empty database is seeded; <c>aronia seed</c> applies
+    /// the plan again when asked) and <c>aronia codegen --watch</c>, from the project root. The host listens on the port of aronia.json's
     /// <c>environments.local.url</c>, as under <c>aronia dev</c>, whatever its launch profile says.
     /// </summary>
     public static AroniaResources AddAronia<TProject>(this IDistributedApplicationBuilder builder, string name = "cms", AroniaResourceOptions? options = null)
@@ -131,7 +131,7 @@ public static class AroniaResourceExtensions
             string[] prefix = options.Cli is null ? ["aronia"] : [];
             if (options.Seed)
             {
-                var seed = builder.AddExecutable($"{name}-seed", command, root, [.. prefix, "seed"])
+                var seed = builder.AddExecutable($"{name}-seed", command, root, [.. prefix, "seed", "--if-empty"])
                     .WithEnvironment("ARONIA_ENV", resources.Endpoint)
                     .WithEnvironment("ARONIA_TOKEN", resources.DevelopmentTokenValue)
                     .WithEnvironment("ARONIA_AGENT", "0")

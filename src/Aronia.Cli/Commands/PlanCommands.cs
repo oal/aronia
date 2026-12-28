@@ -255,19 +255,46 @@ internal static class PlanCommands
         var noPublish = NoPublish();
         var title = Title();
         var description = Description();
-        var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.")
+        var ifEmpty = new Option<bool>("--if-empty")
         {
-            files, skipRefused, noPublish, title, description,
+            Description = "Apply the seed plan only when the database has no entries (system.entryCount): skip when it has any, deleted entries included, and print that with skipped: true in JSON. The AppHost runs the seed with it.",
+        };
+        var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted. With --if-empty it skips a database that already has any entries.")
+        {
+            files, skipRefused, noPublish, title, description, ifEmpty,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
+            if (parse.GetValue(ifEmpty))
+            {
+                var (entries, empty) = await EntryCountAsync(connection, ct).ConfigureAwait(false);
+                if (!empty)
+                {
+                    return Exec.Print(output(), new JsonObject
+                    {
+                        ["skipped"] = true,
+                        ["reason"] = "notEmpty",
+                        ["entries"] = entries,
+                    }, text: $"Seed skipped: the database has {entries} {(entries == 1 ? "entry" : "entries")}; apply the seed plan with {Invocation.Prefix} seed.");
+                }
+            }
             var path = SeedPath(connection);
             var document = Named(WithoutPublish(PlanFile.Read(context, path, parse.GetValue(files)), parse.GetValue(noPublish)),
                 parse.GetValue(title), parse.GetValue(description));
             return await ApplyAsync(connection, document, write.From(parse), parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>
+    /// The database's entry count and whether it is empty, read through <c>system.entryCount</c>: the one check
+    /// <c>aronia dev</c> and <c>aronia seed --if-empty</c> use, whatever the caller's rights.
+    /// </summary>
+    internal static async Task<(long Entries, bool Empty)> EntryCountAsync(Connection connection, CancellationToken ct)
+    {
+        var data = (await Exec.RunAsync(connection, "system.entryCount", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
+        return ((long?)data?["entries"] ?? 0, (bool?)data?["empty"] == true);
     }
 
     private static Option<string?> Files() => new("--files")

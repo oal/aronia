@@ -172,6 +172,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Operations.Entries.EntryEventList))]
 [JsonSerializable(typeof(Aronia.Operations.GetSystemStatus))]
 [JsonSerializable(typeof(Aronia.Operations.SystemStatus))]
+[JsonSerializable(typeof(Aronia.Operations.CountEntries))]
+[JsonSerializable(typeof(Aronia.Operations.EntryCountResult))]
 [JsonSerializable(typeof(Aronia.Operations.AdoptEnvironment))]
 [JsonSerializable(typeof(Aronia.Operations.EnvironmentView))]
 [JsonSerializable(typeof(Aronia.Operations.EnvironmentAdoptedPayload))]
