@@ -5,23 +5,38 @@ import { libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import type { PanelTab } from "../model/panel.js";
 import { AssistantProvider } from "../assistant/AssistantProvider.js";
+import { useWaiting } from "../pages/today/reads.js";
 import { FramePanel } from "./FramePanel.js";
 import type { SectionPath } from "./sections.js";
 
-function PanelAt({ path, tab, assistant, owner }: { path: string; tab: PanelTab; assistant: boolean; owner: SectionPath | null }) {
+function PanelAt(props: PanelArgs) {
+  return (
+    <StoryRouter path={props.path}>
+      <AssistantProvider initial={{ open: props.tab === "assistant" }}>
+        <Inside {...props} />
+      </AssistantProvider>
+    </StoryRouter>
+  );
+}
+
+interface PanelArgs {
+  path: string;
+  tab: PanelTab;
+  assistant: boolean;
+  owner: SectionPath | null;
+}
+
+function Inside({ tab, assistant, owner }: PanelArgs) {
+  const waiting = useWaiting(true);
   const [shown, setShown] = useState(tab);
   const tabs: PanelTab[] = assistant ? ["site", "today", "assistant"] : ["site", "today"];
   const nothing = () => undefined;
   return (
-    <StoryRouter path={path}>
-      <AssistantProvider initial={{ open: tab === "assistant" }}>
-        <div className="app" data-panel="open">
-          <div className="app-body">
-            <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, restore: nothing, lend: nothing }} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} slotRef={() => null} />
-          </div>
-        </div>
-      </AssistantProvider>
-    </StoryRouter>
+    <div className="app" data-panel="open">
+      <div className="app-body">
+        <FramePanel panel={{ open: true, beside: true, tab: shown, tabs, setOpen: nothing, select: setShown, restore: nothing, lend: nothing }} waiting={waiting} owner={owner} onClose={nothing} onPick={nothing} find={{ asked: 0, back: () => false, done: nothing, left: nothing }} slotRef={() => null} />
+      </div>
+    </div>
   );
 }
 

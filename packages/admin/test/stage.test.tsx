@@ -481,9 +481,116 @@ describe("the drawer", () => {
   });
 });
 
+/** There is no layout here: the bar is as wide as it is told. */
+function barWidth(px: number) {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("bar") ? px : 0;
+  });
+}
+
+describe("on a phone", () => {
+  beforeEach(() => {
+    size(390);
+    barWidth(390);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openOnPhone() {
+    const { router } = renderAt(`/admin/entries/${ID}?locale=en`, host(), { previewUrl: PREVIEW });
+    await screen.findByTestId("entry-editor");
+    await screen.findByTestId("editor-publish");
+    return router;
+  }
+
+  it("has one button for the modes, and the rest in the menu, each list with a way back", async () => {
+    await openOnPhone();
+    expect(screen.queryByTestId("editor-drawer-toggle")).toBeNull();
+    expect(screen.queryByTestId("locale-switcher")).toBeNull();
+    const edit = screen.getByTestId("editor-mode-edit");
+    expect(edit.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(edit);
+    await waitFor(() => expect(modeOf()).toBe("edit"));
+    expect(edit.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(edit);
+    await waitFor(() => expect(modeOf()).toBe("browse"));
+
+    await fromMenu("editor-more", "locale-switcher");
+    expect(await screen.findByTestId("bar-menu-back")).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Norwegian/ })).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByTestId("bar-menu-back")));
+    expect(screen.getByTestId("editor-menu-mode-translate")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByTestId("editor-menu-mode-translate")));
+    await waitFor(() => expect(modeOf()).toBe("translate"));
+    expect(screen.getByTestId("editor-mode-translate").textContent).toBe("Translate");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("opens All fields from the menu, keeps it and what is typed past the breakpoint, and gives the focus to the menu's button", async () => {
+    await openOnPhone();
+    await fromMenu("editor-more", "editor-drawer-toggle");
+    await waitFor(() => expect(drawer().hidden).toBe(false));
+    const heading = document.querySelector<HTMLInputElement>('form [data-path="heading"] input')!;
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Half typed" } });
+    size(1440);
+    size(390);
+    expect(document.querySelector('form [data-path="heading"] input')).toBe(heading);
+    expect(heading.value).toBe("Half typed");
+    expect(document.activeElement).toBe(heading);
+    expect(drawer().hidden).toBe(false);
+    // Open, it is closed by its own button alone.
+    fireEvent.click(screen.getByTestId("editor-more"));
+    expect(within(await screen.findByRole("menu")).queryByTestId("editor-drawer-toggle")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.click(screen.getByTestId("editor-drawer-close"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("editor-more")));
+  });
+
+  it("tells the frame how much the on-screen keyboard covers", async () => {
+    const real = window.visualViewport;
+    const view = Object.assign(new EventTarget(), { height: 900, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: view });
+    try {
+      await openOnPhone();
+      const root = document.documentElement;
+      expect(root.dataset["keyboard"]).toBeUndefined();
+      act(() => {
+        view.height = 580;
+        view.dispatchEvent(new Event("resize"));
+      });
+      expect(root.style.getPropertyValue("--keyboard")).toBe("320px");
+      expect(root.dataset["keyboard"]).toBe("");
+      // iOS moves the view down to the input: less is covered under it, or nothing, and the keyboard is still up.
+      for (const [top, under] of [[240, "80px"], [320, "0px"]] as const) {
+        act(() => {
+          view.offsetTop = top;
+          view.dispatchEvent(new Event("scroll"));
+        });
+        expect(root.dataset["keyboard"]).toBe("");
+        expect(root.style.getPropertyValue("--keyboard")).toBe(under);
+        expect(root.style.getPropertyValue("--visible-top")).toBe(`${top}px`);
+      }
+      // Pinched in, the view is lower than the window with no keyboard.
+      act(() => Object.assign(view, { height: 450, width: 195, scale: 2, offsetTop: 100 }).dispatchEvent(new Event("resize")));
+      expect(root.dataset["keyboard"]).toBeUndefined();
+      Object.assign(view, { width: 390, scale: 1, offsetTop: 0 });
+      // A browser's own bar coming and going isn't a keyboard.
+      act(() => {
+        view.height = 840;
+        view.dispatchEvent(new Event("resize"));
+      });
+      expect(root.dataset["keyboard"]).toBeUndefined();
+      expect(root.style.getPropertyValue("--keyboard")).toBe("");
+    } finally {
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: real });
+    }
+  });
+});
+
 describe("the bar", () => {
   it("lays itself out by its width in the text's size", () => {
-    expect([1440, 1408, 1407, 1120, 1119, 830, 820, 390, 288, 287].map((px) => barSize(px / 16))).toEqual(["wide", "wide", "medium", "medium", "rows", "rows", "phone", "phone", "phone", "tight"]);
+    expect([1440, 1408, 1407, 1120, 1119, 830, 820, 608, 607, 390, 368, 367, 320, 288, 287].map((px) => barSize(px / 16))).toEqual(["wide", "wide", "medium", "medium", "rows", "rows", "small", "small", "phone", "phone", "phone", "narrow", "narrow", "narrow", "tight"]);
+    expect(barSize(932 / 16, true), "a phone on its side has one row").toBe("small");
   });
 
   it("offers Publish for changes, says there is nothing to publish without, and goes to what stops it", async () => {

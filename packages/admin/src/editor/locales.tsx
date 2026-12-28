@@ -56,14 +56,70 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
   });
 }
 
-/** The header's locale switcher: go to another variant, or add a missing one. */
-export function LocaleSwitcher({ target, statuses, canAdd, onAdd }: { target: EditorTarget; statuses: readonly LocaleStatus[]; canAdd: boolean; onAdd: (locale: string) => void }) {
+export interface LocaleSwitcherProps {
+  target: EditorTarget;
+  statuses: readonly LocaleStatus[];
+  canAdd: boolean;
+  onAdd: (locale: string) => void;
+}
+
+/** The switcher's items, also in a phone's "…" menu: go to another variant, or add a missing one. */
+export function LocaleItems({ target, statuses, canAdd, onAdd }: LocaleSwitcherProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const navigate = useNavigate();
   const current = target.locale ?? "";
   const present = statuses.filter((s) => s.status !== null);
   const missing = statuses.filter((s) => s.status === null);
+  const go = (locale: string) => {
+    if (locale !== current) void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(target.changeset ? { changeset: target.changeset } : {}) } });
+  };
+  return (
+    <>
+      <MenuSection className="menu-section">
+        <Header className="menu-header">
+          <span className="menu-header-name">{t("locales.languages")}</span>
+        </Header>
+        {present.map((s) => (
+          <MenuItem key={s.locale} id={`go:${s.locale}`} onAction={() => go(s.locale)} className="menu-item" textValue={i18n.languageName(s.locale)}>
+            <Icon name={s.locale === current ? "check" : "globe"} />
+            <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
+            {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
+          </MenuItem>
+        ))}
+      </MenuSection>
+      {missing.length > 0 ? (
+        <>
+          <Separator className="menu-separator" />
+          <MenuSection className="menu-section">
+            <Header className="menu-header">
+              <span className="menu-header-name">{t("locales.missing")}</span>
+            </Header>
+            {missing.map((s) => (
+              <MenuItem
+                key={s.locale}
+                id={`add:${s.locale}`}
+                onAction={() => onAdd(s.locale)}
+                className="menu-item"
+                textValue={t("locales.add", { language: i18n.languageName(s.locale) })}
+                isDisabled={!canAdd}
+              >
+                <Icon name="plus" />
+                <span className="menu-item-text">{t("locales.add", { language: i18n.languageName(s.locale) })}</span>
+              </MenuItem>
+            ))}
+          </MenuSection>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** The bar's locale switcher. */
+export function LocaleSwitcher(props: LocaleSwitcherProps) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const current = props.target.locale ?? "";
   return (
     <MenuTrigger>
       <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={t("locales.switcher", { language: i18n.languageName(current) })}>
@@ -72,50 +128,8 @@ export function LocaleSwitcher({ target, statuses, canAdd, onAdd }: { target: Ed
         <Icon name="chevronDown" className="locale-chevron" />
       </AriaButton>
       <Popover className="popover menu-popover" placement="bottom start" offset={6}>
-        <Menu
-          className="menu locale-menu"
-          aria-label={t("locales.menu")}
-          onAction={(key) => {
-            const [kind, locale] = String(key).split(":") as [string, string];
-            if (kind === "add") onAdd(locale);
-            else if (locale !== current)
-              void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(target.changeset ? { changeset: target.changeset } : {}) } });
-          }}
-        >
-          <MenuSection className="menu-section">
-            <Header className="menu-header">
-              <span className="menu-header-name">{t("locales.languages")}</span>
-            </Header>
-            {present.map((s) => (
-              <MenuItem key={s.locale} id={`go:${s.locale}`} className="menu-item" textValue={i18n.languageName(s.locale)}>
-                <Icon name={s.locale === current ? "check" : "globe"} />
-                <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
-                {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
-              </MenuItem>
-            ))}
-          </MenuSection>
-          {missing.length > 0 ? (
-            <>
-              <Separator className="menu-separator" />
-              <MenuSection className="menu-section">
-                <Header className="menu-header">
-                  <span className="menu-header-name">{t("locales.missing")}</span>
-                </Header>
-                {missing.map((s) => (
-                  <MenuItem
-                    key={s.locale}
-                    id={`add:${s.locale}`}
-                    className="menu-item"
-                    textValue={t("locales.add", { language: i18n.languageName(s.locale) })}
-                    isDisabled={!canAdd}
-                  >
-                    <Icon name="plus" />
-                    <span className="menu-item-text">{t("locales.add", { language: i18n.languageName(s.locale) })}</span>
-                  </MenuItem>
-                ))}
-              </MenuSection>
-            </>
-          ) : null}
+        <Menu className="menu locale-menu" aria-label={t("locales.menu")}>
+          <LocaleItems {...props} />
         </Menu>
       </Popover>
     </MenuTrigger>

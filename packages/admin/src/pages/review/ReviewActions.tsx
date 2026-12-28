@@ -4,10 +4,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Separator } from "react-aria-components";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem } from "../../api.js";
 import { useApp, useHasPreview, useWorkingIn, type ChangesetRecord } from "../../app.js";
-import { Icon, type IconName } from "../../components/icons.js";
+import { BarMenu, type BarMenuItem, type BarMenuPage } from "../../components/BarMenu.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField } from "../../components/ui.js";
@@ -49,19 +49,16 @@ export interface ReviewActionsProps {
   onEdit: (() => void) | null;
   /** The second action has no room of its own: it is in the menu. */
   narrow: boolean;
+  /** On a phone: how the pages are shown, in the menu. */
+  pages: readonly BarMenuPage[];
 }
 
-interface Item {
-  id: string;
+interface Item extends BarMenuItem {
   testId: string;
-  label: string;
-  icon: IconName;
-  disabled?: boolean;
-  danger?: boolean;
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -121,33 +118,14 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   if (previewable) first.push({ id: "preview", testId: "changeset-preview", label: preview.isPending ? t("review.preview.opening") : t("review.preview.open"), icon: "preview", disabled: preview.isPending, act: () => preview.mutate() });
   if (offers.workIn && workingIn !== view.id) first.push({ id: "workIn", testId: "manage-work-in", label: t("manage.workIn"), icon: "changesets", act: () => void setChangeset(view.id) });
   if (offers.edit) first.push({ id: "edit", testId: "manage-edit", label: t("manage.edit"), icon: "settings", act: () => onDialog("edit") });
-  const last: Item[] = offers.abandon ? [{ id: "abandon", testId: "manage-abandon", label: t("manage.abandon"), icon: "trash", danger: true, act: () => onDialog("abandon") }] : [];
+  const last: Item[] = offers.abandon ? [{ id: "abandon", testId: "manage-abandon", label: t("manage.abandon"), icon: "trash", danger: true, apart: true, act: () => onDialog("abandon") }] : [];
   const all = [...first, ...last];
-  const row = (item: Item) => (
-    <MenuItem key={item.id} id={item.id} className={`menu-item${item.danger ? " menu-item-danger" : ""}`} textValue={item.label} isDisabled={item.disabled ?? false} data-testid={item.testId}>
-      <Icon name={item.icon} />
-      {item.label}
-    </MenuItem>
-  );
   const main = lead.main === null ? null : steps[lead.main];
   const second = beside === null ? null : steps[beside];
   const when = view.state === "scheduled" && view.publishAt ? t("changesets.publishesAt", { when: formatInZone(view.publishAt, browserZone(), i18n.lang) }) : null;
   return (
     <>
-      {all.length > 0 ? (
-        <MenuTrigger>
-          <AriaButton className="bar-button bar-icon-button" aria-label={t("discard.more")} data-testid="review-more">
-            <Icon name="more" />
-          </AriaButton>
-          <Popover className="popover menu-popover" placement="top end" offset={8}>
-            <Menu className="menu" aria-label={t("discard.more")} onAction={(key) => all.find((item) => item.id === key)?.act()}>
-              {first.map(row)}
-              {first.length > 0 && last.length > 0 ? <Separator className="menu-separator" /> : null}
-              {last.map(row)}
-            </Menu>
-          </Popover>
-        </MenuTrigger>
-      ) : null}
+      <BarMenu testId="review-more" items={all} pages={pages} onAction={(id) => all.find((item) => item.id === id)?.act()} />
       {lead.says ? (
         <span className="review-says" data-testid="review-says">
           {when ?? t(lead.says)}
