@@ -255,19 +255,45 @@ internal static class PlanCommands
         var noPublish = NoPublish();
         var title = Title();
         var description = Description();
-        var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.")
+        var ifEmpty = new Option<bool>("--if-empty")
         {
-            files, skipRefused, noPublish, title, description,
+            Description = "Apply the seed plan only when the database has no entries (system.hasEntries): skip when it has any, deleted entries included, and print { \"seeded\": false, \"reason\": \"hasEntries\" } in JSON. The AppHost runs the seed with it.",
+        };
+        var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted. With --if-empty it skips a database that already has any entries.")
+        {
+            files, skipRefused, noPublish, title, description, ifEmpty,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
+            if (parse.GetValue(ifEmpty) && await HasEntriesAsync(connection, ct).ConfigureAwait(false))
+            {
+                return Exec.Print(output(), new JsonObject
+                {
+                    ["seeded"] = false,
+                    ["reason"] = "hasEntries",
+                }, text: $"Seed skipped: the database has entries; apply the seed plan with {Invocation.Prefix} seed.");
+            }
             var path = SeedPath(connection);
             var document = Named(WithoutPublish(PlanFile.Read(context, path, parse.GetValue(files)), parse.GetValue(noPublish)),
                 parse.GetValue(title), parse.GetValue(description));
             return await ApplyAsync(connection, document, write.From(parse), parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>
+    /// Whether the database has any entry, read through <c>system.hasEntries</c>: the one check <c>aronia dev</c> and
+    /// <c>aronia seed --if-empty</c> use, whatever the caller's rights.
+    /// </summary>
+    internal static async Task<bool> HasEntriesAsync(Connection connection, CancellationToken ct)
+    {
+        var data = (await Exec.RunAsync(connection, "system.hasEntries", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
+        if (data?["hasEntries"] is JsonValue value && value.TryGetValue<bool>(out var hasEntries))
+        {
+            return hasEntries;
+        }
+        throw new CliProblemException(new CliProblem("internal", "badResponse", "The host's answer to system.hasEntries has no hasEntries."));
     }
 
     private static Option<string?> Files() => new("--files")

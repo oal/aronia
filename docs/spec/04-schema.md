@@ -287,7 +287,12 @@ public sealed partial class SiteModel : IContentModel;
   where X is exactly the field's own type: `default(int)` on an `int?` field holds 0, not null, and is refused. A `Slug`
   without an initializer is `""` on both sides. `[Default(…)]` must agree with the initializer or with the value a new
   instance has without one, and on a site's own type it must agree with a constant initializer (constant collections
-  included) or with the C# default when there is no initializer. An enum
+  included) or with the C# default when there is no initializer. A redeclared field whose getter returns its own backing
+  field also compares an inherited `[Default]`; one whose getter returns only `base.X` takes the base declaration's default
+  by the same rules, ignores its initializer, and compares its own `[Default]` with that default when the base's was read;
+  any other getter takes only its own `[Default]` unchecked, is `ARN0045` without one, and keeps the base's default for a
+  plain object, `Refs`, `Components` or rich text. A redeclared field without source keeps its effective `[Default]`, else
+  what a non-redeclared field records. An enum
   with no member of value 0 must be required, nullable or marked `[Default]`. For each type that holds fields and each
   of its bases from the package, the build requires only the parameterless constructor the compiler makes, judged by
   `IsImplicitlyDeclared` (a record's compiler-made copy constructor aside). Every declared instance constructor and
@@ -358,8 +363,8 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-There are three layers, all in C#. Each runs in the domain core, so every surface enforces them. Layers 1 and 2
-are built; layer 3 is not built yet ([12](12-roadmap.md#after-v1)).
+All three layers are in the domain core, so every surface enforces them; layers 1 and 2 are built, 3 is not
+([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
@@ -367,31 +372,22 @@ are built; layer 3 is not built yet ([12](12-roadmap.md#after-v1)).
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
    - the nullability rules above.
 2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
-   from a DI scope created for each publish validation (only when a check runs). A check runs synchronously in the
-   publish's transaction, without a database session, on the typed values that will be live, after the core's own
-   checks: once for each language the publish makes live, or once with `ValidationContext.Locale` null for a type
-   without localized fields. It gets the operation's cancellation token; a cancelled operation stops the check, while
-   an `OperationCanceledException` from a check on an operation that isn't cancelled is a throwing check. It returns
-   problems with a JSON Pointer into the entry's fields, a `LocalizedText` title in English and Norwegian, and optional
-   detail and hint in English. A pointer that isn't in the entry's fields is reported on the entry itself (`/entry`).
-   Each problem is an ordinary validation problem of the entry, with reason `checkFailed`, and names the entry and the
-   language (none for a type without variants). Its error's `message` and the problem's `detail` and `hint` are English;
-   the error also carries the title in both languages (`title: { en, nb }`), which the admin shows in its UI language.
-   With one problem the problem's `detail` and `hint` are that problem's; with several they are null. A check yields at
-   most 100 problems per registered check and language; enumeration stops there. A check that throws refuses the
-   publish with an internal problem and is logged without the entry's values or the exception's message. A scheduled
-   changeset whose check throws is retried as an unexpected error, not failed at once, and after five attempts fails
-   with an internal problem that names no content.
-   - The typed values are read from the published fields with retired fields, and what is inside them, left out at
-     every level, so a retired stored value whose shape the generated type no longer reads doesn't fail the check; a
-     value that still can't be read refuses with an internal problem logged without content. Registering the same
-     validator for the same entry type twice does nothing, and a validator class registered under more than one entry
-     type that matches a concrete type runs once for that type.
-   - The check runs in every way to publish (direct, in a changeset, on schedule, by a plan and by sync) and
-     wherever publishing is validated ahead of time (`changesets.validate`, scheduling, dry runs and simulation
-     of scheduled changesets). It doesn't run on save; an unpublish, a change to an end time and publishing another
-     entry call no check for an entry not being published. A language the publish doesn't make live isn't checked; a
-     type without variants is checked once, not once per language. Checks across entries aren't part of it; they need
+   from a DI scope per publish validation. A check runs synchronously in the publish's transaction,
+   without a database session, on the typed live values after the core's checks: per live language, or once with
+   `ValidationContext.Locale` null without localized fields. It gets the cancellation token, which stops it; an
+   `OperationCanceledException` uncancelled is a throw. Problems have a field pointer (else `/entry`), a
+   `LocalizedText` title (English and Norwegian), optional English detail and hint, reason `checkFailed`, and name the
+   entry and language (none without variants); at most 100 per check and language. Error `message`, problem
+   `detail` and `hint` are English; the error also carries `title: { en, nb }`, which the admin shows in its UI
+   language. One problem's detail/hint are its own; several leave them null. A throw refuses internally,
+   logged without values or exception text; a scheduled changeset retries it, then fails after five attempts with an
+   internal problem naming no content.
+   - Typed values omit retired fields, and what is inside them, at every level; anything unreadable is internal,
+     logged without content. Repeating a validator for the same entry type does nothing; one class registered for
+     several matching entry types runs once per concrete type.
+   - A check runs on direct, changeset, scheduled, plan and sync publishes and whenever publishing is validated ahead
+     (`changesets.validate`, scheduling, dry runs, simulation), not on save, unpublish, end-time changes or another
+     entry. Languages not made live aren't checked; no-variant types are checked once. Checks across entries need
      `IChangesetValidator`.
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
@@ -940,8 +936,7 @@ module tools and tests use ([08 Agents](08-agents.md#typed-plans-in-c)). That ch
 and needs approval where the policy requires it, then publishes like any other. It is deterministic, so a dry run
 shows exactly what will change. A migration never mutates history and never bypasses validation.
 
-As built (M2-E): the id is the base class's constructor argument (an attribute would need reflection over the
-migration class). `migrations.run` (`POST migrations/{id}/run`, with `publish`) calls `Migrate` for every published entry
+`migrations.run` (`POST migrations/{id}/run`, with `publish`) calls `Migrate` for every published entry
 of the type (once per published variant for a type with localized fields; invariant fields are set from the first
 locale), writes the resulting `set` steps into the changeset `UUIDv5(migrations, id)` of kind `migration` through
 `plans.apply`, and publishes it when asked. A migration whose changeset published is recorded in `content_migrations`
@@ -1045,9 +1040,7 @@ and doesn't run again (`alreadyApplied`, naming its changeset only for an actor 
   `plan`, the approved hash: `aronia schema apply --plan <hash>`) runs only when an approval of the current plan's hash
   exists and its approver can still apply schema plans (checked again). Without one it is `refused`/`approvalRequired`
   (with `planHash` and `approvalPath`); when `plan` names another hash, or a plan from the same applied manifest was
-  approved but not this one, `conflict`/`approvalStale`. In development `allowDestructive` alone is enough. This replaced
-  M3's stand-in (the confirm token of a dry run), which replaced M2-E's `Aronia:Schema:AllowDestructive`; an agent
-  client still confirms `schema.apply` with its dry run's token (the confirmation policy, which is not a boundary). A host whose plan needs destructive
+  approved but not this one, `conflict`/`approvalStale`. In development `allowDestructive` alone is enough. A host whose plan needs destructive
   steps starts with the schema pending in every environment (reads work, writes are `unavailable`/`schemaPending`)
   until that apply. While it is pending, the Query API reads with the newest applied manifest (documents keep the
   shape they were stored in, and `Aronia-Schema` names that manifest), not with the code's manifest over data its plan
@@ -1205,11 +1198,14 @@ The generator reports model errors at compile time. Examples:
 | `ARN0042` | *Starting content*: the static `StartingContent` member isn't a property of type `StartingContent<T>` of the declaring type, or its chain uses something other than `.Set(field, value)` and `.Markdown(field, markdown)`, or `For<…>()` names another type; the selector isn't a member directly on the lambda's parameter; a collection has a spread element; a value doesn't convert implicitly to the field's own type; an expression isn't a constant (a method call, `DateTime.Now`, a variable); it is a reference, a `[Unique]` field, a page's `slug`, a singleton's `Key`, text over `MaxLength`/under `MinLength`, a number outside `[Range]`, an integer outside its range (int, or ±2^53 for long), a value of the wrong kind, too many items, a char, a component the field doesn't allow, Markdown over 200 000 characters, a computed or `[Retired]` field, a field the type doesn't have or is set twice, or more than 16 nesting levels; or it is on a component type that isn't standalone or on a plain object. Build time (the host's own compiled model is also checked once at startup, never a stored or applied manifest, [03](03-content-model.md#starting-content)) |
 | `ARN0043` | `[ContentModel]` has no `Include`, `Include` isn't a named type such as `typeof(T[])`, the included type or a containing type isn't public, its assembly has no `[assembly: ContentPackage]` attribute, or that package declares an invalid prefix |
 | `ARN0044` | *Content packages*: a checked package type, property, setter or constructor isn't public or is inside a non-public containing type; a package type is a page, declares starting content, has a computed value with a `[Visibility]`, is generic or nested in a generic type, or implements `IContentModel`; a package assembly declares a `[VisibilityGroup]` or a `[Site]`, or a package type declares `[AllowedIn<T>]`; its key doesn't start with the package's prefix; a stored field isn't a public auto-property in the package, is inherited from another assembly, is redeclared, is abstract, or has an accessor body or is partial; a checked package type or a base from the package has a declared instance constructor or primary constructor (only the compiler-made parameterless constructor is accepted, a record's compiler-made copy constructor aside), whatever its accessibility; a record has positional parameters that aren't properties; a field's initializer isn't an accepted form (a constant of its own type, `null` or `default`, `default(X)` for the field's exact type, `RichText.Empty`, `string.Empty`, a collection expression of constants matching `[Default]`, or `new()`/`new X()` of its exact plain-object type), doesn't match what the site records or `[Default]`, or a list lacks `= []` or the values `[Default]` names; a site uses a package type outside the checked scope as a base or field's type; a site type redeclares or hides a property of a package base; a field is declared on a package type outside the scope; a struct is used as a field; an error in a package's type when the site reads it from metadata, named with the type and assembly; or a warning from a package type in the site keeps its warning severity |
-| `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, a list of plain objects, a null value or null array, or a site type's constant initializer (constant collections included) or C# default without one differs from `[Default]` |
+| `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, a list of plain objects, a null value or null array, a site type's constant initializer (constant collections included) or C# default without one differs from `[Default]`, a redeclared field's getter returning its own backing field has an own or inherited `[Default]` that differs from its initializer or C# default, one returning `base.X` has an own `[Default]` that differs from a base declaration's default that was read, or any other getter has no own `[Default]` |
 | `ARN0046` | `[Matched]` doesn't apply: on a field that isn't a localized `Components<T>` field, on a page, entry or asset type or standalone component whose entries have no languages, or inside a component or plain object type that is only ever embedded (a list inside a matched item is matched already, and a list inside an ordinary item has no counterpart in the other languages, so there is nothing to pair) |
 | `ARN0047` | `[Invariant]` on an item field does nothing (a warning): a site's own component or plain object type is not an item of any matched list anywhere in the model (a plain object reachable from a component type or in a list is an item field even if never in a matched list). A type that is used in a matched list somewhere is not warned about, even when it is also used in an ordinary list. Never reported in a package's own build, nor at a site about a type that comes from a package |
 | `ARN0048` | *Content packages*: `[AllowedIn(typeof(T), typeof(Site)…)]` on the model class names no site, a component type, a type that isn't an included package's content type, or a site type not declared with `[Site]`; `[ContentModel(Except = […])]` names a type that isn't a component type, a type from an assembly that isn't a content package, a type from a package the model doesn't include, or a type that isn't public; a field names a left-out component type directly; leaving out component types leaves an interface field with no component types; or the non-generic `[AllowedIn]` is on a content type or site instead of the model class |
 | `ARN0049` | *Content packages*, a warning: a package with `Labels.*.resx` files doesn't set `<AroniaContentPackage>true</AroniaContentPackage>` in its project, so its labels aren't packed; add the property to the package's project |
+| `ARN0050` | A `new` field hides a base field's `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]` without repeating it (a warning): repeat the attribute, with the same or another value, or add `ARN0050` to `NoWarn` in the model project if losing the rule is meant |
+| `ARN0051` | A derived declaration that isn't a field hides or overrides a base field (a get-only `override`, a `new`, or a non-public or `static new` declaration): a field must be a public property with a getter and an init or set accessor, and the field isn't dropped |
+| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)). `ARN0038` comes with `Aronia.Abstractions`

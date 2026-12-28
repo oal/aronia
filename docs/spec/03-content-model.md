@@ -437,20 +437,19 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
 
 - **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
   approval, scheduling and publishing. It checks the resulting published state as a whole:
-  - field validation on every merged result (required fields, constraints, and the component types, reference targets, and
-    rich-text nodes and marks each field allows now), apart from retired fields and everything in them
+  - field validation on every merged result (required fields, constraints, component types, reference targets, and
+    rich-text nodes and marks allowed now), apart from retired fields and everything in them
     ([04](04-schema.md#schema-migrations));
-  - required references pointing to entries that will be live;
+  - required references pointing to live entries;
   - computed values, of every document an entry will have ([Computed values](#computed-values));
-  - publish checks registered for the entry's type (`IValidator<T>`, [04](04-schema.md#validation)), once for each
-    language the publish makes live (or once without a language for a type without variants), on the typed values that
-    will be live;
+  - publish checks (`IValidator<T>`, [04](04-schema.md#validation)) on live typed values: per live language, or once
+    with no locale without variants;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);
   - field conflicts;
-  - the actor's publish rights on every change;
-  - whether approval is needed.
+  - the actor's publish rights;
+  - approval.
 
   Validation is in phases: entries first, then routes, then scheduled changesets; a phase runs only when the one
   before it found nothing (an entry that can't publish would make its children and referrers report faults that aren't
@@ -847,9 +846,25 @@ them is a concept of its own: the manifest lists each content type with all of i
 - **An abstract base record** shares fields. A content type takes every public field property of its base records, at
   any depth, with their attributes (`[Title]`, `[MaxLength]`, `[Localized]`, …), the root of the chain's first and its
   own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
-  attributed abstract type is `ARN0016`, since Aronia can't construct it). Declare a field once in the chain: don't
-  declare a base's field again in a derived record. A `new` property isn't a field of its own (the manifest keeps the
-  base's), and the generated code reads and writes the `new` member, so the base's property keeps its default.
+  attributed abstract type is `ARN0016`, since Aronia can't construct it). A field keeps the place its base chain first
+  declares it, and its most derived declaration supplies its type, nullability, `required` modifier, default and
+  attributes. An `override` inherits the attributes it doesn't repeat; a repeated attribute replaces the base's, except
+  `[RenamedFrom]`, which adds earlier keys. A `new` field is another property of the same key that contributes only its
+  own attributes, and warns when it drops `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]`. A derived
+  declaration that isn't a field can't hide or override a base field. A redeclared field's default follows its getter:
+  one returning its own backing field (`get;`, `get => field;`, `get { return field; }`, a positional record parameter)
+  records its initializer, else the C# default, and its own or an inherited `[Default(…)]` must agree (`ARN0045`); one
+  returning only `base.X` records the base declaration's default by these rules through every level, ignores its
+  initializer, and compares its own `[Default(…)]` with that default (`ARN0045` on a difference), accepted unchecked
+  when the base's default wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records
+  its own `[Default(…)]` unchecked, and is `ARN0045` without one. A plain object, `Refs`, `Components` or rich text keeps
+  the base's default, and a required or nullable field records none, without a message. A declaration without source (a
+  library or another project) keeps its effective `[Default(…)]`, else what a non-redeclared field records, with no new
+  message; a partial property has its getter in the implementation part and its initializer in either. A base's default is read only from its
+  `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a non-backing
+  getter or an unevaluable initializer leaves it unread. A constructor's assignment to a stored field isn't recorded in
+  the manifest, and a site type's constructor that assigns one warns, including a base record's constructor in the same
+  compilation and base arguments passed to positional primary-constructor fields.
 
   ```csharp
   public abstract record Content : IEntry

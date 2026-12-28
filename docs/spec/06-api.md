@@ -200,6 +200,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time; an agent or the assistant is refused `refused`/`agentNotAllowed` for a run of an operation marked `NoAgents` or one the catalog no longer knows) |
 | `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site; an agent's or the assistant's list leaves out `NoAgents` operations and operations the catalog no longer knows in SQL before `limit`; people see every run as before) |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits, and an agent or the assistant is refused as for `runs.get`) |
+| `system.hasEntries` | Read (`content:write`) | `GET /system/has-entries` (whether the database has any entry, whatever the caller's rights: deleted entries, drafts, entries created in a changeset and entries of other sites included; what `aronia dev` and `aronia seed --if-empty` read to seed only an empty database) |
 | `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B; `addresses`, M19-C: `shared`, the sites that share a host name with the CMS, and `reserved`, up to 50 pages published at an address that is the CMS's there, only for sites the actor may read; `redirects`: up to 50 published manual redirects of sites the actor may read whose `from` has a query or fragment, each an `entry`, `site` and `from`, and `redirectsTruncated`: true when there are more) |
 | `environment.adopt` | Write | `POST /environment/adopt` (M10-B, `settings.manage`, admin scope, idempotent): makes a restored database this environment's, [11](11-dx-testing.md#environment-sync); M10-B2: outside production it needs the confirm token from a dry run showing what it quiets (`quieted`), on a production host it only stamps the database again; before v1, outside production it revokes the copy's credentials but the caller's own (`quieted.tokens`, `connections`, `sessions`, `clientSecrets`, `keptToken`) and expires unused invitation and recovery links (`quieted.links`) unless `keepCredentials` is true |
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
@@ -780,18 +781,19 @@ the first one's id and number at the top for single-part entries, the locales th
   that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
   run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
   its type and id only.
-- *As built (issue 808)*: `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset`
-  values set a field (the same field after renamed keys, and for a localized field only in the same locale with the
-  default filled in; compared after `$key` is resolved) and a later value overrides it with a different value, naming
-  the fields and the paths of the overridden value and the last one that sets that field and saying that the last one
-  counts; a field one value leaves out is no conflict, and the `blob` field and file names never warn. The type is the
-  asset entry's own when it exists in the plan's changeset or published (renamed type keys resolved), else the first
-  value's named type, else the uploaded blob's kind; a file whose type can't be known gives no warning. When an
-  `$asset` value updates an asset entry that already exists, it uses the entry's own type, leaves out each field a later
-  `$asset` value of the plan for the same file sets too, and uses the last value's file name, so applying the plan again
-  leaves no draft or changeset for it; a value that creates the entry writes all its own fields. A wrong value a later
-  value overrides is no longer refused once the asset entry exists; `plans.check` still reports it. `plans.check`, a
-  dry run and a real apply, whole or in chunks, give each warning once ([08](08-agents.md#plans)).
+- `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset` values set a field
+  (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same
+  locale with the default filled in; compared after `$key` is resolved) and a later value overrides it with a
+  different value, naming the fields and the paths of the overridden value and the last one that sets that field and
+  saying that the last one counts; a field one value leaves out is no conflict, and the `blob` field and file names
+  never warn. The type is the asset entry's own when it exists in the plan's changeset or published (renamed type keys
+  resolved), else the first value's named type, else the uploaded blob's kind; a file whose type can't be known gives
+  no warning. When an `$asset` value updates an asset entry that already exists, it uses the entry's own type, leaves
+  out each field a later `$asset` value of the plan for the same file sets too, and uses the last value's file name, so
+  applying the plan again leaves no draft or changeset for it; a value that creates the entry writes all its own
+  fields. A wrong value a later value overrides is not refused once the asset entry exists; `plans.check` still
+  reports it. `plans.check`, a dry run and a real apply, whole or in chunks, give each warning once
+  ([08](08-agents.md#plans)).
 
 ### Long-running operations
 

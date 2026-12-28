@@ -93,7 +93,7 @@ internal sealed class PlanSkips
             }
             // An asset entry the plan makes is its file: without it there would be an empty asset that other steps refer to.
             var needsFile = created && type.AssetKind is not null;
-            skips.VisitFields(fields, type.Fields, $"/steps/{index}/fields", Describe(step, index), needsFile);
+            skips.VisitFields(fields, type.Fields, $"/steps/{index}/fields", Describe(step, index), skips.Computed(type), needsFile);
         }
         return new Result(skips._warnings, skips._kept);
     }
@@ -124,7 +124,11 @@ internal sealed class PlanSkips
 
     private ManifestType? Type(string? key) => key is null ? null : _schema.Types.FirstOrDefault(t => t.Key == key);
 
-    private void VisitFields(JsonObject fields, IReadOnlyList<ManifestField> definitions, string pointer, string step, bool needsFile = false)
+    private HashSet<string>? Computed(ManifestType? type) =>
+        type?.Computed is { Count: > 0 } computed ? new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal) : null;
+
+    private void VisitFields(JsonObject fields, IReadOnlyList<ManifestField> definitions, string pointer, string step, HashSet<string>? computed,
+        bool needsFile = false)
     {
         foreach (var (key, value) in fields.ToList())
         {
@@ -133,8 +137,9 @@ internal sealed class PlanSkips
                 continue;
             }
             var at = $"{pointer}/{key}";
-            // A renamed field's earlier key is still taken in input.
-            var field = definitions.FirstOrDefault(f => f.Key == key) ?? definitions.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true);
+            // A renamed field's earlier key is still taken in input; a computed value's whole key is no field's.
+            var field = definitions.FirstOrDefault(f => f.Key == key)
+                ?? (computed?.Contains(key) == true ? null : definitions.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true));
             if (field is null)
             {
                 Keep(value, at);
@@ -171,7 +176,7 @@ internal sealed class PlanSkips
                 }
                 break;
             case "object" when value is JsonObject plain && Object(field) is { } definition:
-                VisitFields(plain, definition.Fields, pointer, step);
+                VisitFields(plain, definition.Fields, pointer, step, null);
                 break;
             case "objects" when value is JsonArray objects && Object(field) is { } definition:
                 for (var i = 0; i < objects.Count; i++)
@@ -195,14 +200,16 @@ internal sealed class PlanSkips
         {
             return;
         }
-        if (item is JsonObject o && o["fields"] is JsonObject fields && (definitions ?? Type(Text(o["type"]))?.Fields) is { } known)
+        if (item is JsonObject o && o["fields"] is JsonObject fields)
         {
-            VisitFields(fields, known, $"{pointer}/fields", step);
+            var type = definitions is null ? Type(Text(o["type"])) : null;
+            if ((definitions ?? type?.Fields) is { } known)
+            {
+                VisitFields(fields, known, $"{pointer}/fields", step, type is null ? null : Computed(type));
+                return;
+            }
         }
-        else
-        {
-            Keep(item, pointer);
-        }
+        Keep(item, pointer);
     }
 
     /// <summary>A reference list loses only the items whose file was refused; a required one keeps at least one.</summary>
