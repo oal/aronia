@@ -1277,16 +1277,16 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 as `schema_status`, `schema_plan` and `codegen`. Coding agents that prefer MCP to shelling out get the same
 contract.
 
-As built (M5-B): JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
+JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
 to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-32700`, `-32600`, `-32601` or `-32602`,
-and closing stdin ends the server even with a question open; a question reached after it closed isn't asked), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
+and closing stdin ends the server even with a question open; a question reached after it closed isn't asked). The CLI implements this small subset itself: it keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
 `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
-`schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
+`schema_plan`, `codegen`. The mapped tools are the catalog's `[McpTool]` operations, with the title,
 description and annotations the host's catalog gives (see Tools). Each mapped tool's input schema is its operation's
 (plus `dryRun` and `confirmToken` for writes), and its annotations come from the operation's metadata: `readOnlyHint` for reads, `destructiveHint` for
 publishing, destructive and external effects, `idempotentHint` for reads and idempotent operations, `openWorldHint` for
@@ -1294,7 +1294,7 @@ external ones. A publishing or destructive call without a token runs its dry run
 elicitation where the host supports it, or returns `{ needsConfirmation, dryRun, confirmToken }` for the agent to show
 the user and call again with `confirmToken`. A problem is a tool result with `isError` and the server's code, reason,
 hint and fix. Read tools return the API's JSON (long rich text shortened unless `full`); Markdown out isn't offered
-by the tools (the C# `MarkdownWriter` exists since v1 and `aronia export --into` uses it). Since v1 a result's JSON comes
+by the tools. A result's JSON comes
 once, as text content (the tools declare no output schema, so there is no `structuredContent` for a host to pass along
 twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`) beside its `changes`
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
