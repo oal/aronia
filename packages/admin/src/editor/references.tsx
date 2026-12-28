@@ -21,6 +21,7 @@ import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
 import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
+import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
 import { useNewer, useUnfinished } from "./unfinished.js";
 
@@ -406,7 +407,7 @@ function useAssetFile(id: string | null) {
     queryFn: async () => {
       const entry = await api.call("entries.get", { entry: id!, locale: ctx.locale, changeset: ctx.changeset });
       const blobField = Object.values(entry.fields).find((v) => blobOf(v) !== null);
-      return { blob: blobOf(blobField), title: entry.sys.title };
+      return { blob: blobOf(blobField), title: entry.sys.title, entry };
     },
   });
 }
@@ -504,6 +505,7 @@ export function AssetEditor(p: FieldEditorProps) {
               </span>
             ) : null}
           </div>
+          {file.data && ctx.model.types.get(file.data.entry.type)?.assetKind === "image" ? <PictureText key={file.data.entry.id} picture={file.data.entry} owner={p.owner} field={p.field} readOnly={p.readOnly} /> : null}
         </div>
       ) : p.appearance === "place" ? (
         // Write mode's place for a picture: what it is, large, with the ways to fill it under it.

@@ -337,11 +337,11 @@ export function CreateStep({
             options={target.possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
           />
         ) : null}
-        {titleDef ? <TextInputField label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}
+        {titleDef ? <TextInputField autoFocus label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}
         {slugDef ? (
           <TextInputField label={t("field.slug")} value={slugValue} onChange={(v) => setSlug(v)} {...(slugInvalid ? { errorMessage: t("editor.slug.invalid") } : {})} />
         ) : null}
-        {type.tree && fixed ? (
+        {fixed ? (
           <p className="muted" data-testid="create-fixed-parent">
             {t("picker.create.under", { parent: fixed.label })}
           </p>

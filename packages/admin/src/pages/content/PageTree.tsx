@@ -27,7 +27,8 @@ import { MoveConfirmDialog, useMoveConfirmation, type MoveOutcome } from "./move
 import { NewEntryDialog } from "./NewEntry.js";
 import { describeProblem } from "../../api.js";
 import { LeaseAvatars, LocaleStatuses } from "./parts.js";
-import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
+import { useMounts } from "./mounts.js";
+import { childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
 import { TOP, treeStoreFor, type TreeNode, type TreeScope } from "./treeStore.js";
 import { RestrictedMark } from "../../editor/VisibilityPanel.js";
 import { restricted } from "../../model/visibility.js";
@@ -140,6 +141,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   const focusAfter = useRef<{ id: string | null } | null>(null);
   const mayMove = mayRun(access.data, "entries.move");
   const mayCreate = mayRun(access.data, "entries.create");
+  const mounted = useMounts(model, scope, shown);
   // What the actor may do with each page where this view has it (the core's answer under grant limits, else access.mine's).
   const rightsOf = useCallback((n: { type: string; rights?: TreeNode["rights"] }) => rightsFor(access.data, scope.site, n.type, n.rights), [access.data, scope.site]);
   /** Whether a page can be moved: the move operation, and its place is the actor's to change. */
@@ -560,6 +562,8 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       unread: !whole,
     };
   };
+  /** What can be made under a page: the types listed there (articles) first. */
+  const underPage = (node: TreeNode) => [...mounted(node.id), ...childTypesFor(model, node.type, scope.site)];
   const renderLevel = (parent: string): ReactNode[] => {
     const level = store.level(parent);
     const { items, all, unread } = cutOff(parent);
@@ -567,7 +571,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       const rights = rightsOf(node);
       const readOnly = !writes(rights);
       const canMove = mayMove && writesShared(rights);
-      const canChild = mayCreate && childTypesFor(model, node.type, scope.site).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)));
+      const canChild = mayCreate && underPage(node).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)));
       const title = titleOf(node);
       const marks = marksOf(node, scope.changeset);
       const isOpen = node.id === openId;
@@ -838,10 +842,10 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       <NewEntryDialog
         isOpen={pending?.kind === "child"}
         onClose={() => setPending(null)}
-        types={pending?.kind === "child" ? childTypesFor(model, pending.node.type, scope.site).filter((ty) => canPlace(model, ty.key, pending.node.type)) : []}
+        types={pending?.kind === "child" ? underPage(pending.node) : []}
         scope={{ model, site: scope.site, changeset: scope.changeset, locale: scope.locale }}
         parent={childParent}
-        heading={t("content.tree.newChild")}
+        heading={pending?.kind === "child" ? t("content.tree.newUnder", { title: pending.node.title ?? t("entry.untitled") }) : t("content.tree.newTop")}
         onCreated={(id) => {
           void store.keep(id);
           onPick?.();

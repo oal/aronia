@@ -435,6 +435,7 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       const view = viewOf(entry, layer, locale)!;
       return ok({ entry: dry ? { ...view, fields: copy(next) } : view, draft: { revision: entry.revision.get(keyOf(layer, locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), next).map((c) => c.path), conflicts: [] }, warnings: [] });
     }
+    if (rest === "/validate") return { status: 200, body: { valid: true, problem: null, problems: [], problemCount: 0 } };
     if (rest === "/publish" && call.method === "POST") return publish(entry, layer, locale, dry);
     if (rest === "/discard" || rest === "/drafts/discard") {
       const changes = fieldChanges(fieldsOf(entry, layer, locale), publishedOf(entry, locale));

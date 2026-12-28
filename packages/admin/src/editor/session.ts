@@ -661,7 +661,7 @@ export class EditorSession {
           continue;
         }
         if (isTransient(error)) {
-          this.failed();
+          this.failed(error);
           return;
         }
         // Refused. Over a draft that moved since the batch's revision the refusal may be about a stale view (an item
@@ -671,7 +671,7 @@ export class EditorSession {
           now = await this.read();
         } catch (readError) {
           if (isTransient(readError)) {
-            this.failed();
+            this.failed(readError);
             return;
           }
         }
@@ -689,7 +689,11 @@ export class EditorSession {
     this.changed();
   }
 
-  private failed(): void {
+  /** Why the last write isn't saved, while the state is `unsaved`: nothing answered (not that the host failed). */
+  offline = false;
+
+  private failed(error: unknown): void {
+    this.offline = !isAroniaError(error) || error.status === 0;
     this.buffer.failed();
     this.state = "unsaved";
     this.changed(null);
@@ -747,8 +751,8 @@ export class EditorSession {
     let now: Entry;
     try {
       now = await this.read();
-    } catch {
-      this.failed();
+    } catch (error) {
+      this.failed(error);
       return false;
     }
     this.noteConflicts(this.rebasedOn(now));

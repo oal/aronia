@@ -25,6 +25,14 @@ import { browserZone, formatInZone, formatShortInZone } from "../changeset/zones
 
 export type Decision = ReturnType<typeof useChangesetDecision>;
 
+/** A page this changeset put on the site. */
+export interface PublishedPage {
+  entry: string;
+  site: string;
+  locale: string;
+  path: string;
+}
+
 /** The dialog open over the review. */
 export type ReviewDialog = "publish" | "schedule" | "requestReview" | "approve" | "reject" | "addEntry" | "edit" | "abandon" | null;
 
@@ -41,6 +49,8 @@ export interface ReviewActionsProps {
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
+  /** Told which pages went live, and where they are. */
+  onPublished: (pages: readonly PublishedPage[]) => void;
   dialog: ReviewDialog;
   onDialog: (dialog: ReviewDialog) => void;
   removing: Held | null;
@@ -63,7 +73,7 @@ interface Item extends BarMenuItem {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, onPublished, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -179,7 +189,10 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
         </Button>
       ) : null}
       <DecisionDialog kind={dialog === "approve" || dialog === "reject" ? dialog : null} title={changesetTitle(view, i18n)} decision={decision} busy={busy} unticked={unticked} onClose={close} />
-      <PublishChangesetDialog changeset={view.id} isOpen={dialog === "publish"} onOpenChange={(open) => onDialog(open ? "publish" : null)} onPublished={() => said(t("manage.published"))} />
+      <PublishChangesetDialog changeset={view.id} isOpen={dialog === "publish"} onOpenChange={(open) => onDialog(open ? "publish" : null)} onPublished={(result) => {
+        onPublished(result.entries.flatMap((e) => e.routes.map((r) => ({ entry: e.entry, ...r }))));
+        said(t("manage.published"));
+      }} />
       <EditDetailsDialog view={view} isOpen={dialog === "edit"} onClose={close} />
       <RequestReviewDialog view={view} isOpen={dialog === "requestReview"} onClose={close} onDone={() => said(t("manage.reviewRequested"))} />
       <ScheduleDialog view={view} isOpen={dialog === "schedule"} onClose={close} onDone={(at) => said(t("manage.scheduled", { when: at }))} />
@@ -263,7 +276,7 @@ export function DecisionDialog({ kind, title, decision, busy, unticked, onClose 
                   () => decision.reject.mutate(undefined, { onSuccess: onClose }),
                   t("compare.rejectTitle", { title }),
                   <>
-                    <TextAreaField label={t("review.rejectComment")} value={decision.rejectComment} onChange={decision.setRejectComment} isRequired maxLength={2000} rows={3} />
+                    <TextAreaField autoFocus label={t("review.rejectComment")} value={decision.rejectComment} onChange={decision.setRejectComment} isRequired maxLength={2000} rows={3} />
                     {decision.reject.error ? <ProblemNotice error={decision.reject.error} /> : null}
                   </>,
                   <Button type="submit" variant="danger" isDisabled={busy || decision.rejectComment.trim().length === 0} data-testid="compare-reject-submit">

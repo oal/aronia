@@ -13,13 +13,15 @@ const held: LeaseState = {
   holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 };
 
-function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" }) {
+function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" }) {
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
         {({ session, model, type }) =>
           which === "other" ? (
             <OtherEntryNote region={{ entry: sharedAuthorId, locale: "en", path: "name" }} changeset={null} onEdit={() => undefined} onClose={() => undefined} />
+          ) : which === "offline" ? (
+            <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={Object.assign(session, { state: "unsaved", offline: true })} model={model} type={type} />
           ) : which === "held" ? (
             <StripNotices lease={held} onTakeOver={() => undefined} session={session} model={model} type={type} />
           ) : (
@@ -42,6 +44,8 @@ export const HeldBySomeoneElse: Story = {};
 export const AnotherEntry: Story = { args: { which: "other" }, parameters: { fakeHost: sharedAuthorHost() } };
 /** The same for a person who may not open that entry. */
 export const AnotherEntryClosed: Story = { args: { which: "other" }, parameters: { fakeHost: formHost(scratch, () => problem(404, "not_found", "entry", "There is no such entry.", "Check the id.")) } };
+/** There is no connection: why it isn't saved, and that it is tried again. */
+export const NoConnection: Story = { args: { which: "offline" } };
 export const SharedAcrossSites: Story = { args: { which: "shared" } };
 export const OutsideLimits: Story = { args: { which: "outside" } };
 export const ReadOnly: Story = { args: { which: "none" } };

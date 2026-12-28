@@ -2,7 +2,7 @@
 // nested lists. The editor holds no rules; these check what it sends and how it shows what the host answers.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, invalidEntry, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -344,7 +344,7 @@ describe("autosave", () => {
   it("accepts underscores and repeated hyphens in a slug, and tells the author about a dot or upper case before saving it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
     fireEvent.change(slug, { target: { value: "Spring.garden" } });
     expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit. Changes save once valid.");
     fireEvent.blur(slug);
@@ -359,7 +359,7 @@ describe("autosave", () => {
   it("says nothing about a slug that is only half typed until the author leaves it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
     fireEvent.focus(slug);
     fireEvent.change(slug, { target: { value: "hello-" } });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -500,25 +500,22 @@ describe("edit leases", () => {
 });
 
 describe("the problems panel", () => {
-  it("runs the publish dry run and lists each problem, on its field and linked to it", async () => {
+  it("checks the draft and lists each problem, on its field and linked to it", async () => {
     const fake = host({
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish`
-          ? {
-              status: 422,
-              body: {
-                type: "about:blank",
-                title: "Not valid",
-                status: 422,
-                code: "validation",
-                reason: "invalidContent",
-                errors: [
-                  { pointer: "/fields/sections/0/fields/headline", code: "requiredMissing", message: "'headline' is required to publish", entry: ID, locale: "en" },
-                  { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID, locale: "nb" },
-                  { pointer: "/fields/name", code: "requiredMissing", message: "Another entry's problem", entry: "0195f3b0-0000-7000-8000-000000000000" },
-                ],
-              },
-            }
+        pathOf(call) === `${BASE}/entries/${ID}/validate`
+          ? invalidEntry(ID, {
+            type: "about:blank",
+            title: "Not valid",
+            status: 422,
+            code: "validation",
+            reason: "invalidContent",
+            errors: [
+              { pointer: "/fields/sections/0/fields/headline", code: "requiredMissing", message: "'headline' is required to publish", entry: ID, locale: "en" },
+              { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID, locale: "nb" },
+              { pointer: "/fields/name", code: "requiredMissing", message: "Another entry's problem", entry: "0195f3b0-0000-7000-8000-000000000000" },
+            ],
+          })
           : undefined,
     });
     await open(fake);
@@ -530,7 +527,7 @@ describe("the problems panel", () => {
     await within(panel).findByText("'headline' is required to publish");
     expect(within(panel).queryByText("Another entry's problem")).toBeNull();
     expect(within(panel).getByText("Norwegian Bokmål")).toBeTruthy();
-    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)!.path).toContain("dryRun=true");
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)).toBe(false);
     // On its field, in this locale only.
     const row = document.querySelector('[data-path="sections[k:a1].headline"]') as HTMLElement;
     expect(within(row).getByText("'headline' is required to publish")).toBeTruthy();
@@ -641,8 +638,8 @@ describe("a problem with a list item itself", () => {
     const fake = host({
       access: { operations: [...editorOperations, "entries.publish"] },
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish`
-          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: says, entry: ID }] } }
+        pathOf(call) === `${BASE}/entries/${ID}/validate`
+          ? invalidEntry(ID, { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/type", code: "fieldInvalid", message: says, entry: ID }] })
           : undefined,
     });
     await open(fake);

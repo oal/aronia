@@ -8,7 +8,8 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
 import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
 import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
@@ -20,7 +21,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
+import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { hasRichText, placeToWrite } from "../model/writing.js";
@@ -71,6 +72,8 @@ import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released 
 import { useReleasedToast } from "./publish/released.js";
 import { Toast } from "../components/Toast.js";
 import { rightsFor, writes } from "../model/rights.js";
+import { RequestReviewDialog } from "../pages/changeset/ChangesetActions.js";
+import { siteAddress } from "../model/site.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
@@ -145,8 +148,22 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     toast.say(released);
     if (!released.entries.includes(entry.data?.id ?? id)) return;
     if (released.kind === "published") await reload();
+    else if (released.kind === "scheduled") {
+      // It takes no more edits there, so what is typed next goes to the shared draft. One that was never on the site has
+      // nothing left there to go on from: its changeset shows it.
+      const now = await api.call("entries.get", { entry: id, locale: search.locale ?? null }).catch(() => null);
+      if (now?.sys.publishedAt) await reload();
+      else await navigate({ to: "/changesets/$id", params: { id: released.changeset.id }, search: {} });
+    }
     // Asked for approval, there is nothing more to do here: the page as it will be.
     else await navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), changeset: released.changeset.id, ...(released.kind === "asked" ? { mode: "browse" as const } : {}) } });
+  });
+  const { sites } = useSite();
+  const onChangesetPublished = useLatest((result: AuthoringResult<"changesets.publish">) => {
+    const own = result.entries.find((e) => e.entry === entry.data?.id);
+    const at = own?.routes ?? [];
+    const route = at.find((r) => r.locale === entry.data?.locale) ?? at[0];
+    toast.say({ kind: "published", entries: result.entries.map((e) => e.entry), live: result.entries.length, pages: result.entries.every((e) => e.routes.length > 0), page: route ? siteAddress(sites, route) : null });
   });
   useDocumentTitle(entry.data?.sys.title ?? (entry.isPending ? null : t("editor.title")));
   // The palette's Recent group: the entries this person opened last in this browser, each in its layer.
@@ -182,7 +199,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   return (
     <>
       <EditorLayout pending={!loaded} editorKey={shown.key} onMode={setMode}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} onReload={reload} onReleased={onReleased} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} onReload={reload} onReleased={onReleased} onChangesetPublished={onChangesetPublished} />
       </EditorLayout>
       <Toast message={toast.message} onClose={toast.close} />
     </>
@@ -244,6 +261,7 @@ function Editor({
   openedIn,
   onReload,
   onReleased,
+  onChangesetPublished,
 }: {
   initial: Entry;
   type: TypeDef;
@@ -257,6 +275,7 @@ function Editor({
   onReload: () => Promise<void>;
   /** Told what the publish dialog did. */
   onReleased: (released: Released) => Promise<void>;
+  onChangesetPublished: (result: AuthoringResult<"changesets.publish">) => void;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -322,7 +341,7 @@ function Editor({
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const { site: chosenSite, scope } = useSite();
+  const { site: chosenSite, scope, sites } = useSite();
 
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
   useEffect(
@@ -864,7 +883,9 @@ function Editor({
 
   const compact = useCompactBar();
   // The bar's "…" menu: everything but the drawer and the main action.
+  const onSite = sys.status !== "unpublished" && sys.publishedAt !== null ? siteAddress(sites, { site: sys.site, locale: target.locale, path: sys.url }) : null;
   const menu: BarMenuItem[] = [
+    ...(onSite !== null ? [{ id: "site", label: t("site.see"), icon: "external" as const, href: onSite }] : []),
     ...(compact !== null ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
@@ -972,7 +993,21 @@ function Editor({
     target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
   // With an editor: what the person asked is a step from here, unless they can publish without being approved.
   const approval = useApproval(target.changeset);
-  const theirRequest = approval?.mine === true && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
+  const theirRequest = approval?.mine === true && approval.state !== "returned" && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
+  // In a changeset nobody is asked about yet, or that was sent back: asking is what is left for someone who can't publish it.
+  const asks =
+    target.changeset !== null && canWrite && workingState.state === "open" && mayRun(access.data, "changesets.requestReview") && (publishAction === null || (approval?.state === "returned" && !publishesDirectly(access.data, sys.site, type.key)));
+  const askWords = approval?.state === "returned" ? ("approval.askAgain" as const) : ("publish.request.open" as const);
+  const [asking, setAsking] = useState<ChangesetRecord | null>(null);
+  const askNow = async () => {
+    if (!target.changeset || !(await session.saved())) return;
+    // As it is now: what was just typed made it another version.
+    try {
+      setAsking(await queries.fetchQuery({ queryKey: ["changeset", target.changeset, "get"], queryFn: () => api.call("changesets.get", { changeset: target.changeset! }), staleTime: 0 }));
+    } catch (error) {
+      announce(describeProblem(error, i18n).message);
+    }
+  };
   // An edit after the approval drops it (the core's rule): the changeset is read again once, rather than half a minute later.
   const approvedAt = useRef<number | null>(null);
   const isApproved = approval?.state === "approved";
@@ -990,6 +1025,8 @@ function Editor({
           ? { kind: "fix", count: toFix }
           : theirRequest && target.changeset
             ? { kind: "request", changeset: target.changeset }
+            : asks
+              ? { kind: "publish", label: t(askWords), short: t("publish.request.short"), icon: "review", disabled: session.state === "unsaved" }
             : publishAction === null
               ? null
               : nothing
@@ -1024,6 +1061,7 @@ function Editor({
   const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
   const goMain = () => {
     if (main?.kind === "decide") decide(decisions[0]!);
+    else if (main?.kind === "publish" && asks) void askNow();
     else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
@@ -1229,7 +1267,7 @@ function Editor({
       />
       <AddLocaleDialog locale={adding} onClose={() => setAdding(null)} target={target} session={session} existing={existing} />
       {publishAction === "changeset" && target.changeset ? (
-        <PublishChangesetDialog changeset={target.changeset} isOpen={publishing} onOpenChange={setPublishing} onPublished={() => announce(t("publish.changeset.done"))} />
+        <PublishChangesetDialog changeset={target.changeset} isOpen={publishing} onOpenChange={setPublishing} onPublished={onChangesetPublished} />
       ) : publishAction === "entry" || publishAction === "request" ? (
         <PublishEntryDialog
           isOpen={publishing}
@@ -1244,6 +1282,7 @@ function Editor({
           onFollow={onFollow}
         />
       ) : null}
+      {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
       <Toast message={earlier.message} onClose={earlier.closeMessage} />
       {leaving}
     </FormContext.Provider>
@@ -1266,7 +1305,8 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.asked === b.asked &&
     a.openedIn === b.openedIn &&
     a.onReload === b.onReload &&
-    a.onReleased === b.onReleased
+    a.onReleased === b.onReleased &&
+    a.onChangesetPublished === b.onChangesetPublished
   );
 });
 

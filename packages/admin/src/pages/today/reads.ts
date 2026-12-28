@@ -5,6 +5,7 @@ import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
+import { returnedOf } from "../../model/review.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
 
 /** How many rows a section shows at first, and how many more each time. */
@@ -122,7 +123,8 @@ function useDetails(items: readonly Changeset[], enabled: boolean): (id: string)
       got
         ? {
             requested: got.review?.requested ? { by: got.review.requested.by, at: got.review.requested.at } : null,
-            returned: got.review?.rejected ? { by: got.review.rejected.by, at: got.review.rejected.at, comment: got.review.rejected.comment ?? null } : null,
+            returned: got.review ? returnedOf(got) : null,
+            first: got.entries?.[0] ? { id: got.entries[0].id, locale: got.entries[0].parts?.find((p) => p.locale !== null)?.locale ?? null } : null,
             entries: got.entries?.length ?? 0,
           }
         : answer?.isError

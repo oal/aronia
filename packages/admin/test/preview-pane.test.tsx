@@ -1207,7 +1207,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("input", "Too early"));
     expect(heading).toHaveProperty("value", "Hello");
     fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
-    fromSite(iframe, edit("input", "Slug", { path: "slug" }));
+    fromSite(iframe, edit("input", "Address name", { path: "slug" }));
     fromSite(iframe, edit("input", "Mail", { path: "contact" }));
     fromSite(iframe, edit("input", "Author", { entry: AUTHOR, path: "name" }));
     fromSite(iframe, edit("input", "Hei", { locale: "nb" }));
