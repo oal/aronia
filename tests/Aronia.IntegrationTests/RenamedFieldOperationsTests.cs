@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.IntegrationTests.Reading;
 using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
 using Aronia.Sync;
 using Aronia.Testing;
@@ -126,6 +128,41 @@ public sealed class RenamedFieldOperationsTests
         })).Expect(HttpStatusCode.Created).Json;
         Assert.Equal("Hjem", (string?)added["entry"]!["fields"]!["heading"]);
         Assert.Equal("Real label", (string?)added["entry"]!["fields"]!["label"]);
+    }
+
+    [Fact]
+    public async Task AddLocale_refuses_a_path_in_an_invariant_field_by_its_earlier_key_when_a_computed_value_has_that_key_now()
+    {
+        await using var host = await StartAsync();
+        var entry = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "captioned",
+            ["fields"] = new JsonObject { ["heading"] = "Home" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+
+        var refused = (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["heading"] = "Hjem", ["meta.line"] = "Sent" },
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/fields/info.line", (string?)refused["errors"]![0]!["pointer"]);
+    }
+
+    [Theory]
+    [InlineData("localInfo.line")]
+    [InlineData("localMeta.line")]
+    public async Task Update_forks_the_localized_part_for_a_path_by_either_key_when_a_computed_value_has_the_earlier_one_now(string path)
+    {
+        await using var host = await StartAsync();
+        var entry = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "captioned",
+            ["fields"] = new JsonObject { ["heading"] = "Home" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Notes" });
+
+        var updated = await host.ExecuteAsync(new UpdateEntry { Entry = Guid.Parse(entry), Changeset = changeset.Id, Set = new JsonObject { [path] = "Sent" } });
+        Assert.Equal(["heading", "localInfo"], updated.Draft!.ChangedFields.Order(StringComparer.Ordinal));
     }
 
     [Fact]

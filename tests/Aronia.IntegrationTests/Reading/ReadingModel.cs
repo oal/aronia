@@ -117,7 +117,7 @@ public sealed partial record UnmarkedTitle : IEntry
     public string? Label { get; init; }
 }
 
-/// <summary>A computed value with the key a renamed field had before.</summary>
+/// <summary>Computed values with the keys that renamed fields had before.</summary>
 [Entry("captioned"), Localized]
 public sealed partial record Captioned : IEntry
 {
@@ -129,6 +129,23 @@ public sealed partial record Captioned : IEntry
 
     [Computed]
     public string Caption => $"Computed: {Heading}";
+
+    [Invariant, RenamedFrom("meta")]
+    public CaptionNotes Info { get; init; } = new();
+
+    [Computed]
+    public string Meta => $"Meta: {Heading}";
+
+    [RenamedFrom("localMeta")]
+    public CaptionNotes LocalInfo { get; init; } = new();
+
+    [Computed]
+    public string LocalMeta => $"Local meta: {Heading}";
+}
+
+public sealed record CaptionNotes
+{
+    public string? Line { get; init; }
 }
 
 public sealed class InternalPermission : IPermission;

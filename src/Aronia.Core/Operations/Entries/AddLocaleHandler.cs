@@ -42,10 +42,9 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         }
         foreach (var (path, _) in op.Fields ?? [])
         {
-            var top = EntryWrites.TopField(path);
-            if (UpdateEntryHandler.FindField(type, top) is { Localized: false } field)
+            if (UpdateEntryHandler.FieldOf(type, path) is { Localized: false } field)
             {
-                var canonical = field.Key + path[top.Length..];
+                var canonical = field.Key + path[EntryWrites.TopField(path).Length..];
                 throw Fail.Usage(UsageReason.BadInput, $"'{canonical}' is an invariant field; a variant holds localized fields only.",
                     "Change invariant fields with entries.update.", [new ProblemError("/fields/" + canonical, "badInput", "Not a localized field")]);
             }
