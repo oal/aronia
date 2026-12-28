@@ -6169,6 +6169,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   );
   if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
   await shoot(a.page, "link-en-light-desktop");
+  // The popover stays on the stage, which ends at the strip of tools.
+  const foot = (await a.page.getByTestId("text-tools").boundingBox()).y;
   await a.site.locator("html").evaluate(() => window.scrollBy(0, -120));
   let moved;
   await until(
@@ -6176,7 +6178,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     async () => {
       const after = await still("the popover never came to rest after the scroll", boxes);
       moved = { region: Math.round(after.region.y - beside.region.y), surface: Math.round(after.surface.y - beside.surface.y) };
-      return moved.region !== 0 && overlap(after.surface, after.region) === 0 && (Math.abs(moved.surface - moved.region) <= 4 || after.surface.y <= 20 || after.surface.y + after.surface.height >= 830);
+      return moved.region !== 0 && overlap(after.surface, after.region) === 0 && (Math.abs(moved.surface - moved.region) <= 4 || after.surface.y <= 20 || after.surface.y + after.surface.height >= foot - 14);
     },
   );
   ok(`the popover sits beside its region and follows it as the page scrolls (${JSON.stringify(moved)})`);
