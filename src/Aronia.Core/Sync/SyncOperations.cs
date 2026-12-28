@@ -1545,11 +1545,11 @@ internal static class SyncApplier
                 await Publisher.ValidateAsync(ctx, new FutureState(ctx), Publisher.Prepare(ctx, subset, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
                 break;
             }
-            catch (ProblemException ex) when (ex.Problem.Code != ProblemCode.Internal && ex.Entry is { } bad && byId.ContainsKey(bad) && !setAside.Contains(bad))
+            catch (ProblemException ex) when (ex.Entry is { } bad && byId.ContainsKey(bad) && !setAside.Contains(bad))
             {
                 var round = new List<SyncConflict>();
                 rounds.Add(round);
-                var queue = new Queue<(Guid Entry, string Detail)>([(bad, ex.Problem.Detail ?? ex.Problem.Title)]);
+                var queue = new Queue<(Guid Entry, string Detail)>([(bad, DetailOf(ex.Problem))]);
                 while (queue.TryDequeue(out var next))
                 {
                     if (!setAside.Add(next.Entry))
@@ -1610,6 +1610,12 @@ internal static class SyncApplier
         // The next step publishes the rest (or asks for its review).
         return new SyncResult(row.Name, row.Direction == SyncDirections.Pull ? "pulled" : "pushed", changeset.Id, [], aside, true) { Cursor = row.Cursor, DryRun = ctx.DryRun };
     }
+
+    /// <summary>A problem's detail, or when it has none, its errors' messages as the core's field rules write them.</summary>
+    private static string DetailOf(Problem problem) =>
+        problem.Detail ?? (problem.Errors.Count > 0
+            ? string.Join(" ", problem.Errors.Select(e => e.Message + (e.Locale is null ? "" : $" in '{e.Locale}'") + "."))
+            : problem.Title);
 
     private static async ValueTask<SyncResult> WaitingAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)
     {

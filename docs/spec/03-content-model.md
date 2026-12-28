@@ -440,10 +440,10 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
   - field validation on every merged result (required fields, constraints, component types, reference targets, and
     rich-text nodes and marks allowed now), apart from retired fields and everything in them
     ([04](04-schema.md#schema-migrations));
-  - required references pointing to live entries;
-  - computed values, of every document an entry will have ([Computed values](#computed-values));
+  - required references pointing to entries that will be live;
+  - computed values of every document an entry will have ([Computed values](#computed-values));
   - publish checks (`IValidator<T>`, [04](04-schema.md#validation)) on live typed values: per live language, or once
-    with no locale without variants;
+    without variants;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);

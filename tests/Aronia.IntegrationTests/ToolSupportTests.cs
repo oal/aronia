@@ -163,6 +163,8 @@ public sealed class ToolSupportTests
         Assert.Equal($"Bad email {leak}", (string?)item["message"]);
         Assert.Equal($"Bad email {leak}", (string?)item["title"]!["en"]);
         Assert.Equal($"Dårlig e-post {leak}", (string?)item["title"]!["nb"]);
+        Assert.Equal($"Detail: {leak}", (string?)item["detail"]);
+        Assert.Equal($"Hint: {leak}", (string?)item["hint"]);
     }
 
     [Fact]

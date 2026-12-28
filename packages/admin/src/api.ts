@@ -316,6 +316,13 @@ export function errorText(
   return error.title?.[i18n.lang] ?? error.message;
 }
 
+/** A field error's hint for beside its text, when the hint is one or two lines; longer hints stay out of the list. */
+export function errorHint(error: { readonly hint?: string | null }): string | null {
+  const hint = error.hint?.trim();
+  if (!hint) return null;
+  return hint.split(/\r?\n/).length <= 2 ? hint : null;
+}
+
 function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;

@@ -147,16 +147,17 @@ internal static partial class EntryLoader
 
         EntryView View(EntryView view)
         {
+            var sys = view.Sys with { PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) };
+            if (!actor.ReadsContent)
+            {
+                sys = sys with { Title = null };
+            }
             if (Hidden(view.Type) is not { } hidden)
             {
-                return view;
+                // The type holds no personal data, but the stored failure may tell of another type's check.
+                return view with { Sys = sys };
             }
             var fields = (JsonObject)view.Fields.DeepClone();
-            var sys = (actor.ReadsContent ? view.Sys : view.Sys with { Title = null, PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) });
-            if (actor.ReadsContent)
-            {
-                sys = sys with { PublishUntilFailed = StoredProblem(sys.PublishUntilFailed) };
-            }
             return view with
             {
                 Sys = sys.Conflicts is { } markers ? sys with { Conflicts = WithholdMarkers(hidden, markers) } : sys,
@@ -349,6 +350,7 @@ internal static partial class EntryLoader
 
         if (WithholdsCheckText(actor, schema, type, problem))
         {
+            var withheld = ForeignText(actor);
             return problem with
             {
                 Extensions = extensions,
@@ -357,8 +359,10 @@ internal static partial class EntryLoader
                 Errors = [.. problem.Errors.Select(e => e with
                 {
                     Pointer = HiddenKey(actor, schema, type, e.Pointer) is not null ? "/entry" : e.Pointer,
-                    Message = WithheldText,
-                    Title = new LocalizedText(WithheldText),
+                    Message = withheld,
+                    Title = new LocalizedText(withheld),
+                    Detail = null,
+                    Hint = null,
                 })],
             };
         }
@@ -375,7 +379,7 @@ internal static partial class EntryLoader
                 {
                     targets.Add(target.ToString());
                 }
-                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null, Title = null });
+                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null, Title = null, Detail = null, Hint = null });
             }
             else
             {
@@ -386,7 +390,7 @@ internal static partial class EntryLoader
         if (foreign)
         {
             // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
-            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem), Title = null } : e)];
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem), Title = null, Detail = null, Hint = null } : e)];
         }
         if (replaced.Count == 0)
         {

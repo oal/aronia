@@ -6,7 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { cyclePages, errorText } from "../../api.js";
+import { cyclePages, errorHint, errorText } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -99,7 +99,10 @@ export function PublishProblems({ error, changeset, entry }: { error: unknown; c
                     })}
                   </span>
                 ) : (
-                  <span>{errorText(e, i18n)}</span>
+                  <>
+                    <span>{errorText(e, i18n)}</span>
+                    {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
+                  </>
                 )}
               </li>
             );

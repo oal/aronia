@@ -196,7 +196,12 @@ public sealed class WithheldProblemTests
             Reason = "checkFailed",
             Title = "The entry can't be published",
             Detail = Minimum,
-            Errors = [new("/fields/minutes", "checkFailed", Minimum) { Title = new LocalizedText(Minimum, "Bioen: Kari Nordmann") }],
+            Errors = [new("/fields/minutes", "checkFailed", Minimum)
+            {
+                Title = new LocalizedText(Minimum, "Bioen: Kari Nordmann"),
+                Detail = "Detail: Kari Nordmann",
+                Hint = "Hint: Kari Nordmann",
+            }],
             EntryType = "article",
         };
 
@@ -205,11 +210,118 @@ public sealed class WithheldProblemTests
         Assert.Equal("/entry", shown.Errors[0].Pointer);
         Assert.Equal(EntryLoader.WithheldText, shown.Errors[0].Message);
         Assert.Equal(new LocalizedText(EntryLoader.WithheldText), shown.Errors[0].Title);
+        Assert.Null(shown.Errors[0].Detail);
+        Assert.Null(shown.Errors[0].Hint);
         Assert.Null(shown.Detail);
         Assert.Null(shown.Hint);
 
         var kept = EntryLoader.Withhold(Reader, Schema, problem);
         Assert.Equal("Bioen: Kari Nordmann", kept.Errors[0].Title?.Nb);
+        Assert.Equal(("Detail: Kari Nordmann", "Hint: Kari Nordmann"), (kept.Errors[0].Detail, kept.Errors[0].Hint));
         Assert.Contains("\"title\":{\"en\":\"'minutes' is -4321.5; the minimum is 0\",\"nb\":\"Bioen: Kari Nordmann\"}", Json(kept));
+    }
+
+    [Fact]
+    public void An_error_whose_field_is_withheld_loses_its_detail_and_hint_too()
+    {
+        var problem = new Problem
+        {
+            Code = ProblemCode.Validation,
+            Reason = "fieldInvalid",
+            Title = "The entry can't be published",
+            Detail = "Field problem: Kari Nordmann",
+            Errors = [new("/fields/summary", "fieldInvalid", "Field problem: Kari Nordmann") { Detail = "Kari Nordmann", Hint = "Fix Kari Nordmann" }],
+            EntryType = "article",
+        };
+
+        var shown = EntryLoader.Withhold(Withholding, Schema, problem);
+        Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
+        Assert.Null(shown.Errors[0].Detail);
+        Assert.Null(shown.Errors[0].Hint);
+        Assert.Equal("Fix Kari Nordmann", problem.Errors[0].Hint);
+    }
+
+    [Fact]
+    public void A_publish_checks_text_is_withheld_from_an_actor_without_content_read_with_the_content_read_sentence()
+    {
+        const string sentence = "Withheld: the text may name an entry's values, and reading them needs 'content.read'.";
+        var writing = Reader with { Permissions = ["content.write"] };
+        Assert.False(writing.ReadsContent);
+        var problem = new Problem
+        {
+            Code = ProblemCode.Validation,
+            Reason = "checkFailed",
+            Title = "The entry can't be published",
+            Detail = "Check text",
+            Hint = "Check hint",
+            Errors = [new("/fields/summary", "checkFailed", "Check text") { Title = new LocalizedText("Check text"), Detail = "Check detail", Hint = "Check hint" }],
+            EntryType = "article",
+        };
+
+        var shown = EntryLoader.Withhold(writing, Schema, problem);
+        Assert.Null(shown.Detail);
+        Assert.Null(shown.Hint);
+        Assert.Equal(sentence, shown.Errors[0].Message);
+        Assert.Equal(sentence, shown.Errors[0].Title?.En);
+        Assert.Equal(sentence, shown.Errors[0].Title?.Nb);
+        Assert.Null(shown.Errors[0].Detail);
+        Assert.Null(shown.Errors[0].Hint);
+        Assert.DoesNotContain("may name personal data", Json(shown), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_stored_end_time_failure_is_withheld_on_a_type_without_personal_data_when_it_tells_of_a_check()
+    {
+        const string leak = "kari@example.org";
+        var schema = TestSchemas.With("sha256:two-types",
+            ("\"key\": \"minutes\",", "\"key\": \"minutes\", \"personalData\": true,"),
+            ("\"types\": [", "\"types\": [ { \"key\": \"note\", \"name\": \"Note\", \"kind\": \"entry\", \"localized\": true, \"titleField\": \"heading\", \"fields\": [ { \"key\": \"heading\", \"kind\": \"text\", \"format\": null, \"required\": true, \"nullable\": false, \"localized\": true, \"default\": null, \"constraints\": {}, \"builtIn\": false } ] },"));
+        var stored = new Problem
+        {
+            Code = ProblemCode.Validation,
+            Reason = "breaksScheduled",
+            Title = "The change would break a scheduled changeset",
+            Detail = $"The changeset would fail when it comes due: Bad email {leak}",
+            Errors = [new("/scheduled/1", "checkFailed", $"Bad email {leak}")
+            {
+                Title = new LocalizedText($"Bad email {leak}"),
+                Detail = $"Detail: {leak}",
+                Hint = $"Hint: {leak}",
+            }],
+            Extensions = new JsonObject { ["cause"] = new JsonObject { ["code"] = "validation", ["reason"] = "checkFailed" } },
+        };
+        var view = new EntryView
+        {
+            Id = Guid.NewGuid(),
+            Type = "note",
+            Locale = "en",
+            Sys = new EntrySys
+            {
+                Site = "main",
+                Version = null,
+                Revision = 1,
+                Status = EntryStatus.Unpublished,
+                Title = "Note",
+                Url = null,
+                CreatedAt = default,
+                UpdatedAt = default,
+                PublishedAt = null,
+                FirstPublishedAt = null,
+                Parent = null,
+                PublishUntilFailed = (JsonObject)JsonSerializer.SerializeToNode(stored, AroniaJson.Context.Problem)!,
+            },
+            Fields = new JsonObject { ["heading"] = "Note" },
+        };
+        Assert.False(schema.FindType("note")!.HoldsPersonalData);
+
+        var shown = Assert.IsType<EntryView>(EntryLoader.Withhold(Withholding, schema, (object)view));
+        var failure = shown.Sys.PublishUntilFailed!;
+        Assert.DoesNotContain(leak, failure.ToJsonString(), StringComparison.Ordinal);
+        Assert.Null(failure["detail"]);
+        Assert.Null(failure["hint"]);
+        var error = Assert.Single(failure["errors"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal(EntryLoader.WithheldText, (string?)error["message"]);
+        Assert.Null(error["detail"]);
+        Assert.Null(error["hint"]);
     }
 }

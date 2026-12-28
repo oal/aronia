@@ -7,7 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
 import { ChangesetSites } from "../components/ChangesetSites.js";
 import { siteLabelOf } from "../model/site.js";
-import { cyclePages, describeProblem, errorText, explainProblem } from "../api.js";
+import { cyclePages, describeProblem, errorHint, errorText, explainProblem } from "../api.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
 import { useBreadcrumbs } from "../components/frame.js";
@@ -370,6 +370,7 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
                             {problem.errors.map((e, j) => (
                               <li key={j}>
                                 <code>{e.pointer}</code> {errorText(e, i18n)}
+                                {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
                               </li>
                             ))}
                           </ul>
@@ -393,6 +394,7 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
               {result.problem.errors.map((e, i) => (
                 <li key={i}>
                   <code>{e.pointer}</code> {errorText(e, i18n)}
+                  {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
                 </li>
               ))}
             </ul>

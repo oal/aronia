@@ -157,7 +157,8 @@ public sealed class AroniaBuilder
     /// <see cref="IValidator{T}"/> here, and the core runs it in every publish, once for each language published (or once
     /// without a language for a type without variants), after the core's own checks. The validator is resolved from a DI
     /// scope created for the publish validation and gets no database session. Registering the same validator for the same
-    /// entry type again does nothing.
+    /// entry type again does nothing. A class registered for several entry types that match a concrete entry runs once for
+    /// that entry, through the registration added first.
     /// </summary>
     public AroniaBuilder AddValidator<TEntry, [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>()
         where TEntry : class

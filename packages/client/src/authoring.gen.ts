@@ -1702,6 +1702,8 @@ export interface ChangesetsValidateResult {
         en: string;
         nb: string;
       } | null;
+      detail?: string | null;
+      hint?: string | null;
     })[];
     extensions?: { [key: string]: JsonValue } | null;
   } | null;
@@ -1729,6 +1731,8 @@ export interface ChangesetsValidateResult {
           en: string;
           nb: string;
         } | null;
+        detail?: string | null;
+        hint?: string | null;
       })[];
       extensions?: { [key: string]: JsonValue } | null;
     };

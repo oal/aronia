@@ -304,6 +304,8 @@ public static partial class OpenApiDocument
                             ["pointer"] = new JsonObject { ["type"] = "string" },
                             ["code"] = new JsonObject { ["type"] = "string" },
                             ["message"] = new JsonObject { ["type"] = "string" },
+                            ["detail"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["description"] = "A publish check error's longer explanation, in English (checkFailed errors only)." },
+                            ["hint"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["description"] = "A publish check error's hint, in English (checkFailed errors only)." },
                             ["title"] = new JsonObject
                             {
                                 ["type"] = new JsonArray("object", "null"),

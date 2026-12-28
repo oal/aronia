@@ -75,6 +75,14 @@ public static class ProblemWriter
             writer.WriteString("pointer", error.Pointer);
             writer.WriteString("code", error.Code);
             writer.WriteString("message", error.Message);
+            if (error.Detail is { } detail)
+            {
+                writer.WriteString("detail", detail);
+            }
+            if (error.Hint is { } hint)
+            {
+                writer.WriteString("hint", hint);
+            }
             if (error.Title is { } title)
             {
                 writer.WriteStartObject("title");

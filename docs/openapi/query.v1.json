@@ -3198,6 +3198,20 @@
                 "message": {
                   "type": "string"
                 },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's longer explanation, in English (checkFailed errors only)."
+                },
+                "hint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A publish check error's hint, in English (checkFailed errors only)."
+                },
                 "title": {
                   "type": [
                     "object",

@@ -261,15 +261,19 @@ internal sealed partial class EntryValidators
                         }
                         count++;
                         var pointer = InFields(pointerFields, problem.Pointer) ? problem.Pointer : EntryPointer;
+                        var invariant = IsInvariantPointer(type.Schema!, type, fields, pointer);
+                        var pointerLocale = invariant ? null : errorLocale;
                         var message = problem.Title.En;
-                        var key = (pointer, errorLocale ?? "", message);
+                        var key = invariant ? (pointer, "", "") : (pointer, pointerLocale ?? "", message);
                         if (seen.Add(key))
                         {
                             errors.Add(new ProblemError(pointer, CheckFailed, message)
                             {
                                 Entry = after.Entry.Id,
-                                Locale = errorLocale,
+                                Locale = pointerLocale,
                                 Title = problem.Title,
+                                Detail = problem.Detail,
+                                Hint = problem.Hint,
                             });
                             if (errors.Count == 1)
                             {
@@ -297,9 +301,138 @@ internal sealed partial class EntryValidators
         {
             return;
         }
-        var detail = errors.Count == 1 && singleProblem is not null ? singleProblem.Detail ?? singleProblem.Title.En : null;
-        var hint = errors.Count == 1 && singleProblem is not null ? singleProblem.Hint : null;
+        string? detail;
+        string? hint;
+        if (errors.Count == 1 && singleProblem is not null)
+        {
+            detail = singleProblem.Detail ?? singleProblem.Title.En;
+            hint = singleProblem.Hint;
+        }
+        else
+        {
+            detail = string.Join(" ", errors.Select(e => e.Message + (e.Locale is null ? "" : $" in '{e.Locale}'") + "."));
+            hint = null;
+        }
         throw Fail.Validation(ValidationReason.CheckFailed, "The entry can't be published", detail, hint, errors);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="pointer"/> leads to a value that is the same in every language: the invariant part, or an
+    /// <c>[Invariant]</c> field inside a matched item (with everything inside it). A computed field is per document and
+    /// so not invariant; a pointer that isn't in the fields (reported on <c>/entry</c>) isn't either.
+    /// </summary>
+    private static bool IsInvariantPointer(ContentSchema schema, ContentTypeSchema type, JsonObject fields, string pointer)
+    {
+        if (!pointer.StartsWith("/fields/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var segments = pointer.Split('/');
+        IFieldSet set = type;
+        var context = MatchedContext.Entry;
+        JsonNode? node = fields;
+        var i = 2;
+        while (i < segments.Length)
+        {
+            if (node is not JsonObject values || Unescape(segments[i]) is not { } key || set.FindField(key) is not { } field)
+            {
+                return false;
+            }
+            var child = field.ChildContext(context);
+            node = values[key];
+            i++;
+            if (i == segments.Length)
+            {
+                return child == MatchedContext.Invariant;
+            }
+            switch (field.Kind)
+            {
+                case FieldKind.Object when field.Object is { } objectSet && node is JsonObject:
+                {
+                    set = objectSet;
+                    context = child;
+                    break;
+                }
+                case FieldKind.Objects when field.Object is { } objectSet && node is JsonArray objects:
+                {
+                    if (Unescape(segments[i]) is not { } itemIndex || !int.TryParse(itemIndex, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index)
+                        || index >= objects.Count || objects[index] is not JsonObject item)
+                    {
+                        return false;
+                    }
+                    i++;
+                    if (i == segments.Length)
+                    {
+                        return child == MatchedContext.Invariant;
+                    }
+                    if (Unescape(segments[i]) != "fields" || item["fields"] is not JsonObject plainFields)
+                    {
+                        return false;
+                    }
+                    i++;
+                    if (i == segments.Length)
+                    {
+                        return child == MatchedContext.Invariant;
+                    }
+                    set = objectSet;
+                    context = child;
+                    node = plainFields;
+                    break;
+                }
+                case FieldKind.Component when node is JsonObject single:
+                {
+                    if (Unescape(segments[i]) != "fields" || single["fields"] is not JsonObject componentFields || ComponentType(schema, single) is not { } componentSet)
+                    {
+                        return false;
+                    }
+                    i++;
+                    if (i == segments.Length)
+                    {
+                        return child == MatchedContext.Invariant;
+                    }
+                    set = componentSet;
+                    context = child;
+                    node = componentFields;
+                    break;
+                }
+                case FieldKind.Components when node is JsonArray items:
+                {
+                    if (Unescape(segments[i]) is not { } itemIndex || !int.TryParse(itemIndex, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var listIndex)
+                        || listIndex >= items.Count || items[listIndex] is not JsonObject component)
+                    {
+                        return false;
+                    }
+                    i++;
+                    if (i == segments.Length)
+                    {
+                        return child == MatchedContext.Invariant;
+                    }
+                    if (Unescape(segments[i]) != "fields" || component["fields"] is not JsonObject componentFields || ComponentType(schema, component) is not { } componentSet)
+                    {
+                        return false;
+                    }
+                    i++;
+                    if (i == segments.Length)
+                    {
+                        return child == MatchedContext.Invariant;
+                    }
+                    set = componentSet;
+                    context = child;
+                    node = componentFields;
+                    break;
+                }
+                case FieldKind.RichText:
+                    // Components in rich text are embedded, not matched: an invariant field keeps them invariant because
+                    // ChildContext(Invariant) stays Invariant; otherwise everything inside is per language.
+                    return child == MatchedContext.Invariant;
+                default:
+                    return child == MatchedContext.Invariant;
+            }
+        }
+        return false;
+
+        static ContentTypeSchema? ComponentType(ContentSchema schema, JsonObject item) =>
+            (string?)(item["componentType"] ?? item["type"]) is { } typeKey ? schema.FindType(typeKey) : null;
     }
 
     private static ProblemException Internal(Guid entry, string detail) =>

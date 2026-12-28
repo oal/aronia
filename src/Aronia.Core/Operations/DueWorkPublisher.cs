@@ -244,13 +244,15 @@ public sealed partial class DueWorkPublisher(
                     }
                     else
                     {
-                        LogRetrying(logger, ex, cs.Id, "");
+                        var retryLog = LogParts(ex);
+                        LogRetrying(logger, cs.Id, "", retryLog.Code, retryLog.Reason);
                     }
                     return new MomentResult(handled, allRefused, true, changed);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    LogJointRefused(logger, ex, cs.Id);
+                    var csLog = LogParts(ex);
+                    LogJointRefused(logger, cs.Id, csLog.Code, csLog.Reason);
                     residual.Add(cs.Id);
                     continue;
                 }
@@ -549,7 +551,8 @@ public sealed partial class DueWorkPublisher(
             }
             else
             {
-                LogRetrying(logger, ex, changesetId, "");
+                var changesetLog = LogParts(ex);
+                LogRetrying(logger, changesetId, "", changesetLog.Code, changesetLog.Reason);
             }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new MomentResult(0, [], true, false);
@@ -557,7 +560,8 @@ public sealed partial class DueWorkPublisher(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Refused or an unexpected failure before commit: roll back and let the fallback try the takedowns and the changeset apart.
-            LogJointRefused(logger, ex, changesetId);
+            var jointLog = LogParts(ex);
+            LogJointRefused(logger, changesetId, jointLog.Code, jointLog.Reason);
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new MomentResult(0, [], false, false);
         }
@@ -1200,7 +1204,8 @@ public sealed partial class DueWorkPublisher(
             }
             catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex) || storage.IsBusy(ex)))
             {
-                LogRetrying(logger, ex, changeset.Id, ChangesetNames.English(changeset));
+                var retryLog = LogParts(ex);
+                LogRetrying(logger, changeset.Id, ChangesetNames.English(changeset), retryLog.Code, retryLog.Reason);
                 await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                 return new ScheduledOutcome(0, true, false);
             }
@@ -1222,7 +1227,8 @@ public sealed partial class DueWorkPublisher(
             }
             else
             {
-                LogRetrying(logger, ex, changesetId, "");
+                var changesetLog = LogParts(ex);
+                LogRetrying(logger, changesetId, "", changesetLog.Code, changesetLog.Reason);
             }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new ScheduledOutcome(0, true, false);
@@ -1396,9 +1402,15 @@ public sealed partial class DueWorkPublisher(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Recording the end-time failure for entry {Entry} failed unexpectedly ({Type}); trying again on the next tick")]
     private static partial void LogFailureNotRecorded(ILogger logger, Guid entry, string type);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "The due plan for changeset {Changeset} was refused together")]
-    private static partial void LogJointRefused(ILogger logger, Exception exception, Guid changeset);
+    [LoggerMessage(Level = LogLevel.Information, Message = "The due plan for changeset {Changeset} was refused together: {Code} ({Reason})")]
+    private static partial void LogJointRefused(ILogger logger, Guid changeset, string code, string reason);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Publishing scheduled changeset {Changeset} ({Name}) failed for a reason that isn't the changeset's; trying again on the next tick")]
-    private static partial void LogRetrying(ILogger logger, Exception exception, Guid changeset, string name);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Publishing scheduled changeset {Changeset} ({Name}) failed for a reason that isn't the changeset's ({Code}, {Reason}); trying again on the next tick")]
+    private static partial void LogRetrying(ILogger logger, Guid changeset, string name, string code, string reason);
+
+    /// <summary>The code and reason to log for a failure, without its exception text or its problem detail.</summary>
+    private static (string Code, string Reason) LogParts(Exception exception) =>
+        exception is ProblemException problem
+            ? (problem.Problem.Code.WireName(), problem.Problem.Reason ?? "")
+            : ("unexpected", exception.GetType().Name);
 }
