@@ -82,7 +82,7 @@ export function ModeItems({ modes, mode, onChange }: { modes: readonly EditorMod
 }
 
 /** Whether what is typed is saved: an icon and a word, with Try again when it couldn't be. */
-export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; /** Null where trying again is the main action. */ onRetry: (() => void) | null }) {
+export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; /** Null where nothing failed, and where trying again is the main action. */ onRetry: (() => void) | null }) {
   const { t } = useI18n();
   const time = savedAt ? new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return (
@@ -91,7 +91,7 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
         <Icon name={state === "saved" ? "check" : state === "saving" ? "reload" : "alert"} />
         <span>{state === "saved" ? t("editor.save.saved") : state === "saving" ? t("editor.save.saving") : state === "unsaved" ? t("editor.save.unsaved") : t("editor.save.attention")}</span>
       </span>
-      {state === "unsaved" && onRetry !== null ? (
+      {onRetry !== null ? (
         <Button size="sm" onPress={onRetry} data-testid="save-retry">
           {t("editor.save.retry")}
         </Button>

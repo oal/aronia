@@ -29,7 +29,7 @@ function Page({ mode, modes, state, others, main, open }: Args) {
       <BarSlot place="modes">{modes.length > 1 ? <ModeControl modes={modes} mode={chosen} onChange={setChosen} /> : null}</BarSlot>
       <BarSlot place="state">
         <Holders others={others} />
-        <SaveIndicator state={state} savedAt="2027-04-01T10:12:00Z" onRetry={() => undefined} />
+        <SaveIndicator state={state} savedAt="2027-04-01T10:12:00Z" onRetry={state === "unsaved" ? () => undefined : null} />
       </BarSlot>
       <BarSlot place="action">
         <EntryActions

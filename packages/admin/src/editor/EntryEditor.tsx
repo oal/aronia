@@ -821,6 +821,11 @@ function Editor({
   const troubled = canWrite && (session.state === "unsaved" || session.state === "attention" || decisions.length > 0);
   const [trouble, setTrouble] = useState(false);
   if (troubled !== trouble && (troubled || session.state === "saved")) setTrouble(troubled);
+  // A save that didn't arrive, until one does. Leaving the text saves too, so Try again stays while that is on its way:
+  // it would be gone from under the finger that presses it.
+  const [failed, setFailed] = useState(false);
+  const failing = session.state === "unsaved" || (failed && session.state === "saving");
+  if (failing !== failed) setFailed(failing);
   const saidOf = useRef({ unsaved: false, held: 0 });
   useEffect(() => {
     if (!trouble) saidOf.current = { unsaved: false, held: 0 };
@@ -977,7 +982,7 @@ function Editor({
     if (isApproved && before !== null && before !== sys.revision) void queries.invalidateQueries({ queryKey: ["changeset", target.changeset, "get"] });
   }, [isApproved, sys.revision, queries, target.changeset]);
   const main: MainAction | null =
-    compact !== null && session.state === "unsaved" && canWrite
+    compact !== null && failing && canWrite
       ? { kind: "retry" }
       : decisions.length > 0 && !readOnly
         ? { kind: "decide", count: decisions.length }
@@ -996,7 +1001,7 @@ function Editor({
                     icon: publishAction === "request" ? "review" : "check",
                     disabled: session.state === "unsaved",
                   };
-  // The text last written in, which has the caret again after a press on Try again: that button goes with the trouble.
+  // The text last written in, which has the caret again after a press on Try again, or when that button goes while it has the focus.
   const writtenIn = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onFocus = ({ target }: FocusEvent) => {
@@ -1006,9 +1011,15 @@ function Editor({
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
+  const writeOn = () => {
+    if (writtenIn.current?.isConnected) writtenIn.current.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (!failing && document.activeElement === document.body) writeOn();
+  }, [failing]);
   const retry = () => {
     void session.retry();
-    if (writtenIn.current?.isConnected) writtenIn.current.focus({ preventScroll: true });
+    writeOn();
   };
   const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
   const goMain = () => {
@@ -1045,7 +1056,7 @@ function Editor({
           <BarSlot place="state">
             <Holders others={holders} />
             {canWrite ? (
-              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null ? retry : null} />
+              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null && failing ? retry : null} />
             ) : access.isPending ? null : (
               <span className="bar-state" data-testid="read-only-state">
                 <Icon name="lock" />

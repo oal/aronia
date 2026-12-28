@@ -357,6 +357,19 @@ describe("something that stops the save, with the bar away", () => {
     watch.disconnect();
   }, 40_000);
 
+  it("gives the text its caret back when the save arrives before the press on Try again ends", async () => {
+    let broken = true;
+    await open(host({ save: () => (broken ? { status: 503, body: { type: "about:blank", title: "Down", status: 503, code: "unavailable", detail: "Down." } } : undefined) }).fake);
+    await type("More.");
+    const retry = await screen.findByTestId("save-retry", undefined, { timeout: 15_000 });
+    broken = false;
+    // Leaving the text saves, and the button is there until that has arrived.
+    act(() => retry.focus());
+    expect(document.activeElement).toBe(retry);
+    await waitFor(() => expect(screen.queryByTestId("save-retry")).toBeNull(), { timeout: 15_000 });
+    expect(document.activeElement).toBe(textOf("body"));
+  }, 40_000);
+
   it("brings it back for a change the core refuses, and says it", async () => {
     await open(host({ save: () => ({ status: 422, body: { type: "about:blank", title: "Refused", status: 422, code: "validation_failed", detail: "Too long.", errors: [{ code: "tooLong", detail: "Too long.", pointer: "/fields/body" }] } }) }).fake);
     await type("More.");
