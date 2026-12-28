@@ -414,7 +414,7 @@ internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<S
             row = resetSettled.Row;
             settled = [.. settled, .. resetSettled.Bases];
         }
-        var page = pulled.Changes;
+        var page = SyncItems.CurrentKeys(ctx.Schema, pulled.Changes);
         if (request.Conflicts is not null)
         {
             // Taking the source's side: the conflicts earlier pulls left are read again first (the cursor stays), then the feed goes on.
@@ -441,6 +441,7 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
         }
         // Another environment's published content, into the sync changeset: a person's open form doesn't stop it.
         ctx.LeasesExempt = true;
+        op = op with { Changes = SyncItems.CurrentKeys(ctx.Schema, op.Changes) };
         if (op.Changes.Scrubbed && await SyncItems.ReplacesPersonalDataAsync(ctx, op.Changes.Items, ct).ConfigureAwait(false) is { } personal)
         {
             // A push writes what it carries over this environment's values: placeholders would replace real personal data.
@@ -742,6 +743,35 @@ internal static class SyncItems
             Invariant = Clean(item.Invariant),
             Variants = item.Variants?.ToDictionary(v => v.Key, v => Clean(v.Value)!, StringComparer.Ordinal),
         };
+    }
+
+    /// <summary>
+    /// A page whose items' top-level fields all have their current keys: an earlier key of a renamed field
+    /// (<c>RenamedFrom</c>) becomes the field's current key, and when both names are present the last in JSON order wins,
+    /// as <c>entries.update</c> does. Keys the type doesn't know stay as they are.
+    /// </summary>
+    public static SyncChanges CurrentKeys(ContentSchema schema, SyncChanges page) =>
+        page with { Items = [.. page.Items.Select(i => CurrentKeys(schema.FindType(i.Type), i))] };
+
+    private static SyncItem CurrentKeys(ContentTypeSchema? type, SyncItem item) =>
+        type is null ? item : item with
+        {
+            Invariant = CurrentKeys(type, item.Invariant),
+            Variants = item.Variants?.ToDictionary(v => v.Key, v => CurrentKeys(type, v.Value)!, StringComparer.Ordinal),
+        };
+
+    private static JsonObject? CurrentKeys(ContentTypeSchema type, JsonObject? values)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+        var result = new JsonObject();
+        foreach (var (key, value) in values)
+        {
+            result[UpdateEntryHandler.FindField(type, key)?.Key ?? key] = value?.DeepClone();
+        }
+        return result;
     }
 
     /// <summary>
