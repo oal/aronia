@@ -78,7 +78,8 @@ What needs the person now, and what they were doing. The sections come in this o
 6. A link to all changesets.
 
 - **A changeset is in one section only**, so nothing looks like two jobs.
-- **An entry's row opens it in the shared draft**, and says so when that leaves the changeset the tab works in.
+- **An entry's row opens it in the shared draft**, and says so when that leaves the changeset the tab works in. It opens in Edit, with the caret at the
+  end of the text ([Write mode](#write-mode)).
 - With nothing at all it says how to begin, with New page.
 
 `/admin` opens the site's first page that the person may read. Where there is none it is a plain welcome that says how to begin.
@@ -101,10 +102,11 @@ first: rich text, where it is the link picker, and an open dialog.
 - The page comes first, with the panel closed. The panel covers the page down to the bar.
 - **The bar is one line**: the page's name, the main action and a **"…"** menu, which holds everything else the page puts in the bar.
   Editing has one **Edit** button, lit while the person edits. Pressed again it goes back to browsing.
-- **What is fixed at the window's foot stands on the on-screen keyboard**, and the control being typed in stays in view.
+- **What is fixed at the window's foot stands on the on-screen keyboard**, and the control or the line being typed in stays in view.
+- **The text's tools** come over the bar with the caret, on one row that scrolls sideways.
 - Targets are 44 px, and inputs have text of at least 16 px, since iOS zooms in on smaller ones.
 - **In a low window** (a phone on its side, a zoomed page) what is otherwise kept in place scrolls with the rest, so the content keeps
-  room.
+  room. While the keyboard is up there, the text's tools take the bar's place. The bar keeps it while something typed isn't saved or waits for a choice, to say so and to act on it.
 
 ### One person per page
 
@@ -164,6 +166,7 @@ The core refuses the rest.
 - **Working in a changeset.** The switch in the bar reads **Edits go to** and the layer's name. It picks an open changeset, or makes a new one.
   From then on every write (fields, moves, unpublish, delete, restore) goes there, the tree and the lists show the changeset's
   view, and the page shows its preview stack.
+- **While the changeset waits for approval, or has it**, the switch says **With an editor** or **Approved** in place of Edits go to.
 - **Agents' changesets** are opened like any other: read, previewed, edited (which makes the person an author), reviewed and published.
 - **Where a direct publish needs an approval**, editing still happens in the shared draft. Publishing goes through a changeset
   ([Publishing](#publishing)).
@@ -249,15 +252,17 @@ The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
 2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
-3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
-4. **Nothing to publish**, as text.
+3. **See your request**, in a changeset the person asked approval for, unless they can publish it now. While it waits, they can when they may publish without an approval. It leads to the review.
+4. **Publish…**, or **Ask for approval…** where the core says that it is needed.
+5. **Nothing to publish**, as text.
 
-Where the bar has no room for another button, a save that failed makes it **Try again**. A person who may neither publish nor ask has only the first two.
+Where the bar has no room for another button, a save that failed makes it **Try again**, until a save has arrived. Pressing it gives the text its caret back. A person who may neither publish nor ask has only the first three.
 
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
+changes that aren't saved. In a changeset that waits for approval, or has it, the strip says who asked or approved and when, and leads to the review unless the main action does. It also says what
+editing does: the request goes on waiting, but an approval has to be given again. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
 ### Write mode
@@ -276,6 +281,10 @@ articles, guides and other entries that are mostly writing. The layout comes fro
 - **The `/` menu reaches the entry's other places** ([The / menu](#the--menu)). After going there, Escape or **Back to where you were** puts the caret back.
 - **A list of components ends in a line.** `/` there opens the list's types. Plain text typed there becomes an item, when exactly one of the
   allowed types is a component with nothing but text.
+
+**The caret goes where the writing goes on.** An entry opened from **Carry on writing** has it at the end of its long text, else of the last text with something in it. A page just made has it in its
+first empty place. It is asked for once. **The first thing the person does ends it**: a press, a key, a scroll, going into the page or to another window. So does opening something else, or a wait of some
+seconds, so nothing that loads late takes the focus or moves the page.
 
 The document is the form laid out another way, with the same rows, writes, conflicts and leases. Browse shows the entry's page. Translate and
 assets never use the document, and a region of the page can't be edited in place for these types.
@@ -348,6 +357,15 @@ An attribute that a node was stored without is left out again while it holds its
 - **Nothing it draws has a `style` attribute**, which the CSP blocks.
 - **For a keyboard and a screen reader** the text is a named text box and the toolbar is one tab stop: Alt+F10 goes to it and Escape back.
   A component's moves and removal are announced.
+
+**The tools** of the text with the caret stand in one strip right over the bar, wherever on the stage the text is.
+
+- **The strip's room is always there** in Edit and Translate, for a type with rich text that the person may write, so nothing moves as the caret comes and goes. Without a caret in a text it says how to
+  begin. On a phone it is there only with the tools.
+- **A field in a popover beside its region** has its tools in the strip too. **The drawer, a dialog and a phone's field drawer keep them in the field**, since they cover the strip or stand apart from it.
+- **Undo** is always in sight, at the end.
+- **Same as on the site**, or **Changed**, is said beside the tools, compared with the published version as the person types. Nothing is said where it isn't known or there is no room: an entry never published, a
+  field all languages share in a type with languages, a field over the page, a narrow window.
 
 **Links.** Link in the toolbar, or Mod-K, opens a picker beside the words.
 
@@ -458,7 +476,7 @@ problems show on their fields as they come back.
   there. When the last answer is lost, the changeset is read before anything is said about it.
   A changeset that nothing moved into, because of a lease warning or an entry saved since, is abandoned again.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in. An entry that moved stays open, in that changeset.
+- **Afterwards** a message says what went live, or which changeset it waits in. An entry that moved stays open, in that changeset. After asking for approval it is in Browse, as the page will be.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token. The admin never builds a confirmation of its own.

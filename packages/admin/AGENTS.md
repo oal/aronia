@@ -87,6 +87,11 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   `drawer.show`; `drawer.choose` is their own choice and is remembered. The frame's parts (`components/Shell.tsx`, `Bar.tsx`, `FramePanel.tsx`) take what a page adds through `BarSlot`
   and `PanelSlot`. An earlier version (`editor/versions`) covers the stage and never replaces it. In the browser flows `watch` reads a model without write mode;
   `writeMode(context)` gives a flow the real one.
+- **"This person, in the admin" is one rule**: `isPerson` (`model/review.ts`), as `useIsMe()` in a component. Never compare an actor's `id` alone, or its `client` with null: a person's own acts here carry the
+  client `aronia-admin`, and an agent acting for them has their id. The fixtures give people that real client (`ADMIN_CLIENT` in `testing/fakeHost.tsx`): keep it in new ones. Name an actor with
+  `actorWithClient`, which leaves the admin's client out.
+- **The text's tools** are drawn in the stage's slot (`richtext/toolsSlot.tsx`). Whatever covers the strip wraps its fields in `ToolsInField`, or their tools are out of reach.
+- **The caret** goes to the writing only through `askForCaret` (`editor/caret.ts`), which the person's next act ends. Never focus a text from something that loads. Flow: `stage`.
 - **The Redirects view ([13](../../docs/spec/13-admin.md#redirects), [06](../../docs/spec/06-api.md#redirects)).** `redirects.list` and `redirects.check`
   (`Operations/Entries/Redirects.cs`) read redirect entries and route history together, and follow an address by the query engine's own answer
   (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,

@@ -3,8 +3,8 @@
 For those who build it. Decided with the repository owner after fifteen rounds of clickable prototypes, on 2026-12-27. What the
 admin does is in [13](../spec/13-admin.md). The one hard decision is [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md).
 
-**Status, 2026-12-28.** A1 to A4, B1, B2, B4 and C1 to C3 are merged into `feat/admin-redesign`. B3 is in review
-([#892](https://github.com/oal/aronia/pull/892)). Left before the branch goes to `main`: B3 and the writer's first week. D1 to D3 follow on `main`.
+**Status, 2026-12-28.** Groups A to C are built and merged into `feat/admin-redesign`. Left before the branch goes to `main`: the browser checks and the
+writer's first week ([below](#how-we-know-it-works)), and the full gate. D1 to D3 follow on `main`.
 
 ## Why
 
@@ -86,10 +86,8 @@ No new operation is needed for the steps below. `entries.publish` got one field,
 Each step is one pull request, reviewed on its own.
 
 - **Built:** the frame (A1), the tree in the panel (A2), Today (A3), Find and the assistant's tab (A4), the entry on the stage (B1), a field over the
-  page (B2), the phone (B4), the publish dialog (C1), the review on the stage (C2), and history, conflicts and taking one entry out of a scheduled
-  changeset (C3). From B3, the `[WriteMode]` document on the stage and the picker of links.
-- **B3, the rest, in review:** the strip of tools over the bar in every rich text, the caret at the end of the text from **Carry on writing**, and the note
-  that says who has the page for approval.
+  page (B2), writing (B3), the phone (B4), the publish dialog (C1), the review on the stage (C2), and history, conflicts and taking one entry out of a
+  scheduled changeset (C3).
 
 ### D. The rest
 

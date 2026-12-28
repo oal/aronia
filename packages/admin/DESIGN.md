@@ -327,14 +327,16 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
-  - **document**: write mode on `--surface`, 760 px at most, centred.
+  - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
   below. It scrolls on its own; its head (name, type, close, tabs) stays.
 - **The bar's joined control** (`.bar-segments`): one edge around the modes, the chosen one filled with
   `--bar-ink`, the words in the bar's own colour, so it is the lightest part in dark too. Beside it stand icon buttons of 40 px. The main action is the one filled button; a problem is amber
   (`.bar-fix`), and nothing to do is a text with a check mark, never a disabled button.
-- **The strip** (`.editor-strip`) over the bar holds what the person must know now, one notice per line.
+- **The strip** (`.editor-strip`) over the bar holds what the person must know now, one notice per line. The note about approval (`.approval-note`) has its icon in `--cs`.
+- **The text's tools** (`.editor-tools`) are a row of one height under it, right over the bar: 47 px, 53 px under a finger. It keeps its room without tools and then holds a hint in `--text-2`. On a phone it is
+  52 px in the bar's own colours, and there only with the tools.
 - **An earlier version** covers the stage, which stays loaded behind it. A line over the bar (`.version-note`) says which it is, and the bar has the steps, the view
   (Page, Text), **Back to the draft** and **Bring back**.
 - **The preview at real widths:** desktop 1280, tablet 768, phone 390 px, scaled to fit and saying so ("1,280 px · shown
@@ -576,7 +578,8 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   or the screen is low) the sheet is compact (`data-compact`): a heading of one line with **Remove link** in it, no label to be seen, and the box and two
   results in view. When someone else changed the words, a message and **Close** take the box's place. z-index 50.
 - **The chosen words** (`.rt-chosen`) keep a mark while the picker is open and has the focus; a bare caret shows as a line.
-- **The text's tools** (`.rt-toolbar`) are in the text's field, or in the slot a parent gives. On a phone, or under a finger, they are 44 px on one
+- **The text's tools** (`.rt-toolbar`) are in the strip over the bar, where undo stays at the end (`.rt-group-history`), or in the text's field in a drawer or a dialog. **Same as on the site** (`.tools-on-site`) is
+  `--text-2`, and **Changed** is `--cs-ink`. On a phone, or under a finger, they are 44 px on one
   row that scrolls sideways.
 - **Insert points** between list items: a hairline with a round plus at its middle, shown on hover only; from the
   keyboard, the item's More menu (Add above, Add below).
