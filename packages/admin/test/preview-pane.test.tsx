@@ -110,12 +110,24 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; closed?: string; hostPerLocale?: boolean } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; draft?: { address: string | null }; closed?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
+  // Never published: no `url`, and the address the core gives it for its drafted slug.
+  const asDrafted = (page: Json, address: string | null): Json => {
+    const { sys, ...rest } = page as { sys: { [key: string]: Json } };
+    return { ...rest, sys: { ...sys, status: "unpublished", url: null, address, publishedAt: null, firstPublishedAt: null } };
+  };
   return fakeHost(async (call) => {
     const path = pathOf(call);
+    if (options.draft && path === `${BASE}/entries/${ID}`) {
+      const page = article("en") as { [key: string]: Json };
+      const slug = (call.body as { set?: { slug?: string } } | null)?.set?.slug;
+      if (call.method === "GET") return { status: 200, body: asDrafted(page, options.draft.address) };
+      revision++;
+      return { status: 200, body: { entry: asDrafted({ ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), slug: slug ?? "hello" } }, slug ? `/news/2026/${slug}` : options.draft.address), warnings: [] } };
+    }
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       if (options.refuse?.()) {
         return { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "draftLeased", detail: "Someone else is editing this.", errors: [{ pointer: "/set/heading", code: "draftLeased", message: "Kari is editing this." }] } };
@@ -678,6 +690,19 @@ describe("the preview pane", () => {
     await fromMenu("preview-view", "preview-other-pages");
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     await waitFor(async () => expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/elsewhere", null]));
+  });
+
+  it("shows a page that was never published at the address the core gives it, and follows its slug", async () => {
+    const fake = host({ draft: { address: "/news/2026/hello" } });
+    await open(fake);
+    const shown = async () => new URL((await frame()).src).searchParams.get("path");
+    expect(await shown()).toBe("/news/2026/hello");
+    expect(fake.calls.some((c) => pathOf(c).endsWith("/tree"))).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: /^Slug/ }), { target: { value: "hello-again" } });
+    await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-again"), { timeout: 5_000 });
+    cleanup();
+    await open(host({ draft: { address: null } }));
+    expect(await screen.findByTestId("preview-no-address")).toBeTruthy();
   });
 
   it("lays the drawer over the page on a phone: closed each time, the page inert behind it, Escape back to the button", async () => {

@@ -134,7 +134,7 @@ internal static partial class EntryLoader
                 return view;
             }
             var fields = (JsonObject)view.Fields.DeepClone();
-            var sys = actor.ReadsContent ? view.Sys : view.Sys with { Title = null };
+            var sys = actor.ReadsContent ? view.Sys : view.Sys with { Title = null, Address = view.Sys.Url };
             return view with
             {
                 Sys = sys.Conflicts is { } markers ? sys with { Conflicts = WithholdMarkers(hidden, markers) } : sys,

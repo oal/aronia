@@ -113,7 +113,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
         var page = rows.Take(limit).ToList();
         var ids = page.Select(r => r.EntryId).ToList();
         var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
-        var routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var addresses = (await ctx.Content.GetPageAddressesAsync(op.Changeset ?? ChangesetRules.SharedLayer, ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var items = new List<EntrySearchHit>();
         foreach (var row in page)
         {
@@ -122,7 +122,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
                 continue;
             }
             var (loaded, shared) = FindEntriesHandler.LoadForSummary(ctx, input, op.Changeset);
-            var summary = FindEntriesHandler.Summarize(ctx, loaded, FindEntriesHandler.LocaleFor(ctx, loaded, row.Locale), routes[row.EntryId]) with
+            var summary = FindEntriesHandler.Summarize(ctx, loaded, FindEntriesHandler.LocaleFor(ctx, loaded, row.Locale), addresses[row.EntryId]) with
             {
                 Layer = shared ? FindEntriesHandler.SharedLayerName : null,
             };

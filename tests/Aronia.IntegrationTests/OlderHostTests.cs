@@ -19,7 +19,7 @@ public sealed class OlderHostTests
     private static JsonObject Field(JsonObject manifest, string type, string key) =>
         (JsonObject)SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
 
-    private static void Rename(JsonObject manifest, string type, string from, string to)
+    internal static void Rename(JsonObject manifest, string type, string from, string to)
     {
         var field = Field(manifest, type, from);
         field["key"] = to;
@@ -27,7 +27,7 @@ public sealed class OlderHostTests
     }
 
     /// <summary>Records a newer manifest, and takes it in as a host that starts on the database does.</summary>
-    private static async Task ApplyNewerAsync(AroniaTestHost host, Action<JsonObject> edit)
+    internal static async Task ApplyNewerAsync(AroniaTestHost host, Action<JsonObject> edit)
     {
         var newer = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
         edit(newer);

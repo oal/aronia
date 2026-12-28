@@ -932,7 +932,7 @@ function Editor({
             usesLocale: pages.usesLocale,
             model,
             routed: type.hasRoute,
-            url: sys.url,
+            url: sys.address ?? null,
             title,
             onFocus: focusFromPreview,
             onFollow: follow,
@@ -944,7 +944,7 @@ function Editor({
             pointValues,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly && !covered;

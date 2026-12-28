@@ -50,7 +50,7 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
       setBusy(false);
       return;
     }
-    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.url });
+    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.address ?? null });
   }, [session, type, entry.id, onDone]);
   return (
     <FormContext.Provider value={ctx}>

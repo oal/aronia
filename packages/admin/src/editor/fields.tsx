@@ -323,7 +323,7 @@ export function SlugEditor(p: FieldEditorProps) {
     setDraft(value);
     p.onChange(value);
   };
-  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url, ctx.session.target.locale ?? null);
+  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.address ?? null, ctx.session.target.locale ?? null);
   return (
     <div className="slug-editor">
       <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid || bad ? " slug-box-invalid" : ""}`}>
