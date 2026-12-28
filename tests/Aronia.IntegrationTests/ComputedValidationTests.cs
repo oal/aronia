@@ -279,7 +279,7 @@ public sealed class ComputedValidationTests
         await later.PublishAsync(ola);
 
         later.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.Equal(1, await later.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await later.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
         var failed = await later.ExecuteAsync(new GetChangeset { Changeset = changeset });
         Assert.Equal("failed", failed.State);
         Assert.Contains($"kari@{Mark}", failed.Failure!.ToJsonString(), StringComparison.Ordinal);

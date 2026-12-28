@@ -63,6 +63,12 @@ public sealed class ApprovalPolicy(ApprovalOptions options, IReadOnlyList<string
 
     private readonly IReadOnlyList<string> _clients = options.ClientsOr(environmentClients ?? []);
 
+    /// <summary>
+    /// Whether this policy can require an approval for some publish at all: false only when no rule is on and no
+    /// client kind needs one, so a check that only matters where approving applies can skip reading anything.
+    /// </summary>
+    public bool MayRequire => Options.Required || Options.Sites.Count > 0 || Options.Types.Count > 0 || Options.AgentChangesets || _clients.Count > 0;
+
     public string? Requires(ApprovalSubject subject)
     {
         ArgumentNullException.ThrowIfNull(subject);

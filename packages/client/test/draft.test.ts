@@ -78,6 +78,11 @@ const draft: Draft<Article> = {
     conflicts: [],
     visibility: ["public"],
     effectiveVisibility: [],
+    publishUntil: null,
+    publishUntilEntry: null,
+    publishUntilLocale: null,
+    publishUntilFailed: null,
+    publishUntilChanged: null,
     visibilityChanged: false,
   },
   fields: {

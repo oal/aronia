@@ -412,6 +412,29 @@ prepare() {
   step "Installing Aronia.Templates"
   dotnet new install "$FEED/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
 
+  step "The template's Program.cs for every storage, front end and starter"
+  local storage frontend starter project
+  mkdir -p "$WORK/program-check"
+  for storage in postgres sqlite; do
+    for frontend in tanstack astro razor none; do
+      for starter in minimal blog; do
+        project="$WORK/program-check/$starter-$frontend-$storage"
+        dotnet new aronia -n Check --frontend "$frontend" --storage "$storage" --starter "$starter" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-program.log" 2>&1 \
+          || { cat "$WORK/new-program.log" >&2; fail "dotnet new aronia failed ($starter, $frontend, $storage)"; }
+        grep -q "the seed runs only when the database is empty" "$project/Check.Cms/Program.cs" \
+          || { cat "$project/Check.Cms/Program.cs" >&2; fail "Program.cs for $starter/$frontend/$storage doesn't state the empty-database seed rule"; }
+        if [[ "$storage" == sqlite ]]; then
+          ! grep -q "Postgres" "$project/Check.Cms/Program.cs" \
+            || { cat "$project/Check.Cms/Program.cs" >&2; fail "Program.cs for the SQLite $starter/$frontend project mentions Postgres"; }
+        else
+          grep -q "starts it with Postgres" "$project/Check.Cms/Program.cs" \
+            || { cat "$project/Check.Cms/Program.cs" >&2; fail "Program.cs for the PostgreSQL $starter/$frontend project doesn't say it starts Postgres"; }
+        fi
+      done
+    done
+  done
+  ok "Program.cs names the right storage and the empty-database seed rule for both starters, four front ends and two storages"
+
   # The test's own wiring, not the template's: the local feed (Aronia.* only) with nuget.org, and the user's package cache
   # as a read-only fallback.
   cat >"$WORK/nuget.config" <<XML
@@ -674,6 +697,11 @@ pass_razor() {
   RAZOR_CONTAINER_MADE=0
 
   step "The Razor starter under its AppHost: the host and the seed"
+  local apphost_heading="Welcome" apphost_label="the AppHost's host renders the seeded front page"
+  if [[ "$STORAGE" == sqlite ]]; then
+    apphost_heading="Draft welcome"
+    apphost_label="the AppHost skips the seed and keeps the edited page"
+  fi
   APPHOST_PROJECT="$project"
   APPHOST_NAME="Acme.Web.AppHost"
   require_free_volume "$RAZOR_VOLUME"
@@ -681,11 +709,11 @@ pass_razor() {
   RAZOR_VOLUME_MADE=1
   start_apphost
   for _ in $(seq 1 1200); do
-    curl -fsS --max-time 3 -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-apphost.html" && break
+    curl -fsS --max-time 3 -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>$apphost_heading</h1>" "$WORK/razor-apphost.html" && break
     kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Razor AppHost exited"
     sleep 0.2
   done
-  expect_contains "$WORK/razor-apphost.html" "<h1>Welcome</h1>" "the AppHost's host renders the seeded front page"
+  expect_contains "$WORK/razor-apphost.html" "<h1>$apphost_heading</h1>" "$apphost_label"
   stop_apphost_and_wait "the Razor AppHost"
   for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
   [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Razor AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
@@ -1198,6 +1226,11 @@ pass_tanstack() {
   fi
 
   step "aronia dev: the same loop without Aspire"
+  local dev_heading="Welcome" dev_label="aronia dev starts the database, the host (dotnet watch), the seed and the front end"
+  if [[ "$STORAGE" == sqlite ]]; then
+    dev_heading="Draft welcome"
+    dev_label="aronia dev keeps the edited page and does not seed again"
+  fi
   # The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
   for _ in $(seq 1 150); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 0.2; done
   require_free_container "$DEV_CONTAINER"
@@ -1205,11 +1238,11 @@ pass_tanstack() {
   (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 1500); do
-    curl -fsS --max-time 3 -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
+    curl -fsS --max-time 3 -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>$dev_heading</h1>" "$WORK/dev.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev.log" >&2; fail "aronia dev exited"; }
     sleep 0.2
   done
-  expect_contains "$WORK/dev.html" "<h1>Welcome</h1>" "aronia dev starts the database, the host (dotnet watch), the seed and the front end"
+  expect_contains "$WORK/dev.html" "<h1>$dev_heading</h1>" "$dev_label"
   stop_pid "aronia dev" "$DEV_PID"
   DEV_PID=""
   free_after "aronia dev" "$CMS_PORT" "$WEB_PORT"
@@ -1399,6 +1432,11 @@ pass_astro() {
   ASTRO_CONTAINER_MADE=0
 
   step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
+  local apphost_heading="Welcome" apphost_label="the Astro AppHost's front end renders the seeded front page"
+  if [[ "$STORAGE" == sqlite ]]; then
+    apphost_heading="Draft welcome"
+    apphost_label="the Astro AppHost skips the seed and renders the edited page"
+  fi
   APPHOST_PROJECT="$ASTRO_PROJECT"
   APPHOST_NAME="AstroSite.AppHost"
   require_free_volume "$ASTRO_VOLUME"
@@ -1408,12 +1446,12 @@ pass_astro() {
   for _ in $(seq 1 900); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 0.2; done
   curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
   for _ in $(seq 1 1200); do
-    curl -fsS --max-time 3 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
+    curl -fsS --max-time 3 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>$apphost_heading</h1>" "$WORK/astro-apphost.html" && break
     kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
     sleep 0.2
   done
-  grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" || { head -c 2000 "$WORK/astro-apphost.html" >&2; fail "the Astro AppHost's front end doesn't render the seeded front page"; }
-  ok "the AppHost runs the Astro front end (AddJavaScriptApp) beside the host, which applied the seed"
+  grep -qE "<h1( [^>]*)?>$apphost_heading</h1>" "$WORK/astro-apphost.html" || { head -c 2000 "$WORK/astro-apphost.html" >&2; fail "$apphost_label"; }
+  ok "the AppHost runs the Astro front end (AddJavaScriptApp) beside the host"
   stop_apphost_and_wait "the Astro AppHost"
   for _ in $(seq 1 150); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 0.2; done
   [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Astro AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"

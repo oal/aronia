@@ -452,7 +452,7 @@ public sealed partial class RemoteMcpTests
             using var again = await NinaSignsInAsync(setup, corp);
         }
         host.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         if (signsInAgain)
         {

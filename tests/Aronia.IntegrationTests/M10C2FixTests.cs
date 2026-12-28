@@ -214,7 +214,7 @@ public sealed class M10C2FixTests
             Assert.False(view.Review!.Approved);
             Assert.Contains(view.Review.History, h => h.Kind == ChangesetReviews.Voided && h.Comment == ChangesetReviews.VoidedOutsideDevelopment);
             host.Clock.Advance(TimeSpan.FromHours(2));
-            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+            await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
             Assert.Equal("failed", await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1", scheduled.Id));
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'changeset.failed' AND changeset_id = $1", scheduled.Id));
             Assert.Equal("Kari", await Database.ScalarTextAsync(host,

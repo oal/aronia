@@ -51,6 +51,7 @@ public sealed class NestedInputTests
         ["sync.push /changes/items/*/invariant"] = Content,
         ["sync.push /changes/items/*/variants"] = Content,
         ["sync.push /changes/items/*/variants/*"] = Content,
+        ["sync.push /changes/items/*/variantPublishUntil"] = "end times by locale: a locale's end time is named by the map's key",
         ["jobs.run /input"] = "a job's input: checked against the job's own schema",
         ["webhooks.create /headers"] = "header names are the caller's",
         ["webhooks.update /headers"] = "header names are the caller's",

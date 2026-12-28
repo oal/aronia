@@ -297,12 +297,12 @@ Delete an entry (entries.delete): it leaves the site and can be restored. Confir
 
 ## `aronia dev`
 
-Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.
+Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed when the database is empty, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.
 
 | Option | Description |
 |---|---|
 | `--no-web` | Don't start the front end. |
-| `--no-seed` | Don't apply the seed plan once the host is ready. |
+| `--no-seed` | Don't apply the seed plan when the host is ready (an empty database stays empty). |
 | `--reset` | Start from an empty database (losing all content, local users, passkeys and API tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; elsewhere it stops with what will be lost and needs --confirm with the token a first call returns. |
 | `--dry-run` | With --reset: show what will be lost and get a confirm token without changing or starting anything. |
 | `--confirm` `<token>` | The confirm token from a --dry-run (or a first --reset call) of the same command; a reset needs one when not asked on a terminal. |
@@ -736,7 +736,7 @@ Search entries' text (entries.search), drafts and unpublished entries included, 
 
 ## `aronia seed`
 
-Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.
+Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted. With --if-empty it skips a database that already has any entries.
 
 | Option | Description |
 |---|---|
@@ -745,6 +745,7 @@ Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It 
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
 | `--title` `<text>` | Name the plan's new changeset this instead of the plan's changeset.title: say what changed since the plan was last applied. An open changeset the plan writes into (changeset.id) keeps its title. |
 | `--description` `<text>` | Describe the plan's new changeset with this instead of the plan's changeset.description. |
+| `--if-empty` | Apply the seed plan only when the database has no entries (system.hasEntries): skip when it has any, deleted entries included, and print { "seeded": false, "reason": "hasEntries" } in JSON. The AppHost runs the seed with it. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

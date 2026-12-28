@@ -285,6 +285,7 @@ public sealed class WithheldResultTests
     {
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
+        "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
         "WebhookCreated", "WebhookList", "WebhookView",
     };
@@ -374,7 +375,7 @@ public sealed class WithheldResultTests
                 "Fields" => new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" },
                 "Input" when owner == typeof(UndoCall) => new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" } },
                 "Before" or "After" => JsonValue.Create($"kari@{Mark}"),
-                "Problem" or "Failure" => StoredProblem(),
+                "Problem" or "Failure" or "PublishUntilFailed" => StoredProblem(),
                 "Result" when owner == typeof(RunView) => new JsonObject
                 {
                     ["warnings"] = new JsonArray(new JsonObject { ["code"] = "fieldInvalid", ["path"] = "/fields/email", ["message"] = Refusal }),

@@ -232,7 +232,7 @@ public sealed class TreeCycleTests
         await Database.ExecuteAsync(host, "UPDATE aronia.changes SET payload = $1::jsonb WHERE changeset_id = $2::uuid AND entry_id = $3::uuid AND kind = 'move'",
             payload.ToJsonString(), cs, c);
         host.Clock.Advance(TimeSpan.FromHours(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(ct);
         var failed = await Cs.GetAsync(host, cs);
         Assert.Equal(("failed", "treeCycle"), ((string?)failed["state"], (string?)failed["failure"]!["reason"]));
         Assert.Equal([c, d, c1], failed["failure"]!["extensions"]!["pages"]!.AsArray().Select(p => (string?)p!["entry"]));

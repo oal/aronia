@@ -187,7 +187,8 @@ internal static class DraftProjection
     /// <summary>The structural changes a layer applies to the entry this load shows.</summary>
     private static List<ChangeRow> LayerChanges(LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges) =>
         loaded.Layer is { } layer
-            ? [.. entryChanges.Where(c => c.ChangesetId == layer && c.EntryId == loaded.Entry.Id && (c.Kind != ChangeKinds.Restore || loaded.Entry.Lifecycle != "active"))]
+            ? [.. entryChanges.Where(c => c.ChangesetId == layer && c.EntryId == loaded.Entry.Id
+                && c.Kind != ChangeKinds.PublishUntil && (c.Kind != ChangeKinds.Restore || loaded.Entry.Lifecycle != "active"))]
             : [];
 
     /// <summary>

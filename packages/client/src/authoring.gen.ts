@@ -636,6 +636,13 @@ export interface ChangesetsDiffResult {
         })[];
       })[];
     } | null;
+    publishUntil?: {
+      parts: ({
+        locale: string | null;
+        before: string | null;
+        after: string | null;
+      })[];
+    } | null;
   })[];
   total: number;
   next?: string | null;
@@ -1861,6 +1868,11 @@ export interface ComponentsExtractResult {
         site: string | null;
         visibility?: string[];
         effectiveVisibility?: (string[])[];
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
+        publishUntilChanged?: boolean | null;
         visibilityChanged?: boolean;
         version: string | null;
         revision: number;
@@ -2042,6 +2054,11 @@ export interface ComponentsInlineResult {
         site: string | null;
         visibility?: string[];
         effectiveVisibility?: (string[])[];
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
+        publishUntilChanged?: boolean | null;
         visibilityChanged?: boolean;
         version: string | null;
         revision: number;
@@ -2470,6 +2487,11 @@ export interface DraftsResolveConflictsResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -2648,6 +2670,11 @@ export interface EntriesAddLocaleResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -2837,6 +2864,11 @@ export interface EntriesCreateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -3012,6 +3044,11 @@ export interface EntriesDeleteResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -3216,6 +3253,11 @@ export interface EntriesDuplicateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -3409,6 +3451,7 @@ export interface EntriesFindInput {
   status?: string | null;
   editedBy?: string | null;
   mediaType?: string | null;
+  publishUntilFailed?: boolean | null;
   sort?: string | null;
   limit?: number | null;
   cursor?: string | null;
@@ -3472,6 +3515,10 @@ export interface EntriesFindResult {
     layer?: "shared" | null;
     visibility?: string[] | null;
     visibilityChanged?: boolean | null;
+    publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
+    publishUntilFailed?: { [key: string]: JsonValue } | null;
   })[];
   next: string | null;
 }
@@ -3491,6 +3538,11 @@ export interface EntriesGetResult {
     site: string | null;
     visibility?: string[];
     effectiveVisibility?: (string[])[];
+    publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
+    publishUntilFailed?: { [key: string]: JsonValue } | null;
+    publishUntilChanged?: boolean | null;
     visibilityChanged?: boolean;
     version: string | null;
     revision: number;
@@ -3593,6 +3645,11 @@ export interface EntriesMoveResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -3757,6 +3814,7 @@ export interface EntriesPublishInput {
   entry: string;
   locales?: string[] | null;
   invariant?: boolean | null;
+  publishUntil?: string | null;
   with?: string[] | null;
 }
 
@@ -3769,6 +3827,11 @@ export interface EntriesPublishResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -3948,6 +4011,11 @@ export interface EntriesReplacePartResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -4123,6 +4191,11 @@ export interface EntriesRestoreResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -4303,6 +4376,11 @@ export interface EntriesRestoreVersionResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -4531,6 +4609,10 @@ export interface EntriesSearchResult {
       layer?: "shared" | null;
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
     };
     matchedLocale: string;
     drafted: boolean;
@@ -4544,6 +4626,188 @@ export interface EntriesSearchResult {
     };
   })[];
   next: string | null;
+}
+
+export interface EntriesSetPublishUntilInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+  publishUntil?: string | null;
+  locales?: string[] | null;
+  changeset?: string | null;
+  target?: string | null;
+}
+
+export interface EntriesSetPublishUntilResult {
+  entry: {
+    id: string;
+    type: string;
+    locale: string | null;
+    sys: {
+      site: string | null;
+      visibility?: string[];
+      effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
+      visibilityChanged?: boolean;
+      version: string | null;
+      revision: number;
+      status: "unpublished" | "published" | "changed";
+      title: string | null;
+      url: string | null;
+      address?: string | null;
+      alternates?: { [key: string]: string };
+      locales?: string[];
+      createdAt: string;
+      updatedAt: string;
+      publishedAt: string | null;
+      firstPublishedAt: string | null;
+      parent: string | null;
+      leases?: ({
+        locale: string | null;
+        layer: string | null;
+        actor: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          origin?: string | null;
+        };
+        name: string | null;
+        since: string;
+        expiresAt: string;
+      })[] | null;
+      conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
+    };
+    fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
+  };
+  target?: {
+    kind: string;
+    changeset?: {
+      id: string;
+      title: string;
+      kind?: string | null;
+      owner?: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        origin?: string | null;
+      } | null;
+    } | null;
+  };
+  draft: {
+    revision: number;
+    changedFields: string[];
+    conflicts: JsonValue[];
+  } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
+  changes: ({
+    path: string;
+    before: JsonValue;
+    after: JsonValue;
+    component?: string | null;
+    withheld?: boolean | null;
+  })[];
+  sideEffects?: ({
+    path: string;
+    before: JsonValue;
+    after: JsonValue;
+    component?: string | null;
+    withheld?: boolean | null;
+  })[];
+  warnings: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+  })[];
+  links: {
+    preview: string | null;
+    admin: string | null;
+    live: string | null;
+  };
+  undo: {
+    operation: string;
+    input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
+  } | null;
+  published?: {
+    version: string;
+    number: number;
+    routes: ({
+      site: string;
+      locale: string;
+      path: string;
+    })[];
+    parts?: ({
+      locale: string | null;
+      version: string;
+      number: number;
+    })[];
+    locales?: string[];
+  } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
+  moved?: {
+    routes: ({
+      entry: string;
+      site: string;
+      locale: string;
+      from: string;
+      to: string;
+    })[];
+    total: number;
+  } | null;
+  visibility?: {
+    before: string[];
+    after: string[];
+    widens: boolean;
+    pages: ({
+      entry: string;
+      before: (string[])[];
+      after: (string[])[];
+      widens: boolean;
+    })[];
+    count: number;
+  } | null;
+  unchanged: boolean;
+  dryRun: boolean;
 }
 
 export interface EntriesSetVisibilityInput {
@@ -4564,6 +4828,11 @@ export interface EntriesSetVisibilityResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -4739,6 +5008,11 @@ export interface EntriesSingletonResult {
     site: string | null;
     visibility?: string[];
     effectiveVisibility?: (string[])[];
+    publishUntil?: string | null;
+    publishUntilEntry?: string | null;
+    publishUntilLocale?: string | null;
+    publishUntilFailed?: { [key: string]: JsonValue } | null;
+    publishUntilChanged?: boolean | null;
     visibilityChanged?: boolean;
     version: string | null;
     revision: number;
@@ -4793,6 +5067,11 @@ export interface EntriesUnpublishResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -4989,6 +5268,11 @@ export interface EntriesUpdateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
       visibilityChanged?: boolean;
       version: string | null;
       revision: number;
@@ -5337,6 +5621,10 @@ export interface EntriesWhereUsedResult {
       layer?: "shared" | null;
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
     } | null;
   })[];
   next: string | null;
@@ -6041,6 +6329,10 @@ export interface RedirectsCheckResult {
         layer?: "shared" | null;
         visibility?: string[] | null;
         visibilityChanged?: boolean | null;
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
       } | null;
       movedAt?: string | null;
       expiresAt?: string | null;
@@ -6122,6 +6414,10 @@ export interface RedirectsCheckResult {
         layer?: "shared" | null;
         visibility?: string[] | null;
         visibilityChanged?: boolean | null;
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
       } | null;
       rights?: {
         variant: string[];
@@ -6216,6 +6512,10 @@ export interface RedirectsListResult {
       layer?: "shared" | null;
       visibility?: string[] | null;
       visibilityChanged?: boolean | null;
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
     } | null;
     rights?: {
       variant: string[];
@@ -6925,6 +7225,8 @@ export interface SyncChangesResult {
     })[] | null;
     visibility?: (string[])[] | null;
     firstPublishedAt?: string | null;
+    publishUntil?: string | null;
+    variantPublishUntil?: { [key: string]: JsonValue } | null;
   })[];
   next: string;
   more: boolean;
@@ -7017,6 +7319,8 @@ export interface SyncPushInput {
       })[] | null;
       visibility?: (string[])[] | null;
       firstPublishedAt?: string | null;
+      publishUntil?: string | null;
+      variantPublishUntil?: { [key: string]: JsonValue } | null;
     })[];
     next: string;
     more: boolean;
@@ -7072,6 +7376,12 @@ export interface SyncSourcesResult {
     lastPublishedAt: string | null;
   })[];
   configured: string[];
+}
+
+export type SystemHasEntriesInput = { [key: string]: never };
+
+export interface SystemHasEntriesResult {
+  hasEntries: boolean;
 }
 
 export type SystemResetInput = { [key: string]: never };
@@ -8006,6 +8316,8 @@ export interface AuthoringOperations {
   "entries.restoreVersion": { input: EntriesRestoreVersionInput; result: EntriesRestoreVersionResult };
   /** Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included, best match first: each entry once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval. */
   "entries.search": { input: EntriesSearchInput; result: EntriesSearchResult };
+  /** Set when an entry stops being published, or cancel it (publishUntil: null), for the whole entry or the chosen locales. Changes published state through the publishing pipeline, makes no version, needs content.publish and the approval a publish needs; in a changeset it is recorded as a publishUntil change applied when the changeset publishes. A time is refused when the unpublish would be refused then (a required reference, live pages below, or a mount), and a later publish may not make an end time impossible. */
+  "entries.setPublishUntil": { input: EntriesSetPublishUntilInput; result: EntriesSetPublishUntilResult };
   /** Set who may read an entry on the Query API: public, signedIn or visibility groups the model declares (a reader in one of them may read it). A tree page's effective visibility also takes its type's minimum and every ancestor's, so the pages under it are never more public than it. Drafted like a move: with a changeset (or for an agent) it is recorded there and applies when the changeset publishes; in the shared draft it applies now for a live entry (through publishing), and when it first publishes for one that isn't. The dry run lists the pages whose effective visibility changes; making anything more public (widening) needs the dry run's confirm token, narrowing doesn't. */
   "entries.setVisibility": { input: EntriesSetVisibilityInput; result: EntriesSetVisibilityResult };
   /** Read a site's singleton of a type (site settings, a footer), or of a type and key (a menu), as entries.get does. Singletons are created with entries.create and can't be deleted. */
@@ -8114,6 +8426,8 @@ export interface AuthoringOperations {
   "sync.push": { input: SyncPushInput; result: SyncPushResult };
   /** The environments this one has synced from: each source's environment, the cursor in its change feed applied so far, and the sync changeset being written or waiting for approval; and the sources configured for sync pull. */
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };
+  /** Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database. */
+  "system.hasEntries": { input: SystemHasEntriesInput; result: SystemHasEntriesResult };
   /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run. */
   "system.reset": { input: SystemResetInput; result: SystemResetResult };
   /** The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50). */
@@ -8219,6 +8533,7 @@ export const AUTHORING_ROUTES = {
   "entries.restore": { method: "POST", path: "entries/{entry}/restore", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.restoreVersion": { method: "POST", path: "entries/{entry}/versions/{version}/restore", params: ["entry", "version"], status: 200, dryRun: true, file: false },
   "entries.search": { method: "GET", path: "entries/search", params: [], status: 200, dryRun: false, file: false },
+  "entries.setPublishUntil": { method: "POST", path: "entries/{entry}/publish-until", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.setVisibility": { method: "POST", path: "entries/{entry}/visibility", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.singleton": { method: "GET", path: "singletons/{type}", params: ["type"], status: 200, dryRun: false, file: false },
   "entries.unpublish": { method: "POST", path: "entries/{entry}/unpublish", params: ["entry"], status: 200, dryRun: true, file: false },
@@ -8273,6 +8588,7 @@ export const AUTHORING_ROUTES = {
   "sync.pull": { method: "POST", path: "sync/pull", params: [], status: 200, dryRun: true, file: false },
   "sync.push": { method: "POST", path: "sync/push", params: [], status: 200, dryRun: true, file: false },
   "sync.sources": { method: "GET", path: "sync/sources", params: [], status: 200, dryRun: false, file: false },
+  "system.hasEntries": { method: "GET", path: "system/has-entries", params: [], status: 200, dryRun: false, file: false },
   "system.reset": { method: "POST", path: "system/reset", params: [], status: 200, dryRun: true, file: false },
   "system.status": { method: "GET", path: "status", params: [], status: 200, dryRun: false, file: false },
   "tokens.create": { method: "POST", path: "tokens", params: [], status: 201, dryRun: true, file: false },

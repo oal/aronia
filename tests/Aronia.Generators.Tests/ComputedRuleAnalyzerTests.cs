@@ -51,6 +51,35 @@ public sealed class ComputedRuleAnalyzerTests
     public async Task Warns_of_a_rule_the_value_doesnt_have(string members, params string[] expected) =>
         Assert.Equal(expected, await RunAsync(members));
 
+    [Fact]
+    public async Task A_computed_properties_own_rules_do_not_inherit_its_bases()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System;
+            using Aronia;
+            namespace Shop;
+            public sealed partial class ShopModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record BasePerson
+            {
+                [PersonalData] public string? Email { get; init; }
+                [Computed, PersonalData] public virtual string? Line => Email;
+            }
+            [Entry("person")] public sealed partial record Person : BasePerson, IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                [Computed] public override string? Line => Email;
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var found = await run.Output.WithAnalyzers([new ComputedRuleAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        var diagnostic = Assert.Single(found);
+        Assert.Equal("ARN0041", diagnostic.Id);
+        Assert.Contains("'Line'", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("'Email'", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("[Computed, PersonalData] public string? Line => Email;")]
     [InlineData("[Computed, Visibility(Visibility.Nobody), PersonalData] public partial string? Line { get; } private string? ComputeLine() => Email + Phone;")]
