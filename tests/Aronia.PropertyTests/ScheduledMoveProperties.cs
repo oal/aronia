@@ -10,6 +10,7 @@ using Aronia.TestModel;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.PropertyTests;
 
@@ -363,7 +364,7 @@ public sealed class ScheduledMoveProperties
                     break;
                 case HourPasses:
                     host.Clock.Advance(TimeSpan.FromHours(1));
-                    await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+                    await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
                     foreach (var due in _scheduled.Where(s => s.At <= host.Clock.GetUtcNow()).ToList())
                     {
                         _now = _now.With(due.Changes);

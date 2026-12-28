@@ -5,6 +5,7 @@ using Aronia.Jobs;
 using Aronia.Operations.Changesets;
 using Aronia.Plans;
 using Aronia.Testing;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -94,7 +95,7 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(1, await CountAsync(setup, $"SELECT count(*) FROM aronia.api_tokens WHERE id = '{tokenId}'"));
 
         host.Clock.Advance(TimeSpan.FromDays(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         var row = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("failed", (string?)row["state"]);
         Assert.Equal("tokenRevoked", (string?)row["failure"]!["reason"]);

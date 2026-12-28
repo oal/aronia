@@ -51,6 +51,7 @@ internal static class Statistics
         ["job_runs_running"] = ("job_runs", "4 1"),
         ["job_runs_waiting_key"] = ("job_runs", "10 5 1"),
         ["sqlite_autoindex_job_runs_1"] = ("job_runs", "10000 1"),
+        ["parts_publish_until"] = ("parts", "20000 100"),
         ["placements_siblings"] = ("placements", "20000 10000 20 1 1"),
         ["placements_tree_path"] = ("placements", "20000 1"),
         ["sqlite_autoindex_placements_1"] = ("placements", "20000 1"),

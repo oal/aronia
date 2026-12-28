@@ -62,6 +62,8 @@ public sealed class EventCatalog
         ["entry.draftRebased"] = (DocumentSource.Draft, true, "Draft updated by a publish", "Utkast oppdatert av en publisering"),
         ["entry.moved"] = (DocumentSource.Published, true, "Entry moved", "Oppføring flyttet"),
         ["entry.visibilityChanged"] = (DocumentSource.Published, true, "Visibility changed", "Synlighet endret"),
+        ["entry.publishUntilChanged"] = (DocumentSource.Published, true, "Publish end time changed", "Avpubliseringstidspunkt endret"),
+        ["entry.publishUntilFailed"] = (DocumentSource.None, true, "Entry could not be unpublished at its end time", "Oppføringen kunne ikke avpubliseres ved avpubliseringstidspunktet"),
         ["entry.checkpointSaved"] = (DocumentSource.Draft, true, "Draft checkpoint saved", "Lagringspunkt for utkast lagret"),
         ["entry.draftDiscarded"] = (DocumentSource.None, true, "Draft discarded", "Utkast forkastet"),
         ["draft.leaseTakenOver"] = (DocumentSource.None, true, "Editing taken over", "Redigering tatt over"),
