@@ -34,6 +34,12 @@ export function widerReaders(warnings: Warnings | null | undefined): WiderReader
 
 const CHANGE_TEXT = { move: "editsGo.leftOut.move", visibility: "editsGo.leftOut.visibility", unpublish: "editsGo.leftOut.unpublish", delete: "editsGo.leftOut.delete" } as const;
 
+/** Whether it is what the person was shown: the same readers now and afterwards, restricted by the same pages. */
+export function sameReaders(one: WiderReaders, shown: WiderReaders | null): boolean {
+  const key = (r: WiderReaders) => JSON.stringify([r.in, r.before, r.after, r.restrictedBy.map((p) => p.entry)]);
+  return shown !== null && key(one) === key(shown);
+}
+
 /** The structural changes left out, in words. */
 export function leftOutWords(kinds: readonly string[], { t }: Pick<I18n, "t">): string[] {
   return kinds.flatMap((kind) => (Object.hasOwn(CHANGE_TEXT, kind) ? [t(CHANGE_TEXT[kind as keyof typeof CHANGE_TEXT])] : []));

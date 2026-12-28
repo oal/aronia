@@ -247,6 +247,27 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
   });
 
+  it("asks again when the readers aren't the ones it showed", async () => {
+    const w = world();
+    let after: string[][] = [["signedIn"]];
+    const host = hostOf(w, (step, dry, call) => {
+      if (step !== "remove") return undefined;
+      const token = `readers ${JSON.stringify(after)}`;
+      if (!dry) return call.confirmToken === token ? undefined : problem(409, "needs_confirmation", "confirmTokenRequired", "Needs confirming.", "Confirm it.");
+      return { status: 200, headers: { "aronia-confirm-token": token }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["members"]], after, restrictedBy: [] } }] } };
+    });
+    const dialog = await start(host);
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toContain("In the shared draft signed-in visitors can");
+    // Someone makes the page above public while the question stands.
+    after = [];
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(within(dialog).queryByTestId("wider-readers")?.textContent).toContain("In the shared draft anyone can"));
+    expect(writes(host)).toEqual(["unschedule"]);
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+  });
+
   it("doesn't offer to keep what needs something only the changeset has, nor to throw away what others need", async () => {
     let dialog = await open(hostOf(world({ refersTo: { [E1]: E2 } })));
     const keep = await within(dialog).findByTestId("edits-keep");

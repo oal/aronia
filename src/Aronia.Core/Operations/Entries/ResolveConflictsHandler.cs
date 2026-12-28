@@ -25,6 +25,13 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             throw Fail.Conflict(ConflictReason.RevisionMismatch, $"The entry is at revision {loaded.Revision(locale)} in {BaseRevisions.View(ctx, target)}, not {baseRevision}.", hint, fix: fix);
         }
 
+        if (op.Resolutions.GroupBy(r => r.Field, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{twice.Key}' is named more than once.",
+                "Name each field once. When it still has a conflict afterwards, read the draft again and resolve that one in another call.",
+                [new ProblemError("/resolutions", "badInput", $"'{twice.Key}' is named more than once")]);
+        }
+
         var set = new JsonObject();
         var published = new JsonObject();
         var resolved = new Dictionary<string, List<ConflictResolution>>(StringComparer.Ordinal);

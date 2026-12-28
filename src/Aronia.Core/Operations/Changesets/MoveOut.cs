@@ -202,7 +202,7 @@ internal static class MoveOut
     /// <summary>
     /// The visibility the entry takes along into the shared draft, or null when none does. The shared draft holds one only for an entry that
     /// isn't published. A narrower one that would be left behind refuses the move, since the entry's texts would then go to more readers than
-    /// the changeset gives them. It asks for what <c>entries.setVisibility</c> asks for: the permission where the entry is and goes, and a
+    /// the changeset gives them. It asks for what <c>entries.setVisibility</c> asks for: the permission in every place it leaves and lands, and a
     /// confirm token when more people may read it than in the changeset or than before, whatever restricts it there: the entry, or a page above it.
     /// </summary>
     private static async ValueTask<VisibilityRule?> VisibilityAsync(OperationContext ctx, LoadedEntry loaded, LoadedEntry shared, bool created, bool whole, bool place, CancellationToken ct)
@@ -230,10 +230,21 @@ internal static class MoveOut
         if (rule is not null || widens)
         {
             IReadOnlyList<string> needed = [Permissions.ContentVisibility];
-            await EntryLimits.RequireAsync(ctx, created ? loaded : shared, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
+            var locales = EntryLimits.All(loaded);
+            // Where it leaves: the changeset's place, and the shared draft's own.
+            await EntryLimits.RequireAsync(ctx, loaded, locales, ct, needed).ConfigureAwait(false);
+            if (!created)
+            {
+                await EntryLimits.RequireAsync(ctx, shared, locales, ct, needed).ConfigureAwait(false);
+            }
+            // Where it lands. The pages above it are the shared draft's: the changeset may have moved them.
             if (place)
             {
-                await EntryLimits.RequireUnderAsync(ctx, entry.Id, entry.SiteId, loaded.Type.Key, entry.CreatedBy.Id, parent, loaded.Layer, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
+                await EntryLimits.RequireUnderAsync(ctx, entry.Id, entry.SiteId, loaded.Type.Key, entry.CreatedBy.Id, parent, null, locales, ct, needed).ConfigureAwait(false);
+            }
+            else if (!loaded.Type.IsTreePage)
+            {
+                await EntryLimits.RequireAsync(ctx, loaded with { Invariant = loaded.Invariant with { Layer = null } }, locales, ct, needed).ConfigureAwait(false);
             }
         }
         if (widens)
@@ -276,7 +287,8 @@ internal static class MoveOut
 
     /// <summary>
     /// Each part's drafts merged. A matched list has the same items in every language, so one language's items are never taken where another
-    /// keeps its own: then the list is a conflict in each language the changeset changed it in, and a person decides.
+    /// keeps its own: then the list is a conflict in each language the changeset changed it in, and a person decides. A language the shared
+    /// draft doesn't have yet starts from the shared draft's items there, with the texts the changeset has for them.
     /// </summary>
     private static List<(PartState Part, PartState Into, MergeOutcome Merged)> Merges(OperationContext ctx, ChangesetRow changeset, ContentTypeSchema type, LoadedEntry shared, List<PartState> parts)
     {
@@ -284,8 +296,13 @@ internal static class MoveOut
             [.. parts.Select(part =>
             {
                 var into = shared.AllParts.First(p => p.Locale == part.Locale);
-                // A language the shared draft doesn't have yet has no list of its own to keep.
-                return (part, into, DraftMerge.Merge(Side(into), Side(part), changeset.Id, ctx.Now, into.Exists ? decide : null));
+                var (here, moved) = (Side(into), Side(part));
+                if (decide is not null && IsNew(part, into))
+                {
+                    here = here with { Fields = Started(here.Fields, part, decide) };
+                    moved = moved with { ChangedFields = [.. moved.ChangedFields.Union(decide)] };
+                }
+                return (part, into, DraftMerge.Merge(here, moved, changeset.Id, ctx.Now, decide));
             })];
 
         var merges = All(null);
@@ -300,10 +317,12 @@ internal static class MoveOut
         }
         return merges;
 
+        // Whether the languages would have different items in a list after the move.
         bool Apart(FieldSchema field)
         {
-            var taking = merges.Where(m => m.Into.Exists && m.Merged.Taken.Contains(field.Key)).ToList();
-            if (taking.Count == 0)
+            var existing = shared.Variants.Values.Where(v => v.Exists).ToList();
+            var arriving = merges.Where(m => IsNew(m.Part, m.Into) || m.Merged.Taken.Contains(field.Key)).ToList();
+            if (existing.Count == 0 || arriving.Count == 0)
             {
                 return false;
             }
@@ -311,11 +330,25 @@ internal static class MoveOut
             {
                 return true;
             }
-            // What each language would have after the move, against the first one that takes the changeset's items.
-            var first = taking[0].Part.CurrentFields[field.Key];
-            return shared.Variants.Values.Where(v => v.Exists)
-                .Select(v => merges.FirstOrDefault(m => m.Into.Locale == v.Locale && m.Merged.Taken.Contains(field.Key)).Part ?? v)
+            var first = arriving[0].Part.CurrentFields[field.Key];
+            return existing.Where(v => arriving.All(m => m.Into.Locale != v.Locale)).Concat(arriving.Skip(1).Select(m => m.Part))
                 .Any(v => !SameItems(field, first, v.CurrentFields[field.Key]));
+        }
+
+        // A language the shared draft doesn't have yet.
+        static bool IsNew(PartState part, PartState into) => !part.IsInvariant && !into.Exists;
+
+        // The new language's lists with the shared draft's items, and the changeset's texts for those it has.
+        JsonObject Started(JsonObject fields, PartState part, IReadOnlySet<string> decide)
+        {
+            var own = part.CurrentFields;
+            var from = shared.Variants.Values.Where(v => v.Exists).OrderBy(v => v.Locale, StringComparer.Ordinal).First().CurrentFields;
+            foreach (var field in type.Fields.Where(f => decide.Contains(f.Key)))
+            {
+                var list = own[field.Key] as JsonArray;
+                fields[field.Key] = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, list, from[field.Key] as JsonArray, list).List;
+            }
+            return fields;
         }
 
         // Whether carrying one language's list over another's changes nothing there.
@@ -374,14 +407,16 @@ internal static class MoveOut
     private static async ValueTask SaveAsync(OperationContext ctx, PartState into, PartState from, MergeOutcome merged, Guid? parent, long revision, CancellationToken ct)
     {
         var data = into.RawCurrent;
-        foreach (var field in merged.Taken)
+        // A language that is new here has only what the merge gives it.
+        List<string> written = into.Exists ? [.. merged.Taken] : [.. merged.Taken.Union(merged.Conflicted)];
+        foreach (var field in written)
         {
             data[field] = merged.Fields[field]?.DeepClone();
         }
         var draft = new DraftRow(into.Part.EntryId, into.Locale, null, revision, data, into.IsInvariant ? parent : null, merged.ChangedFields, merged.Bases, merged.Conflicts, from.Draft!.UpdatedBy, ctx.Now);
-        var part = into with { Part = ViewRevisions.Bump(into.Part, merged.Taken, revision, ctx.Now) };
+        var part = into with { Part = ViewRevisions.Bump(into.Part, written, revision, ctx.Now) };
         await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
-        var saved = await EntryWrites.SaveDraftAsync(ctx, part, (part with { Draft = draft }).RawCurrent, parent, revision, ct, merged.Taken, merged: draft).ConfigureAwait(false);
+        var saved = await EntryWrites.SaveDraftAsync(ctx, part, (part with { Draft = draft }).RawCurrent, parent, revision, ct, written, merged: draft).ConfigureAwait(false);
         EntryWrites.EmitDraftSaved(ctx, into.Part.EntryId, part with { Draft = saved }, revision, saved?.ChangedFields ?? [], merged.Taken.Concat(merged.Conflicted));
     }
 

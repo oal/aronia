@@ -126,6 +126,20 @@ public sealed partial class MoveOutOfChangesetTests
         Assert.Equal(pages[1], (string?)(await Cs.EntryAsync(host, page, changeset))["sys"]!["parent"]);
     }
 
+    [Fact]
+    public async Task A_field_with_two_conflicts_is_decided_one_at_a_time()
+    {
+        await using var host = await StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var form = await FormWithNewLanguageAsync(host, changeset);
+        await ChangeInputsAsync(host, form, null, RemoveB());
+        (await MoveOutAsync(host, changeset, form)).Expect(HttpStatusCode.OK);
+
+        var twice = new JsonArray([.. new[] { "theirs", "mine" }.Select(take => (JsonNode)new JsonObject { ["field"] = "inputs", ["take"] = take })]);
+        (await host.Authoring.PostJson($"entries/{form}/conflicts", new JsonObject { ["locale"] = "nb", ["resolutions"] = twice })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await ResolveAsync(host, form, "inputs", "theirs", "nb")).Expect(HttpStatusCode.OK);
+    }
+
     // Matched lists.
 
     private static JsonObject Input(string key, string label) => new()
@@ -223,6 +237,70 @@ public sealed partial class MoveOutOfChangesetTests
         await RelabelAsync(host, form, null, "B ny", "nb");
         (await host.Authoring.PostJson($"entries/{form}/publish")).Expect(HttpStatusCode.OK);
         Assert.Equal(("a:A en,b:B new", "a:A nb,b:B ny"), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
+    }
+
+    /// <summary>A form published in English with the items a and b, and in Norwegian only in the changeset.</summary>
+    private static async Task<string> FormWithNewLanguageAsync(AroniaTestHost host, string changeset)
+    {
+        var form = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en"), Input("b", "B en")) },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{form}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{form}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["changeset"] = changeset,
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb"), Input("b", "B nb")) },
+        })).Expect(HttpStatusCode.Created);
+        return form;
+    }
+
+    [Theory]
+    [InlineData("mine", "a:A en", "a:A nb")]
+    [InlineData("theirs", "a:A en,b:", "a:A nb,b:B nb")]
+    public async Task A_language_added_in_the_changeset_gets_the_shared_drafts_items(string take, string en, string nb)
+    {
+        await using var host = await StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var form = await FormWithNewLanguageAsync(host, changeset);
+        await ChangeInputsAsync(host, form, null, RemoveB());
+
+        Assert.Equal([("fieldConflict", "/fields/inputs")], Warnings((await MoveOutAsync(host, changeset, form)).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal(("a:A en", "a:A nb"), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
+        (await host.Authoring.PostJson($"entries/{form}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "fieldConflict");
+        (await ResolveAsync(host, form, "inputs", take, "nb")).Expect(HttpStatusCode.OK);
+        Assert.Equal((en, nb), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
+    }
+
+    [Fact]
+    public async Task A_language_added_in_the_changeset_moves_as_it_is_when_the_items_are_the_same()
+    {
+        await using var host = await StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var form = await FormWithNewLanguageAsync(host, changeset);
+        await RelabelAsync(host, form, null, "B new");
+
+        Assert.Empty(Warnings((await MoveOutAsync(host, changeset, form)).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal(("a:A en,b:B new", "a:A nb,b:B nb"), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
+        (await host.Authoring.PostJson($"entries/{form}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task An_emptied_list_in_a_new_language_is_decided_too()
+    {
+        await using var host = await StartAsync();
+        var changeset = await Cs.CreateAsync(host);
+        var form = await FormWithNewLanguageAsync(host, changeset);
+        foreach (var key in new[] { "a", "b" })
+        {
+            await ChangeInputsAsync(host, form, changeset, new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = key }, "nb");
+        }
+
+        Assert.Equal([("fieldConflict", "/fields/inputs")], Warnings((await MoveOutAsync(host, changeset, form, parts: ["nb"])).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal(("a:A en,b:B en", "a:,b:"), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
+        (await ResolveAsync(host, form, "inputs", "theirs", "nb")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("", ""), (await InputsAsync(host, form, "en"), await InputsAsync(host, form, "nb")));
     }
 
     // Visibility.
@@ -330,6 +408,27 @@ public sealed partial class MoveOutOfChangesetTests
         (await Routes.MoveAsync(host, moved, new JsonObject { ["parent"] = root, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
         (await MoveOutAsync(host, changeset, moved, client: publisher)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         (await MoveOutAsync(host, changeset, moved)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+    }
+
+    [Fact]
+    public async Task Wider_readers_need_the_permission_where_the_page_lands()
+    {
+        await using var host = await StartWithPublisherAsync();
+        var (root, pages) = await Cs.PagesAsync(host, "club", "news");
+        using var publisher = await PublisherAsync(host, new GrantedRole("editor", new GrantLimits { Site = "main", Subtree = Guid.Parse(pages[0]) }));
+        await SetVisibilityAsync(host, pages[0], null, "members");
+        var changeset = await Cs.CreateAsync(host);
+        // In the changeset the public page is under the members' page, where the person may change visibility. In the shared draft it isn't.
+        (await Routes.MoveAsync(host, pages[1], new JsonObject { ["parent"] = pages[0], ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("inside", "Inside", "main", pages[1]).With("changeset", changeset));
+
+        (await publisher.PostJson($"entries/{pages[1]}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await MoveOutAsync(host, changeset, page, dryRun: true, client: publisher)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await MoveOutAsync(host, changeset, page, client: publisher)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await publisher.PostJson($"entries/{page}/publish")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        // Whoever may change it in both places is asked.
+        await AsksAsync(host, changeset, page, pages[0]);
+        Assert.NotEqual(root, page);
     }
 
     /// <summary>Asserts that the move asks because members alone may read the page in the changeset, and that the write goes through with the token.</summary>

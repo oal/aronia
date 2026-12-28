@@ -16,7 +16,7 @@ import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
 import { changesetTitle } from "../../model/review.js";
-import { EditsGoChoice, NotAsItIsNotice, WiderReadersText, type EditsGo } from "./EditsGo.js";
+import { EditsGoChoice, NotAsItIsNotice, WiderReadersText, type EditsGo, type WiderReaders } from "./EditsGo.js";
 import { labelOf, summaryOf } from "./ChangesetEntries.js";
 import { PublishProblems, useFormModel } from "./PublishProblems.js";
 import { LapseNotice } from "./ScheduleFields.js";
@@ -115,7 +115,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
     );
     onClose();
   };
-  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean } = {}) => {
+  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; shownReaders?: WiderReaders | null } = {}) => {
     const removing = options.removing ?? true;
     setStage({ kind: "running", ready, step: null, removing });
     await settle(ready, await work.run({ ...options, edits: edits ?? "keep", onStep: (step) => setStage({ kind: "running", ready, step, removing }) }));
@@ -324,7 +324,7 @@ function WhereItStopped({ model, at, entry, kept, name, changeset, inZone }: { m
 }
 
 /** What can be done from where it stopped. The first is what brings it back on a schedule, or to who can. */
-function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, onRun }: { at: Stopped; entry: string; loose: boolean; dueAt: string; mayRequestReview: boolean; onClose: () => void; onNext: (dialog: "requestReview" | "schedule") => void; onRun: (options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean }) => void }) {
+function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, onRun }: { at: Stopped; entry: string; loose: boolean; dueAt: string; mayRequestReview: boolean; onClose: () => void; onNext: (dialog: "requestReview" | "schedule") => void; onRun: (options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; shownReaders?: WiderReaders | null }) => void }) {
   const { t } = useI18n();
   const away = (
     <Button onPress={onClose} data-testid="take-out-leave">
@@ -363,7 +363,7 @@ function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, on
     ) : null;
   } else {
     on = (
-      <Button variant="primary" onPress={() => onRun({ despiteLease: at.why === "leased" || at.why === "widens", despiteLapse: at.why === "lapse", despiteWidening: at.why === "widens" })} data-testid="take-out-go-on">
+      <Button variant="primary" onPress={() => onRun({ despiteLease: at.why === "leased" || (at.why === "widens" && at.despiteLease), despiteLapse: at.why === "lapse", shownReaders: at.why === "widens" ? at.readers : null })} data-testid="take-out-go-on">
         {t(still ? "takeOut.goOn" : "takeOut.scheduleAgain")}
       </Button>
     );

@@ -7,7 +7,7 @@
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
-import { notAsItIs, widerReaders, type EditsGo, type NotAsItIs, type WiderReaders } from "./EditsGo.js";
+import { notAsItIs, sameReaders, widerReaders, type EditsGo, type NotAsItIs, type WiderReaders } from "./EditsGo.js";
 import { readMarkers } from "../../editor/session.js";
 import { CallKeys, dryRun, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
@@ -59,8 +59,8 @@ export type Why =
   | { why: "changed" }
   /** Someone is editing the entry's draft in the changeset. */
   | { why: "leased"; messages: string[] }
-  /** With its edits kept, more people may read the entry than before. */
-  | { why: "widens"; readers: WiderReaders }
+  /** With its edits kept, more people may read the entry than before. `despiteLease`: the person went on past someone's editing before this. */
+  | { why: "widens"; readers: WiderReaders; despiteLease: boolean }
   | { why: "lapse"; lapse: Lapse };
 
 export type Outcome =
@@ -145,8 +145,8 @@ export class TakeOut {
     return { kind: "ready", view, at: view.publishAt, entry, usedBy, needs, notAsItIs, undecided };
   }
 
-  /** The three steps, from where the changeset is. `removing` false: only schedules it again, with the entry still in it. */
-  async run({ removing = true, edits = "keep", despiteLease = false, despiteLapse = false, despiteWidening = false, onStep }: { removing?: boolean; edits?: EditsGo; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
+  /** The three steps, from where the changeset is. `shownReaders`: who the person was told may read the entry, and went on: anyone else is asked about again. `removing` false: only schedules it again, with the entry still in it. */
+  async run({ removing = true, edits = "keep", despiteLease = false, despiteLapse = false, shownReaders = null, onStep }: { removing?: boolean; edits?: EditsGo; despiteLease?: boolean; despiteLapse?: boolean; shownReaders?: WiderReaders | null; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
     this.#removing = removing;
     this.#edits = edits;
     this.#error = null;
@@ -161,7 +161,7 @@ export class TakeOut {
       last = step;
       onStep?.(step);
       try {
-        const why = await this.#step(step, view, despiteLease, despiteLapse, despiteWidening);
+        const why = await this.#step(step, view, despiteLease, despiteLapse, shownReaders);
         if (why !== null) return { kind: "stopped", view, ...why };
       } catch (error) {
         this.#error = error;
@@ -230,7 +230,7 @@ export class TakeOut {
   }
 
   /** One step. What needs the person's word first is answered instead, with nothing written. */
-  async #step(step: TakeOutStep, view: View, despiteLease: boolean, despiteLapse: boolean, despiteWidening: boolean): Promise<Why | null> {
+  async #step(step: TakeOutStep, view: View, despiteLease: boolean, despiteLapse: boolean, shownReaders: WiderReaders | null): Promise<Why | null> {
     if (step === "unschedule") {
       await this.#unschedule();
       return null;
@@ -244,7 +244,7 @@ export class TakeOut {
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
       if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
       const readers = widerReaders(result.warnings);
-      if (readers !== null && !despiteWidening) return { why: "widens", readers };
+      if (readers !== null && !sameReaders(readers, shownReaders)) return { why: "widens", readers, despiteLease };
       this.#notAsItIs = notAsItIs(result.warnings);
       await this.#write("changesets.removeEntry", input, token, send);
       return null;

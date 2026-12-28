@@ -626,15 +626,16 @@ comes due.
     unpublish or delete would be on the site at once, so it is dropped, with a `changeLeftOut` warning. With `parts`, only
     those drafts move and every structural change stays in the changeset.
   - **A narrower visibility is never dropped**: where it can't go along, the move is refused (`visibilityLeftOut`).
-    An entry's own visibility that goes along needs `content.visibility` where the entry is and goes.
+    An entry's own visibility that goes along needs `content.visibility` where the entry is in the changeset and where it is in the shared draft, before and after.
   - **Who may read it is compared**, in the changeset and in the shared draft after the move: its own visibility, its
     type's and those of every page above it in each. When more may afterwards, or more than before in the shared draft, the
     `widerReaders` warning says who, and names the pages that restrict it now, of those the caller may read. The move then needs
-    `content.visibility` and the dry run's confirm token.
+    `content.visibility` in the same places, and the dry run's confirm token.
   - **A value kept under a changeset's marker goes away only when a person chooses.** Moves, publishes and other writes
     carry it. A move that would need a third value for the field is refused (`fieldConflict`) and says where to choose first.
   - A [matched list](#components) whose items would differ between languages after the move is a conflict in each language the
     changeset changed it in, and choosing in one carries the items to the others.
+    A language the shared draft doesn't have yet starts from the shared draft's items there, with the changeset's texts for them.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
