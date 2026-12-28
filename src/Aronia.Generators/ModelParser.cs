@@ -2258,10 +2258,10 @@ internal static class ModelParser
                 var listKey = CamelCase(property.Name);
                 var (listLocalized, listMatchedInvariant, listInvariantDeclared) = ReadLocalization(property, context, location, diagnostics);
                 int? listMax = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.MaxItemsAttribute")?.ConstructorArguments[0].Value as int?;
-                if (property.IsRequired || type.NullableAnnotation == NullableAnnotation.Annotated)
+                if (clrNullable)
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
-                        "; a list of objects is never null and starts empty: make it non-nullable with '= []'"));
+                        "; a list is never null: make it non-nullable with '= []'"));
                     return null;
                 }
                 var listDisplay = ReadDisplay(property, property.Name, diagnostics);
@@ -2277,14 +2277,16 @@ internal static class ModelParser
                     .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is string)
                     .Select(a => (string)a.ConstructorArguments[0].Value!)
                     .ToEquatableArray();
-                if (HasAttribute(property, DefaultAttribute))
+                var listRequired = property.IsRequired;
+                var listDefault = ResolveFieldDefault(property, listRequired, clrNullable: false, "objects", "objects", null, null, context,
+                    null, null, location, diagnostics);
+                if (listDefault is null)
                 {
-                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
-                        "a list of plain objects starts empty; it has no [Default]"));
+                    return null;
                 }
                 var listModel = new FieldModel(
-                    listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
-                    FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
+                    listKey, property.Name, "objects", null, "objects", listRequired, Nullable: false, ClrNullable: false,
+                    listDefault, null, null, null, null, BuiltIn: false,
                     Localized: listLocalized,
                     Matched: HasAttribute(property, "Aronia.MatchedAttribute"),
                     MatchedInvariant: listMatchedInvariant,
@@ -2437,62 +2439,12 @@ internal static class ModelParser
 
         var required = property.IsRequired;
         var nullable = clrNullable && !required;
-        var fieldDefault = FieldDefault.None;
-        var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
-        if (defaultAttribute is not null && (required || clrNullable))
+        var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
+        var fieldDefault = ResolveFieldDefault(property, required, clrNullable, kind, accessor, objectModel, enumModelForDefault,
+            context, itemKind, itemAccessor, location, diagnostics);
+        if (fieldDefault is null)
         {
-            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
-                required ? "a required field has no default" : "a nullable field's default is null"));
-        }
-        if (!required && !clrNullable)
-        {
-            var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
-            var lookup = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor);
-            var resolved = lookup.Value;
-            var defaultProblem = lookup.Problem;
-            if (resolved is null)
-            {
-                if (defaultProblem is not null)
-                {
-                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
-                }
-                else if (context.Package is { Metadata: false } failedPackage &&
-                    SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences)?.Initializer?.Value is not null)
-                {
-                    var owner = $"{property.ContainingType.Name}.{property.Name}";
-                    var reason = kind is "list" or "refs" or "components" or "objects"
-                        ? "a list's initializer must be a collection expression of constants: write '= []', or the values [Default] names"
-                        : kind == "object"
-                            ? "a plain object starts with '= new()' or '= new X()' of its own type, with no arguments or object or collection initializer"
-                            : kind == "richText"
-                                ? "rich text has no constant initializer: make the field required or nullable"
-                                : "its initializer must be a constant of the field's own type, or you can choose the value with [Default(…)] instead of an expression the compiler doesn't fold; if the value is null, make the field nullable or required";
-                    ReportPackage(diagnostics, location, owner, failedPackage, reason);
-                }
-                else if (context.Package is { } enumPackage && kind == "enum")
-                {
-                    var owner = $"{property.ContainingType.Name}.{property.Name}";
-                    ReportPackage(diagnostics, location, owner, enumPackage,
-                        "the enum has no member with value 0 and the field has no [Default]: make it required or nullable, or mark it [Default(…)]");
-                }
-                else if (context.Package is { } missingDefaultPackage)
-                {
-                    var owner = $"{property.ContainingType.Name}.{property.Name}";
-                    ReportPackage(diagnostics, location, owner, missingDefaultPackage,
-                        kind is "list" or "refs" or "components" or "objects"
-                            ? "a list field needs an initializer: a new C# instance has null, while the site records [] (write '= []')"
-                            : "its default is missing: a new C# instance has no value the site can record here; write an initializer matching what the site records, or make it nullable or required");
-                }
-                else
-                {
-                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name,
-                        lookup.AdvisesDefaultAttribute
-                            ? "mark it 'required', make it nullable, or add [Default(…)] on this property"
-                            : "mark it 'required', make it nullable, or give it a constant initializer"));
-                }
-                return null;
-            }
-            fieldDefault = resolved;
+            return null;
         }
 
         // Localization: the type's default, overridden per field. Inside component and object types the attributes
@@ -3113,7 +3065,7 @@ internal static class ModelParser
             {
                 return DefaultLookup.Found(ResolveMetadataDefault(property, accessor, objectModel, enumModel));
             }
-            if (syntax is null && accessor is "refs" or "components" or "list")
+            if (syntax is null && accessor is "refs" or "components" or "list" or "objects")
             {
                 // A built-in type read from metadata has no initializer to read; its lists start empty.
                 return DefaultLookup.Unread(FieldDefault.EmptyList);
@@ -3207,6 +3159,73 @@ internal static class ModelParser
         }
     }
 
+    /// <summary>A field's default or the diagnostic that it has none, or null when the field can't keep its default.</summary>
+    private static FieldDefault? ResolveFieldDefault(IPropertySymbol property, bool required, bool clrNullable, string kind, string accessor,
+        ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemKind, string? itemAccessor,
+        Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        if (defaultAttribute is not null && (required || clrNullable))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
+                required ? "a required field has no default" : "a nullable field's default is null"));
+        }
+        if (required || clrNullable)
+        {
+            return FieldDefault.None;
+        }
+        var lookup = ResolveDefault(property, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
+        var resolved = lookup.Value;
+        var defaultProblem = lookup.Problem;
+        if (resolved is not null)
+        {
+            return resolved;
+        }
+        if (defaultProblem is not null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
+        }
+        else if (context.Package is { Metadata: false } failedPackage &&
+            SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences)?.Initializer?.Value is not null)
+        {
+            var owner = $"{property.ContainingType.Name}.{property.Name}";
+            var reason = kind == "objects"
+                ? "a list of plain objects starts empty: write '= []'"
+                : kind is "list" or "refs" or "components"
+                    ? "a list's initializer must be a collection expression of constants: write '= []', or the values [Default] names"
+                    : kind == "object"
+                        ? "a plain object starts with '= new()' or '= new X()' of its own type, with no arguments or object or collection initializer"
+                        : kind == "richText"
+                            ? "rich text has no constant initializer: make the field required or nullable"
+                            : "its initializer must be a constant of the field's own type, or you can choose the value with [Default(…)] instead of an expression the compiler doesn't fold; if the value is null, make the field nullable or required";
+            ReportPackage(diagnostics, location, owner, failedPackage, reason);
+        }
+        else if (context.Package is { } enumPackage && kind == "enum")
+        {
+            var owner = $"{property.ContainingType.Name}.{property.Name}";
+            ReportPackage(diagnostics, location, owner, enumPackage,
+                "the enum has no member with value 0 and the field has no [Default]: make it required or nullable, or mark it [Default(…)]");
+        }
+        else if (context.Package is { } missingDefaultPackage)
+        {
+            var owner = $"{property.ContainingType.Name}.{property.Name}";
+            ReportPackage(diagnostics, location, owner, missingDefaultPackage,
+                kind is "list" or "refs" or "components" or "objects"
+                    ? "a list field needs an initializer: a new C# instance has null, while the site records [] (write '= []')"
+                    : "its default is missing: a new C# instance has no value the site can record here; write an initializer matching what the site records, or make it nullable or required");
+        }
+        else
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name,
+                kind == "objects"
+                    ? "mark it 'required', or give it '= []'"
+                    : lookup.AdvisesDefaultAttribute
+                        ? "mark it 'required', make it nullable, or add [Default(…)] on this property"
+                        : "mark it 'required', make it nullable, or give it a constant initializer"));
+        }
+        return null;
+    }
+
     /// <summary>A property's initializer. A partial property can have it on either part.</summary>
     internal static ExpressionSyntax? InitializerOf(IPropertySymbol property, Compilation compilation)
     {
@@ -3254,10 +3273,10 @@ internal static class ModelParser
         {
             return;
         }
-        if (positional && accessor == "list")
+        if (positional)
         {
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                "a positional list has no place for an initializer: write the list as an ordinary property with an initializer matching [Default(…)]"));
+                "a positional parameter has no place for an initializer: write the field as an ordinary property with an initializer matching [Default(…)]"));
             return;
         }
         if (initializer is not null)
@@ -3298,7 +3317,7 @@ internal static class ModelParser
 
     /// <summary>The default of a field without an initializer. A positional list has no place for one, so it starts empty.</summary>
     private static FieldDefault? DefaultWithoutInitializer(IPropertySymbol property, bool positional, string accessor, EnumModel? enumModel) =>
-        positional && accessor is ("refs" or "components" or "list")
+        positional && accessor is ("refs" or "components" or "list" or "objects")
             ? FieldDefault.EmptyList
             : CSharpFieldDefault(property, accessor, enumModel);
 
@@ -3368,11 +3387,22 @@ internal static class ModelParser
     private static FieldDefault? EvaluateSourceInitializer(IPropertySymbol property, ExpressionSyntax initializer, string accessor,
         ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
     {
-        if (accessor is "refs" or "components" or "list")
+        if (accessor is "refs" or "components" or "list" or "objects")
         {
-            if (accessor != "list")
+            if (accessor is "refs" or "components")
             {
                 return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
+            }
+            if (accessor == "objects")
+            {
+                var empty = initializer switch
+                {
+                    CollectionExpressionSyntax { Elements.Count: 0 } => true,
+                    ArrayCreationExpressionSyntax { Initializer: { Expressions.Count: 0 } } => true,
+                    ImplicitArrayCreationExpressionSyntax { Initializer: { Expressions.Count: 0 } } => true,
+                    _ => false,
+                };
+                return empty ? FieldDefault.EmptyList : null;
             }
             var modelForList = SemanticModelOf(context.Compilation, initializer);
             if (modelForList is null)
@@ -3481,6 +3511,11 @@ internal static class ModelParser
         EnumModel? enumModel, string kind, string? itemKind, string? itemAccessor, out string? problem)
     {
         problem = null;
+        if (kind == "objects" || accessor == "objects")
+        {
+            problem = "a list of plain objects starts empty: write '= []'";
+            return null;
+        }
         if (HasNoConstantDefault(accessor, kind))
         {
             problem = "this field has no constant default to give; plain objects start from their own fields' defaults, and rich text from RichText.Empty";

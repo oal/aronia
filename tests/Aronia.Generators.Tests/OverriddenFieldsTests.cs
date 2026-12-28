@@ -2161,6 +2161,247 @@ public sealed class OverriddenFieldsTests
         Assert.Equal(expected, Schema(alone).FindType("thing")!.FindField("x")!.Manifest.Default!.ToJsonString());
     }
 
+    [Fact]
+    public void A_positional_value_with_Default_asks_for_an_ordinary_property_with_an_initializer()
+    {
+        var run = Run("""
+            [Entry("thing")]
+            public sealed record Thing([property: Default(5)] int N) : IEntry
+            {
+                public Thing() : this(5) { }
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("N", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("ordinary property", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("initializer", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("positional list", diagnostic.GetMessage(), StringComparison.Ordinal);
+
+        var ordinary = Run("""
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(5)] public int N { get; init; } = 4;
+            }
+            """);
+        var mismatch = Assert.Single(ordinary.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        Assert.Contains("initializer doesn't match [Default", mismatch.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("ordinary property", mismatch.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_of_plain_objects_takes_an_empty_initializer_or_required()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public IReadOnlyList<Setting> Empty { get; init; } = [];
+                public IReadOnlyList<Setting> Array { get; init; } = new Setting[] { };
+                public required IReadOnlyList<Setting> Required { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var thing = Schema(run).FindType("thing")!;
+        Assert.Equal("[]", thing.FindField("empty")!.Manifest.Default!.ToJsonString());
+        Assert.Equal("[]", thing.FindField("array")!.Manifest.Default!.ToJsonString());
+        Assert.True(thing.FindField("required")!.Required);
+        Assert.Null(thing.FindField("required")!.Manifest.Default);
+    }
+
+    [Fact]
+    public void A_list_of_plain_objects_without_an_empty_initializer_has_no_recordable_default()
+    {
+        foreach (var declaration in new[]
+        {
+            "public IReadOnlyList<Setting> Value { get; init; }",
+            "public IReadOnlyList<Setting> Value { get; init; } = [new()];",
+            "public IReadOnlyList<Setting> Value { get; init; } = new System.Collections.Generic.List<Setting>();",
+        })
+        {
+            var run = Run($$"""
+                public sealed record Setting
+                {
+                    public bool On { get; init; }
+                }
+                [Entry("thing")]
+                public sealed record Thing : IEntry
+                {
+                    [Title] public required string Name { get; init; }
+                    {{declaration}}
+                }
+                """);
+            var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0012");
+            var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("required", message, StringComparison.Ordinal);
+            Assert.Contains("= []", message, StringComparison.Ordinal);
+            Assert.DoesNotContain("nullable", message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("[Default", message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Default_on_a_list_of_plain_objects_does_not_ask_for_Default()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Default(1)] public IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0045");
+        var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("starts empty", message, StringComparison.Ordinal);
+        Assert.Contains("= []", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("[Default(…)]", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_nullable_list_of_plain_objects_is_refused_like_any_nullable_list()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public IReadOnlyList<Setting>? Settings { get; init; } = [];
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0001");
+        Assert.Contains("a list is never null", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("= []", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Lists_of_plain_objects_in_a_derived_type_follow_the_getter_rules()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            [Entry("backing")]
+            public sealed record Backing : BaseThing, IEntry
+            {
+                public override IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            [Entry("redeclared")]
+            public sealed record Redeclared : BaseThing, IEntry
+            {
+                public new IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            [Entry("base")]
+            public sealed record BaseReturning : BaseThing, IEntry
+            {
+                public override IReadOnlyList<Setting> Settings { get => base.Settings; init => base.Settings = value; }
+            }
+            [Entry("other")]
+            public sealed record Other : BaseThing, IEntry
+            {
+                private IReadOnlyList<Setting> _settings = [];
+                public override IReadOnlyList<Setting> Settings { get => _settings; init => _settings = value; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var schema = Schema(run);
+        foreach (var key in new[] { "backing", "redeclared", "base", "other" })
+        {
+            Assert.Equal("[]", schema.FindType(key)!.FindField("settings")!.Manifest.Default!.ToJsonString());
+        }
+
+        var missing = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            public abstract record BaseThing
+            {
+                [Title] public string? Name { get; init; }
+                public virtual IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                public override IReadOnlyList<Setting> Settings { get; init; }
+            }
+            """);
+        var diagnostic = Assert.Single(missing.GeneratorDiagnostics, d => d.Id == "ARN0012");
+        Assert.Contains("= []", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("[Default", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_list_of_plain_objects_from_a_compiled_package_records_empty()
+    {
+        var compiled = GeneratorHarness.CompileAssemblyImage("Sample.ObjectPackage", """
+            using System.Collections.Generic;
+            using Aronia;
+            [assembly: ContentPackage("obj")]
+            namespace Sample.ObjectPackage;
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("objThing")]
+            public sealed record Thing : IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public IReadOnlyList<Setting> Settings { get; init; } = [];
+            }
+            """);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [compiled.Reference], Source("""
+            [ContentModel(Include = typeof(Sample.ObjectPackage.Thing))]
+            public sealed partial class SampleModel;
+            """));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("[]", Schema(run).FindType("objThing")!.FindField("settings")!.Manifest.Default!.ToJsonString());
+    }
+
+    [Fact]
+    public void Positional_lists_of_plain_objects_start_empty()
+    {
+        var run = Run("""
+            public sealed record Setting
+            {
+                public bool On { get; init; }
+            }
+            [Entry("thing")]
+            public sealed record Thing(IReadOnlyList<Setting> Settings) : IEntry
+            {
+                public Thing() : this([]) { }
+                [Title] public required string Name { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("[]", Schema(run).FindType("thing")!.FindField("settings")!.Manifest.Default!.ToJsonString());
+    }
+
     [Theory]
     [InlineData("Link", "Link.External(\"https://example.com\")")]
     [InlineData("DateOnly", "new(2020, 1, 1)")]
