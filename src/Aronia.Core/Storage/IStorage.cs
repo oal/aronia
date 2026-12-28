@@ -557,6 +557,12 @@ public interface IContentStore
     ValueTask<long> ResetContentAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether the database has any entry, including deleted entries, drafts, entries in a changeset and entries of any
+    /// site, in one <c>EXISTS</c> query: what <c>system.hasEntries</c> and the seed's empty check read.
+    /// </summary>
+    ValueTask<bool> HasEntriesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
     /// What a reset would delete: how many entries there are, the event log's last position (0 when empty) and how many
     /// events it holds, so a confirm token can bind to them (the count moves with every write, even one that commits
     /// after a later position). A dry run reads without locks; with <paramref name="lockForReset"/> the content and the

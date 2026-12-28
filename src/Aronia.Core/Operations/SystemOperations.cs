@@ -35,6 +35,22 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GetSystemStatus : IOperation<SystemStatus>;
 
+[Operation("system.hasEntries", Effect = Effect.Read, Scope = Scopes.ContentWrite,
+    Summary = "Whether the database has entries, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.")]
+[HttpEndpoint("GET", "system/has-entries")]
+[OperationExample("Whether the database has entries", "{}")]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record HasEntries : IOperation<HasEntriesResult>;
+
+/// <summary>Whether the database has any entry (<c>system.hasEntries</c>).</summary>
+public sealed record HasEntriesResult(bool HasEntries);
+
+internal sealed class HasEntriesHandler : IOperationHandler<HasEntries, HasEntriesResult>
+{
+    public async ValueTask<HasEntriesResult> Handle(HasEntries op, OperationContext ctx, CancellationToken ct) =>
+        new(await ctx.Content.HasEntriesAsync(ct).ConfigureAwait(false));
+}
+
 /// <summary>The host's status (<c>system.status</c>).</summary>
 /// <param name="Scheduler">Whether this process runs the worker loops (scheduled publishing, runs, the search indexer).</param>
 /// <param name="Restored">
