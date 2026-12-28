@@ -185,7 +185,7 @@ _Avoid_: Merge conflict (for the stored note), collision
 
 **Future published state**:
 What will be published once the scheduled changesets and end times come due, in order; at the same moment an end time
-comes first, except for a changeset due then that sets or clears that part's end time, which is the later will.
+comes first, except when a changeset due then or earlier sets or clears it: the part stays up until that one publishes or fails.
 Publishes and schedules are validated against it, so content operations can't break a scheduled changeset.
 _Avoid_: Timeline, release plan
 

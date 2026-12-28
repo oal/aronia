@@ -296,22 +296,7 @@ public sealed partial class DueWorkPublisher(
             }
         }
 
-        // A changeset that ended as failed no longer holds what it would have set or cleared.
-        if (residual.Count > 0)
-        {
-            HashSet<PartKey> excluded = [.. attempted, .. allRefused.Keys];
-            var again = await TakeDownAtAsync(moment, now, excluded, ct).ConfigureAwait(false);
-            handled += again.Entries;
-            changed |= again.Entries > 0;
-            if (again.Busy)
-            {
-                return new MomentResult(handled, allRefused, true, changed);
-            }
-            foreach (var (key, problem) in again.Refused)
-            {
-                allRefused[key] = problem;
-            }
-        }
+        // What a changeset held until it published or failed is due at this same moment, so the caller's next step takes it.
         return new MomentResult(handled, allRefused, false, changed);
     }
 
