@@ -9,6 +9,7 @@ using Aronia.TestModel;
 using Aronia.TestStorage;
 using Aronia.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -143,7 +144,7 @@ public sealed class LastVisibilityTests
         await PostAsync(host, scheduled, "unpublish", changeset: later);
         (await host.Authoring.PostConfirmed($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromHours(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         var marker = await PageAsync(host, "marker", home);
 
         string[] hidden = [unpublished, deleted, restored, inChangeset, deletedInChangeset, closed, closedChild, openingChild, movingChild, scheduled];

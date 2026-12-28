@@ -73,7 +73,9 @@ internal static class Referenced
         var result = new List<ReferencedRow>(ids.Count);
         foreach (var id in ids)
         {
-            var entries = db.List("SELECT type, site_id FROM entries WHERE id = $1", r => (Type: r.GetString(0), Site: r.GetText(1)), Sql.Uuid(id));
+            var entries = db.List(
+                "SELECT type, site_id, (SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = entries.id AND p.publish_until IS NOT NULL) FROM entries WHERE id = $1",
+                r => (Type: r.GetString(0), Site: r.GetText(1), Times: StoredPublishUntil.Parse(r.GetText(2))), Sql.Uuid(id));
             if (entries.Count == 0)
             {
                 continue;
@@ -82,7 +84,7 @@ internal static class Referenced
             var document = Document(db, source, id, siteId, locales, all, fields);
             if (document is not { } d)
             {
-                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site, Whole = all });
+                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site, Whole = all, PublishUntilTimes = entries[0].Times });
                 continue;
             }
             var own = d.Site is null ? null : RouteSql.Serving(db, source, id, d.Site, d.Locale, d.Locale);
@@ -105,6 +107,7 @@ internal static class Referenced
                 Url = url, AnchorRouteId = anchor, Visibility = d.Visibility,
                 SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = urlLocale,
                 UrlInReadLocale = inReadLocale, UrlVisibility = urlVisibility, Whole = all,
+                PublishUntilTimes = entries[0].Times,
             });
         }
         return result;

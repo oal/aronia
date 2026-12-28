@@ -17,7 +17,7 @@ public sealed class SharedPostgres : IAsyncDisposable
 /// never break the storage invariants. Set <c>ARONIA_PROPERTY_ITERATIONS</c> for a
 /// longer run, and <c>ARONIA_PROPERTY_SEED</c> to replay a failure (CsCheck prints the seed).
 /// </summary>
-public sealed class DraftsAndChangesetsProperties
+public sealed class DraftsAndChangesetsProperties(ITestOutputHelper output)
 {
     internal static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 25;
 
@@ -33,6 +33,7 @@ public sealed class DraftsAndChangesetsProperties
             iter: Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+        output.WriteLine("PROPERTY_COUNTS " + string.Join(",", runner.Counts.OrderBy(c => c.Key).Select(c => $"{c.Key}={c.Value}")));
     }
 }
 

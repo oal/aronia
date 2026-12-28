@@ -7,6 +7,7 @@ using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -180,7 +181,7 @@ public sealed class ReservedAddressTests
 
         await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
         shared.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.Equal(1, await shared.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, await shared.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
 
         var view = await Cs.GetAsync(shared, cs);
         Assert.Equal("failed", (string?)view["state"]);
