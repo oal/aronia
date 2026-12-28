@@ -349,7 +349,8 @@ As built (M6-B):
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the
-    plan can be fixed and applied with `aronia seed`; the plan's warnings are printed too.
+    plan can be fixed and applied with `aronia seed`; the warnings collected while seeding and writing the skill are
+    printed once each.
   - It keeps the repository's skill (`.claude/skills/aronia` beside `aronia.json`, when there is one) in step with the
     host: at start and whenever the host's catalog or schema hash changes (a model change rebuilds and restarts it), a
     stale, unedited skill is rewritten, and an edited one is kept with doctor's warning and the command that would
@@ -935,10 +936,12 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
-    base, or it has drafts written here; for an entry never synced, when this environment wrote it (a version or
-    draft since the database's identity was stamped or adopted: what a restored copy brought doesn't count). An entry
-    deleted here since the last sync is changed here too. An entry already equal to the incoming one just gets its
-    base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
+    base, it was moved or given another visibility or end time while unpublished, or it has drafts written here; for
+    an entry never synced, when this environment wrote it (a version or draft since the database's identity was
+    stamped or adopted: what a restored copy brought doesn't count). An entry deleted here since the last sync is
+    changed here too. A change of the model alone is not a change here, except where it publishes new versions (a
+    type's first localized field) or comes between a sync's review and its settlement. An entry already equal to the
+    incoming one just gets its base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
     earlier pulls left (they stay marked until written). Entries that refer to an entry the target lacks and the page
     doesn't bring are reported (`missingReference`) and skipped; references are the declared reference fields
     (references, assets, links, links in rich text, shared components) and a page's parent.

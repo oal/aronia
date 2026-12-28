@@ -119,5 +119,5 @@ public sealed class ComputedRuleAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool Has(IPropertySymbol property, string attribute) =>
-        property.GetAttributes().Any(a => a.AttributeClass is { ContainingNamespace: { Name: "Aronia", ContainingNamespace.IsGlobalNamespace: true } } type && type.Name == attribute + "Attribute");
+        ModelAttributes.Effective(property).Any(a => a.AttributeClass is { ContainingNamespace: { Name: "Aronia", ContainingNamespace.IsGlobalNamespace: true } } type && type.Name == attribute + "Attribute");
 }
