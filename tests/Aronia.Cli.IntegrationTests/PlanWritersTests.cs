@@ -58,6 +58,25 @@ public sealed class PlanWritersTests
         }
     }
 
+    private sealed class ComputedRuleModel : IContentModel
+    {
+        private const string Hash = "sha256:computedrules0000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            var landing = manifest["types"]!.AsArray().Single(t => (string?)t!["key"]! == "landingPage")!.AsObject();
+            landing["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "summary")!["renamedFrom"] = new JsonArray("oldSummary");
+            var computed = landing["computed"] as JsonArray ?? new JsonArray();
+            computed.Add(new JsonObject { ["key"] = "oldSummary", ["kind"] = "text", ["format"] = null, ["nullable"] = false });
+            landing["computed"] = computed;
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
     private sealed class DefaultLocaleRuleModel : IContentModel
     {
         private const string Hash = "sha256:defaultlocale0000000000000000000";
@@ -78,6 +97,7 @@ public sealed class PlanWritersTests
     private static Task<AroniaTestHost> StartAsync(string model) => model switch
     {
         "renamed" => SampleHost.StartAsync<RenamedRuleModel>(),
+        "computed" => SampleHost.StartAsync<ComputedRuleModel>(),
         "defaultLocale" => SampleHost.StartAsync<DefaultLocaleRuleModel>(),
         _ => SampleHost.StartAsync(),
     };
@@ -199,6 +219,12 @@ public sealed class PlanWritersTests
         yield return
         [
             "renamed", "renamed",
+            Plan("  - create: landingPage\n    key: one\n    site: main\n    fields: { slug: one, heading: One, oldSummary: Old }\n"),
+            """{"locale":"en","set":{"summary":"New"}}"""
+        ];
+        yield return
+        [
+            "computed-old-key", "computed",
             Plan("  - create: landingPage\n    key: one\n    site: main\n    fields: { slug: one, heading: One, oldSummary: Old }\n"),
             """{"locale":"en","set":{"summary":"New"}}"""
         ];

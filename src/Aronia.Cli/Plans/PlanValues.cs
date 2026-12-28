@@ -24,6 +24,11 @@ internal sealed class PlanValues(SchemaManifest schema)
 
     private List<ManifestField>? TypeFields(JsonNode? key) => Text(key) is { } type ? schema.Types.FirstOrDefault(t => t.Key == type)?.Fields : null;
 
+    private HashSet<string>? TypeComputed(JsonNode? key) =>
+        Text(key) is { } name && schema.Types.FirstOrDefault(t => t.Key == name)?.Computed is { Count: > 0 } computed
+            ? new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal)
+            : null;
+
     /// <summary>
     /// A field's value written again in the plan's shape: an object's keys in the plan's order (a component's <c>type</c> and
     /// <c>key</c> first when the plan has none), what applying fills in left out unless the plan wrote it, list items
@@ -32,8 +37,8 @@ internal sealed class PlanValues(SchemaManifest schema)
     public JsonNode? Shape(JsonNode? node, JsonNode? before, ManifestField? field) => field?.Kind switch
     {
         "component" or "components" => Each(node, before, Component),
-        "object" => node is JsonObject o && ObjectFields(field.Object) is { } fields ? Fields(o, before as JsonObject, fields) : Ordered(node, before),
-        "objects" when ObjectFields(field.Object) is { } item => Each(node, before, (o, plan) => Envelope(o, plan, item)),
+        "object" => node is JsonObject o && ObjectFields(field.Object) is { } fields ? Fields(o, before as JsonObject, fields, null) : Ordered(node, before),
+        "objects" when ObjectFields(field.Object) is { } item => Each(node, before, (o, plan) => Envelope(o, plan, item, null)),
         "richText" => Document(node, before),
         "json" => node?.DeepClone(),
         null => Ordered(node, before),
@@ -47,15 +52,17 @@ internal sealed class PlanValues(SchemaManifest schema)
         _ => node?.DeepClone(),
     };
 
-    private JsonNode Component(JsonObject component, JsonObject? plan) => Envelope(component, plan, TypeFields(component["type"]));
+    private JsonNode Component(JsonObject component, JsonObject? plan) => Envelope(component, plan, TypeFields(component["type"]), TypeComputed(component["type"]));
 
     /// <summary>A component (<c>{ type, key, fields, sys }</c>) or an item of a list of objects (<c>{ key, fields }</c>).</summary>
-    private JsonObject Envelope(JsonObject item, JsonObject? plan, List<ManifestField>? fields)
+    private JsonObject Envelope(JsonObject item, JsonObject? plan, List<ManifestField>? fields, HashSet<string>? computed)
     {
         var result = new JsonObject();
         foreach (var key in Order(item, plan))
         {
-            var value = key == "fields" && item[key] is JsonObject inner && fields is not null ? Fields(inner, plan?[key] as JsonObject, fields) : Ordered(item[key], plan?[key]);
+            var value = key == "fields" && item[key] is JsonObject inner && fields is not null
+                ? Fields(inner, plan?[key] as JsonObject, fields, computed)
+                : Ordered(item[key], plan?[key]);
             // No fields to give, and a component that isn't shared (sys: { ref: null }), say nothing.
             if (plan?.ContainsKey(key) != true && (key == "fields" && value is JsonObject { Count: 0 } || key == "sys" && IsEmpty(value)))
             {
@@ -66,12 +73,13 @@ internal sealed class PlanValues(SchemaManifest schema)
         return result;
     }
 
-    private JsonObject Fields(JsonObject values, JsonObject? plan, List<ManifestField> fields)
+    private JsonObject Fields(JsonObject values, JsonObject? plan, List<ManifestField> fields, HashSet<string>? computed)
     {
         var result = new JsonObject();
         foreach (var key in Order(values, plan))
         {
-            var field = fields.FirstOrDefault(f => f.Key == key) ?? fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true);
+            var field = fields.FirstOrDefault(f => f.Key == key)
+                ?? (computed?.Contains(key) == true ? null : fields.FirstOrDefault(f => f.RenamedFrom?.Contains(key) == true));
             if (plan?.ContainsKey(key) != true && field is not null && JsonNode.DeepEquals(values[key], Fill(field)))
             {
                 continue;
@@ -91,10 +99,11 @@ internal sealed class PlanValues(SchemaManifest schema)
                 var plan = before as JsonObject;
                 var result = new JsonObject();
                 var component = Text(obj["componentType"]) is not null ? TypeFields(obj["componentType"]) : null;
+                var computed = Text(obj["componentType"]) is not null ? TypeComputed(obj["componentType"]) : null;
                 foreach (var key in Order(obj, plan))
                 {
                     result[key] = key == "fields" && obj[key] is JsonObject inner && component is not null
-                        ? Fields(inner, plan?[key] as JsonObject, component)
+                        ? Fields(inner, plan?[key] as JsonObject, component, computed)
                         : Document(obj[key], plan?[key]);
                 }
                 return result;

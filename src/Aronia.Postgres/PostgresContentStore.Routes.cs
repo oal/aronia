@@ -69,6 +69,12 @@ internal sealed partial class PostgresContentStore
             "WHERE p.parent_id = $1 ORDER BY p.sort_key",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
+    public async ValueTask<bool> HasEntriesAsync(CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "SELECT EXISTS (SELECT 1 FROM entries)");
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     public async ValueTask<ILookup<Guid, Guid>> GetRoutedChildrenAsync(IReadOnlyCollection<Guid> entryIds, string siteId, string locale, CancellationToken ct)
     {
         if (entryIds.Count == 0)

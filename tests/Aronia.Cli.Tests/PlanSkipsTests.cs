@@ -249,4 +249,26 @@ public sealed class PlanSkipsTests
         Assert.Equal("/steps/0/fields/hero", (string?)Assert.Single(result.Warnings)["path"]);
         Assert.Equal(["/steps/0/fields/nothing"], result.Kept);
     }
+
+    [Fact]
+    public async Task A_computed_values_whole_key_is_not_a_renamed_fields_earlier_key()
+    {
+        var schema = new SchemaManifest
+        {
+            Types =
+            [
+                new ManifestType
+                {
+                    Key = "story", Name = "Story", Kind = "entry",
+                    Fields = [new ManifestField { Key = "lead", Kind = "asset", RenamedFrom = ["hero"] }],
+                    Computed = [new ManifestField { Key = "hero", Kind = "text" }],
+                },
+            ],
+        };
+
+        var result = await RemoveAsync(Plan(Story(new JsonObject { ["hero"] = Asset("bad.jpg") })), [Refused("bad.jpg")], schema);
+
+        Assert.Equal(["/steps/0/fields/hero"], result.Kept);
+        Assert.Empty(result.Warnings);
+    }
 }

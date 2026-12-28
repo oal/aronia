@@ -1,4 +1,4 @@
-# The starter content: a made-up blog. `aspire run` applies it once the host is ready, and `aronia seed` repairs it later:
+# The starter content: a made-up blog. `aspire run` applies it when the database is empty, and `aronia seed` applies it later:
 # ids are UUIDv5(namespace, key), so applying it again finds every entry and changes only what drifted. The posts' texts are
 # Markdown files in texts/, the photos are in files/ (CREDITS.md there says where they are from).
 version: 1

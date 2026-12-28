@@ -25,8 +25,10 @@ public sealed class PlanValuesTests
                     new ManifestField { Key = "wide", Kind = "boolean" },
                     new ManifestField { Key = "tags", Kind = "list" },
                     new ManifestField { Key = "note", Kind = "text" },
+                    new ManifestField { Key = "label", Kind = "text", RenamedFrom = ["oldLabel"] },
                     new ManifestField { Key = "body", Kind = "richText" },
                 ],
+                Computed = [new ManifestField { Key = "oldLabel", Kind = "text" }],
             },
         ],
     };
@@ -43,5 +45,16 @@ public sealed class PlanValuesTests
         var shaped = new PlanValues(Schema).Shape(component, before: null, new ManifestField { Key = "card", Kind = "component" });
 
         Assert.Equal(JsonNode.Parse(written)!.ToJsonString(), shaped!["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_computed_values_whole_key_is_not_a_renamed_fields_earlier_key()
+    {
+        var component = new JsonObject { ["type"] = "card", ["key"] = "a", ["fields"] = new JsonObject { ["oldLabel"] = null } };
+
+        var shaped = new PlanValues(Schema).Shape(component, before: null, new ManifestField { Key = "card", Kind = "component" });
+
+        Assert.True(shaped!["fields"]!.AsObject().ContainsKey("oldLabel"));
+        Assert.Null(shaped["fields"]!["oldLabel"]);
     }
 }
