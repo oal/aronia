@@ -4606,21 +4606,23 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await check(f.page, f.errors, "publish dialog, schedule (nb, dark, phone)");
   await shoot(f.page, "publish-schedule-nb-dark-phone");
   await small.getByTestId("publish-schedule-confirm").click();
-  await f.page.waitForURL(/changeset=[0-9a-f-]{36}/, { timeout: 15_000 });
-  const laterCs = f.page.url().match(/changeset=([0-9a-f-]{36})/)[1];
+  // A page that was never on the site has nothing in the shared draft to go on from, so its scheduled changeset is shown.
+  await f.page.waitForURL(/\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
+  const laterCs = f.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
   const scheduled = await changesetOf(laterCs);
   if (scheduled.state !== "scheduled" || Date.parse(scheduled.publishAt) !== Date.parse("2030-12-02T08:00:00Z")) fail(`the page's changeset is ${scheduled.state} for ${scheduled.publishAt}`);
-  await f.page.getByTestId("toast").waitFor({ timeout: 10_000 });
-  await check(f.page, f.errors, "the page in its scheduled changeset (nb, dark, phone)");
+  await f.page.getByTestId("review-says").waitFor({ timeout: 10_000 });
+  if ((await f.page.evaluate(() => sessionStorage.getItem("aronia:working-in"))) !== null) fail("the tab still works in the scheduled changeset, which takes no edits");
+  await check(f.page, f.errors, "the page's scheduled changeset (nb, dark, phone)");
   await shoot(f.page, "scheduled-nb-dark-phone");
   await f.page.setViewportSize({ width: 320, height: 640 });
   const sideways = await f.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  if (sideways > 1) fail(`the entry scrolls sideways at 320 px with the toast (${sideways}px)`);
+  if (sideways > 1) fail(`the scheduled changeset scrolls sideways at 320 px (${sideways}px)`);
   await shoot(f.page, "scheduled-nb-dark-320");
   await f.context.close();
   await asDev("POST", `changesets/${laterCs}/unschedule`, {});
   await asDev("POST", `changesets/${laterCs}/abandon`, {});
-  ok("a page was scheduled from the publish dialog on a phone, in Norwegian and dark, and stayed open in its changeset");
+  ok("a page was scheduled from the publish dialog on a phone, in Norwegian and dark, and its changeset was shown");
 
   // 7. Entries that exist only as a shared draft, seen from a changeset: marked in the library and the tree, and added
   // there.
