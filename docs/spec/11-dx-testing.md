@@ -239,8 +239,8 @@ Then the loop is:
   mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
 - **The seed is idempotent and applied only to an empty database.** `aronia dev` and the AppHost apply it when the
-  database has no entries; any entry counts, deleted, drafted, in a changeset or on another site, which
-  `system.entryCount` counts whatever the caller may read (users, sites and the schema are not entries). A start that
+  database has no entries. Deleted entries, drafts, entries in a changeset and entries of another site count;
+  `system.entryCount` counts them whatever the caller may read. Users, sites and the schema are not entries. A start that
   skips the seed says so and names the command that applies it (`aronia seed`). `aronia seed --if-empty` makes the
   same check: it skips with `skipped: true` in JSON and exit code 0; `aronia seed` without it applies the plan again
   and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later starts
