@@ -117,6 +117,20 @@ public sealed partial record UnmarkedTitle : IEntry
     public string? Label { get; init; }
 }
 
+/// <summary>A computed value with the key a renamed field had before.</summary>
+[Entry("captioned"), Localized]
+public sealed partial record Captioned : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    [Invariant, RenamedFrom("caption")]
+    public string? Label { get; init; }
+
+    [Computed]
+    public string Caption => $"Computed: {Heading}";
+}
+
 public sealed class InternalPermission : IPermission;
 
 [Page("essay"), Localized]

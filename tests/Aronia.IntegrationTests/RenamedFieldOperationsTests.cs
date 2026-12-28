@@ -110,6 +110,54 @@ public sealed class RenamedFieldOperationsTests
     }
 
     [Fact]
+    public async Task AddLocale_ignores_a_computed_value_whose_key_a_renamed_field_had_before()
+    {
+        await using var host = await StartAsync();
+        var entry = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "captioned",
+            ["fields"] = new JsonObject { ["heading"] = "Home", ["label"] = "Real label" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+
+        var added = (await host.Authoring.PostJson($"entries/{entry}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["heading"] = "Hjem", ["caption"] = "Computed: Home" },
+        })).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal("Hjem", (string?)added["entry"]!["fields"]!["heading"]);
+        Assert.Equal("Real label", (string?)added["entry"]!["fields"]!["label"]);
+    }
+
+    [Fact]
+    public async Task Sync_ignores_a_computed_value_whose_key_a_renamed_field_had_before()
+    {
+        await using var source = await StartAsync();
+        await using var target = await StartAsync();
+        var entry = (string)(await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "captioned",
+            ["fields"] = new JsonObject { ["heading"] = "Home", ["label"] = "Real label" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
+
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var values = page.Items.Single(i => i.Entry == Guid.Parse(entry)).Invariant!.DeepClone().AsObject();
+        Assert.Equal("Real label", (string?)values["label"]);
+        values.Remove("caption");
+        values["caption"] = "Computed: Home";
+        page = page with { Items = [.. page.Items.Select(i => i.Entry == Guid.Parse(entry) ? i with { Invariant = values } : i)] };
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page }) };
+        while (results[^1].More)
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        Assert.Empty(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("published", results[^1].Step);
+        Assert.Equal("Real label", await Database.ScalarTextAsync(target, "SELECT data->>'label' FROM aronia.versions WHERE entry_id = $1 AND locale = ''", Guid.Parse(entry)));
+    }
+
+    [Fact]
     public async Task Scrubbing_covers_personal_data_given_under_its_earlier_name()
     {
         await using var source = await AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<ReadingSite>(),
