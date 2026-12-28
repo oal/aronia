@@ -18,6 +18,7 @@ import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
+import type { FormSaving } from "./saving.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -65,11 +66,10 @@ export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: reado
  * the form, with a mode that draws the fields anew, or with the field open over the page. `onStay`: the person was asked, and
  * stays.
  */
-export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false, fields: FormFields = NO_FIELDS, onStay?: () => void): ReactNode {
+export function useLeaveCheck(saving: FormSaving, target: EditorTarget, passed = false, fields: FormFields = NO_FIELDS, onStay?: () => void): ReactNode {
   const { guard } = useWorkingIn();
   const leaving = useLeaveQuestion("leave");
   const switching = useLeaveQuestion("switch");
-  const form = useMemo((): OpenForm => ({ session, model, type }), [session, model, type]);
   const { ask: askSwitch, cancel: cancelSwitch } = switching;
   const { any } = fields;
   const [answer, setAnswer] = useState<{ give: (go: boolean) => void } | null>(null);
@@ -92,8 +92,8 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
   useEffect(() => {
     const unregister = guard(async (next) => {
       if (passed || next === target.changeset) return true;
-      const asked = session.unsaved;
-      if (!(await askSwitch([form])) || (!asked && !(await askUnfinished()))) return false;
+      const asked = saving.unsaved;
+      if (!(await askSwitch(saving.forms)) || (!asked && !(await askUnfinished()))) return false;
       switched.current = next;
       return true;
     });
@@ -101,12 +101,12 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
       unregister();
       cancelSwitch();
     };
-  }, [guard, form, session, target.changeset, passed, askSwitch, cancelSwitch, askUnfinished]);
+  }, [guard, saving, target.changeset, passed, askSwitch, cancelSwitch, askUnfinished]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
   const blocks = async (to: Parameters<typeof samePart>[0]) => {
     const { mode, changeset } = to.next.search as EditorSearch;
     if (samePart(to)) return fields.redrawn(mode ?? null) && !(await askUnfinished());
-    if (session.unsaved && !(await leaving.ask([form]))) return true;
+    if (saving.unsaved && !(await leaving.ask(saving.forms))) return true;
     if (switched.current === (changeset ?? null)) return false;
     return !(await askUnfinished());
   };
@@ -116,7 +116,7 @@ export function useLeaveCheck(session: EditorSession, target: EditorTarget, mode
       if (stays) onStay?.();
       return stays;
     },
-    enableBeforeUnload: () => session.unsaved || any(),
+    enableBeforeUnload: () => saving.unsaved || any(),
     disabled: passed,
   });
   return (

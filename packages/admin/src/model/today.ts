@@ -11,18 +11,22 @@ export type Entry = AuthoringResult<"entries.find">["items"][number];
 export interface Detail {
   requested: { by: ActorLike; at: string } | null;
   returned: { by: ActorLike; at: string; comment: string | null } | null;
+  /** The entry its work goes on in. */
+  first: { id: string; locale: string | null } | null;
   entries: number;
 }
 
 /** `undefined` while it is being read, "unknown" when it couldn't be. */
 export type DetailOf = (id: string) => Detail | "unknown" | undefined;
 
-export type EditorRow = { item: Changeset; as: "asked" | "approved" | "returned"; detail: Detail | null };
+export type EditorRow = { item: Changeset; as: "asked" | "approved"; detail: Detail | null };
 
 export interface Sorted {
   /** Reviews this person can give, other people's and agents' requests. */
   waiting: Changeset[];
-  /** What this person's work waits for, or got back. */
+  /** This person's work that an editor sent back, with what they said. */
+  returned: { item: Changeset; detail: Detail & { returned: NonNullable<Detail["returned"]> } }[];
+  /** What this person's work waits for. */
   withEditor: EditorRow[];
   /** This person's own open changesets, nobody asked to look yet. */
   writing: Changeset[];
@@ -52,7 +56,7 @@ export function needsDetail(item: Changeset): boolean {
 }
 
 export function sortChangesets(reviews: readonly Changeset[], mine: readonly Changeset[], detailOf: DetailOf, isMe: (actor: ActorLike) => boolean): Sorted {
-  const sorted: Sorted = { waiting: [], withEditor: [], writing: [], deciding: false, placed: new Set() };
+  const sorted: Sorted = { waiting: [], returned: [], withEditor: [], writing: [], deciding: false, placed: new Set() };
   const placed = new Set<string>();
   const known = (item: Changeset) => {
     const detail = detailOf(item.id);
@@ -82,13 +86,14 @@ export function sortChangesets(reviews: readonly Changeset[], mine: readonly Cha
     }
     if (item.state === "in_review") sorted.withEditor.push({ item, as: "asked", detail: detail === "unknown" ? null : detail });
     // Sent back, and not asked about again since.
-    else if (detail !== "unknown" && detail.returned && (!detail.requested || detail.returned.at >= detail.requested.at)) sorted.withEditor.push({ item, as: "returned", detail });
+    else if (detail !== "unknown" && detail.returned) sorted.returned.push({ item, detail: { ...detail, returned: detail.returned } });
     // An agent's changeset is in progress, not something the person was writing.
     else if (item.kind === "agent") continue;
     else sorted.writing.push(item);
     placed.add(item.id);
   }
   sorted.withEditor.sort((a, b) => b.item.updatedAt.localeCompare(a.item.updatedAt));
+  sorted.returned.sort((a, b) => b.detail.returned.at.localeCompare(a.detail.returned.at));
   sorted.placed = placed;
   return sorted;
 }

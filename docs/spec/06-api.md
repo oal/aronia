@@ -134,6 +134,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
+| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, without publishing or needing to; what only publishing has (approval, locks) isn't in it |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
@@ -1122,7 +1123,7 @@ back.
 
 An optional reference to an entry that isn't live is `null` on the site, so a publish that leaves one empty is allowed and says so.
 
-- **`refNotLive`** is a warning on `entries.publish`, `changesets.publish`, `changesets.schedule`, `changesets.validate`, `plans.apply` and a
+- **`refNotLive`** is a warning on `entries.publish`, `entries.validate`, `changesets.publish`, `changesets.schedule`, `changesets.validate`, `plans.apply` and a
   schema run, in dry runs and in real ones, and on a refusal too. Each has the published `entry`, the `path` of the reference in it (in rich
   text and components too), the `locales` it is in, and the `target`.
 - **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning.

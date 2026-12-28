@@ -237,7 +237,7 @@ export function NewChangesetDialog({ isOpen, onOpenChange, onCreated }: { isOpen
               </Heading>
               <div className="dialog-body">
                 <p>{t("working.newText")}</p>
-                <TextInputField label={t("working.newName")} value={title} onChange={setTitle} maxLength={200} />
+                <TextInputField autoFocus label={t("working.newName")} value={title} onChange={setTitle} maxLength={200} />
                 <TextAreaField label={t("working.newDescription")} value={description} onChange={setDescription} maxLength={2000} />
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
@@ -285,8 +285,8 @@ export function WorkingInClosed() {
 }
 
 /**
- * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), the tab
- * went back to the shared draft instead: a note over the bar says so once, naming the changeset (a link) and what happened
+ * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), or the person
+ * scheduled or published the one they worked in, the tab went back to the shared draft: a note over the bar says so once, naming the changeset (a link) and what happened
  * to it, until the person closes the notice or switches.
  */
 export function WorkingInLeft() {
@@ -304,7 +304,7 @@ export function WorkingInLeft() {
               <Link to="/changesets/$id" params={{ id: left.id }} className="text-link">
                 {changesetTitle(left, i18n)}
               </Link>{" "}
-              {left.state === "published" ? t("working.leftPublished") : t("working.leftAbandoned")}
+              {left.state === "published" ? t("working.leftPublished") : left.state === "scheduled" ? (left.publishAt ? t("working.leftScheduled", { when: i18n.dateTime(left.publishAt) }) : t("working.leftScheduledPlain")) : t("working.leftAbandoned")}
             </strong>{" "}
             {t("working.leftText")}
           </p>

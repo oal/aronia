@@ -186,7 +186,12 @@
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
 #      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
-#  30. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
+#  30. A first week (scripts/admin-shots.mjs weekFlow): a writer who may not publish and her editor, from their invitations. The
+#      button after the passkey opens the admin; + under the page articles are listed at makes an article; Check for problems
+#      names what is missing; approval asked for, sent back on a phone, found in Today, asked for again; published with a link
+#      to the page on the site; a page scheduled, and the next edit saved in the shared draft. Screenshots in
+#      artifacts/admin-shots/week/. E2E_ONLY=week.
+#  31. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
 #      article goes live with it, and what will be missing is said when it is left out. Screenshots in
 #      artifacts/admin-shots/kept/. E2E_ONLY=kept.
 #

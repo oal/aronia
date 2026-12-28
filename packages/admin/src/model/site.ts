@@ -17,6 +17,18 @@ export function originOf(site: { readonly origin: string | null; readonly origin
   return (locale !== null ? site.origins?.[locale] : undefined) ?? site.origin;
 }
 
+/** The address of a published page on its site, or null where this environment doesn't say where the site is. */
+export function siteAddress(sites: readonly { readonly id: string; readonly origin: string | null; readonly origins?: { readonly [locale: string]: string } }[], page: { site: string | null; locale: string | null; path: string | null }): string | null {
+  const site = sites.find((s) => s.id === page.site);
+  const origin = site ? originOf(site, page.locale) : null;
+  if (origin === null || page.path === null) return null;
+  try {
+    return new URL(page.path, origin).href;
+  } catch {
+    return null;
+  }
+}
+
 /** The site a URL is on, by its origin, its path there and the locale whose own host it is; null where no site here has that origin. */
 export function placeOf<S extends Parameters<typeof originOf>[0]>(sites: readonly S[], url: string): { site: S; path: string; locale: string | null } | null {
   if (!URL.canParse(url)) return null;

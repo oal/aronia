@@ -3,9 +3,16 @@
 // something changes it here (components/refresh.ts) and when the tab is shown again.
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AuthoringInput } from "@aronia-cms/client/authoring";
+import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
+import { returnedOf } from "../../model/review.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
+
+/** The entry somebody goes on writing in: not one the changeset deletes, which its review shows. */
+function goesOnIn(entries: AuthoringResult<"changesets.get">["entries"]): Detail["first"] {
+  const first = entries?.find((e) => !e.changes.some((c) => c.kind === "delete"));
+  return first ? { id: first.id, locale: first.parts?.find((p) => p.locale !== null)?.locale ?? null } : null;
+}
 
 /** How many rows a section shows at first, and how many more each time. */
 export const FIRST_ROWS = 5;
@@ -122,7 +129,8 @@ function useDetails(items: readonly Changeset[], enabled: boolean): (id: string)
       got
         ? {
             requested: got.review?.requested ? { by: got.review.requested.by, at: got.review.requested.at } : null,
-            returned: got.review?.rejected ? { by: got.review.rejected.by, at: got.review.rejected.at, comment: got.review.rejected.comment ?? null } : null,
+            returned: got.review ? returnedOf(got) : null,
+            first: goesOnIn(got.entries),
             entries: got.entries?.length ?? 0,
           }
         : answer?.isError

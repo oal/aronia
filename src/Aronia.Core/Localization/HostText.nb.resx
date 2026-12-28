@@ -352,14 +352,20 @@
   <data name="Done.SignedInAs" xml:space="preserve">
     <value>Du er logget inn som {0}.</value>
   </data>
+  <data name="Done.OpenAdmin" xml:space="preserve">
+    <value>Åpne redigeringen</value>
+  </data>
+  <data name="Done.Developers" xml:space="preserve">
+    <value>For utviklere: koble til en AI-assistent eller kommandolinjen</value>
+  </data>
   <data name="Done.Connect" xml:space="preserve">
     <value>Koble til det du redigerer med:</value>
   </data>
   <data name="Done.Assistant" xml:space="preserve">
-    <value>en assistent (for eksempel Claude): legg til MCP-serveren {0} og logg inn med passnøkkelen din;</value>
+    <value>En assistent (for eksempel Claude): legg til MCP-serveren {0} og logg inn med passnøkkelen din.</value>
   </data>
   <data name="Done.Cli" xml:space="preserve">
-    <value>{0}-CLI-en: {1}.</value>
+    <value>Kommandolinjen {0}: {1}.</value>
   </data>
   <data name="Done.Close" xml:space="preserve">
     <value>Du kan lukke denne fanen.</value>

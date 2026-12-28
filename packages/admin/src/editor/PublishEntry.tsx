@@ -22,6 +22,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { actorWithClient } from "../model/review.js";
 import { writes, type Rights } from "../model/rights.js";
+import { siteAddress } from "../model/site.js";
 import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
@@ -62,7 +63,7 @@ export function topField(path: string): string {
 /** What the dialog did with what was ticked, and where it is now. */
 export type Released =
   /** `live`: how many of them really went live, as the core answered. */
-  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean }
+  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean; /** Where the opened entry's page is on the site. */ page?: string | null }
   /** Moved into a changeset that waits for approval, or goes live at a time (in words). */
   | { kind: "asked"; entries: readonly string[]; changeset: { id: string; title: string } }
   | { kind: "scheduled"; entries: readonly string[]; changeset: { id: string; title: string }; when: string }
@@ -77,6 +78,7 @@ export function PublishEntryDialog({
   isOpen,
   onOpenChange,
   session,
+  pictures = [],
   target,
   site,
   model,
@@ -89,6 +91,8 @@ export function PublishEntryDialog({
   onOpenChange: (open: boolean) => void;
   /** The open form, whose edits must be saved before publishing (a list, which has none, leaves it out). */
   session?: Pick<EditorSession, "saved">;
+  /** The pictures described in the form, whose edits go along as a new picture does. */
+  pictures?: readonly string[];
   target: Pick<EditorTarget, "entry">;
   /** The entry's site (null for an entry of no site): whose unpublished edits are listed. */
   site: string | null;
@@ -133,7 +137,7 @@ export function PublishEntryDialog({
 
   const saved = async () => session === undefined || (await session.saved());
   const isMedia = (key: string) => (model.types.get(key)?.assetKind ?? null) !== null;
-  const checks = useChecks(api, access, saved, isMedia);
+  const checks = useChecks(api, access, saved, isMedia, { entry: opened, pictures });
 
   const mayMove = mayRun(access, "changesets.create") && mayRun(access, "changesets.addEntry");
   const mayAsk = mayMove && mayRun(access, "changesets.requestReview");
@@ -214,8 +218,9 @@ export function PublishEntryDialog({
 
   const listed = [...mine.items, ...others.items].map((e) => e.id);
   const needed = [...ticked].flatMap((e) => partOf(e)?.needs.map((need) => need.target) ?? []);
-  const lacks = [...ticked].flatMap((e) => partOf(e)?.lacks ?? []).filter((lack) => !ticked.has(lack.target));
-  const along = [...(answered?.brought ?? []), ...lacks.filter((lack) => lack.follows).map((lack) => ({ target: lack.target, by: [lack.entry] }))].filter(({ target }) => target !== opened && !picked.has(target));
+  const without = [...ticked].flatMap((e) => partOf(e)?.lacks ?? []).filter((lack) => !ticked.has(lack.target));
+  const lacks = without.filter((lack) => !lack.live);
+  const along = [...(answered?.brought ?? []), ...without.filter((lack) => lack.follows).map((lack) => ({ target: lack.target, by: [lack.entry] }))].filter(({ target }) => target !== opened && !picked.has(target));
   const neededTitles = useEntryTitles(isOpen ? [...brought, ...needed, ...lacks.map((lack) => lack.target), ...along.map((a) => a.target)] : [], null);
   const known = new Map<string, { title: string; type: string }>([
     ...[...neededTitles].map(([id, e]): [string, { title: string; type: string }] => [id, { title: e.title ?? t("entry.untitled"), type: e.type }]),
@@ -289,7 +294,9 @@ export function PublishEntryDialog({
       // The same call has the same key, so one that got no answer can be sent again without publishing twice.
       const result = await api.call("entries.publish", input, { idempotencyKey: keys.current.of("entries.publish", input), ...(token ? { confirmToken: token } : {}) });
       const live = wentLive(result, input.entry);
-      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage) });
+      const at = result.published?.routes ?? [];
+      const own = at.find((r) => r.locale === result.entry.locale) ?? at[0];
+      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage), page: own ? siteAddress(sites, own) : null });
     } catch (err) {
       if (mayPass(err)) throw err;
       keys.current.forget("entries.publish", input);

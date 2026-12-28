@@ -355,7 +355,7 @@ function TranslationAside({ field, path, label, value, readOnly }: { field: Fiel
 }
 
 /** "Not saved: {what the core said}" under a field whose change was refused; the typed value stays in the field. */
-function RefusedBox({ id, path, held }: { id: string | undefined; path: string; held: readonly Held[] }) {
+export function RefusedBox({ id, path, held }: { id: string | undefined; path: string; held: readonly Held[] }) {
   const { t } = useI18n();
   const ctx = useForm();
   const messages = [...new Set(held.map((h) => h.refusal.message))];
@@ -385,7 +385,7 @@ function RefusedBox({ id, path, held }: { id: string | undefined; path: string; 
  * "Kari changed this while you were editing": an attention box with the two values side by side (stacked where the
  * column is narrow), each with its action, Keep yours and Take theirs.
  */
-function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
+export function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
   const { t } = useI18n();
   const ctx = useForm();
   const conflict = ctx.conflictAt(path);

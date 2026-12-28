@@ -1,4 +1,4 @@
-// Covers: ReviewActions.tsx, ReviewBar.tsx, ReviewEntries.tsx, ReviewFrames.tsx, ReviewHistory.tsx, ReviewPanel.tsx, ReviewProblems.tsx, Review.tsx (the review's parts, in its views here)
+// Covers: ReviewActions.tsx, ReviewBar.tsx, ReviewEntries.tsx, ReviewFrames.tsx, ReviewHistory.tsx, ReviewPanel.tsx, ReviewProblems.tsx, ReviewMessage.tsx, Review.tsx (the review's parts, in its views here)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { changesets, compareHost, ids, publishedCompareHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
@@ -91,6 +91,12 @@ export const Strip: Story = {
     />
   ),
 };
+
+/** On a phone: what the writer said, and the way to send it back, over the page. */
+export const PhoneWithMessage: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** Sent back: what the editor said, at the head of the panel. */
+export const SentBack: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april, { rejected: true }) } };
 
 /** Over an earlier version: one page, as itself or as text. */
 export const StripOfOnePage: Story = {

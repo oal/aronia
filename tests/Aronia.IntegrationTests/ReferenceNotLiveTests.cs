@@ -143,5 +143,7 @@ public sealed class ReferenceNotLiveTests
         var refused = (await host.Authoring.PostJson($"entries/{article}/publish", new JsonObject { ["with"] = new JsonArray() }))
             .Problem(HttpStatusCode.Forbidden, "refused", "approvalRequired");
         Assert.Equal([(article, "/fields/tags/0", tag, "en")], NotLive(refused));
+        // The check of a writer who may not publish says the same.
+        Assert.Equal(NotLive(refused), NotLive((await host.Authoring.PostJson($"entries/{article}/validate")).Expect(HttpStatusCode.OK).Json));
     }
 }

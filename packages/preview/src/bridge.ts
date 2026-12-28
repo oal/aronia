@@ -905,6 +905,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   let openedSaid: string | null = null;
   let openedRect: RegionRect | null = null;
   let meant: { ref: Ref; region: Element | MarkRegion } | null = null;
+  /** The page's height as the person chose the region: a drawer may take some of it before the admin says what opened. */
+  let meantIn: number | null = null;
   const isMark = (region: Element | MarkRegion): region is MarkRegion => !("nodeType" in region);
   const rectOf = (region: Element | MarkRegion): RegionRect | null => {
     const rects = (isMark(region) ? marks.boxes(region) : [region.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
@@ -920,7 +922,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   };
   const postFocus = (ref: Ref, region: Element | MarkRegion | null, open: boolean) => {
     const opens = fields?.open !== undefined;
-    if (opens && region !== null) meant = { ref, region };
+    if (opens && region !== null) {
+      meant = { ref, region };
+      meantIn = win.innerHeight;
+    }
     const message: FocusMessage = {
       type: "aronia:focus",
       version: PREVIEW_PROTOCOL_VERSION,
@@ -1559,6 +1564,13 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (open) {
       opened = open.ref;
       openedSaid = openedRect = null;
+      const { ref } = open;
+      // Resized since the press, before this was heard (onResize knew of nothing open): the region is kept in view now.
+      if (ref !== null && meant !== null && meant.ref.entry === ref.entry && meant.ref.path === ref.path && meantIn !== null && meantIn !== win.innerHeight) {
+        findOpened(ref);
+        intoView(meant.region, "auto");
+      }
+      meantIn = null;
       postRegion();
       return;
     }

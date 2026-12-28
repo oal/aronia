@@ -274,7 +274,12 @@ export interface WorkingIn {
    * from an address, which the tab leaves for the shared draft when it is finished (published or abandoned).
    */
   checking: boolean;
-  /** The finished changeset the tab left that way, for the notice that says so once (until dismissed or a switch). */
+  /**
+   * Back to the shared draft from a changeset this person just scheduled or published here, which takes no more edits: what
+   * they write next is saved there. Nothing when the tab works elsewhere, or the open form keeps it.
+   */
+  leave: (finished: ChangesetRecord) => Promise<void>;
+  /** The changeset the tab left either way, for the notice that says so once (until dismissed or a switch). */
   left: ChangesetRecord | null;
   dismissLeft: () => void;
 }
@@ -287,6 +292,7 @@ const WorkingInContext = createContext<WorkingIn>({
   closed: null,
   noteClosed: () => {},
   checking: false,
+  leave: () => Promise.resolve(),
   left: null,
   dismissLeft: () => {},
 });
@@ -295,8 +301,8 @@ const WorkingInContext = createContext<WorkingIn>({
  * The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). A
  * changeset the tab didn't choose while the admin was open (restored when it starts, or named by an address it
  * follows) is read first: a finished one isn't taken up again; the tab goes back to the shared draft and says so once.
- * While the person works in a changeset, nothing switches by itself: one that closes under them gets the alert
- * (`WorkingInClosed`).
+ * One the person schedules or publishes here is left too (`leave`). While they work in a changeset, nothing else switches
+ * by itself: one that closes under them gets the alert (`WorkingInClosed`).
  */
 function WorkingInProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
@@ -339,6 +345,12 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
       guards.current = guards.current.filter((g) => g !== check);
     };
   }, []);
+  const leave = useCallback(
+    async (finished: ChangesetRecord) => {
+      if (current.current === finished.id && (await setChangeset(null))) setLeft(finished);
+    },
+    [setChangeset],
+  );
   const noteClosed = useCallback((id: string) => setClosed(id), []);
   const dismissLeft = useCallback(() => setLeft(null), []);
   const checking = unchecked !== null && unchecked === changeset;
@@ -369,8 +381,8 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
-    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft }),
-    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft],
+    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, left, dismissLeft }),
+    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, leave, left, dismissLeft],
   );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
 }

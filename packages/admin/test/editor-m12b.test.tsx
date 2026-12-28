@@ -636,7 +636,7 @@ describe("the picker's Create new", () => {
     fireEvent.click(await within(picker).findByRole("button", { name: "Create new…" }));
     const step = await within(picker).findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "About us" } });
-    const slug = within(step).getByRole("textbox", { name: "Slug" });
+    const slug = within(step).getByRole("textbox", { name: "Address name" });
     expect(slug).toHaveProperty("value", "about-us");
     fireEvent.change(slug, { target: { value: "About.us" } });
     expect(within(step).getByText(/Use lowercase letters, digits, hyphens \(-\) and underscores \(_\), starting and ending with a letter or digit\./)).toBeTruthy();
@@ -1416,7 +1416,7 @@ describe("working in a changeset", () => {
     expect(screen.getByTestId("working-left-region").getAttribute("role")).toBe("status");
     expect(screen.getByTestId("working-left-region").contains(notice)).toBe(true);
     expect(notice.textContent).toContain("Spring campaign has been published.");
-    expect(notice.textContent).toContain("this tab is back in the shared draft");
+    expect(notice.textContent).toContain("What you write next goes to the shared draft.");
     expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(inChangeset()).toBe(false);

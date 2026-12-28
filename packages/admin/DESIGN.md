@@ -321,7 +321,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **Room for the keyboard:** `components/keyboard.ts` puts `--keyboard`, `--visible-top` and `data-keyboard` on the root element. What is fixed
   at the window's foot stands on `--bar-top`, never on 0. The panel's foot is hidden while something is typed.
 - **Low windows** (`data-low`: under 360 px in sight): heads and tools scroll away with the content instead of staying, so what is written has the room.
-- **The Site tab** (`pages/content/SiteTab.tsx`): the switcher and New page on one 40 px line, a small heading with **Organise** at its
+- **The Site tab** (`pages/content/SiteTab.tsx`): the switcher and New content on one 40 px line, a small heading with **Organise** at its
   end, the page tree, a hairline, then **Also on the site** as 36 px links. On the stage the same tree has column headers (Page, Locales,
   On the site, Edited by) in one hairline panel.
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the

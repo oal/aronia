@@ -109,15 +109,15 @@ function diffOf(changeset: Json): Json {
 }
 
 /** A host with one changeset in `state`; `more` answers first. */
-function host(state = "open", more?: (call: Call) => Answer | undefined, access: { [key: string]: Json } = {}) {
-  return fakeHost((call) => {
-    const answer = more?.(call);
+function host(state = "open", more?: (call: Call) => Answer | undefined | Promise<Answer>, access: { [key: string]: Json } = {}) {
+  return fakeHost(async (call) => {
+    const answer = await more?.(call);
     if (answer) return answer;
     const path = pathOf(call);
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...access }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view(state) };
-    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: diffOf(more?.({ ...call, path: `${BASE}/changesets/${CS}` })?.body ?? view(state)) };
+    if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: diffOf((await more?.({ ...call, path: `${BASE}/changesets/${CS}` }))?.body ?? view(state)) };
     if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "sha256:one" } };
     if (path === `${BASE}/changesets/${CS}/compare`) return { status: 200, body: { changeset: CS, state, publishedAt: "2026-11-30T09:00:00Z", publishedBy: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, total: 0, next: null, entries: [] } };
     return undefined;
@@ -262,6 +262,31 @@ describe("a changeset under review", () => {
     expect(real.confirmToken).toBe("tok-publish");
     expect(real.body).toEqual({ contentHash: "sha256:one" });
     expect(await screen.findByText("Published.")).toBeTruthy();
+  });
+
+  it("says it is published, with the way to the page, however long the published changeset takes to read", async () => {
+    let published = false;
+    const fake = host("open", async (call) => {
+      const path = pathOf(call);
+      const after = { ...(view("published") as { [key: string]: Json }), contentHash: "sha256:published" };
+      if (path === `${BASE}/changesets/${CS}/publish`) {
+        published ||= !isDry(call);
+        const body = { changeset: after, dryRun: isDry(call), warnings: [], entries: [{ entry: E1, type: "article", published: [{ locale: "en", version: "v", number: 2 }], unpublished: [], lifecycle: "live", routes: [{ site: "main", locale: "en", path: "/garden" }] }] };
+        return { status: 200, body, ...(isDry(call) ? { headers: { "aronia-confirm-token": "tok-publish" } } : {}) };
+      }
+      if (path === "/api/authoring/v1/sites") return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com", aliases: [], indexable: false }] } };
+      if (published && path === `${BASE}/changesets/${CS}`) return { status: 200, body: after };
+      if (published && path.endsWith("/diff")) await new Promise((r) => setTimeout(r, 100));
+      if (published && path.endsWith("/compare")) await new Promise((r) => setTimeout(r, 300));
+      return undefined;
+    });
+    renderAt(`/admin/changesets/${CS}`, fake);
+    await act("manage-publish");
+    fireEvent.click(await within(await screen.findByTestId("publish-changeset")).findByTestId("publish-confirm"));
+    await screen.findByText("Published.", {}, { timeout: 4000 });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(screen.getByText("Published.")).toBeTruthy();
+    expect(screen.getByTestId("review-on-site").getAttribute("href")).toBe("https://www.example.com/garden");
   });
 
   it("offers asking for an approval beside Publish, and in the publish dialog when the core wants one", async () => {

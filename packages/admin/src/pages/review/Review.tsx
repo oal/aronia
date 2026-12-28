@@ -23,7 +23,7 @@ import { defaultCompareView, listEntryChanges } from "../../model/changes.js";
 import { topField } from "../../model/diff.js";
 import type { FormModel } from "../../model/form.js";
 import { actorName, changesetOffers, changesetTitle, reviewActions, reviewMain } from "../../model/review.js";
-import { siteLabelOf } from "../../model/site.js";
+import { siteAddress, siteLabelOf } from "../../model/site.js";
 import { openLocale, summaryOf, type Held } from "../changeset/ChangesetEntries.js";
 import type { LoadedDiff } from "../changeset/decision.js";
 import { EntryChanges } from "../changeset/EntryChanges.js";
@@ -39,6 +39,7 @@ import { ChangeSteps, DisplayItems, DisplayMenu, ReviewStrip, ViewControl, type 
 import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
 import { ReviewFrames } from "./ReviewFrames.js";
 import { ReviewHistory } from "./ReviewHistory.js";
+import { ReviewMessage } from "./ReviewMessage.js";
 import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
 import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
 import { useLetterKeys, useSteps } from "./steps.js";
@@ -288,6 +289,9 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const busy = decision.approve.isPending || decision.reject.isPending || fetching || !complete;
   const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
   const [dialog, setDialog] = useState<ReviewDialog>(null);
+  // The page on the site, of the entry on the stage, once this person published it here.
+  const own = decision.live.find((p) => p.entry === selected) ?? decision.live[0];
+  const seen = view.state === "published" && own ? siteAddress(sites, own) : null;
   const [removing, setRemoving] = useState<Held | null>(null);
   const [takingOut, setTakingOut] = useState<Held | null>(null);
   const touched = view.sites ?? [];
@@ -296,7 +300,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   // To the editor and back: the address keeps the entry, the view and the change, so the browser's Back returns here.
   const gone = row?.compared?.kind === "deleted";
   const edits = !published && offers.workIn;
-  const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}) };
+  const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}), ...(edits ? { mode: "edit" as const } : {}) };
   const toEditor = (to: EditorSearch) => {
     void (async () => {
       await navigate({ to: "/changesets/$id", params: { id }, search: { ...searchRef.current, entry: selected, ...(current ? { change: current } : {}) }, replace: true });
@@ -486,9 +490,25 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             )}
       </header>
       <div className="review-notices">
+        {phone || compact ? (
+          <ReviewMessage view={view}>
+            {canReject && lead.main !== "reject" ? (
+              <Button size="sm" icon="arrowLeft" onPress={() => { decision.reject.reset(); setDialog("reject"); }} isDisabled={busy} data-testid="review-send-back">
+                {t("review.rejectToggle")}
+              </Button>
+            ) : null}
+          </ReviewMessage>
+        ) : null}
         {decision.done ? (
           <Notice tone="success" role="status" testId="compare-done">
             <p>{decision.done}</p>
+            {seen !== null ? (
+              <p>
+                <a className="text-link" href={seen} target="_blank" rel="noreferrer" data-testid="review-on-site">
+                  {t("site.see")}
+                </a>
+              </p>
+            ) : null}
           </Notice>
         ) : null}
         {decision.problem ? <ProblemNotice problem={decision.problem} changeset={id} /> : null}

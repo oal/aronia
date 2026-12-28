@@ -613,6 +613,73 @@ describe("scheduling", () => {
     expect(new Date((sent.body as { publishAt: string }).publishAt).getTime()).toBe(new Date(2027, 2, 1, 9, 30).getTime());
   });
 
+  // The entry is live, and its shared draft goes into the changeset. The host keeps what is written after that.
+  it.each([
+    { delay: 0, fails: false },
+    { delay: 250, fails: false },
+    { delay: 2000, fails: false },
+    { delay: 0, fails: true },
+    { delay: 250, fails: true },
+  ])("loses nothing typed on the way back to the shared draft ($delay ms, a read that fails: $fails)", { timeout: 20_000 }, async ({ delay, fails }) => {
+    const stored = { summary: "New", revision: 3 };
+    let after = false;
+    let failing = fails;
+    const entry = (): Json => ({
+      id: HERE, type: "article", locale: "en",
+      sys: { site: "main", version: "v1", revision: stored.revision, status: after && stored.summary === "Live" ? "published" : "changed", title: "Planning a spring garden", url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [] },
+      fields: { slug: "a", heading: "Planning a spring garden", summary: stored.summary },
+    });
+    const own = (call: Call) => pathOf(call) === `/entries/${HERE}` && (call.method === "GET" || call.method === "PATCH");
+    const fake: Fake = host({
+      held: (call) => (after && own(call) ? new Promise((resolve) => setTimeout(resolve, delay)) : undefined),
+      first: (call) => {
+        if (pathOf(call) === `/changesets/${CS}/schedule` && !isDry(call)) {
+          after = true;
+          Object.assign(stored, { summary: "Live", revision: 5 });
+          return undefined;
+        }
+        if (!own(call)) return undefined;
+        if (call.method === "GET") {
+          if (after && failing) {
+            failing = false;
+            return problem(503, "unavailable", "deadline", "The host is busy.", "Try again.");
+          }
+          return { status: 200, body: entry() };
+        }
+        const { set, baseRevision } = call.body as { set: { summary: string }; baseRevision: number };
+        if (baseRevision !== stored.revision) return problem(409, "conflict", "revisionMismatch", "The draft was written since.", "Read it again.");
+        Object.assign(stored, { summary: set.summary, revision: stored.revision + 1 });
+        return { status: 200, body: { entry: entry(), draft: null, warnings: [] } };
+      },
+    });
+    const dialog = await open(fake);
+    await ready(dialog, HERE);
+    fireEvent.click(within(dialog).getByTestId("publish-schedule"));
+    fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2027-03-01" } });
+    fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
+    const summary = () => document.querySelector<HTMLInputElement>('form.editor-form [data-path="summary"] :is(input, textarea)');
+    // Typed at the first moment there is, and then on: what the field took must be in the form and on the host at the end.
+    await waitFor(() => expect(screen.queryByTestId("publish-entry")).toBeNull(), { interval: 1 });
+    let taken = "Live";
+    for (let n = 0; n < 8; n++) {
+      const field = summary();
+      if (field !== null) {
+        const words = `Typed ${n}`;
+        fireEvent.change(field, { target: { value: words } });
+        if (summary()?.value === words) taken = words;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    await waitFor(() => expect(screen.getByTestId("editor-stage").getAttribute("aria-busy")).toBeNull(), { timeout: 8000 });
+    await waitFor(() => expect(summary()!.value).toBe(taken));
+    await waitFor(() => expect(stored.summary).toBe(taken), { timeout: 8000 });
+    fireEvent.change(summary()!, { target: { value: `${taken} and more` } });
+    fireEvent.blur(summary()!);
+    await waitFor(() => expect(stored.summary).toBe(`${taken} and more`), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("saved"), { timeout: 5000 });
+    expect(summary()!.value).toBe(`${taken} and more`);
+  });
+
   it("isn't offered without the right", async () => {
     const dialog = await open(host({ access: { operations: without("changesets.schedule") } }));
     await ready(dialog, HERE);

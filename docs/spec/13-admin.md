@@ -39,7 +39,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 
 | Tab | What it holds |
 |---|---|
-| **Site** | [Find](#find), the site switcher, New page, the page tree and [Also on the site](#content) |
+| **Site** | [Find](#find), the site switcher, New content, the page tree and [Also on the site](#content) |
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
@@ -70,17 +70,17 @@ and while the panel is closed also that the assistant waits.
 
 What needs the person now, and what they were doing. The sections come in this order, and an empty one isn't drawn:
 
-1. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
-2. **With an editor**: their own work that waits for someone, was sent back (with the comment) or is approved.
-3. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first.
-4. **In progress**, **Scheduled** (soonest first) and **Published lately**.
-5. The first findings of [Statistics](#statistics).
-6. A link to all changesets.
+1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
+2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
+3. **With an editor**: their own work that waits for someone or is approved.
+4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first.
+5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
+6. The first findings of [Statistics](#statistics), and a link to all changesets.
 
 - **A changeset is in one section only**, so nothing looks like two jobs.
 - **An entry's row opens it in the shared draft**, and says so when that leaves the changeset the tab works in. It opens in Edit, with the caret at the
   end of the text ([Write mode](#write-mode)).
-- With nothing at all it says how to begin, with New page.
+- With nothing at all it says how to begin, with New content.
 
 `/admin` opens the site's first page that the person may read. Where there is none it is a plain welcome that says how to begin.
 
@@ -181,10 +181,12 @@ The choice is per tab, and is forgotten when the person signs out. An entry's ad
 **The frame says which it is**: the switch and the bar's edge have the changeset colour, and the words are the switch's description for screen
 readers. A person who may only read and follows a link into a changeset can go back to the shared draft and nothing more.
 
-**A changeset that closes never moves a person who works in it, and a finished one is never taken up on load.**
+**A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
 - While the admin is open, a changeset that stops taking edits keeps the tab where it is. An alert over the bar names it and its state,
   with **Back to the shared draft**.
+- **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to the changeset. An entry that was never on the
+  site has nothing there to go on from, so its changeset is shown.
 - When the admin starts in a changeset, or follows an address into one, it reads the changeset first, and nothing is read in it
   meanwhile. A published or abandoned one isn't taken up: the tab goes to the shared draft and a line says so once.
 
@@ -347,6 +349,7 @@ An attribute that a node was stored without is left out again while it holds its
 
 - **The field's `allow` decides** what the toolbar, the shortcuts, the menus and a paste can make. A stored document older than the
   field's restriction is reduced when it is loaded.
+- **Lists pasted from Word or Google Docs** become lists, nested by their level.
 - **Components** stand at the document's top level, each with its type's own form. A shared one shows its entry and opens it. A key stays
   with its component when it moves, and a copy gets a new one.
 - **The limits on nodes and nesting are the core's**, and a refusal shows on the field with the text kept.
@@ -402,9 +405,9 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 ### Saving
 
 - **Autosave.** A change is written about a second after typing stops, and at once when the person leaves the field, goes elsewhere or
-  hides the tab. Each write is `entries.update` with only the paths that changed, never `replacePart`, the draft revision the form last saw, and
-  an idempotency key, so a retry after a lost answer writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
-  connection comes back. The bar says Saving, Saved or Not saved. Leaving with something unsaved asks first.
+  hides the tab. Each write has only the paths that changed, the draft revision the form last saw and
+  an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
+  connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
   if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. So nobody's save is overwritten unseen, and
   the form never shows an older state than it showed.
@@ -412,13 +415,12 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
   are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a closed changeset, a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note. Autosave's own history is the core's
-  ([03](03-content-model.md#history)).
+- **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. There is no undo across the form. Anything larger is History.
 - **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run that says what is lost.
   The history keeps it.
 - **A write of another kind** (a restore, a resolved marker) waits for what was typed to be written, and takes what is typed meanwhile
-  with it.
+  with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
 **Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or when a publish changed a
 field under the draft in a changeset (a conflict marker).
@@ -446,8 +448,8 @@ People who act through the admin are named as themselves. Any other client is "t
 Draft writes accept incomplete content and return problems as warnings. Publishing refuses them ([04](04-schema.md#validation)). Each write's
 problems show on their fields as they come back.
 
-- **Check for problems** runs `changesets.validate` or the publish dry run, and lists every problem of this entry with a link to its field. One in
-  another language opens that language's form.
+- **Check for problems** runs `changesets.validate` or `entries.validate`, reads that a writer who may not publish can run, and lists every problem of
+  this entry with a link to its field, in its language's form.
 - **When only other entries have problems it says so** and links to the changeset. It never says there are none while the changeset can't
   publish.
 - A changeset's page lists the problems by entry, and says when the list stops at 100.
@@ -468,6 +470,7 @@ problems show on their fields as they come back.
   ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says that this solves it. Otherwise the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
+  So does a published picture whose description was changed in the open form.
   Any other entry it refers to is named, and the person ticks it. What they may not publish, or what others are editing, is named with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live, by field and entry. A changeset's review, its
   publish dialog and Check for problems say the same.
@@ -480,7 +483,8 @@ problems show on their fields as they come back.
   there. When the last answer is lost, the changeset is read before anything is said about it.
   A changeset that nothing moved into, because of a lease warning or an entry saved since, is abandoned again.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in. An entry that moved stays open, in that changeset. After asking for approval it is in Browse, as the page will be.
+- **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
+  while it is live. After asking for approval the entry stays open in its changeset, in Browse.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token. The admin never builds a confirmation of its own.
@@ -639,6 +643,9 @@ A person picks content in the panel's **Site** tab, and it opens on the stage.
   moves over a whole site, and holds the deleted pages.
 - **Also on the site** lists the types without a tree, Media, the menus, the site's settings and Redirects, each only for a person who may read it.
 
+**New** offers every type the person may make in the site. Under a page, by "+" or with the page on the stage, the types listed there come first: those whose
+address begins at that page through the site's settings (articles under the journal), then those the tree takes.
+
 **Moving pages**
 
 - By drag and drop, by keys (Alt+Up and Alt+Down among its siblings, cut and paste to another place) and with **Move to…** (`entries.move` with `after` or
@@ -687,9 +694,9 @@ The library is **Media** under Also on the site (`/admin/assets`).
   person didn't see.
 - **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field shows thumbnails, and takes an upload.
+- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to,
+  and is part of the form's saving. A use's own text field comes first.
 - **An asset without a title goes by its file's name** everywhere.
-- Cropping for each preset, and folders, come later.
 
 ## Changesets
 
@@ -718,7 +725,7 @@ a schema plan.
 | Is published or abandoned | none: it says so | |
 
 - **Approve sends the content hash the person opened.** If the changeset has changed since, the review says so, and approving waits until they say that they have looked at the latest changes. The dialog names the entries
-  they haven't ticked. **Send back** needs a comment. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
+  they haven't ticked. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
 - **Publishing** runs `changesets.publish` as a dry run with the content hash, lists what each entry publishes, and confirms with the dry run's token and the same hash.
 - **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says beforehand what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
@@ -901,15 +908,6 @@ tab for each it holds:
   show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person
   types, as the editor validates fields ([10](10-platform.md#documents-in-deliveries-m18-b)). A webhook whose creator
   can no longer read its documents shows the warning.
-- **Jobs**: each job's schedule, next run, last outcome and its runs (trigger, actor, input, result, error). "Run now"
-  for a job without required input; "Run with input…" opens a JSON editor validated against the job's schema. A
-  destructive job's run opens a dialog saying what it deletes and asks for a stepped-up session (as approvals do)
-  before sending `allowDestructive: true`. When the database is restored the tab says that jobs are off on this copy
-  until it is adopted.
-- **Event handlers**: read only: what each listens to, its lag, parked events with their error and replay (one or all),
-  and handlers no longer declared (forget). Skipping a blocked event takes the confirm token's dialog.
-
-Later: a form generated from a job's input schema.
 
 `/admin/system` goes to the first tab the actor holds; the panel's System entry
 shows with any of the three permissions, and a tab opened
@@ -918,7 +916,7 @@ the dry run answers.
 
 - **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (its facts,
   its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
-  newest 50 deliveries, polled while one is waiting, each with Redeliver). The form (create and edit in one dialog) runs
+  newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
   `webhooks.create` or `webhooks.update` as a dry run 400 ms after each change and shows the core's refusals under the
   field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
   isn't a JSON object, or a header line without `Name: value`, is said before asking. To place them, the core's
@@ -931,8 +929,7 @@ the dry run answers.
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
   once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
-  run's state), and a job's page with its runs (state, trigger and who, input, result or error), polled every 2 s while
-  one is queued or running. "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
+  run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
   (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types, with the schema below
   it; a destructive job's dialog is an alert dialog saying it removes what can't be brought back, and sends
   `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
@@ -945,7 +942,7 @@ the dry run answers.
   `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
   the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
-  it once, if the nonce is this tab's, the same person's and under 15 minutes old (the approval page's pattern); the address loses the
+  it once, if the nonce is this tab's, the same person's and under 15 minutes old; the address loses the
   nonce at once. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
@@ -953,7 +950,7 @@ the dry run answers.
   worded as one, with a number of failures only where there were any; so are a parked event's line and Skip's dialog), and its parked events (`handlers.failures` with
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
-  declared) runs `handlers.forget`. The list and the parked events are read again every 10 s.
+  declared) runs `handlers.forget`.
 
 ## Statistics
 

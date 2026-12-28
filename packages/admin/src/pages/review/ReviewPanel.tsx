@@ -7,6 +7,7 @@ import { Switch } from "react-aria-components";
 import { useAdminClient, type ChangesetRecord } from "../../app.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { Icon } from "../../components/icons.js";
+import { ReviewMessage } from "./ReviewMessage.js";
 import { Badge, Button, HashDetails, RelativeTime, StateBadge, useKindLabel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorName, authorsText, changesetTitle } from "../../model/review.js";
@@ -79,6 +80,7 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
           {authorsText({ owner: view.owner, authors: view.review.authors ?? null }, i18n, adminClient)}, <RelativeTime value={view.updatedAt} />
         </p>
         {view.description ? <p className="review-description">{view.description}</p> : null}
+        <ReviewMessage view={view} />
         {view.state === "scheduled" && view.publishAt ? (
           <p className="review-when" data-testid="publish-at">
             {t("manage.publishesAt", { when: formatInZone(view.publishAt, browserZone(), i18n.lang) })}

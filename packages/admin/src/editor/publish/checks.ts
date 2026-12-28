@@ -43,6 +43,8 @@ export interface Lack extends NotLive {
   way: Way;
   /** Who else edited it last, whom it takes a word with first. */
   by: Drafts[number]["updatedBy"] | null;
+  /** It is on the site, and what isn't is its edits: a picture described in the form of the entry that uses it. */
+  live: boolean;
   /** Publishing it takes an approval that nothing else ticked does. */
   asks: boolean;
   /** It goes with the entry, unless the person leaves it out: media with their own edits, which can go out as they are. */
@@ -149,18 +151,25 @@ export interface Question {
   entries: readonly string[];
   leftOut: ReadonlySet<string>;
 }
+/** The pictures an open form has a session for, as its entry uses them now. */
+export interface Used {
+  entry: string;
+  pictures: readonly string[];
+}
 const NOTHING: Question = { entries: [], leftOut: new Set() };
 
 class Asker {
   readonly #api: AuthoringClient;
   readonly #access: Access | undefined;
   readonly #isMedia: (type: string) => boolean;
+  readonly #used: Used;
   readonly #heads = new Map<string, Promise<Head | null>>();
   /** The dry run that asked whether what is missing would do, which is the answer when all of it goes along. */
   #probe: { entries: string; tried: Tried } | null = null;
   readonly #read = new Map<string, Promise<Drafts | null>>();
 
-  constructor(api: AuthoringClient, access: Access | undefined, isMedia: (type: string) => boolean) {
+  constructor(api: AuthoringClient, access: Access | undefined, isMedia: (type: string) => boolean, used: Used) {
+    this.#used = used;
     this.#api = api;
     this.#access = access;
     this.#isMedia = isMedia;
@@ -195,8 +204,9 @@ class Asker {
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
+      const edited = await this.#editedPictures(entries, refs);
       if (result !== null) {
-        const { lacks } = await this.#missing(entries, [], refs);
+        const { lacks } = await this.#missing(entries, [], refs, edited);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
         return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
       }
@@ -204,7 +214,7 @@ class Asker {
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
       if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
-      const { needs, lacks } = await this.#missing(entries, errors.filter(isNeed), refs);
+      const { needs, lacks } = await this.#missing(entries, errors.filter(isNeed), refs, edited);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own = whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors.filter((e) => e.entry === entry);
@@ -295,11 +305,21 @@ class Asker {
     }
   }
 
+  /** The published pictures used by the open form's entry that have edits waiting, which goes for a description changed in it. */
+  async #editedPictures(entries: readonly string[], refs: readonly NotLive[]): Promise<NotLive[]> {
+    const { entry, pictures } = this.#used;
+    if (!entries.includes(entry)) return [];
+    const left = pictures.filter((p) => !entries.includes(p) && !refs.some((r) => r.target === p));
+    const edited = await fewAtATime(left, async (p) => sharedOf((await this.#drafts(p)) ?? []).some((d) => d.changedFields.length > 0));
+    return left.filter((_, i) => edited[i]).map((target) => ({ entry, target, pointer: "", locales: [] }));
+  }
+
   /**
    * What each entry needs, and what it refers to that won't be on the site, with the way to each: a dry run with all of them says
    * whether ticking it would do.
    */
-  async #missing(entries: readonly string[], errors: readonly ProblemError[], refs: readonly NotLive[]): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
+  async #missing(entries: readonly string[], errors: readonly ProblemError[], notLive: readonly NotLive[], edited: readonly NotLive[]): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
+    const refs = [...notLive, ...edited];
     const needs = new Map<string, Need[]>();
     const lacks = new Map<string, Lack[]>();
     const missing = [...new Set([...errors.map((e) => e.target!), ...refs.map((r) => r.target)])];
@@ -308,7 +328,7 @@ class Asker {
     // Before the dry run, as the entries' own.
     const drafts = new Map(await fewAtATime(missing, async (e) => [e, await this.#drafts(e)] as const));
     let probed: readonly ProblemError[] = [];
-    let absent: readonly NotLive[] = refs;
+    let absent = notLive;
     if (extra.length > 0) {
       const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] });
       this.#probe = { entries: [...entries, ...extra].join(), tried };
@@ -344,7 +364,10 @@ class Asker {
         const by = me === null ? null : (shared.map((d) => d.updatedBy).find((actor) => actor.id !== me) ?? null);
         const asks = !asking && probed.some((e) => e.entry === ref.target && isRight(e));
         const follows = way.kind === "tick" && shared.length > 0 && me !== null && by === null && !asks && type !== null && this.#isMedia(type);
-        lacks.set(entry, [...(lacks.get(entry) ?? []), { ...ref, type, way, by, asks, follows }]);
+        const live = edited.includes(ref);
+        // Its page works without it, so one that doesn't go along isn't spoken of here: the lists have it.
+        if (live && !follows) continue;
+        lacks.set(entry, [...(lacks.get(entry) ?? []), { ...ref, type, way, by, live, asks, follows }]);
       }
     }
     return { needs, lacks };
@@ -387,10 +410,10 @@ export interface Checks {
 }
 
 /** `before`: writes what the open form holds, and whether all of it is saved. */
-export function useChecks(api: AuthoringClient, access: Access | undefined, before: () => Promise<boolean>, isMedia: (type: string) => boolean): Checks {
+export function useChecks(api: AuthoringClient, access: Access | undefined, before: () => Promise<boolean>, isMedia: (type: string) => boolean, used: Used): Checks {
   const [state, setState] = useState<{ answer: Answer | null; checking: boolean }>({ answer: null, checking: false });
-  const live = useRef({ api, access, before, isMedia });
-  live.current = { api, access, before, isMedia };
+  const live = useRef({ api, access, before, isMedia, used });
+  live.current = { api, access, before, isMedia, used };
   const asker = useRef<Asker | null>(null);
   /** What was asked about last, and how many times anything was. */
   const wanted = useRef<{ question: Question; run: number }>({ question: NOTHING, run: 0 });
@@ -402,7 +425,7 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
       let answer: Answer | null = null;
       if (question.entries.length > 0) {
         try {
-          answer = (await live.current.before()) ? await (asker.current ??= new Asker(live.current.api, live.current.access, live.current.isMedia)).ask(question) : { kind: "unsaved" };
+          answer = (await live.current.before()) ? await (asker.current ??= new Asker(live.current.api, live.current.access, live.current.isMedia, live.current.used)).ask(question) : { kind: "unsaved" };
         } catch (error) {
           answer = { kind: "failed", error };
         }
@@ -435,7 +458,7 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
   }, [me, ask]);
   const again = useCallback(async (question: Question) => {
     const run = (wanted.current = { question, run: wanted.current.run + 1 }).run;
-    asker.current = new Asker(live.current.api, live.current.access, live.current.isMedia);
+    asker.current = new Asker(live.current.api, live.current.access, live.current.isMedia, live.current.used);
     const answer = await asker.current.ask(question);
     if (wanted.current.run === run) setState({ answer, checking: false });
     return answer;
