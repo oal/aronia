@@ -18,7 +18,7 @@
 // core's and the site's.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAroniaError } from "@aronia-cms/client";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
@@ -32,7 +32,7 @@ import type { PreviewPlace } from "../../api.js";
 import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { useMediaQuery } from "./layout.js";
-import { ViewMenu } from "./ViewMenu.js";
+import { ViewMenu, type ViewMenuProps } from "./ViewMenu.js";
 import { usePointing, type PointedSession } from "../../assistant/pointing.js";
 import type { JsonObject } from "../../model/diff.js";
 
@@ -84,6 +84,8 @@ export interface PreviewPaneProps {
   visible?: boolean;
   /** Where the button for how the page is shown is drawn: the bar's place for it. */
   viewSlot?: HTMLElement | null;
+  /** Given what the View menu shows, for a bar without a button for it. */
+  view?: RefObject<ViewMenuProps | null> | null;
   /** Opens the entry's fields, offered where there is no page to show; left out where they aren't a press away. */
   onFields?: (() => void) | undefined;
 }
@@ -132,7 +134,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, onFields }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields }: PreviewPaneProps) {
   const { t } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
@@ -313,25 +315,23 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     );
   }
 
+  const viewMenu: ViewMenuProps = {
+    ...width,
+    pages: routed ? [] : pages,
+    chosen,
+    onPage: (path) => {
+      setListing(path === null);
+      setChosen(path);
+    },
+    onReload: src ? frame.reload : null,
+    onOpenTab: src && secret ? frame.openInTab : null,
+  };
+  useImperativeHandle(view, () => viewMenu);
+
   return (
     <section className="preview-pane" aria-label={t("preview.title")} data-testid="preview-pane">
       {body}
-      {viewSlot
-        ? createPortal(
-            <ViewMenu
-              {...width}
-              pages={routed ? [] : pages}
-              chosen={chosen}
-              onPage={(path) => {
-                setListing(path === null);
-                setChosen(path);
-              }}
-              onReload={src ? frame.reload : null}
-              onOpenTab={src && secret ? frame.openInTab : null}
-            />,
-            viewSlot,
-          )
-        : null}
+      {viewSlot ? createPortal(<ViewMenu {...viewMenu} />, viewSlot) : null}
     </section>
   );
 }

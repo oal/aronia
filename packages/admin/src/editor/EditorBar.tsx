@@ -2,7 +2,8 @@
 // its save state, the button for the drawer, the main action, and the rest in the "…" menu. Presentational: the editor
 // gives each what to show and what it does.
 import type { Ref } from "react";
-import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, ToggleButton, ToggleButtonGroup } from "react-aria-components";
+import { MenuItem, MenuSection, ToggleButton, ToggleButtonGroup } from "react-aria-components";
+import { BarMenu, type BarMenuItem, type BarMenuPage } from "../components/BarMenu.js";
 import { Icon, type IconName } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
 import { Button } from "../components/ui.js";
@@ -45,8 +46,42 @@ export function ModeControl({ modes, mode, onChange }: { modes: readonly EditorM
   );
 }
 
+/**
+ * The modes where a phone's bar has room for one button: Edit, lit while the person edits (Translate while they translate);
+ * pressed again it goes back to browsing. The "…" menu has all of them (`ModeItems`).
+ */
+export function ModeToggle({ modes, mode, onChange }: { modes: readonly EditorMode[]; mode: EditorMode; onChange: (mode: EditorMode) => void }) {
+  const { t } = useI18n();
+  // What the entry shows when nothing is lit: its page, or, without one, its form.
+  const rest = modes.includes("browse") ? "browse" : "edit";
+  const shown = mode !== rest ? mode : (modes.find((m) => m !== rest) ?? mode);
+  return (
+    <ToggleButton className="bar-mode" isSelected={mode !== rest} onChange={(on) => onChange(on ? shown : rest)} data-testid={`editor-mode-${shown}`}>
+      {t(MODES[shown].label)}
+    </ToggleButton>
+  );
+}
+
+/** The modes at the top of a phone's "…" menu, each with what it does. */
+export function ModeItems({ modes, mode, onChange }: { modes: readonly EditorMode[]; mode: EditorMode; onChange: (mode: EditorMode) => void }) {
+  const { t } = useI18n();
+  return (
+    <MenuSection className="menu-section" aria-label={t("mode.label")} selectionMode="single" disallowEmptySelection selectedKeys={[`mode:${mode}`]}>
+      {modes.map((id) => (
+        <MenuItem key={id} id={`mode:${id}`} className="menu-item" textValue={t(MODES[id].label)} onAction={() => (id === mode ? undefined : onChange(id))} data-testid={`editor-menu-mode-${id}`}>
+          <Icon name={id === mode ? "check" : MODES[id].icon} />
+          <span className="menu-item-text">
+            <span>{t(MODES[id].label)}</span>
+            <span className="menu-item-detail">{t(MODES[id].hint)}</span>
+          </span>
+        </MenuItem>
+      ))}
+    </MenuSection>
+  );
+}
+
 /** Whether what is typed is saved: an icon and a word, with Try again when it couldn't be. */
-export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; onRetry: () => void }) {
+export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; /** Null where trying again is the main action. */ onRetry: (() => void) | null }) {
   const { t } = useI18n();
   const time = savedAt ? new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return (
@@ -55,7 +90,7 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
         <Icon name={state === "saved" ? "check" : state === "saving" ? "reload" : "alert"} />
         <span>{state === "saved" ? t("editor.save.saved") : state === "saving" ? t("editor.save.saving") : state === "unsaved" ? t("editor.save.unsaved") : t("editor.save.attention")}</span>
       </span>
-      {state === "unsaved" ? (
+      {state === "unsaved" && onRetry !== null ? (
         <Button size="sm" onPress={onRetry} data-testid="save-retry">
           {t("editor.save.retry")}
         </Button>
@@ -91,17 +126,6 @@ export function Holders({ others }: { others: readonly Holder[] }) {
   );
 }
 
-/** An entry of the bar's "…" menu. */
-export interface BarMenuItem {
-  id: string;
-  label: string;
-  icon: IconName;
-  danger?: boolean;
-  disabled?: boolean;
-  /** Drawn after a separator (the actions that remove something go last, apart). */
-  apart?: boolean;
-}
-
 /** The main action: what a press does now, or that there is nothing to do. */
 export type MainAction =
   | { kind: "publish"; label: string; /** What a phone has room for. */ short: string; icon: IconName; disabled?: boolean }
@@ -109,7 +133,15 @@ export type MainAction =
   | { kind: "decide"; count: number }
   /** Something stops it: how much, and the press goes to it. */
   | { kind: "fix"; count: number }
+  /** What is typed didn't arrive, and the bar has no other room for the button that sends it again. */
+  | { kind: "retry" }
   | { kind: "nothing" };
+
+/** What a phone's bar has no buttons for, in its "…" menu: the modes, and lists of their own (the language, how the page is shown). */
+export interface CompactMenu {
+  modes: { modes: readonly EditorMode[]; mode: EditorMode; onChange: (mode: EditorMode) => void } | null;
+  pages: readonly BarMenuPage[];
+}
 
 export function EntryActions({
   drawer,
@@ -118,6 +150,7 @@ export function EntryActions({
   menu,
   onMenu,
   busy = false,
+  compact = null,
 }: {
   drawer: { open: boolean; label: string; onToggle: () => void; ref?: Ref<HTMLButtonElement> };
   main: MainAction | null;
@@ -126,37 +159,43 @@ export function EntryActions({
   onMenu: (id: string) => void;
   /** The next entry is being read: nothing here acts on the one before it. */
   busy?: boolean;
+  /** On a phone: the drawer is in the menu too. Null where there is room for buttons. */
+  compact?: CompactMenu | null;
 }) {
   const { t } = useI18n();
-  const first = menu.filter((a) => !a.apart);
-  const apart = menu.filter((a) => a.apart);
-  const item = (a: BarMenuItem) => (
-    <MenuItem key={a.id} id={a.id} className={`menu-item${a.danger ? " menu-item-danger" : ""}`} textValue={a.label} isDisabled={a.disabled ?? false} data-testid={`editor-menu-${a.id}`}>
-      <Icon name={a.icon} />
-      {a.label}
-    </MenuItem>
-  );
+  const items = menu.map((item) => ({ testId: `editor-menu-${item.id}`, ...item }));
+  // Over the page the drawer has its own way to close.
+  const opens: BarMenuItem[] = compact === null || drawer.open ? [] : [{ id: DRAWER, label: drawer.label, icon: "list", testId: "editor-drawer-toggle" }];
   return (
     <>
       <span className="bar-tools">
-        <button ref={drawer.ref} type="button" className="bar-button bar-drawer" aria-expanded={drawer.open} aria-controls="editor-drawer" title={drawer.label} onClick={drawer.onToggle} data-testid="editor-drawer-toggle">
-          <Icon name="list" />
-          <span className="bar-button-label">{drawer.label}</span>
-        </button>
-        {menu.length > 0 ? (
-          <MenuTrigger>
-            <AriaButton className="bar-button bar-icon-button" aria-label={t("discard.more")} isDisabled={busy} data-testid="editor-more">
-              <Icon name="more" />
-            </AriaButton>
-            <Popover className="popover menu-popover" placement="top end" offset={8}>
-              <Menu className="menu" aria-label={t("discard.more")} onAction={(key) => onMenu(String(key))}>
-                {first.map(item)}
-                {first.length > 0 && apart.length > 0 ? <Separator className="menu-separator" /> : null}
-                {apart.map(item)}
-              </Menu>
-            </Popover>
-          </MenuTrigger>
+        {compact === null ? (
+          <button ref={drawer.ref} type="button" className="bar-button bar-drawer" aria-expanded={drawer.open} aria-controls="editor-drawer" title={drawer.label} onClick={drawer.onToggle} data-testid="editor-drawer-toggle">
+            <Icon name="list" />
+            <span className="bar-button-label">{drawer.label}</span>
+          </button>
         ) : null}
+        <BarMenu
+          ref={compact === null ? undefined : drawer.ref}
+          testId="editor-more"
+          top={
+            compact === null ? null : (
+              <>
+                {compact.modes ? <ModeItems {...compact.modes} /> : null}
+                {opens.map((o) => (
+                  <MenuItem key={o.id} id={o.id} className="menu-item" textValue={o.label} onAction={drawer.onToggle} data-testid={o.testId}>
+                    <Icon name={o.icon} />
+                    {o.label}
+                  </MenuItem>
+                ))}
+              </>
+            )
+          }
+          pages={compact?.pages ?? []}
+          items={items}
+          onAction={onMenu}
+          isDisabled={busy}
+        />
       </span>
       {main === null ? null : main.kind === "nothing" ? (
         <span className="bar-nothing" data-testid="editor-nothing">
@@ -166,13 +205,23 @@ export function EntryActions({
             {t("bar.nothing.short")}
           </span>
         </span>
+      ) : main.kind === "retry" ? (
+        <Button variant="primary" onPress={onMain} data-testid="save-retry">
+          {t("editor.save.retry")}
+        </Button>
       ) : main.kind === "decide" ? (
-        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-decide">
-          {t("bar.decide", { count: main.count })}
+        <Button className="bar-fix" icon="alert" aria-label={t("bar.decide", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-decide">
+          <span className="bar-long">{t("bar.decide", { count: main.count })}</span>
+          <span className="bar-short" aria-hidden="true">
+            {t("bar.decide.short", { count: main.count })}
+          </span>
         </Button>
       ) : main.kind === "fix" ? (
-        <Button className="bar-fix" icon="alert" onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
-          {t("bar.fix", { count: main.count })}
+        <Button className="bar-fix" icon="alert" aria-label={t("bar.fix", { count: main.count })} onPress={onMain} isDisabled={busy} data-testid="editor-problems-link">
+          <span className="bar-long">{t("bar.fix", { count: main.count })}</span>
+          <span className="bar-short" aria-hidden="true">
+            {t("bar.fix.short", { count: main.count })}
+          </span>
         </Button>
       ) : (
         <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-testid="editor-publish">
@@ -185,3 +234,5 @@ export function EntryActions({
     </>
   );
 }
+
+const DRAWER = "drawer";

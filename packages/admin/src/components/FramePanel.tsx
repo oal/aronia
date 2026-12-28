@@ -15,7 +15,7 @@ import { tabIds, TabBar, useMediaQuery, type TabItem } from "../editor/preview/l
 import { useI18n } from "../i18n/i18n.js";
 import { FIRST_PANEL, readPanel, writePanel, type PanelChoice, type PanelTab } from "../model/panel.js";
 import { SiteTab } from "../pages/content/SiteTab.js";
-import { useWaiting } from "../pages/today/reads.js";
+import type { Waiting } from "../pages/today/reads.js";
 import { Today } from "../pages/today/Today.js";
 import { Find, type FindKey } from "./CommandPalette.js";
 import type { PanelPlace } from "./frame.js";
@@ -137,6 +137,8 @@ const TAB_LABELS = { site: "panel.site", today: "panel.today", assistant: "assis
 export interface FramePanelProps {
   ref?: Ref<HTMLElement>;
   panel: PanelState;
+  /** The reviews that wait for the person. */
+  waiting: Waiting;
   /** The section the page belongs to when its own address isn't in one (an entry's editor). */
   owner: SectionPath | null;
   /** Closes the panel, with the focus back on the button that opens it. */
@@ -148,12 +150,11 @@ export interface FramePanelProps {
   slotRef: (place: PanelPlace) => Ref<HTMLDivElement>;
 }
 
-export function FramePanel({ ref, panel, owner, onClose, onPick, find, slotRef }: FramePanelProps) {
+export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, slotRef }: FramePanelProps) {
   const { t } = useI18n();
   const { open, tab } = panel;
   const waits = useAssistantIfAny()?.waits ?? null;
   const words = useWaitsWords(waits);
-  const waiting = useWaiting(open);
   const [finding, setFinding] = useState(false);
   const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({
     id,

@@ -74,6 +74,8 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   and `m22` the full screen's assistant, on `scripts/assistant-model.mjs`, a scripted OpenAI-compatible model on loopback
   port 3293 (`ARONIA_E2E_ADMIN_MODEL_PORT`); `ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real model
   instead (keep those in the environment, never in a file).
+- On a phone the bar is one line: what a page adds to it goes in the "…" menu (`useCompactBar`), and what is fixed at the
+  window's foot stands on `var(--bar-top)`, over the keyboard. Flow: `E2E_ONLY=phone`.
 - **Any field in full screen (M23, [13](../../docs/spec/13-admin.md#editing-fields-in-full-screen),
   [07](../../docs/spec/07-frontend.md#fields-opened-over-the-page), done).** `pages/preview/FieldSurface.tsx` opens a field of the page
   over it with the form's own rows, on the page's session (`PageSessions`' `field`/`setField`/`changeField`), as a popover

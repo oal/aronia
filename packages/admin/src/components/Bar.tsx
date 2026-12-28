@@ -6,7 +6,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { WaitsMark, useWaitsWords } from "../assistant/Waits.js";
 import type { AssistantWaits } from "../assistant/AssistantProvider.js";
 import { useI18n } from "../i18n/i18n.js";
-import type { BarPlace, Crumb } from "./frame.js";
+import type { BarPlace, BarSize, Crumb } from "./frame.js";
 import { Icon, Mark } from "./icons.js";
 import { WorkingInSwitch } from "./WorkingIn.js";
 
@@ -18,17 +18,21 @@ export interface BarProps {
   toggleRef?: Ref<HTMLButtonElement>;
   /** What the assistant has for the person: marked on the panel's button while the panel is closed. */
   waits?: AssistantWaits | null;
+  /** How many reviews wait for the person: on the panel's button, whether it is open or not. */
+  waiting?: string | null;
+  onSize?: (size: BarSize) => void;
   /** Given the elements a page's modes, save state and action are drawn into. */
   slotRef: (place: BarPlace) => Ref<HTMLDivElement>;
 }
 
-export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = null, slotRef }: BarProps) {
+export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = null, waiting = null, onSize, slotRef }: BarProps) {
   const { t } = useI18n();
   const words = useWaitsWords(waits);
   const marked = waits !== null && !panelOpen;
   const bar = useRef<HTMLElement>(null);
   useImperativeHandle(ref, () => bar.current!, []);
-  useBarHeight(bar);
+  useBarHeight(bar, onSize);
+  const name = [t("panel.label"), ...(waiting === null ? [] : [t("today.tab", { count: waiting })]), ...(marked && words !== null ? [words] : [])].join(". ");
   return (
     <section ref={bar} className="bar" aria-label={t("bar.label")} data-testid="bar">
       {/* The name stays and the state is aria-expanded's; the tooltip says what a press does. */}
@@ -36,7 +40,7 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
         ref={toggleRef}
         type="button"
         className="bar-panel"
-        aria-label={marked ? `${t("panel.label")}. ${words}` : t("panel.label")}
+        aria-label={name}
         title={t(panelOpen ? "panel.close" : "panel.open")}
         aria-expanded={panelOpen}
         aria-controls="panel"
@@ -44,6 +48,11 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
         data-testid="panel-toggle"
       >
         <Mark />
+        {waiting !== null ? (
+          <span className="bar-waiting" aria-hidden="true" data-testid="panel-waiting">
+            {waiting}
+          </span>
+        ) : null}
         {marked ? <WaitsMark waits={waits} /> : null}
       </button>
       <Steps crumbs={crumbs} />
@@ -60,17 +69,20 @@ export function Bar({ ref, crumbs, panelOpen, onTogglePanel, toggleRef, waits = 
 }
 
 /**
- * Lays the bar out by its width (`data-size`) and tells the rest of the frame how high the bar is (`--bar-height`): on a phone a page's modes are a row of their own over
- * it. Without the safe area under it, which whoever uses the height adds.
+ * Lays the bar out by its width (`data-size`) and tells the rest of the frame how high the bar is (`--bar-height`). Without the safe area under it, which whoever uses the height adds.
  */
-function useBarHeight(bar: { readonly current: HTMLElement | null }) {
+function useBarHeight(bar: { readonly current: HTMLElement | null }, onSize: ((size: BarSize) => void) | undefined) {
+  const told = useRef(onSize);
+  told.current = onSize;
   useLayoutEffect(() => {
     const el = bar.current;
     if (!el) return;
     const root = document.documentElement;
     const modes = el.querySelector(".bar-modes");
     const measure = () => {
-      const size = barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16));
+      // Not laid out (the bar is hidden, or there is no layout at all): as with room for everything.
+      const size = el.clientWidth === 0 ? "wide" : barSize(el.clientWidth / (Number.parseFloat(getComputedStyle(root).fontSize) || 16), window.innerHeight <= LOW_WINDOW);
+      told.current?.(size);
       // Modes that say they are many (a review's steps and views) take their own row earlier.
       el.dataset["size"] = size === "medium" && modes?.querySelector("[data-bar-row]") ? "rows" : size;
       const height = el.getBoundingClientRect().height - (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0);
@@ -81,8 +93,11 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }) {
     observer?.observe(el, { box: "border-box" });
     // What a page puts there comes after the bar.
     if (modes) observer?.observe(modes);
+    // A window that only gets lower doesn't change the bar's own size.
+    window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
+      window.removeEventListener("resize", measure);
       root.style.removeProperty("--bar-height");
     };
   }, [bar]);
@@ -90,12 +105,19 @@ function useBarHeight(bar: { readonly current: HTMLElement | null }) {
 
 /**
  * How the bar lays itself out, by how much text fits in it (its width in rem, so larger text counts as a narrower window):
- * all in words; the quieter buttons as icons; the page's modes on a row of their own; a phone's two short lines; and with
- * very large text the main action on a row of its own too.
+ * all in words; the quieter buttons as icons; the page's modes on a row of their own; then one line with the rest in its
+ * "…" menu: with the modes (a small tablet, and a phone on its side, which has no height for two rows), with one button for
+ * them (a phone), and that button on a second row (the narrowest). With very large text the main action has its own row.
  */
-export function barSize(rem: number): "wide" | "medium" | "rows" | "phone" | "tight" {
-  return rem >= 88 ? "wide" : rem >= 70 ? "medium" : rem > 51.25 ? "rows" : rem >= 18 ? "phone" : "tight";
+export function barSize(rem: number, low = false): BarSize {
+  if (rem >= 88) return "wide";
+  if (rem >= 70) return "medium";
+  if (rem > 51.25 && !low) return "rows";
+  return rem >= 38 ? "small" : rem >= 23 ? "phone" : rem >= 18 ? "narrow" : "tight";
 }
+
+/** A window this low is a phone's on its side. */
+const LOW_WINDOW = 480;
 
 /** Where the page is: the section (a link back, its arrow alone on a phone) and the page. */
 function Steps({ crumbs }: { crumbs: readonly Crumb[] }) {

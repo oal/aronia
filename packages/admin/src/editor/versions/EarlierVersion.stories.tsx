@@ -4,6 +4,7 @@ import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../../testing/editorStory.js";
 import { ago, people } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { useCompactBar } from "../../components/frame.js";
 import { Frame } from "../../components/Shell.js";
 import type { FormModel, TypeDef } from "../../model/form.js";
 import type { EditorSession, EditorTarget } from "../session.js";
@@ -34,6 +35,7 @@ function Shown({ target, session, model, type, may }: { target: EditorTarget; se
   const earlier = useEarlier({ session, target, type, model, title, mayBringBack: may });
   const [stage, setStage] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const compact = useCompactBar() !== null;
   const { choose } = earlier;
   useEffect(() => choose(saved, [saved]), []);
   return (
@@ -42,7 +44,7 @@ function Shown({ target, session, model, type, may }: { target: EditorTarget; se
       <div ref={setStrip} />
       <aside id="editor-drawer" hidden />
       {earlier.version !== null && stage !== null && strip !== null ? (
-        <EarlierVersion earlier={{ ...earlier, version: earlier.version }} target={target} type={type} model={model} title={title} site={null} paned={false} stage={stage} strip={strip} drawer={{ open: false, label: "History", onToggle: () => undefined }} />
+        <EarlierVersion earlier={{ ...earlier, version: earlier.version }} target={target} type={type} model={model} title={title} site={null} paned={false} stage={stage} strip={strip} drawer={{ open: false, label: "History", onToggle: () => undefined }} compact={compact} />
       ) : null}
     </>
   );

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_SUPPORT } from "../src/editor/preview/support.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
-import { accessOf, axeViolations, fakeHost, openDrawer, servicesFor, sizeWindow, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, fromMenu, openDrawer, servicesFor, sizeWindow, type Call, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 const ORIGIN = "https://preview.example.com";
@@ -135,7 +135,7 @@ async function open(cms: Cms, search = "", features: string[] | null = FEATURES)
   );
   const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
   const site = siteIn(iframe);
-  await screen.findByTestId("editor-drawer-toggle");
+  await screen.findByTestId("editor-more");
   if (features) site.say({ type: "aronia:ready", path: "/news/hello", features });
   return { router, iframe, ...site };
 }
@@ -253,18 +253,48 @@ describe("an earlier version on the stage", () => {
     expect(cms.fields["summary"]).toBe("Kari's summary");
   });
 
-  it.each([1440, 320])("keeps the keyboard's place on the way back to the draft at %i px", async (width) => {
-    sizeWindow(width);
+  it("keeps the keyboard's place on the way back to the draft", async () => {
     const cms = new Cms();
     await open(cms);
     await pick(2);
-    for (const open of screen.queryAllByTestId("editor-drawer-toggle")) if (width === 320 && open.getAttribute("aria-expanded") === "true") fireEvent.click(open);
     const close = screen.getByTestId("version-close");
     act(() => close.focus());
     fireEvent.click(close);
     expect(screen.queryByTestId("version-stage")).toBeNull();
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
-    expect(document.activeElement).toBe(width === 320 ? screen.getByTestId("editor-drawer-toggle") : screen.getAllByTestId("history-pick")[2]);
+    expect(document.activeElement).toBe(screen.getAllByTestId("history-pick")[2]);
+  });
+
+  it.each([390, 320])("is reached from the menu on a phone of %i px, with its steps over the bar, and gives the focus back to the menu", async (width) => {
+    sizeWindow(width, 640);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("bar") ? width : 0;
+    });
+    const cms = new Cms();
+    await open(cms);
+    await fromMenu("editor-more", "editor-menu-history");
+    await waitFor(() => expect(screen.getAllByTestId("history-pick")).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId("history-pick")[2]!);
+    const stage = await screen.findByTestId("version-stage");
+    const site = siteIn(await within(stage).findByTestId<HTMLIFrameElement>("preview-frame"));
+    site.say({ type: "aronia:ready", path: "/news/hello", features: FEATURES });
+    // The drawer gave way to the page, and the way through the changes is over the bar.
+    await waitFor(() => expect(screen.getByTestId("editor-drawer").hidden).toBe(true));
+    const strip = within(screen.getByTestId("review-thumb"));
+    expect(strip.queryByTestId("compare-side-before")).toBeNull();
+    fireEvent.click(strip.getByTestId("compare-view-text"));
+    expect(await screen.findByTestId("version-text")).toBeTruthy();
+    fireEvent.click(strip.getByTestId("compare-view-page"));
+    await waitFor(() => expect(screen.queryByTestId("version-text")).toBeNull());
+    // The mode's button is the draft's.
+    expect(screen.queryByTestId("editor-mode-edit")).toBeNull();
+    expect(screen.getByTestId("version-bring-back")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    const close = screen.getByTestId("version-close");
+    act(() => close.focus());
+    fireEvent.click(close);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("editor-more")));
+    expect(screen.getByTestId("editor-mode-edit")).toBeTruthy();
   });
 
   it("only shows the version to someone who may not restore", async () => {

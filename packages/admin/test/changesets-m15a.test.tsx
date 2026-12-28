@@ -3,8 +3,8 @@
 // review where publishing needs approval), and entries that exist only as a shared draft are marked in a changeset's
 // view with Add to changeset. The admin holds no rules: these check what it sends and what it shows of the answers.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { browserZone, formatInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browserZone, formatInZone, formatShortInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
 import { sourcesFor } from "../src/pages/changeset/ChangesetEntries.js";
 import { publishesDirectly, topField } from "../src/editor/PublishEntry.js";
 import { changesetOffers } from "../src/model/review.js";
@@ -136,6 +136,16 @@ describe("dates and times in a named time zone", () => {
     expect(zonedInstant("2026-12-08", "09:00", "Not/AZone")).toBeNull();
     expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Oslo", "en")).toContain("09:00");
     expect(browserZone().length).toBeGreaterThan(0);
+  });
+
+  it("says a moment shortly for a phone's bar, with the year where it isn't this one", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-01T12:00:00Z"), toFake: ["Date"] });
+    try {
+      expect(formatShortInZone("2026-12-30T02:05:00Z", "Europe/Oslo", "en")).toBe("30\u00a0Dec,\u00a003:05");
+      expect(formatShortInZone("2026-12-31T23:30:00Z", "Europe/Oslo", "en")).toContain("2027");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names a zone by its place and its offset on the day, keeping the IANA name as the value", () => {

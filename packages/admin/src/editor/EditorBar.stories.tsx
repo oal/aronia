@@ -5,7 +5,7 @@ import { Welcome } from "../pages/Start.js";
 import { BarSlot, useBreadcrumbs } from "../components/frame.js";
 import { Frame } from "../components/Shell.js";
 import { changesets, libraryHost } from "../../testing/fixtures.js";
-import { EntryActions, Holders, ModeControl, SaveIndicator, type Holder, type MainAction } from "./EditorBar.js";
+import { EntryActions, Holders, ModeControl, SaveIndicator, type Holder, type MainAction, ModeToggle } from "./EditorBar.js";
 import type { EditorMode } from "./search.js";
 import type { SaveState } from "./session.js";
 
@@ -91,5 +91,16 @@ export const WithOthers: Story = {
   parameters: { workingIn: changesets.april },
 };
 
-/** On a phone: the modes on a row over the bar, the state and the quieter buttons as icons. */
+/** On a phone: one line, with the modes as one button and the rest in the "…" menu. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** A phone's one button for the modes: lit while the person edits, or translates. */
+export const OneModeButton: Story = {
+  render: () => (
+    <div className="bar" data-size="phone">
+      {(["browse", "edit", "translate"] as const).map((mode) => (
+        <ModeToggle key={mode} modes={["browse", "edit", "translate"]} mode={mode} onChange={() => undefined} />
+      ))}
+    </div>
+  ),
+};

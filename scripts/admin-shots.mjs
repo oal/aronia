@@ -64,6 +64,7 @@ export const E2E_FLOWS = {
   "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
   m22b: { fns: ["m22bFlow"], phase: "assistant", article: true },
   m22: { fns: ["m22Flow"], phase: "assistant", article: true },
+  phone: { fns: ["phoneFlow"], phase: "assistant", article: true },
 };
 
 /**
@@ -77,7 +78,7 @@ export const E2E_FLOWS = {
  */
 export const E2E_PARTS = {
   story: ["story", "m16", "editor", "first-click", "m22a"],
-  article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22"],
+  article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "stage"],
@@ -294,28 +295,38 @@ async function formReady(page) {
   await heading.waitFor({ timeout: 1_000 });
 }
 
+/** Waits for the bar of an entry that has opened. */
+const barReady = (page) => page.getByTestId("editor-drawer-toggle").or(page.getByTestId("editor-more")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+
+/** Presses what the entry's bar offers. On a phone the "…" menu holds all but Edit and the main action. */
+async function pressInBar(page, id) {
+  const button = page.getByTestId(id);
+  if (!(await button.isVisible())) await page.getByTestId("editor-more").click();
+  await button.click();
+}
+
 /** Opens the entry's drawer at a tab (Fields: the form beside the page, or over it on a phone). */
 async function openDrawer(page, tab = "fields") {
-  await page.getByTestId("editor-drawer-toggle").waitFor({ timeout: 15_000 });
+  await barReady(page);
   await page.locator('[data-testid="entry-editor"][data-stage]').waitFor({ timeout: 15_000 });
   // Who is signed in, and so whether they left the drawer open, is known a moment later.
   await page.locator('[data-testid="bar"] [data-testid="working-in"]').waitFor({ timeout: 15_000 }).catch(() => {});
   // Translating, or without a page, the form itself has the stage.
   if (tab === "fields" && (await page.getByTestId("entry-editor").getAttribute("data-stage")) !== "page") return;
-  if (!(await page.getByTestId("editor-drawer").isVisible())) await page.getByTestId("editor-drawer-toggle").click();
+  if (!(await page.getByTestId("editor-drawer").isVisible())) await pressInBar(page, "editor-drawer-toggle");
   const chosen = page.getByTestId(`editor-inspector-tab-${tab}`);
   if ((await chosen.getAttribute("aria-selected")) !== "true") await chosen.click();
 }
 
 /** Presses an entry of the bar's menu for how the page is shown (its test id). */
 async function viewMenu(page, item) {
-  await page.getByTestId("preview-view").click();
+  await pressInBar(page, "preview-view");
   await page.getByTestId(item).click();
 }
 
 /** What the view menu says the page is drawn at. */
 async function shownAt(page) {
-  await page.getByTestId("preview-view").click();
+  await pressInBar(page, "preview-view");
   const said = (await page.getByTestId("preview-scale").textContent()) ?? "";
   await page.keyboard.press("Escape");
   await page.getByTestId("preview-scale").waitFor({ state: "detached" });
@@ -551,7 +562,7 @@ export async function editorTour({ browser, host, storageState, out, article }) 
     page.on("pageerror", (e) => errors.push(String(e)));
     if (v.view === "translation") await page.addInitScript(() => sessionStorage.setItem("aronia:translation", "nb"));
     await page.goto(`${host}/admin/entries/${article}?locale=en&mode=${v.view === "translation" ? "translate" : v.view === "page" ? "browse" : "edit"}`);
-    await page.getByTestId("editor-drawer-toggle").waitFor({ timeout: 15_000 });
+    await barReady(page);
     const stage = v.view === "translation" ? "form" : "page";
     await page.locator(`[data-testid="entry-editor"][data-stage="${stage}"]`).waitFor({ timeout: 10_000 }).catch(() => fail(`${label}: the stage doesn't show the ${stage}`));
     if (v.view === "fields") {
@@ -6027,17 +6038,20 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   return written;
 }
 
-/** Run in a page before it loads: `__keyboard(px)` is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
+/** Run in a page before it loads: `__keyboard(px, top)`, with the view moved down by `top`, is the on-screen keyboard as iOS gives it, where only the visual viewport gets smaller. */
 function onScreenKeyboard() {
   const real = window.visualViewport;
   let under = 0;
+  let down = 0;
   const fake = new EventTarget();
-  for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
+  for (const key of ["width", "offsetLeft", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
   Object.defineProperty(fake, "height", { get: () => real.height - under });
+  Object.defineProperty(fake, "offsetTop", { get: () => real.offsetTop + down });
   real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
   Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
-  window.__keyboard = (px) => {
+  window.__keyboard = (px, top = 0) => {
     under = px;
+    down = top;
     fake.dispatchEvent(new Event("resize"));
   };
 }
@@ -6134,9 +6148,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const site = a.page.frameLocator('[data-testid="preview-frame"]');
     await site.locator("html[data-aronia-overlay]").waitFor({ timeout: 15_000 }).catch(() => undefined);
     // Closed, whatever an earlier flow left: with the fields beside the page, a press goes to the field there.
-    const fields = a.page.getByTestId("editor-drawer-toggle");
-    await fields.waitFor({ timeout: 15_000 }).catch(() => fail("the page's entry never opened"));
-    if ((await fields.getAttribute("aria-expanded")) === "true") await fields.click();
+    await barReady(a.page).catch(() => fail("the page's entry never opened"));
+    if (await a.page.getByTestId("editor-drawer").isVisible()) await a.page.getByTestId("editor-drawer-close").click();
     const surface = a.page.getByTestId("field-surface");
     const named = async (name) => (await a.page.getByRole("dialog", { name }).count()) === 1;
     const kind = () => surface.getAttribute("data-surface");
@@ -6632,8 +6645,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await asDev("POST", `changesets/${rewrite}/publish`, { contentHash: view.contentHash });
   for (const [name, options] of [["desktop", { viewport: { width: 1440, height: 900 } }], ["phone", { device: "phone" }]]) {
     const v = await start({ ...options });
-    await v.page.getByTestId("editor-drawer-toggle").click();
-    await v.page.getByTestId("editor-inspector-tab-history").click();
+    await openDrawer(v.page, "history");
     // The version the changeset replaced: its page is the changeset's side before.
     await v.page.getByTestId("history-pick").filter({ hasText: "Published #" }).nth(1).click();
     const stage = v.page.getByTestId("version-stage");
@@ -6781,7 +6793,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     await shoot(a.page, "waits-tab-en-light-desktop");
     await check(a.page, a.errors, "a question waiting behind another tab (en, light)");
     await a.page.getByTestId("panel-toggle").click();
-    await a.page.getByRole("button", { name: `Panel. ${waits}`, exact: true }).waitFor().catch(() => fail("the bar's panel button doesn't say that a question waits"));
+    await a.page.getByRole("button", { name: new RegExp(`^Panel\\..*${waits}$`) }).waitFor().catch(() => fail("the bar's panel button doesn't say that a question waits"));
     await shoot(a.page, "waits-bar-en-light-desktop");
     await a.page.getByTestId("panel-toggle").click();
     await button.click();
@@ -6921,6 +6933,11 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
     });
     for (const width of [1440, 1024, 900, 390, 320]) {
       await low.page.setViewportSize({ width, height: 844 });
+      // A phone has one button for the modes, and a shorter main action.
+      await low.page.evaluate((phone) => {
+        document.querySelector(".bar-modes .button").style.width = phone ? "60px" : "290px";
+        document.querySelector(".bar-action .button").style.width = phone ? "90px" : "130px";
+      }, width < 600);
       await low.page.waitForTimeout(150);
       const bar = await low.page.evaluate(() => {
         const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));
@@ -7645,8 +7662,8 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // The author is selected at first and changed text only: on a phone it opens on the text alone.
   await until("a text-only entry didn't open on the text on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "text");
   if ((await b.page.getByTestId("compare-diff").count()) !== 1 || (await b.page.getByTestId("compare-frame-after").count()) !== 0) fail("the phone's text view isn't the text alone");
-  await b.page.getByTestId("compare-view-page").click();
-  await until("Page didn't show the frame on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "page");
+  await b.page.getByTestId("compare-side-after").click();
+  await until("After didn't show the frame on a phone", async () => (await b.page.locator(".review-workspace").getAttribute("data-view")) === "page");
   await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the phone's After frame didn't load"));
   if ((await b.page.locator(".compare-frames").getAttribute("data-device")) !== "phone") fail("the frames aren't drawn at a phone's width on a phone");
   const frameTop = (await b.page.getByTestId("compare-frame-after").boundingBox()).y;
@@ -9037,5 +9054,630 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await context.close();
   }
   ok("with the keyboard up at 390x844, at 320x568 and at 640x400 the words stand over the sheet, with the box and two results in view");
+  return written;
+}
+
+/**
+ * The admin on a phone, by touch and with a simulated keyboard: a writer's jobs one after another (a page found in the
+ * tree and with Find, its heading, picture and long text changed on the page, All fields kept while the phone is turned,
+ * translated, published, sent for approval, a question of the assistant's answered, a changeset sent back and one read
+ * side by side and approved, an image found in the library). At each stop the bar is one row at 390 px and at most two at
+ * 320, nothing to press is lower or narrower than 44 px, and what is typed in is over the keyboard. At 320 px in
+ * Norwegian and dark, and on its side, the same frame. Runs with the assistant's host. Screenshots in phone.
+ */
+export async function phoneFlow({ browser, host, storageState, out, dev, passkeys }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, changesetOf, waitState } = flowKit({ browser, host, out, asDev, written });
+  const tag = Date.now().toString(36);
+  const KEYS = 320;
+  const picture = async (name, alt, seed) => {
+    const blob = await upload(host, dev, name, orchard(480, 320, seed));
+    const id = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name }, alt } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return id;
+  };
+  const [morning, evening] = [await picture(`morning-${tag}.png`, `The orchard in the morning ${tag}`, 1), await picture(`evening-${tag}.png`, `The orchard in the evening ${tag}`, 2)];
+  const title = `Planting bulbs ${tag}`;
+  const article = (
+    await asDev("POST", "entries", {
+      type: "article",
+      site: "main",
+      locale: "en",
+      fields: { slug: `bulbs-${tag}`, heading: title, summary: "Tulips before the frost.", publishedOn: "2026-12-14", hero: morning, body: md("Plant tulips in October or November.\n\nWater them once, then leave them until spring.") },
+    })
+  ).entry.id;
+  await asDev("POST", `entries/${article}/publish`, {});
+  const read = () => asDev("GET", `entries/${article}?locale=en`);
+  const spare = (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/").id, fields: { slug: `old-${tag}`, heading: `Old page ${tag}`, summary: "Out of date." } })).entry.id;
+  await asDev("POST", `entries/${spare}/publish`, {});
+
+  const start = async (options = {}) => {
+    const p = await open({ storageState, device: "phone", ...options });
+    await p.context.addInitScript(onScreenKeyboard);
+    return p;
+  };
+  const keyboard = (page, px) => page.evaluate((under) => window.__keyboard(under), px);
+  /** Everything there is to press is at least 44 px each way, and in the window. */
+  const thumbs = async (page, where) => {
+    await page.waitForTimeout(350);
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="tab"], [role="menuitem"], [role="option"]')].flatMap((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width <= 2 || box.height <= 2 || box.bottom <= 0 || box.top >= innerHeight || el.closest('[inert], [hidden], .ProseMirror, [style*="clip"]')) return [];
+        const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        if (middle && !el.contains(middle) && !middle.contains(el)) return [];
+        // Pressed through its label, through an area of its own around it, or a handle that is as wide as the screen.
+        const label = el.matches('input[type="checkbox"], input[type="radio"]') ? (el.closest("label")?.getBoundingClientRect() ?? box) : box;
+        const more = getComputedStyle(el, "::after");
+        const around = more.position === "absolute" && more.content !== "none" ? [parseFloat(more.width), parseFloat(more.height)] : [0, 0];
+        const [width, height] = [Math.max(label.width, around[0]), Math.max(label.height, around[1])];
+        if (el.matches(".field-drawer-handle")) return [];
+        return width < 43.5 || height < 43.5 ? [`${el.dataset.testid ?? el.className} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)}" ${Math.round(width)}x${Math.round(height)}`] : [];
+      }),
+    );
+    if (small.length > 0) fail(`${where}: too small for a thumb: ${small.join("; ")}`);
+    await noSidewaysScroll(page, where);
+  };
+  /** The bar in so many rows at most, whole in what can be seen, its name readable. */
+  const barHolds = async (page, rows, where) => {
+    const read = () => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="bar"]');
+      const box = el.getBoundingClientRect();
+      const out = [...el.querySelectorAll("button, a")].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 2 && (r.left < -1 || r.right > innerWidth + 1); }).length;
+      return { height: Math.round(box.height), bottom: Math.round(box.bottom), floor: Math.round(visualViewport.offsetTop + visualViewport.height), out, name: Math.round(el.querySelector(".crumb-current")?.getBoundingClientRect().width ?? 0) };
+    });
+    let bar;
+    await until(() => `${where}: the bar doesn't hold its parts in ${rows} row${rows === 1 ? "" : "s"}: ${JSON.stringify(bar)}`, async () => {
+      bar = await read();
+      return bar.height <= (rows === 1 ? 62 : 104) && Math.abs(bar.bottom - bar.floor) <= 1 && bar.out === 0 && bar.name >= 40;
+    }, 20);
+  };
+  /** Over the on-screen keyboard, whole. */
+  const seen = async (page, locator, where) => {
+    let box;
+    await until(() => `${where}: it isn't in view: ${JSON.stringify(box)}`, async () => {
+      box = await locator.evaluate((el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), from: visualViewport.offsetTop, floor: visualViewport.offsetTop + visualViewport.height }; });
+      return box.top >= box.from - 1 && box.bottom <= box.floor + 1;
+    }, 20);
+  };
+  const frame = (page) => page.frameLocator('[data-testid="preview-frame"]');
+  const ready = (page) => page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page on the phone didn't load"));
+  const panel = async (page, tab) => {
+    await page.getByTestId("panel-toggle").tap();
+    await page.getByTestId("panel").waitFor({ timeout: 5_000 });
+    await page.getByTestId(`panel-tab-${tab}`).tap();
+  };
+  const menu = async (page, item) => {
+    await page.getByTestId("editor-more").tap();
+    await page.getByTestId(item).tap();
+  };
+  const panelGone = (page, what) => page.getByTestId("panel").waitFor({ state: "hidden", timeout: 10_000 }).catch(() => fail(`the panel stayed over the page after ${what}`));
+
+  const p = await start({ passkeys });
+  const { page } = p;
+
+  // 1. Finding a page: in the tree, then with Find over the keyboard.
+  await page.goto(`${host}/admin/content`);
+  await page.getByTestId("bar").waitFor({ timeout: 15_000 });
+  await panel(page, "site");
+  await panelRow(page, "About us").waitFor({ timeout: 15_000 });
+  await thumbs(page, "the panel's Site tab");
+  await panelRow(page, "About us").tap();
+  await page.waitForURL(/\/admin\/entries\//, { timeout: 15_000 });
+  await panelGone(page, "a page was picked in the tree");
+  await ready(page);
+  await barHolds(page, 1, "a page at 390 px");
+  await thumbs(page, "a page being read");
+  await panel(page, "site");
+  await page.getByTestId("palette-input").tap();
+  await keyboard(page, KEYS);
+  await page.getByTestId("palette-input").fill(title);
+  const hit = page.getByTestId("palette").getByRole("option").filter({ hasText: title }).first();
+  await hit.waitFor({ timeout: 15_000 }).catch(() => fail("Find on a phone didn't find the article"));
+  await seen(page, hit, "Find's first result over the keyboard");
+  await shoot(page, "find-keyboard-en-light");
+  await hit.tap();
+  await page.waitForURL(new RegExp(article), { timeout: 15_000 });
+  await panelGone(page, "a page was picked in Find");
+  await keyboard(page, 0);
+  await ready(page);
+  ok("on a phone a page is found in the tree and with Find over the keyboard, and the panel gives way to it");
+
+  // 2. The heading on the page.
+  await page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+  await ready(page);
+  await page.getByTestId("editor-mode-edit").tap();
+  const site = frame(page);
+  const surface = page.getByTestId("field-surface");
+  await site.locator("html[data-aronia-overlay]").waitFor({ timeout: 15_000 }).catch(() => {});
+  /** Taps a region until its field opens: the page hears which fields there are a moment after the mode changed. */
+  const openField = async (region, name) => {
+    await region.scrollIntoViewIfNeeded();
+    await until(`a tap opened no field for ${name}`, async () => {
+      if ((await page.getByRole("dialog", { name, exact: true }).count()) === 1) return true;
+      await region.tap();
+      return page.getByRole("dialog", { name, exact: true }).waitFor({ timeout: 1_500 }).then(() => true, () => false);
+    }, 10);
+  };
+  await openField(site.locator("h1").first(), "Heading");
+  const heading = surface.locator("input, textarea").first();
+  await heading.tap();
+  await keyboard(page, KEYS);
+  await heading.fill(`${title} in autumn`);
+  await seen(page, heading, "the heading being typed");
+  await seen(page, page.getByTestId("field-surface-done"), "Done over the keyboard");
+  await until("the heading's region isn't in view over its drawer", async () => {
+    const [region, drawer] = [await site.locator("h1").first().boundingBox(), await surface.boundingBox()];
+    return region.y >= -1 && region.y + Math.min(region.height, 40) <= drawer.y + 1;
+  }, 20);
+  await thumbs(page, "the heading's drawer");
+  await shoot(page, "heading-keyboard-en-light");
+  await until("the heading typed on the phone was never saved", async () => (await read()).fields.heading === `${title} in autumn`);
+  await page.getByTestId("field-surface-done").tap();
+  await surface.waitFor({ state: "detached", timeout: 5_000 });
+  await keyboard(page, 0);
+  await barHolds(page, 1, "after the keyboard");
+
+  // 3. Its picture.
+  await openField(site.locator("figure.lead-image"), "Lead image");
+  await surface.getByRole("button", { name: /^(Change|Choose|Replace)/ }).first().tap();
+  const picker = page.getByTestId("entry-picker");
+  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
+  await picker.locator('input[type="search"], [role="searchbox"]').first().tap();
+  await keyboard(page, KEYS);
+  await picker.locator('input[type="search"], [role="searchbox"]').first().fill(`evening ${tag}`);
+  const choice = picker.getByTestId("picker-grid").getByRole("button", { name: new RegExp(`evening ${tag}`) }).first();
+  await choice.waitFor({ timeout: 15_000 }).catch(() => fail("the picker on a phone didn't find the picture"));
+  await until("the picker isn't over the keyboard", () => picker.evaluate((el) => el.getBoundingClientRect().bottom <= visualViewport.height + 1), 20);
+  await thumbs(page, "the picture's picker");
+  await shoot(page, "picture-keyboard-en-light");
+  await choice.tap();
+  await keyboard(page, 0);
+  await until("the picture chosen on the phone was never saved", async () => (await read()).fields.hero?.id === evening);
+  await page.getByTestId("field-surface-done").tap();
+  await surface.waitFor({ state: "detached", timeout: 5_000 });
+
+  // 4. A long text.
+  await openField(site.locator(".article .body p").first(), "Text");
+  const text = surface.locator(".ProseMirror");
+  await text.tap();
+  await keyboard(page, KEYS);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" The smallest go in last, near the path.", { delay: 5 });
+  await shoot(page, "text-keyboard-en-light");
+  await until("the text typed on the phone was never saved", async () => JSON.stringify((await read()).fields.body).includes("near the path"));
+  await page.getByTestId("field-surface-done").tap();
+  await surface.waitFor({ state: "detached", timeout: 5_000 });
+  await keyboard(page, 0);
+  ok("the heading, the picture and the text are changed on the page, each over the keyboard with Done in view");
+
+  // 5. All fields, turned on its side and back with something half typed: the same field, its text and the focus stay.
+  await menu(page, "editor-drawer-toggle");
+  const drawer = page.getByTestId("editor-drawer");
+  await drawer.waitFor({ timeout: 5_000 });
+  await barHolds(page, 1, "All fields");
+  const summary = drawer.locator('[data-path="summary"]').locator("textarea, input").first();
+  await summary.tap();
+  await keyboard(page, KEYS);
+  await seen(page, summary, "the summary being typed in All fields");
+  await barHolds(page, 1, "All fields with the keyboard up");
+  await shoot(page, "all-fields-keyboard-en-light");
+  await summary.fill("Tulips and crocuses");
+  await page.evaluate(() => { document.querySelector('[data-testid="editor-form"], form.editor-form').__same = true; document.querySelector('[data-testid="preview-frame"]').__same = true; });
+  await keyboard(page, 0);
+  for (const [width, height] of [[844, 390], [390, 844], [1100, 844], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(400);
+    const kept = await page.evaluate(() => ({ form: document.querySelector("form.editor-form")?.__same === true, frame: document.querySelector('[data-testid="preview-frame"]')?.__same === true, focus: document.activeElement?.closest("[data-path]")?.getAttribute("data-path") ?? null }));
+    if (!kept.form || !kept.frame || kept.focus !== "summary" || !(await drawer.isVisible()) || (await summary.inputValue()) !== "Tulips and crocuses") fail(`turned to ${width}x${height}, the phone lost what was open: ${JSON.stringify(kept)}`);
+    if (height === 390) {
+      await barHolds(page, 1, "on its side");
+      await shoot(page, "all-fields-side-en-light");
+    }
+  }
+  await until("what was typed before the turn was never saved", async () => (await read()).fields.summary === "Tulips and crocuses");
+  await page.getByTestId("editor-drawer-close").tap();
+  await drawer.waitFor({ state: "hidden", timeout: 5_000 });
+  await until("closing All fields left the focus nowhere", () => page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body), 20);
+  ok("All fields keeps its field, what is typed and the focus while the phone is turned and past the breakpoint");
+
+  // 6. Translating a page. (An article in Norwegian couldn't go out: the news page it is under is in English only.)
+  await page.goto(`${host}/admin/entries/${spare}?locale=en&mode=browse`);
+  await page.getByTestId("editor-more").tap();
+  await thumbs(page, "the bar's menu");
+  await shoot(page, "menu-en-light");
+  await page.getByTestId("locale-switcher").tap();
+  await page.getByTestId("bar-menu-back").waitFor({ timeout: 5_000 });
+  await page.getByRole("menuitem", { name: /Add Norwegian/ }).tap();
+  await page.getByTestId("add-locale").getByRole("button", { name: /^Add Norwegian/ }).tap();
+  await page.waitForURL(/locale=nb/, { timeout: 15_000 });
+  await menu(page, "editor-menu-mode-translate");
+  await page.getByTestId("translation-bar").waitFor({ timeout: 10_000 }).catch(() => fail("Translate in the menu didn't start translating"));
+  await barHolds(page, 1, "translating");
+  const norwegian = page.locator('form.editor-form [data-path="heading"]').locator("input, textarea").first();
+  await norwegian.tap();
+  await keyboard(page, KEYS);
+  await norwegian.fill("Løk i jorda om høsten");
+  await seen(page, norwegian, "the translation being typed");
+  await barHolds(page, 1, "translating with the keyboard up");
+  await shoot(page, "translate-keyboard-en-light");
+  await until("the translation was never saved", async () => (await asDev("GET", `entries/${spare}?locale=nb`)).fields.heading === "Løk i jorda om høsten");
+  await keyboard(page, 0);
+  await page.getByTestId("editor-mode-translate").tap();
+  await page.getByTestId("translation-bar").waitFor({ state: "hidden", timeout: 10_000 }).catch(() => fail("the lit mode's button didn't end translating"));
+  ok("a page is translated from the bar's menu, and the mode's button goes back to the page");
+
+  // 7. Publishing, then asking for approval of the next edit.
+  await page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+  await page.getByTestId("editor-publish").tap({ timeout: 20_000 });
+  const dialog = page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 });
+  await seen(page, dialog.getByTestId("publish-confirm"), "Publish in its dialog");
+  await thumbs(page, "the publish dialog");
+  await check(page, p.errors, "the publish dialog on a phone", { strict: true });
+  await shoot(page, "publish-en-light");
+  await dialog.getByTestId("publish-confirm").tap();
+  await until("the article wasn't published from the phone", async () => (await read()).sys.status === "published");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { summary: "Tulips, crocuses and patience." } });
+  await page.reload();
+  await page.getByTestId("editor-publish").tap({ timeout: 20_000 });
+  await dialog.getByTestId("publish-ask").and(page.locator(":enabled")).tap({ timeout: 15_000 });
+  const note = dialog.locator("textarea").first();
+  if (await note.isVisible()) {
+    await note.tap();
+    await keyboard(page, KEYS);
+    await note.fill("Please read the summary.");
+    await seen(page, note, "the note to the reviewer");
+    await seen(page, dialog.getByTestId("publish-request-confirm"), "the request's button over the keyboard");
+    await shoot(page, "ask-keyboard-en-light");
+    await keyboard(page, 0);
+  }
+  await dialog.getByTestId("publish-request-confirm").tap();
+  let asked;
+  await until("asking for approval made no changeset in review", async () => {
+    asked = (await asDev("GET", "changesets?state=in_review&limit=50")).items.map((c) => c.id);
+    for (const id of asked) if ((await changesetOf(id)).entries.some((e) => e.id === article)) return (asked = id);
+    return false;
+  });
+  ok("the article is published from the phone, and the next edit is sent for approval");
+
+  // 8. The assistant's question, seen on the panel's button.
+  await page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+  await ready(page);
+  await until("the panel's button doesn't say how many wait for the person", async () => /\d+ waiting for you/.test((await page.getByTestId("panel-toggle").getAttribute("aria-label")) ?? ""), 40);
+  if (!(await page.getByTestId("panel-waiting").isVisible())) fail("the number of what waits doesn't show on the panel's button");
+  await panel(page, "assistant");
+  const box = page.getByTestId("assistant-box");
+  await box.tap();
+  await keyboard(page, KEYS);
+  await box.fill(`Delete the entry ${spare}`);
+  await seen(page, page.getByTestId("assistant-send"), "the assistant's Send over the keyboard");
+  await shoot(page, "assistant-keyboard-en-light");
+  await page.getByTestId("assistant-send").tap();
+  await keyboard(page, 0);
+  await page.getByTestId("panel-close").tap();
+  await until("the panel's button doesn't say that the assistant waits", async () => ((await page.getByTestId("panel-toggle").getAttribute("aria-label")) ?? "").endsWith("The assistant is waiting for your answer."), 120);
+  await shoot(page, "assistant-waits-en-light");
+  await page.getByTestId("panel-toggle").tap();
+  const decline = page.getByTestId("assistant-confirm").getByTestId("assistant-decline");
+  await decline.waitFor({ timeout: 10_000 }).catch(() => fail("the panel didn't open at the tab it was left on, with the question"));
+  await thumbs(page, "the assistant's question");
+  await decline.tap();
+  await until("the assistant's question stayed after its answer", async () => (await page.getByTestId("assistant-confirm").getByTestId("assistant-decline").count()) === 0, 80);
+  await page.getByTestId("panel-close").tap();
+  ok("the panel's button says what waits; the assistant is asked and answered with the keyboard up and down");
+
+  // 9. A review: sides and steps under the thumb, sent back with a note.
+  await page.goto(`${host}/admin/changesets/${asked}`);
+  await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+  await barHolds(page, 1, "a review");
+  await page.getByTestId("compare-next-change").waitFor({ timeout: 15_000 });
+  await thumbs(page, "a review");
+  await page.getByTestId("compare-side-before").tap();
+  await until("Before didn't swap the side", async () => (await page.getByTestId("compare-frame-after").getAttribute("data-hidden")) === "true", 40);
+  await page.getByTestId("compare-side-after").tap();
+  await until("After didn't swap the side back", async () => (await page.getByTestId("compare-frame-before").getAttribute("data-hidden")) === "true", 40);
+  const strip = await page.locator(".review-thumb").boundingBox();
+  const barTop = (await page.getByTestId("bar").boundingBox()).y;
+  if (Math.abs(strip.y + strip.height - barTop) > 1) fail(`the steps aren't right over the bar: ${JSON.stringify({ strip, barTop })}`);
+  await check(page, p.errors, "a review on a phone", { strict: true });
+  await shoot(page, "review-en-light");
+  await reviewAct(page, "compare-reject");
+  const back = page.getByRole("dialog").getByRole("textbox");
+  await back.tap();
+  await keyboard(page, KEYS);
+  await back.fill("Say when to plant them.");
+  await seen(page, back, "the note that sends it back");
+  await seen(page, page.getByTestId("compare-reject-submit"), "Send back over the keyboard");
+  await shoot(page, "send-back-keyboard-en-light");
+  await page.getByTestId("compare-reject-submit").tap();
+  await keyboard(page, 0);
+  await waitState(asked, "open", "after sending it back from the phone");
+  ok("a review swaps its sides with one press over the bar, and goes back with a note written over the keyboard");
+
+  // 10. The same one asked again, read in the panel and approved.
+  await asDev("POST", `changesets/${asked}/request-review`, {});
+  await page.reload();
+  await page.getByTestId("review-open-panel").tap({ timeout: 20_000 });
+  await page.getByTestId("review-panel").waitFor({ timeout: 10_000 });
+  await thumbs(page, "the review's panel");
+  await shoot(page, "review-panel-en-light");
+  await page.getByTestId("panel-close").tap();
+  await until("the review's button didn't get the focus back", () => page.evaluate(() => ["review-open-panel", "panel-toggle"].includes(document.activeElement?.getAttribute("data-testid") ?? "")), 20);
+  await pressApprove(page);
+  const outcome = await Promise.race([page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"), page.getByTestId("compare-done").waitFor({ timeout: 15_000 }).then(() => "approved")]);
+  if (outcome === "step-up") await page.getByRole("button", { name: "Confirm with your passkey" }).tap();
+  await waitState(asked, "approved", "after approving on the phone");
+  ok("the changeset is read in the panel and approved from the bar");
+
+  // 11. An image in the library.
+  await page.goto(`${host}/admin/`);
+  await panel(page, "site");
+  await page.getByTestId("panel").getByRole("link", { name: "Media" }).tap();
+  await page.waitForURL(/\/admin\/assets/, { timeout: 15_000 });
+  await panelGone(page, "Media was picked");
+  const search = page.getByTestId("asset-search").or(page.locator('.asset-library input[type="search"]')).first();
+  await search.tap();
+  await keyboard(page, KEYS);
+  await search.fill(`morning ${tag}`);
+  const card = page.getByTestId("asset-card").filter({ hasText: `morning ${tag}` }).first();
+  await card.waitFor({ timeout: 15_000 });
+  await keyboard(page, 0);
+  await thumbs(page, "the library");
+  await card.tap();
+  await page.waitForURL(new RegExp(morning), { timeout: 15_000 });
+  await page.getByTestId("bar").waitFor();
+  await barHolds(page, 1, "an image");
+  await check(page, p.errors, "an image on a phone", { strict: true });
+  await p.context.close();
+  ok("an image is found in the library and opened");
+
+  // 12. The smallest phone, in Norwegian and dark, and a phone on its side.
+  await asDev("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { summary: "Tulips in the ground before the frost." } }).catch(() => {});
+  for (const [name, viewport, rows] of [["320", { width: 320, height: 640 }, 2], ["side", { width: 844, height: 390 }, 1]]) {
+    const s = await start({ device: undefined, viewport, touch: true, lang: "nb", theme: "dark" });
+    await s.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+    await ready(s.page);
+    await barHolds(s.page, rows, `a page (${name}, nb)`);
+    await thumbs(s.page, `a page (${name}, nb)`);
+    await check(s.page, s.errors, `a page (${name}, nb, dark)`, { strict: true });
+    await shoot(s.page, `page-nb-dark-${name}`);
+    await s.page.getByTestId("editor-more").tap();
+    await thumbs(s.page, `the bar's menu (${name}, nb)`);
+    await s.page.keyboard.press("Escape");
+    await panel(s.page, "today");
+    await thumbs(s.page, `the panel (${name}, nb)`);
+    await shoot(s.page, `panel-nb-dark-${name}`);
+    await s.page.goto(`${host}/admin/changesets/${asked}`);
+    await s.page.getByTestId("compare").waitFor({ timeout: 20_000 });
+    await barHolds(s.page, 1, `a review (${name}, nb)`);
+    await thumbs(s.page, `a review (${name}, nb)`);
+    await check(s.page, s.errors, `a review (${name}, nb, dark)`, { strict: true });
+    await shoot(s.page, `review-nb-dark-${name}`);
+    await s.context.close();
+  }
+  ok("at 320 px in Norwegian and dark the bar has at most two rows, one in a review, and one on a phone's side");
+
+  // 13. Low windows, with the browser's own bars taken off a phone on its side: what is typed in is in sight over the
+  // keyboard, and everything in the review's strip can be pressed.
+  /** How many pixels of a control, down its left side, are drawn over everything else and over the keyboard. */
+  const drawn = (locator) =>
+    locator.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      let rows = 0;
+      for (let y = Math.max(0, Math.ceil(box.top)); y < Math.min(box.bottom, visualViewport.offsetTop + visualViewport.height); y++) if (el.contains(document.elementFromPoint(box.left + 20, y))) rows++;
+      return rows;
+    });
+  const LINE = 24;
+  const inSight = async (locator, where) => {
+    let rows;
+    await until(() => `${where}: ${rows} px of what is typed in are in sight`, async () => (rows = await drawn(locator)) >= LINE, 12);
+  };
+  for (const [width, height] of [[660, 320], [568, 320], [844, 390]]) {
+    const s = await start({ device: undefined, viewport: { width, height }, touch: true });
+    const at = `${width}x${height}`;
+    await s.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+    await ready(s.page);
+    await openDrawer(s.page);
+    const typed = s.page.locator('.editor-drawer [data-path="heading"]').locator("input, textarea").first();
+    for (const keys of [0, 150, 200]) {
+      await keyboard(s.page, 0);
+      await typed.tap();
+      await keyboard(s.page, keys);
+      await s.page.keyboard.press("End");
+      await inSight(typed, `All fields at ${at} with ${keys} px of keyboard`);
+      if (keys === 200) await shoot(s.page, `low-all-fields-${at}`);
+    }
+    await keyboard(s.page, 0);
+    await s.page.getByTestId("editor-drawer-close").tap();
+    const one = s.page.getByTestId("field-surface");
+    const top = frame(s.page).locator("h1").first();
+    await until(`a tap opened no field at ${at}`, async () => {
+      await top.tap();
+      return one.waitFor({ timeout: 1_500 }).then(() => true, () => false);
+    }, 10);
+    const single = one.locator("input, textarea").first();
+    await single.tap();
+    for (const keys of [150, 200]) {
+      await keyboard(s.page, keys);
+      await inSight(single, `the heading's drawer at ${at} with ${keys} px of keyboard`);
+      if ((await drawn(s.page.getByTestId("field-surface-done"))) < 40) fail(`Done can't be pressed at ${at} with ${keys} px of keyboard`);
+    }
+    await shoot(s.page, `low-field-${at}`);
+    await s.page.getByTestId("field-surface-done").tap();
+    await keyboard(s.page, 0);
+    await panel(s.page, "site");
+    const find = s.page.getByTestId("palette-input");
+    await find.tap();
+    await keyboard(s.page, 200);
+    await s.page.keyboard.type("bulbs", { delay: 30 });
+    await s.page.getByTestId("palette").getByRole("option").first().waitFor({ state: "attached", timeout: 15_000 });
+    await inSight(find, `Find at ${at}`);
+
+    await s.page.goto(`${host}/admin/changesets/${asked}`);
+    await s.page.getByTestId("review-thumb").waitFor({ timeout: 20_000 });
+    const strip = async (where) => {
+      const covered = await s.page.evaluate(() =>
+        [...document.querySelectorAll(".review-thumb button")].flatMap((el) => {
+          const box = el.getBoundingClientRect();
+          const over = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return el.contains(over) ? [] : [`${el.dataset.testid} under ${over?.className}`];
+        }),
+      );
+      if (covered.length > 0) fail(`${where} at ${at}: the strip can't be pressed: ${covered.join("; ")}`);
+    };
+    for (const [button, value] of [["compare-side-before", "Before"], ["compare-side-after", "After"], ["compare-view-text", "Text"]]) {
+      await s.page.getByTestId(button).tap({ timeout: 5_000 }).catch(() => fail(`${value} can't be pressed at ${at}`));
+      await until(`${value} wasn't chosen at ${at}`, async () => (await s.page.getByTestId(button).getAttribute("aria-checked")) === "true", 20);
+      await s.page.waitForTimeout(300);
+      await strip(value);
+      await keyboard(s.page, 150);
+      await s.page.waitForTimeout(150);
+      await strip(`${value} with a keyboard`);
+      await keyboard(s.page, 0);
+      if (button === "compare-side-after") await shoot(s.page, `low-review-${at}`);
+    }
+    await s.context.close();
+  }
+  ok("in windows 320 px low the field typed in is in sight over the keyboard, and the review's strip can be pressed");
+
+  // 14. iOS moves its view down to an input: the bar stands on the keyboard there too.
+  const moved = await start();
+  await moved.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+  await ready(moved.page);
+  for (const top of [0, 210, 320]) {
+    await moved.page.evaluate(([px, down]) => window.__keyboard(px, down), [KEYS, top]);
+    await barHolds(moved.page, 1, `the view moved ${top} px down`);
+  }
+  await moved.context.close();
+
+  // A window that only gets lower lays its bar out as one that opened that low.
+  const lower = await start({ device: undefined, viewport: { width: 900, height: 800 }, touch: true });
+  await lower.page.goto(`${host}/admin/changesets/${asked}`);
+  await lower.page.getByTestId("review-thumb").or(lower.page.getByTestId("compare")).first().waitFor({ timeout: 20_000 });
+  const barSizeOf = () => lower.page.getByTestId("bar").getAttribute("data-size");
+  const roomy = await barSizeOf();
+  await lower.page.setViewportSize({ width: 900, height: 450 });
+  await until(`the bar kept its size (${roomy}) in a window that got lower`, async () => (await barSizeOf()) !== roomy, 20);
+  await lower.context.close();
+
+  // With text twice as large the review is no wider than the phone, and its main action is high enough for a thumb.
+  for (const width of [390, 320]) {
+    const large = await start({ device: undefined, viewport: { width, height: 844 }, touch: true });
+    await large.page.goto(`${host}/admin/changesets/${asked}`);
+    await large.page.getByTestId("review-thumb").waitFor({ timeout: 20_000 });
+    await large.page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
+    // The bar measures itself when the window changes.
+    await large.page.setViewportSize({ width, height: 843 });
+    await until(`the review is wider than a ${width} px phone with text at 200 %`, () => large.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 20);
+    const low = await large.page.evaluate(() => [...document.querySelectorAll(".bar-action > .button")].map((el) => Math.round(el.getBoundingClientRect().height)).filter((height) => height > 0 && height < 44));
+    if (low.length > 0) fail(`the review's main action is ${low} px high on a ${width} px phone with text at 200 %`);
+    await large.context.close();
+  }
+
+  // 15. A title in write mode holds one line, and the caret stays where a line break was put in.
+  for (const [name, options] of [["desktop", { device: "desktop" }], ["phone", {}]]) {
+    const w = await start(options);
+    await writeMode(w.context);
+    await w.page.goto(`${host}/admin/entries/${article}?locale=en&mode=edit`);
+    const line = w.page.locator('[data-testid="write-document"] [data-path="heading"] textarea');
+    await line.waitFor({ timeout: 20_000 }).catch(() => fail(`${name}: the article didn't open in write mode`));
+    const was = await line.inputValue();
+    const caret = "Planting bulbs".length;
+    await line.focus();
+    const put = () => line.evaluate((el, n) => el.setSelectionRange(n, n), caret);
+    await put();
+    await line.evaluate((el) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", " at\nhome\n");
+      // A script's paste puts nothing in by itself: what the browser would.
+      if (el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))) document.execCommand("insertText", false, " at\nhome\n");
+    });
+    await w.page.keyboard.type(" now");
+    await w.page.keyboard.press("Shift+Enter");
+    await w.page.keyboard.type("!");
+    const wanted = `${was.slice(0, caret)} at home now!${was.slice(caret)}`;
+    if ((await line.inputValue()) !== wanted) fail(`${name}: after a line break in the title the typing went elsewhere: ${JSON.stringify(await line.inputValue())}, not ${JSON.stringify(wanted)}`);
+    await until(`${name}: the title was never saved`, async () => (await read()).fields.heading === wanted);
+    await line.fill(was);
+    await until(`${name}: the title wasn't put back`, async () => (await read()).fields.heading === was);
+    await w.context.close();
+  }
+  ok("the bar stands on the keyboard with the view moved down, and a line break in a title leaves the caret in its place");
+  await asDev("POST", `changesets/${asked}/abandon`, {}).catch(() => {});
+  await asDev("POST", `entries/${spare}/delete`, {}).catch(() => {});
+  // 16. Two texts to decide between, an earlier version and an entry taken out of a schedule: each at three sizes, reached
+  // from the bar and pressed with a thumb.
+  const both = (await asDev("POST", "changesets", { title: `Later bulbs ${tag}` })).id;
+  await asDev("PATCH", `entries/${article}`, { changeset: both, locale: "en", set: { heading: `Later bulbs ${tag}` } });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { heading: `Early bulbs ${tag}` } });
+  await asDev("POST", `entries/${article}/publish`, {});
+  const later = (await asDev("POST", "changesets", { title: `Next month ${tag}` })).id;
+  for (const slug of ["one", "two"]) {
+    const added = (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id, changeset: later, fields: { slug: `${slug}-${tag}`, heading: `Page ${slug} ${tag}`, summary: "For next month." } })).entry.id;
+    if (!added) fail("no page was made for the schedule");
+  }
+  await asDev("POST", `changesets/${later}/schedule`, { publishAt: new Date(Date.now() + 9 * 24 * 3600_000).toISOString() });
+  for (const [name, viewport, rows, lang, theme] of [["390", { width: 390, height: 844 }, 1, "en", "light"], ["320", { width: 320, height: 640 }, 2, "nb", "dark"], ["side", { width: 844, height: 390 }, 1, "en", "light"]]) {
+    const s = await start({ device: undefined, viewport, touch: true, lang, theme });
+    // A decision, over the page.
+    await s.page.goto(`${host}/admin/entries/${article}?locale=en&changeset=${both}&mode=browse`);
+    await ready(s.page);
+    await s.page.getByTestId("editor-decide").waitFor({ timeout: 15_000 }).catch(() => fail(`the bar has no way to the decision (${name})`));
+    await barHolds(s.page, rows, `a decision in the bar (${name})`);
+    await s.page.getByTestId("editor-decide").tap();
+    // Over the page, or in the drawer where that stands beside it (a phone on its side).
+    const marker = s.page.getByTestId("field-marker").filter({ visible: true }).first();
+    await marker.waitFor({ timeout: 15_000 }).catch(() => fail(`the field to decide didn't open (${name})`));
+    await thumbs(s.page, `a decision (${name})`);
+    for (const choice of await marker.getByRole("button").all()) {
+      await choice.scrollIntoViewIfNeeded();
+      await seen(s.page, choice, `a decision's choice (${name})`);
+      const high = (await choice.boundingBox()).height;
+      if (high < 43.5) fail(`a decision's choice is ${high} px high (${name})`);
+    }
+    await check(s.page, s.errors, `a decision (${name})`, { strict: true });
+    await shoot(s.page, `decide-${lang}-${theme}-${name}`);
+    // An earlier version, from the menu.
+    await s.page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+    await ready(s.page);
+    await menu(s.page, "editor-menu-history");
+    await s.page.getByTestId("history-pick").nth(2).waitFor({ timeout: 15_000 });
+    await thumbs(s.page, `History (${name})`);
+    await s.page.getByTestId("history-pick").filter({ hasText: "#" }).nth(1).tap();
+    const stage = s.page.getByTestId("version-stage");
+    await stage.waitFor({ timeout: 15_000 });
+    await s.page.getByTestId("version-bring-back").and(s.page.locator(":enabled")).waitFor({ timeout: 15_000 });
+    await barHolds(s.page, rows, `an earlier version (${name})`);
+    await thumbs(s.page, `an earlier version (${name})`);
+    const next = s.page.getByTestId("review-thumb").getByTestId("compare-next-change");
+    if ((await drawn(next)) < 40) fail(`the steps through an earlier version aren't in sight (${name})`);
+    await check(s.page, s.errors, `an earlier version (${name})`, { strict: true });
+    await shoot(s.page, `version-${lang}-${theme}-${name}`);
+    await s.page.getByTestId("version-close").tap();
+    await stage.waitFor({ state: "detached", timeout: 10_000 });
+    // Out of a schedule.
+    await s.page.goto(`${host}/admin/changesets/${later}`);
+    await s.page.getByTestId("compare").waitFor({ timeout: 20_000 });
+    await barHolds(s.page, 1, `a scheduled changeset (${name})`);
+    await s.page.getByTestId("review-open-panel").tap();
+    await s.page.getByTestId("review-take-out").first().tap();
+    const takeOut = s.page.getByTestId("take-out-dialog");
+    await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 });
+    await seen(s.page, takeOut.getByTestId("take-out-confirm"), `the button that takes an entry out (${name})`);
+    await thumbs(s.page, `taking an entry out (${name})`);
+    await check(s.page, s.errors, `taking an entry out (${name})`, { strict: true });
+    await shoot(s.page, `take-out-${lang}-${theme}-${name}`);
+    if (name === "side") {
+      await takeOut.getByTestId("take-out-confirm").tap();
+      await takeOut.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`the entry wasn't taken out on the phone: ${await takeOut.innerText()}`));
+      const after = await changesetOf(later);
+      if (after.state !== "scheduled" || after.entries.length !== 1) fail(`after taking one out the changeset is ${after.state} with ${after.entries.length} entries`);
+    }
+    await s.context.close();
+  }
+  ok("at 390 and 320 px and on a phone's side a decision, an earlier version and taking an entry out of a schedule are reached and pressed");
   return written;
 }

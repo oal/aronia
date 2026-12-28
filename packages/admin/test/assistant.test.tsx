@@ -161,8 +161,8 @@ describe("a turn that ends out of sight", () => {
   it.each(["answer", "question", "failure"] as const)("marks the tab and says it once from the frame: %s, with another tab shown", async (kind) => {
     await endsAway(kind, () => press(screen.getByRole("tab", { name: "Site" })));
     expect(screen.getByRole("tab", { name: `Assistant ${ends[kind].says}` })).toBe(tab());
-    // The panel is open: its button has nothing to say.
-    expect(toggle().getAttribute("aria-label")).toBe("Panel");
+    // The panel is open: its button says nothing of the assistant.
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you");
     // What is hidden says nothing itself and takes no focus.
     expect(screen.getByTestId("assistant-status").textContent).toBe("");
     expect(screen.getByTestId("assistant-panel").contains(document.activeElement)).toBe(false);
@@ -188,13 +188,13 @@ describe("a turn that ends out of sight", () => {
   it.each([1440, 390])("marks the panel's button while the panel is closed, at %s px", async (width) => {
     sizeWindow(width);
     await endsAway("question", () => fireEvent.click(toggle()));
-    expect(screen.getByRole("button", { name: "Panel. The assistant is waiting for your answer." })).toBe(toggle());
+    expect(screen.getByRole("button", { name: "Panel. 1 waiting for you. The assistant is waiting for your answer." })).toBe(toggle());
     fireEvent.click(toggle());
-    await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel"));
+    await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you"));
     await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("assistant-confirm")).getByRole("heading")));
     // Looked at, not answered: the button says so again once the panel is closed.
     fireEvent.click(toggle());
-    expect(toggle().getAttribute("aria-label")).toBe("Panel. The assistant is waiting for your answer.");
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you. The assistant is waiting for your answer.");
   });
 
   it("takes no focus when its tab is passed with the arrow keys", async () => {

@@ -125,6 +125,8 @@
 #      the page's heading changed there (the shared draft untouched); Norwegian and dark, and the phone, where the panel is
 #      one line while pointing.
 #      Screenshots in artifacts/admin-shots/m22-c/ (m22-c-live/ with a real model). E2E_ONLY=m22.
+#      And the admin on a phone (phoneFlow): a writer's jobs by touch with a simulated keyboard, 390 and 320 px and on its
+#      side. Screenshots in artifacts/admin-shots/phone/. E2E_ONLY=phone.
 #  21. Since M23 (scripts/admin-shots.mjs m23Flow, in the main pass): the page's fields opened over the page on the stage.
 #      On a desktop: the lead image double-clicked opens its field beside it (its outline measured), the popover
 #      following as the page scrolls, another region on one click, formatted text saved from it, Escape asking (Keep,
@@ -402,7 +404,7 @@ E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
 fi
 
-if phase_runs m22b m22b m22 || phase_runs m22 m22b m22; then
+if phase_runs m22b m22b m22 || phase_runs m22 m22b m22 || phase_runs phone phone; then
 step "The assistant: the host again with a model"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""

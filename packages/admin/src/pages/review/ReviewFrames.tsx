@@ -20,7 +20,8 @@ export interface ReviewFramesProps {
   /** One frame at a time, `side`; both side by side when false. */
   single: boolean;
   side: CompareSide;
-  onSide: (side: CompareSide) => void;
+  /** Null where the choice of side is elsewhere (a phone's strip over the bar). */
+  onSide: ((side: CompareSide) => void) | null;
   /** Kept behind the text: loaded and laid out, and out of reach. */
   behind: boolean;
   /** Which sides load now (editor/preview/support.ts). */
@@ -43,7 +44,7 @@ export function ReviewFrames({ id, page, versions, labels, placeholders, channel
   const { t } = useI18n();
   return (
     <div className="review-pages" data-behind={behind ? "true" : undefined} aria-hidden={behind ? true : undefined}>
-      {single ? (
+      {single && onSide !== null ? (
         <div className="review-side">
           <ToggleButtonGroup
             className="review-side-choice"

@@ -57,20 +57,37 @@ function inputProps(p: FieldEditorProps) {
 
 const INPUT_TYPES: { readonly [format: string]: string } = { email: "email", url: "url", tel: "tel", uri: "url" };
 
+/**
+ * Takes the line breaks out of a textarea whose value is one line, however they came in (pasted, dropped, Shift+Enter): one
+ * between words becomes a space, and one where the typing goes on is left out, as an input does. In the textarea itself,
+ * so that it already holds what React gives it and the caret stays where the person is writing.
+ */
+function onOneLine(el: HTMLTextAreaElement): string {
+  if (/[\r\n]/.test(el.value)) {
+    const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
+    const before = oneLine(el.value.slice(0, el.selectionEnd).replace(/[\r\n]+$/, ""));
+    el.value = before + oneLine(el.value.slice(el.selectionEnd));
+    el.setSelectionRange(before.length, before.length);
+  }
+  return el.value;
+}
+
 export function TextEditor(p: FieldEditorProps) {
   const text = textOf(p.value);
   const props = inputProps(p);
   const max = p.field.constraints.maxLength;
   // A value with line breaks gets a textarea even without [MultiLine]: an input shows its lines run together and drops
   // the breaks on the next keystroke.
-  if (p.field.multiLine || text.includes("\n")) {
+  // The title of write mode gets one too, so a long title wraps on a phone. It still holds one line.
+  const lines = p.field.multiLine || text.includes("\n");
+  if (lines || (p.appearance === "title" && !p.field.format)) {
     return (
       <textarea
         {...props}
         className="input textarea"
         rows={p.appearance === "lede" || p.appearance === "title" ? 1 : Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
         value={text}
-        onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
+        onChange={(e) => p.onChange(emptyText(p.field, lines ? e.target.value : onOneLine(e.target)))}
       />
     );
   }

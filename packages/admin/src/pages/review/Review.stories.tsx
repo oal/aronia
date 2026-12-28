@@ -5,6 +5,7 @@ import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { Frame } from "../../components/Shell.js";
 import { ChangesetReview } from "../ChangesetReview.js";
 import type { CompareSearch } from "../compare/search.js";
+import { ReviewStrip } from "./ReviewBar.js";
 
 function Page({ id, search }: { id: string; search: CompareSearch }) {
   return (
@@ -76,4 +77,19 @@ export const NoPreview: Story = { parameters: { previewSite: false } };
 export const SiteWithoutPreview: Story = {
   args: { search: { site: "events", path: "/" } },
   parameters: { fakeHost: compareHost(changesets.newsletter, { twoSites: true }) },
+};
+
+/** A phone's strip over the bar: from change to change, and one press to swap sides. */
+export const Strip: Story = {
+  render: () => (
+    <ReviewStrip
+      steps={{ index: 0, count: 4, before: false, after: true, onMove: () => undefined, hints: false }}
+      shows={{ side: { shown: "after", labels: { before: "Live now", after: "With this changeset" }, onSide: () => undefined }, view: "page", views: ["page", "text"], onView: () => undefined }}
+    />
+  ),
+};
+
+/** Over an earlier version: one page, as itself or as text. */
+export const StripOfOnePage: Story = {
+  render: () => <ReviewStrip steps={{ index: 1, count: 4, before: true, after: true, onMove: () => undefined, hints: false }} shows={{ side: null, view: "page", views: ["page", "text"], onView: () => undefined }} />,
 };

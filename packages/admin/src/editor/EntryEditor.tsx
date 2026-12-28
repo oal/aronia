@@ -9,7 +9,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
-import { BarSlot, useBreadcrumbs, useOnStage } from "../components/frame.js";
+import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
+import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField } from "../components/ui.js";
@@ -28,7 +29,7 @@ import { FormContext, type ChangedFields, type TranslationView } from "./context
 import { takeCreated } from "./created.js";
 import { decisionsOf } from "./decisions.js";
 import { DiscardDialog } from "./Discard.js";
-import { EntryActions, Holders, SaveIndicator, type BarMenuItem, type MainAction } from "./EditorBar.js";
+import { EntryActions, Holders, SaveIndicator, type MainAction } from "./EditorBar.js";
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
 import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 import { NoEntryHere } from "./preview/NoEntryHere.js";
@@ -40,7 +41,7 @@ import { HistoryPanel } from "./History.js";
 import { EarlierVersion } from "./versions/EarlierVersion.js";
 import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
-import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
+import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits } from "./preview/pageEdits.js";
@@ -48,6 +49,7 @@ import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
 import { usePreviewPages } from "./preview/PreviewPane.js";
+import { ViewItems } from "./preview/ViewMenu.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
 import { revealPath } from "./reveal.js";
 import type { EditorMode, EditorSearch } from "./search.js";
@@ -391,7 +393,7 @@ function Editor({
     requestAnimationFrame(() => {
       if (document.activeElement !== null && document.activeElement !== document.body) return;
       const row = document.querySelector<HTMLElement>(`#editor-drawer:not([hidden]) .history-pick[data-version="${CSS.escape(was)}"]`);
-      (row !== null && row.closest("[hidden], [inert]") === null ? row : document.querySelector<HTMLElement>('[aria-controls="editor-drawer"]'))?.focus();
+      (row !== null && row.closest("[hidden], [inert]") === null ? row : frame.drawerButton.current)?.focus();
     });
   }, [shownVersion]);
 
@@ -826,8 +828,10 @@ function Editor({
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
   const [entryAction, setEntryAction] = useState<EntryAction | null>(null);
 
+  const compact = useCompactBar();
   // The bar's "…" menu: everything but the drawer and the main action.
   const menu: BarMenuItem[] = [
+    ...(compact !== null ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
     ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
@@ -836,7 +840,8 @@ function Editor({
     ...(mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
   ];
   const onMenu = (id: string) => {
-    if (id === "check") runCheck();
+    if (id === "history") frame.openTab("history");
+    else if (id === "check") runCheck();
     else if (id === "checkpoint") setCheckpointOpen(true);
     else if (id === "discard") setDiscardOpen(true);
     else if (id === "duplicate" || id === "unpublish" || id === "delete") {
@@ -845,6 +850,13 @@ function Editor({
     }
   };
   const workingState = useWorkingState();
+  // On a phone the menu has the language and the page's view too, each as a list of its own.
+  const localeProps = { target, statuses, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
+  const localized = target.locale !== null && type.localized;
+  const morePages: BarMenuPage[] = [
+    ...(localized ? [{ id: "language", label: t("locales.switcher", { language: i18n.languageName(target.locale ?? "") }), icon: "globe" as const, testId: "locale-switcher", items: () => <LocaleItems {...localeProps} /> }] : []),
+    ...(frame.stage === "page" ? [{ id: "view", label: t("preview.viewMenu"), icon: "phone" as const, testId: "preview-view", items: () => (frame.view.current ? <ViewItems {...frame.view.current} /> : null) }] : []),
+  ];
 
   // Fields the working changeset changes: the entry's draft there against what is published (entries.diff), marked
   // in the changeset colour. An entry never published has nothing to compare with: nothing is marked.
@@ -924,24 +936,27 @@ function Editor({
   const nothing =
     target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
   const main: MainAction | null =
-    decisions.length > 0 && !readOnly
-      ? { kind: "decide", count: decisions.length }
-      : toFix > 0 && !readOnly
-      ? { kind: "fix", count: toFix }
-      : publishAction === null
-        ? null
-        : nothing
-          ? { kind: "nothing" }
-          : {
-              kind: "publish",
-              label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
-              short: publishAction === "request" ? t("publish.request.short") : t("publish.entry.open"),
-              icon: publishAction === "request" ? "review" : "check",
-              disabled: session.state === "unsaved",
-            };
+    compact !== null && session.state === "unsaved" && canWrite
+      ? { kind: "retry" }
+      : decisions.length > 0 && !readOnly
+        ? { kind: "decide", count: decisions.length }
+        : toFix > 0 && !readOnly
+          ? { kind: "fix", count: toFix }
+          : publishAction === null
+            ? null
+            : nothing
+              ? { kind: "nothing" }
+              : {
+                  kind: "publish",
+                  label: publishAction === "changeset" ? t("publish.changeset.open") : publishAction === "request" ? t("publish.request.open") : t("publish.entry.open"),
+                  short: publishAction === "request" ? t("publish.request.short") : t("publish.entry.open"),
+                  icon: publishAction === "request" ? "review" : "check",
+                  disabled: session.state === "unsaved",
+                };
   const onMain = () => leaveField(goMain);
   const goMain = () => {
-    if (main?.kind === "decide") decide(decisions[0]!);
+    if (main?.kind === "retry") void session.retry();
+    else if (main?.kind === "decide") decide(decisions[0]!);
     else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
@@ -955,8 +970,8 @@ function Editor({
   return (
     <FormContext.Provider value={form}>
       {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
-      {away === null && !covered && target.locale && type.localized && frame.localeSlot
-        ? createPortal(<LocaleSwitcher target={target} statuses={statuses} canAdd={mayRun(access.data, "entries.addLocale") && canWrite && !readOnly} onAdd={setAdding} />, frame.localeSlot)
+      {away === null && !covered && compact === null && localized && frame.localeSlot
+        ? createPortal(<LocaleSwitcher {...localeProps} />, frame.localeSlot)
         : null}
       {away !== null ? (
         <>
@@ -974,7 +989,7 @@ function Editor({
           <BarSlot place="state">
             <Holders others={holders} />
             {canWrite ? (
-              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={() => void session.retry()} />
+              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null ? () => void session.retry() : null} />
             ) : access.isPending ? null : (
               <span className="bar-state" data-testid="read-only-state">
                 <Icon name="lock" />
@@ -994,6 +1009,7 @@ function Editor({
               stage={frame.cover}
               strip={frame.strip}
               drawer={{ open: drawer.open, label: t("history.open"), onToggle: toggleDrawer, ref: frame.drawerButton }}
+              compact={compact !== null}
             />
           ) : (
             <BarSlot place="action">
@@ -1004,6 +1020,7 @@ function Editor({
                 menu={menu}
                 onMenu={(id) => leaveField(() => onMenu(id))}
                 busy={frame.pending}
+                compact={compact === null ? null : { modes: compact.modes || modes.length < 2 ? null : { modes, mode, onChange: frame.onMode }, pages: morePages }}
               />
             </BarSlot>
           )}

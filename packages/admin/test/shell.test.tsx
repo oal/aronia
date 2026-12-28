@@ -177,6 +177,9 @@ describe("the UI language", () => {
 });
 
 describe("the changeset list", () => {
+  // The frame reads what waits for the person beside the list.
+  const reads = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets`).map(queryOf);
+
   it("lists every changeset by default, and filters by whose, state and kind through changesets.list", async () => {
     const fake = fakeHost((call) => {
       if (pathOf(call) !== `${BASE}/changesets`) return undefined;
@@ -187,19 +190,19 @@ describe("the changeset list", () => {
     renderAt("/admin/changesets", fake);
     expect(await screen.findByRole("link", { name: "Any one" })).toBeTruthy();
     expect(document.querySelector("table.list .chip")?.textContent).toBe("Agent");
-    expect(queryOf(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets`).at(-1)!)).toEqual({ limit: "50" });
+    expect(reads(fake)).toContainEqual({ limit: "50" });
 
     fireEvent.click(screen.getByRole("button", { name: /Show/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Waiting for my review" }));
     expect(await screen.findByRole("link", { name: "Needs me" })).toBeTruthy();
-    expect(queryOf(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets`).at(-1)!)).toEqual({ awaitingMyReview: "true", limit: "50" });
+    expect(reads(fake)).toContainEqual({ awaitingMyReview: "true", limit: "50" });
   });
 
   it("reads its filters from the URL", async () => {
     const fake = fakeHost(() => undefined);
     renderAt("/admin/changesets?show=mine&state=open&kind=agent", fake);
     expect(await screen.findByText("No changesets match these filters.")).toBeTruthy();
-    expect(queryOf(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets`).at(-1)!)).toEqual({ owner: "me", state: "open", kind: "agent", limit: "50" });
+    expect(reads(fake)).toContainEqual({ owner: "me", state: "open", kind: "agent", limit: "50" });
   });
 });
 

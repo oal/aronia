@@ -1,5 +1,5 @@
 // What the panel's Today tab reads (docs/spec/13-admin.md#home). Each list is read once and goes on a page at a time.
-// Nothing is read while it isn't shown, and nothing polls: a list is read again when the window gets the focus, when
+// Only what waits for the person is read while the tab isn't shown, and nothing polls: a list is read again when the window gets the focus, when
 // something changes it here (components/refresh.ts) and when the tab is shown again.
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -151,7 +151,7 @@ export interface Waiting {
   count: string | null;
 }
 
-/** The reviews this person can give, without those they asked for themselves. Read while the panel shows, for the tab's number. */
+/** The reviews this person can give, without those they asked for themselves. Read with the frame, for the number on the panel's button and its tab. */
 export function useWaiting(enabled: boolean): Waiting {
   const access = useAccess();
   const person = useSessionInfo()?.user.id ?? null;

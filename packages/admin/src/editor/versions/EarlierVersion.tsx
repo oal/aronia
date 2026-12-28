@@ -16,7 +16,7 @@ import { actorName } from "../../model/review.js";
 import { EntryChanges } from "../../pages/changeset/EntryChanges.js";
 import { CompareFrame, type FrameStatus } from "../../pages/compare/CompareFrame.js";
 import type { CompareSide } from "../../pages/compare/scroll.js";
-import { ChangeSteps, ViewControl } from "../../pages/review/ReviewBar.js";
+import { ChangeSteps, ReviewStrip, ViewControl, type ChangeStepsProps } from "../../pages/review/ReviewBar.js";
 import { useLetterKeys } from "../../pages/review/steps.js";
 import { changeTargets, useOutlines } from "../../pages/review/targets.js";
 import { EntryActions } from "../EditorBar.js";
@@ -55,9 +55,11 @@ export interface EarlierVersionProps {
   stage: HTMLElement;
   strip: HTMLElement;
   drawer: { open: boolean; label: string; onToggle: () => void; ref?: Ref<HTMLButtonElement> };
+  /** On a phone: the steps and the views are in a strip over the bar, the drawer in its "…" menu. */
+  compact?: boolean;
 }
 
-export function EarlierVersion({ earlier, target, type, model, title, site, paned, stage, strip, drawer }: EarlierVersionProps) {
+export function EarlierVersion({ earlier, target, type, model, title, site, paned, stage, strip, drawer, compact = false }: EarlierVersionProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { version, differences, diff, changes, steps, busy } = earlier;
@@ -94,6 +96,9 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
   useLetterKeys({ j: () => (after ? steps.move(1) : undefined), k: () => (before ? steps.move(-1) : undefined) });
   const values = useMemo(() => (diff?.parts ?? []).flatMap((p) => p.changes.flatMap((c) => [c.before, c.after])), [diff]);
   const titles = useReferenceTitles(values, target.changeset);
+
+  const stepsProps: ChangeStepsProps = { index: Math.max(0, steps.index), count: changes.length, before, after, onMove: steps.move, hints };
+  const onView = (next: string) => setWanted(next === "text" ? "text" : "page");
 
   const who = actorName(version.actor, { t });
   const when = i18n.dateTime(version.createdAt);
@@ -183,17 +188,20 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
               </Button>
             ) : null}
           </div>
+          {compact ? <ReviewStrip steps={stepsProps} shows={showable ? { side: null, view, views: ["page", "text"], onView } : null} /> : null}
         </>,
         strip,
       )}
-      <BarSlot place="modes">
-        <span className="review-bar" data-bar-row="">
-          <ChangeSteps index={Math.max(0, steps.index)} count={changes.length} before={before} after={after} onMove={steps.move} hints={hints} />
-          {showable ? <ViewControl views={["page", "text"]} view={view} onView={(next) => setWanted(next === "text" ? "text" : "page")} /> : null}
-        </span>
-      </BarSlot>
+      {compact ? null : (
+        <BarSlot place="modes">
+          <span className="review-bar" data-bar-row="">
+            <ChangeSteps {...stepsProps} />
+            {showable ? <ViewControl views={["page", "text"]} view={view} onView={onView} /> : null}
+          </span>
+        </BarSlot>
+      )}
       <BarSlot place="action">
-        <EntryActions drawer={drawer} main={null} onMain={nothing} menu={[]} onMenu={nothing} />
+        <EntryActions drawer={drawer} main={null} onMain={nothing} menu={[]} onMenu={nothing} compact={compact ? { modes: null, pages: [] } : null} />
         <Button className="version-close" icon="arrowLeft" onPress={earlier.close} data-testid="version-close">
           <span className="bar-long">{t("version.close")}</span>
           <span className="bar-short" aria-hidden="true">

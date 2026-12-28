@@ -8,7 +8,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite, type ChangesetRecord } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
-import { BarSlot, PanelSlot, useLentPanel } from "../../components/frame.js";
+import { BarSlot, PanelSlot, useCompactBar, useLentPanel } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Button, EmptyState, HashDetails, Notice } from "../../components/ui.js";
@@ -35,7 +35,7 @@ import type { CompareDevice, CompareSearch, CompareView } from "../compare/searc
 import { useReviewRows, useTicks, type ReviewRow } from "./entries.js";
 import { useReviewPages, type ReviewPage } from "./pages.js";
 import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
-import { ChangeSteps, DisplayMenu, ViewControl } from "./ReviewBar.js";
+import { ChangeSteps, DisplayItems, DisplayMenu, ReviewStrip, ViewControl, type ChangeStepsProps, type DisplayMenuProps } from "./ReviewBar.js";
 import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
 import { ReviewFrames } from "./ReviewFrames.js";
 import { ReviewHistory } from "./ReviewHistory.js";
@@ -100,6 +100,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const panelShows = panel.shown === "today";
   const narrow = useMediaQuery(NARROW_QUERY);
   const phone = useMediaQuery(PHONE_QUERY);
+  // A phone's bar: the steps and the sides are over it, and how the pages are shown is in its menu.
+  const compact = useCompactBar() !== null;
   const hints = !useMediaQuery("(pointer: coarse), (hover: none)");
 
   const searchRef = useRef(search);
@@ -350,19 +352,44 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done: ticked.size, count: rows.length });
   const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(actions.canApprove && !mayApprove ? [t("review.cannotApprove")] : [])];
 
+  const stepsProps: ChangeStepsProps = { index: Math.max(0, steps.index), count: changes.length, before, after, onMove: steps.move, hints };
+  const display: DisplayMenuProps = {
+    device,
+    onDevice: (next) => replace({ ...searchRef.current, device: next }),
+    outline: outlined,
+    onOutline: setOutlined,
+    together: single ? null : together,
+    onTogether: setTogether,
+    unsynced,
+  };
+  const onView = (next: CompareView) => replace({ ...searchRef.current, view: next });
+  const openPanel = (words: ReactNode) => (
+    <button type="button" className={compact ? "review-open" : "review-strip-open"} aria-label={t("review.openPanel", { progress: progressWords })} onClick={() => panel.show("today", REVIEW_TITLE_ID)} data-testid="review-open-panel">
+      {words}
+    </button>
+  );
+
   return (
     <div className="review-stage" aria-busy={busy} data-view={shows ?? undefined} data-testid="compare">
       <BarSlot place="modes">
-        {rows.length > 0 ? (
+        {rows.length > 0 && !compact ? (
           <span className="review-bar" data-bar-row="">
-            <ChangeSteps index={Math.max(0, steps.index)} count={changes.length} before={before} after={after} onMove={steps.move} hints={hints} />
-            {pages.none === null && shows !== null ? <ViewControl views={views} view={shows} onView={(next) => replace({ ...searchRef.current, view: next })} /> : null}
-            {showsPage ? (
-              <DisplayMenu device={device} onDevice={(next) => replace({ ...searchRef.current, device: next })} outline={outlined} onOutline={setOutlined} together={single ? null : together} onTogether={setTogether} unsynced={unsynced} />
-            ) : null}
+            <ChangeSteps {...stepsProps} />
+            {pages.none === null && shows !== null ? <ViewControl views={views} view={shows} onView={onView} /> : null}
+            {showsPage ? <DisplayMenu {...display} /> : null}
           </span>
         ) : null}
       </BarSlot>
+      {compact ? (
+        <BarSlot place="state">
+          {openPanel(
+            <>
+              <span>{progressWords}</span>
+              <Icon name="chevronUp" />
+            </>,
+          )}
+        </BarSlot>
+      ) : null}
       <BarSlot place="action">
         <ReviewActions
           view={view}
@@ -382,7 +409,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           onTakingOut={setTakingOut}
           onFix={() => panel.show("today", PROBLEMS_ID)}
           onEdit={edits && row !== null ? () => toEditor(editorSearch) : null}
-          narrow={phone}
+          narrow={phone || compact}
+          pages={compact && showsPage ? [{ id: "display", label: t("compare.displayMenu"), icon: "phone", testId: "compare-display", items: () => <DisplayItems {...display} /> }] : []}
         />
       </BarSlot>
       <PanelSlot place="today">
@@ -446,14 +474,16 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
         />
       </PanelSlot>
 
-      <header className={panelShows ? "visually-hidden" : "review-strip"}>
+      <header className={panelShows || compact ? "visually-hidden" : "review-strip"}>
         <h1>{title}</h1>
-        {panelShows ? null : (
-          <button type="button" className="review-strip-open" aria-label={t("review.openPanel", { progress: progressWords })} onClick={() => panel.show("today", REVIEW_TITLE_ID)} data-testid="review-open-panel">
-            <Icon name="list" />
-            {progressWords}
-          </button>
-        )}
+        {panelShows || compact
+          ? null
+          : openPanel(
+              <>
+                <Icon name="list" />
+                {progressWords}
+              </>,
+            )}
       </header>
       <div className="review-notices">
         {decision.done ? (
@@ -514,7 +544,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
               channels={channels}
               single={single}
               side={side}
-              onSide={setSide}
+              onSide={compact ? null : setSide}
               behind={!showsPage}
               live={{ before: live("before"), after: live("after") }}
               device={device}
@@ -530,6 +560,28 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           ) : null}
         </div>
       )}
+      {compact && rows.length > 0 ? (
+        <ReviewStrip
+          steps={stepsProps}
+          shows={
+            pages.none !== null || shows === null
+              ? null
+              : {
+                  side: {
+                    shown: side,
+                    labels,
+                    onSide: (next) => {
+                      setSide(next);
+                      if (shows !== "page") onView("page");
+                    },
+                  },
+                  view: shows,
+                  views,
+                  onView,
+                }
+          }
+        />
+      ) : null}
     </div>
   );
 }
