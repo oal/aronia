@@ -519,6 +519,26 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void A_component_only_the_other_language_has_holding_a_list_loses_an_item_the_write_moves_elsewhere()
+    {
+        // The writer's outer list has c; the other language has c only inside a single component the writer doesn't
+        // have. Carrying the move takes c out of that component's nested list, so the other language doesn't get it twice.
+        var otherTree = Tree("t", "tree-code", "Tree", Tree("c", "child-code", "Child nb"));
+        var before = List(FieldSet("a", "input", "A en", "n"), FieldSet("c", "input", "C en", "n-c"));
+        var after = List(FieldSet("c", "input", "C en", "n-c"), FieldSet("a", "input", "A en", "n"));
+        var other = List(FieldSet("a", "input", "A nb", "n", tree: otherTree));
+
+        var result = Carry(before, after, other);
+
+        Assert.Equal(["c", "a"], result.List.Select(i => (string?)i!["key"]));
+        var a = Item(result.List, "a")!;
+        var keptTree = Nested(a, "tree")!.AsObject();
+        Assert.Empty(keptTree["fields"]!["children"]!.AsArray());
+        var formType = Schema.FindType("form")!;
+        Assert.Null(ComponentKeys.FindDuplicate(Schema, formType.Variant, new JsonObject { ["inputs"] = result.List }));
+    }
+
+    [Fact]
     public void The_steps_grow_linearly_with_the_lists_size()
     {
         static JsonArray Items(int count, string prefix) => new([.. Enumerable.Range(0, count).Select(i => (JsonNode)FieldSet($"k{i}", "input", $"{prefix} {i}", $"n{i}"))]);

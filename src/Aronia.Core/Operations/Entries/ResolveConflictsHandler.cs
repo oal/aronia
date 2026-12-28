@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -68,6 +69,22 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var current = working.CurrentFields(locale);
         var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, rights, ct, stored: published).ConfigureAwait(false);
+        IReadOnlyList<ChangeRow>? entryChanges = null;
+        if (target.Changeset is not null)
+        {
+            entryChanges = ctx.PlanEntries is { } planned
+                ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
+                : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        }
+        // Resolving a conflict on a matched list carries its item change to the other languages (rule 9); a carried
+        // change leaves an existing conflict marker of another language as it is.
+        var carryPlan = MatchedWrites.CarryPlan.None;
+        if (type.HasMatchedList && resolved.TryGetValue(locale ?? "", out var writerResolutions))
+        {
+            var touched = writerResolutions.Select(r => r.Field).Where(f => type.FindField(f) is { } field && field.IsMatchedList(MatchedContext.Entry))
+                .ToHashSet(StringComparer.Ordinal);
+            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, current, outcome.Snapshot, entryChanges, touched);
+        }
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var after = working;
         foreach (var partLocale in resolved.Keys)
@@ -81,13 +98,16 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
                 await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
                 saved = part with { Part = bumped };
             }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, viewChanged).ConfigureAwait(false);
+            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, viewChanged,
+                checkpointBeforeRemoval: carryPlan.WriterLostTexts && !part.IsInvariant, checkpointBefore: current).ConfigureAwait(false);
             saved = saved with { Draft = draft };
             after = after.WithPart(saved);
             EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], resolved[partLocale].Select(r => r.Field));
         }
+        var carried = await MatchedWrites.SaveAsync(ctx, after, target, carryPlan, revision, working.CurrentParent, ct).ConfigureAwait(false);
+        after = carried.Loaded;
 
-        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        entryChanges ??= await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
         var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();
         var resultDraft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision);
@@ -97,6 +117,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             Target = target.ToResult(),
             Draft = resultDraft,
             Changes = outcome.Changes,
+            OtherLocales = carried.OtherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),
             Undo = null,

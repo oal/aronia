@@ -923,8 +923,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   own fields and texts alone, and keeps an ordinary reference per language unless it is invariant. A shared component
   in a matched item always refers to the same entry in every language; its own fields stay per language. Every write
   path that changes a matched list carries the change: `entries.update` and `entries.replacePart` (including a write
-  that creates a variant), `entries.addLocale` when the new language gives values that change items, and the paths that
-  copy an entry's content. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report no other
+  that creates a variant), `entries.addLocale` when the new language gives values that change items, restoring a
+  version, resolving conflicts, discarding one language's draft, `components.extract` and `components.inline`, plan
+  steps, and the paths that copy an entry's content. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report no other
   language changed. A new language without `from` starts each matched list from the entry's default language, or the
   first language it has when the default is missing, keeping each item's key, type, shared component reference and
   invariant values and putting every other field at its default. Its source skips languages the layer's changeset takes
@@ -967,6 +968,27 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     languages, so those languages cannot publish until the text is written, and what they have live stays as it is.
     A changeset that contains an untranslated language stops at validation with `requiredMissing` until it is
     translated or taken out of the changeset.
+  - **Restore and discard.** Restoring one language's version brings its texts back for the items that version held.
+    Its list is the version's items in their order followed by the items added since, in the order they have now, with
+    their current values. A restored item that is gone carries to the other languages as a new item (its key, type,
+    shared component reference and invariant values, defaults for its other fields); items added since stay in every
+    language, the restored one included. Resolving a conflict on a matched list is a draft write and carries like any
+    other; a carried change leaves another language's existing conflict marker in place. Discarding one language's
+    draft puts back that language's published texts (defaults when never published), while its list keeps the items
+    the other languages in the layer have, in their order and with their shared component references and invariant
+    values: published texts for items published before, defaults for items added since. Discarding every part in the
+    layer discards everything to the published version.
+  - **Extracting and inlining a shared component.** A shared component in a matched item refers to the same entry in
+    every language, so `components.extract` and `components.inline` do the same in every language the layer has.
+    Extracting creates one shared component entry with each language's own fields in its variant (or its invariant
+    fields when the shared type has no variants), and each language replaces its embedded copy with the same shared
+    reference. If an invariant field of the shared type differs between the languages, the texts can't be kept in one
+    shared value, and the operation is refused with `usage`/`notSupported`, naming the fields, with a fix to keep the
+    component embedded or make the field localized. Inlining reads the shared entry in each language's locale from
+    the layer written and embeds those fields. Each language's result keeps its own texts.
+  - **Plan steps.** Each step of a plan is written like `entries.update` and carries its matched-list change to the
+    other languages. An exported plan applied in both languages pairs the items by their keys, so it adds no item
+    twice.
 - **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
   may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
   "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within

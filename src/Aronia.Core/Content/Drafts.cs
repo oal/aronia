@@ -167,6 +167,7 @@ public static partial class Drafts
         if (normalizer is not null)
         {
             var used = new HashSet<string>(StringComparer.Ordinal);
+            var pruned = new Dictionary<int, JsonNode?>();
             for (var i = 0; i < changes.Count; i++)
             {
                 var change = changes[i];
@@ -175,7 +176,8 @@ public static partial class Drafts
                     continue;
                 }
                 // An inner path's value takes the place of the matching part of an outer value: the outer value's keys
-                // there are not named by this write, so they don't keep a keyless list from reusing them.
+                // there are not named by this write, so they don't keep a keyless list from reusing them, and the outer
+                // value's settlement leaves that part to the inner path.
                 var value = change.Value;
                 var replaced = changes.Where((other, j) => j != i && IsInside(other.Path, change.Path)).ToList();
                 if (replaced.Count > 0)
@@ -186,6 +188,7 @@ public static partial class Drafts
                     {
                         Prune(value, change.Segments, inner.Segments, places);
                     }
+                    pruned[i] = value;
                 }
                 var wrapper = change.Segments[^1].Key is not null ? new JsonArray(value) : null;
                 var holder = new JsonObject { [field.Key] = wrapper ?? value };
@@ -198,18 +201,31 @@ public static partial class Drafts
             // position and type. Applying the same input twice then changes nothing.
             var wholeNexts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             var previousPositions = new ItemPositions();
-            foreach (var change in changes)
+            var previousAnywhere = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.Ordinal);
+            for (var i = 0; i < changes.Count; i++)
             {
+                var change = changes[i];
                 if (change.Value is null || change.Unset || change.Schema is not { } field)
                 {
                     continue;
                 }
-                var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous);
                 var rootField = type.FindField(change.Segments[0].Field!);
+                Func<string, JsonObject?>? moved = null;
+                if (rootField is { } root && root.IsMatchedList(MatchedContext.Entry))
+                {
+                    if (!previousAnywhere.TryGetValue(root.Key, out var items))
+                    {
+                        items = MatchedLists.IndexItems(normalizer.Schema, root, MatchedContext.Entry, snapshot[root.Key]);
+                        previousAnywhere[root.Key] = items;
+                    }
+                    moved = key => items.GetValueOrDefault(key);
+                }
+                var hadPrevious = TryPathValue(snapshot, change.Segments, previousPositions, out var previous, moved);
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
                 Func<JsonNode?>? wholeNext = rootField is null ? null : () => WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
-                if (change.Segments[^1].Key is not null && change.Value is JsonObject item)
+                var settleValue = pruned.TryGetValue(i, out var withoutInner) ? withoutInner : change.Value;
+                if (change.Segments[^1].Key is not null && settleValue is JsonObject item)
                 {
                     MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
                         item, change.Pointer, normalizer.Notes, used, inheritUnmatched: field.IsMatchedList(change.Matched) || inheritUnmatched,
@@ -217,7 +233,7 @@ public static partial class Drafts
                 }
                 else
                 {
-                    MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, change.Value,
+                    MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, settleValue,
                         change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious, wholeNext);
                 }
             }
@@ -707,8 +723,11 @@ public static partial class Drafts
         return segments;
     }
 
-    /// <summary>The value a path holds in <paramref name="root"/>, if the path resolves through what is there.</summary>
-    private static bool TryPathValue(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions, out JsonNode? value)
+    /// <summary>The value a path holds in <paramref name="root"/>, if the path resolves through what is there.
+    /// <paramref name="anywhere"/> finds an item with a key wherever it stood in the field, for a moved item whose
+    /// earlier place a path at its new place no longer names.</summary>
+    private static bool TryPathValue(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions, out JsonNode? value,
+        Func<string, JsonObject?>? anywhere = null)
     {
         JsonNode? container = root;
         for (var i = 0; i < segments.Count - 1; i++)
@@ -716,12 +735,19 @@ public static partial class Drafts
             var segment = segments[i];
             if (segment.Key is { } key)
             {
-                if (container is not JsonArray list || positions.Find(list, key) is < 0)
+                if (container is JsonArray list && positions.Find(list, key) is >= 0 and var index)
+                {
+                    value = list[index];
+                }
+                else if (anywhere?.Invoke(key) is { } moved)
+                {
+                    value = moved;
+                }
+                else
                 {
                     value = null;
                     return false;
                 }
-                value = list[positions.Find(list, key)];
             }
             else
             {
@@ -739,13 +765,18 @@ public static partial class Drafts
         var leaf = segments[^1];
         if (leaf.Key is { } leafKey)
         {
-            if (container is not JsonArray list || positions.Find(list, leafKey) is < 0)
+            if (container is JsonArray list && positions.Find(list, leafKey) is >= 0 and var index)
             {
-                value = null;
-                return false;
+                value = list[index];
+                return true;
             }
-            value = list[positions.Find(list, leafKey)];
-            return true;
+            if (anywhere?.Invoke(leafKey) is { } movedLeaf)
+            {
+                value = movedLeaf;
+                return true;
+            }
+            value = null;
+            return false;
         }
         if (container is not JsonObject leafObject)
         {

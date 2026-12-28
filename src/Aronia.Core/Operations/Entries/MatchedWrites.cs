@@ -230,10 +230,14 @@ internal static class MatchedWrites
         return visible.Order(StringComparer.Ordinal).First();
     }
 
-    private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission)
+    private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission) =>
+        RefuseForLocales(ctx, loaded, [.. carries.Select(c => c.Locale)], fields, permission);
+
+    /// <summary>Refuses a write that needs the right to change languages the actor's grant leaves out, naming them all.</summary>
+    internal static void RefuseForLocales(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string> locales, IReadOnlyList<string> fields, string permission)
     {
-        var ordered = carries.OrderBy(c => c.Locale, StringComparer.Ordinal).ToList();
-        var localeText = string.Join(", ", ordered.Select(c => $"'{c.Locale}'"));
+        var ordered = locales.Order(StringComparer.Ordinal).ToList();
+        var localeText = string.Join(", ", ordered.Select(l => $"'{l}'"));
         var variants = ordered.Count == 1 ? "variant" : "variants";
         var fieldText = string.Join("', '", fields);
         var list = fields.Count == 1 ? $" '{fieldText}'" : "s";

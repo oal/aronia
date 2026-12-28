@@ -8,6 +8,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -500,6 +501,30 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
         var held = Checkpoints.ReadFields(ctx, type, version, defaults: false);
 
         var set = new JsonObject();
+        // Restoring a matched list unions the version's items with the ones added since (rule 8), in the restored
+        // language; the carried difference brings back the items it had and keeps the ones added since everywhere.
+        // A changeset that forks a variant only in the shared drafts compares with that shared draft, not the defaults
+        // its view shows until the fork.
+        JsonObject? currentFields = null;
+        if (!invariant && type.HasMatchedList)
+        {
+            var restorePart = loaded.Variant(version.Locale);
+            var source = target.Layer is not null && restorePart is { Draft: null, Published: null, SharedDraft: not null }
+                ? await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false)
+                : loaded;
+            currentFields = source.CurrentFields(version.Locale);
+        }
+        void RestoreField(string key, JsonNode? value)
+        {
+            if (currentFields is not null && type.FindField(key) is { } matched && matched.IsMatchedList(MatchedContext.Entry))
+            {
+                set[key] = MatchedLists.Restore(ctx.Schema, matched, MatchedContext.Entry, value as JsonArray, currentFields[key] as JsonArray);
+            }
+            else
+            {
+                set[key] = value?.DeepClone();
+            }
+        }
         if (op.Fields is { } fields)
         {
             foreach (var key in fields.Distinct(StringComparer.Ordinal))
@@ -515,7 +540,7 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
                 }
                 if (held.TryGetPropertyValue(key, out var value))
                 {
-                    set[key] = value?.DeepClone();
+                    RestoreField(key, value);
                 }
             }
         }
@@ -523,7 +548,7 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
         {
             foreach (var (key, value) in held)
             {
-                set[key] = value?.DeepClone();
+                RestoreField(key, value);
             }
         }
         if (type.SingletonKey is { } singletonKey)

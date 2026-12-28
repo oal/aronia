@@ -1013,7 +1013,10 @@ describes.
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
-`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
+`entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`. On a
+matched list both are done in every language the layer has, each language keeping its own texts, and `otherLocales`
+names the other languages changed; extracting is refused when an invariant field of the shared type differs between
+languages, as [03](03-content-model.md#components) says.
 Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the
