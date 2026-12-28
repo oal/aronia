@@ -112,7 +112,10 @@ internal static class DoctorCommand
         }
         catch (CliProblemException e)
         {
-            add("manifest", "error", e.Problem.Message, $"dotnet build {context.Display(config.ModelDirectory!)}", null);
+            // A manifest this CLI is too old to read needs a newer CLI: building the model again changes nothing.
+            var fix = e.Problem.Reason is "unsupportedManifest" or "unsupportedFieldKind"
+                ? Invocation.UpdateCommand() : $"dotnet build {context.Display(config.ModelDirectory!)}";
+            add("manifest", "error", e.Problem.Message, fix, null);
         }
     }
 
@@ -167,13 +170,21 @@ internal static class DoctorCommand
                     "The stored token wasn't valid here (a token from an earlier project on the same URL): it was replaced with the local developer's.", null, name);
             }
             add("signedIn", "ok", $"Signed in as {meta.ActorLabel} ({meta.Environment}).", null, name);
-            if (Connection.VersionWarning(meta.Version) is { } versionWarning)
+            switch (VersionComparison.Compare(meta.Version, CliOutput.Version))
             {
-                add("version", "warning", versionWarning, "dotnet tool update -g Aronia.Cli", name);
-            }
-            else
-            {
-                add("version", "ok", $"The server runs Aronia {meta.Version}; the catalog ({Short(meta.CatalogHash)}) binds.", null, name);
+                case null:
+                    add("version", "info", $"The server reports Aronia version '{meta.Version}' and this CLI is {CliOutput.Version}: the versions can't be compared.", null, name);
+                    break;
+                case 0:
+                    add("version", "ok", $"The server runs Aronia {meta.Version}; the catalog ({Short(meta.CatalogHash)}) binds.", null, name);
+                    break;
+                case < 0:
+                    add("version", "warning", Connection.VersionWarning(meta.Version)!, $"update the host's Aronia packages to {CliOutput.Version}", name);
+                    break;
+                default:
+                    var target = VersionComparison.StripBuildMetadata(meta.Version);
+                    add("version", "warning", Connection.VersionWarning(meta.Version)!, Invocation.UpdateCommand(target), name);
+                    break;
             }
 
             try
