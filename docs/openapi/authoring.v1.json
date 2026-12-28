@@ -53119,7 +53119,10 @@
                   "type": "string"
                 },
                 "title": {
-                  "type": "object",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
                   "description": "A publish check's title, in English and Norwegian (checkFailed errors only).",
                   "properties": {
                     "en": {

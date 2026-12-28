@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Hosting;
 using Aronia.Media.NetVips;
 using Aronia.Operations;
@@ -45,6 +47,9 @@ public sealed class CheckProbe
     /// <summary>When set, the many-problems check calls it after each problem it yields.</summary>
     public Action? AfterYield { get; set; }
 
+    /// <summary>When set, the scoped dependency throws it when disposed.</summary>
+    public Exception? DisposeError { get; set; }
+
     public void Reset()
     {
         Throw = null;
@@ -57,6 +62,7 @@ public sealed class CheckProbe
         Enumerated = 0;
         OnValidate = null;
         AfterYield = null;
+        DisposeError = null;
     }
 }
 
@@ -229,7 +235,34 @@ public sealed class ScopedCheckDependency : IDisposable
     {
     }
 
-    public void Dispose() => _probe.ScopeDependenciesDisposed++;
+    public void Dispose()
+    {
+        _probe.ScopeDependenciesDisposed++;
+        if (_probe.DisposeError is { } error)
+        {
+            throw error;
+        }
+    }
+}
+
+/// <summary>A check whose text names an email address, to prove all text of a withheld check is withheld.</summary>
+public sealed class LeakyAuthorCheck(CheckProbe probe) : IValidator<Author>
+{
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("leaky-author");
+        if (!probe.Reject && value.Name != value.Email)
+        {
+            yield break;
+        }
+        var leak = value.Email ?? "no email";
+        yield return new ValidationProblem(probe.Pointer ?? "/fields/email", new LocalizedText($"Bad email {leak}", $"Dårlig e-post {leak}"))
+        {
+            Detail = $"Detail: {leak}",
+            Hint = $"Hint: {leak}",
+        };
+    }
 }
 
 /// <summary>A check for a starter, to prove a retired field inside a rich-text component is left out of the checked values.</summary>
@@ -254,7 +287,10 @@ public sealed class ScopedFormCheck(ScopedCheckDependency dependency, CheckProbe
         dependency.Touch();
         probe.Calls.Enqueue((context.EntryId, context.Locale));
         probe.Ran.Enqueue("scoped-form");
-        yield break;
+        if (probe.Reject)
+        {
+            yield return new ValidationProblem("/fields/title", new LocalizedText("The scoped check rejected the form", "Den begrensede kontrollen avviste skjemaet"));
+        }
     }
 }
 
@@ -400,14 +436,19 @@ public sealed class PublishCheckTests
         return host.Authoring.PostJson($"entries/{id}/publish", body);
     }
 
-    private static async Task<string> CreateAuthorAsync(AroniaTestHost host, string name = "Kari", string? bio = "Writes about bikes.")
+    private static async Task<string> CreateAuthorAsync(AroniaTestHost host, string name = "Kari", string? bio = "Writes about bikes.", string? email = null)
     {
+        var fields = new JsonObject { ["name"] = name, ["bio"] = bio };
+        if (email is not null)
+        {
+            fields["email"] = email;
+        }
         var created = (await host.Authoring.PostJson("entries", new JsonObject
         {
             ["type"] = "author",
             ["locale"] = "en",
             ["target"] = "shared",
-            ["fields"] = new JsonObject { ["name"] = name, ["bio"] = bio },
+            ["fields"] = fields,
         })).Expect(HttpStatusCode.Created);
         return (string)created.Json["entry"]!["id"]!;
     }
@@ -924,10 +965,16 @@ public sealed class PublishCheckTests
     [Fact]
     public async Task A_retired_field_with_a_wrong_json_type_in_a_plain_object_does_not_fail_the_check()
     {
-        await using var host = await StartAsync(cms => cms.AddValidator<Article, ArticleCheck>());
+        // The article's computed values are left out so this tests the check's own read of the retired field.
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "article")["computed"] = new JsonArray());
+        await using var host = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Article, ArticleCheck>();
+        });
         var probe = Probe(host);
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Writes about bikes."));
-        var article = await Entries.CreateAsync(host, Entries.Article("seo", "Seo", author));
+        var article = await Entries.CreateAsync(host, Entries.Article("seo", "Seo", author, extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "T" } }));
         await Database.ExecuteAsync(host, """UPDATE aronia.drafts SET data = jsonb_set(data, '{seo,robots}', '5') WHERE entry_id = $1::uuid AND data ? 'seo'""", Guid.Parse(article));
         (await host.Authoring.PostJson($"entries/{article}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
         Assert.Contains("article", probe.Ran);
@@ -1193,5 +1240,157 @@ public sealed class PublishCheckTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(form)) }, new ExecutionOptions(host.Actor), cts.Token));
         Assert.Equal(0L, await LivePartsAsync(host, form));
+    }
+
+    [Fact]
+    public async Task A_withheld_publish_check_problem_keeps_only_its_structure_and_fixed_text()
+    {
+        const string leak = "kari@example.org";
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, LeakyAuthorCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.", leak);
+        probe.Reject = true;
+        var withholding = host.Actor with { WithholdsPersonalData = true };
+        foreach (var (pointer, kept) in new[] { ("/fields/email", "/entry"), ("/fields/name", "/fields/name"), ("/entry", "/entry") })
+        {
+            probe.Pointer = pointer;
+            var refused = await Assert.ThrowsAsync<ProblemException>(() =>
+                host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(author)) }, new ExecutionOptions(withholding), Ct));
+            var problem = refused.Problem;
+            Assert.DoesNotContain(leak, JsonSerializer.Serialize(problem, AroniaJson.Context.Problem), StringComparison.Ordinal);
+            Assert.Equal("checkFailed", problem.Reason);
+            Assert.Null(problem.Detail);
+            Assert.Null(problem.Hint);
+            var error = Assert.Single(problem.Errors);
+            Assert.Equal(kept, error.Pointer);
+            Assert.Equal("checkFailed", error.Code);
+            Assert.Equal(Guid.Parse(author), error.Entry);
+            Assert.Equal("en", error.Locale);
+            Assert.Equal(EntryLoader.WithheldText, error.Message);
+            Assert.Equal((EntryLoader.WithheldText, EntryLoader.WithheldText), (error.Title?.En, error.Title?.Nb));
+        }
+        // A person reads the check's text.
+        probe.Pointer = "/fields/email";
+        var own = await Assert.ThrowsAsync<ProblemException>(() =>
+            host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(author)) }, new ExecutionOptions(host.Actor), Ct));
+        Assert.Contains(leak, own.Problem.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_withheld_publish_check_is_withheld_in_breaks_scheduled_and_changesets_validate()
+    {
+        const string leak = "kari@example.org";
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, LeakyAuthorCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.", "other@example.org");
+        (await PublishAuthorAsync(host, author)).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Leaky check");
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["name"] = leak })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, author, null, new JsonObject { ["email"] = leak })).Expect(HttpStatusCode.OK);
+
+        var withholding = host.Actor with { WithholdsPersonalData = true };
+        var refused = await Assert.ThrowsAsync<ProblemException>(() =>
+            host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(author)) }, new ExecutionOptions(withholding), Ct));
+        var problem = refused.Problem;
+        Assert.Equal("breaksScheduled", problem.Reason);
+        Assert.Null(problem.Detail);
+        Assert.Null(problem.Hint);
+        var serialized = JsonSerializer.Serialize(problem, AroniaJson.Context.Problem);
+        Assert.DoesNotContain(leak, serialized, StringComparison.Ordinal);
+        Assert.Contains(problem.Errors, e => e.Pointer == $"/scheduled/{changeset}");
+        Assert.Contains(problem.Errors, e => e.Pointer == "/entry");
+        Assert.DoesNotContain(problem.Errors, e => e.Pointer == "/fields/email");
+        foreach (var error in problem.Errors)
+        {
+            Assert.Equal("checkFailed", error.Code);
+            Assert.Equal(EntryLoader.WithheldText, error.Message);
+            Assert.Equal((EntryLoader.WithheldText, EntryLoader.WithheldText), (error.Title?.En, error.Title?.Nb));
+            if (error.Pointer == "/entry")
+            {
+                Assert.Equal(Guid.Parse(author), error.Entry);
+                Assert.Equal("en", error.Locale);
+            }
+            else
+            {
+                Assert.Equal($"/scheduled/{changeset}", error.Pointer);
+            }
+        }
+
+        probe.Reject = true;
+        var validation = await host.Executor.ExecuteAsync(new ValidateChangeset { Changeset = Guid.Parse(changeset) }, new ExecutionOptions(withholding), Ct);
+        Assert.DoesNotContain(leak, JsonSerializer.Serialize(validation.Problem, AroniaJson.Context.Problem), StringComparison.Ordinal);
+        Assert.NotNull(validation.Problem);
+        Assert.Null(validation.Problem!.Detail);
+        Assert.Null(validation.Problem.Hint);
+        var listed = Assert.Single(validation.Problems);
+        Assert.DoesNotContain(leak, JsonSerializer.Serialize(listed.Problem, AroniaJson.Context.Problem), StringComparison.Ordinal);
+        Assert.Null(listed.Problem.Detail);
+        Assert.Null(listed.Problem.Hint);
+        var validationError = Assert.Single(listed.Problem.Errors);
+        Assert.Equal("/entry", validationError.Pointer);
+        Assert.Equal(EntryLoader.WithheldText, validationError.Message);
+        Assert.Equal((EntryLoader.WithheldText, EntryLoader.WithheldText), (validationError.Title?.En, validationError.Title?.Nb));
+    }
+
+    [Fact]
+    public async Task A_stored_changeset_failure_withholds_a_publish_checks_text()
+    {
+        const string leak = "kari@example.org";
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, LeakyAuthorCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.", leak);
+        (await PublishAuthorAsync(host, author)).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Failing check");
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["name"] = "Kari N" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+        probe.Reject = true;
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+        Assert.Equal("failed", await ChangesetStateAsync(host, changeset));
+
+        var withholding = host.Actor with { WithholdsPersonalData = true };
+        var view = await host.Executor.ExecuteAsync(new GetChangeset { Changeset = Guid.Parse(changeset) }, new ExecutionOptions(withholding), Ct);
+        Assert.NotNull(view.Failure);
+        var serialized = view.Failure!.ToJsonString();
+        Assert.DoesNotContain(leak, serialized, StringComparison.Ordinal);
+        Assert.Null(view.Failure["detail"]);
+        Assert.Null(view.Failure["hint"]);
+        var error = Assert.Single(view.Failure["errors"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal("/entry", (string?)error["pointer"]);
+        Assert.Equal("checkFailed", (string?)error["code"]);
+        Assert.Equal(EntryLoader.WithheldText, (string?)error["message"]);
+        Assert.Equal((EntryLoader.WithheldText, EntryLoader.WithheldText), ((string?)error["title"]!["en"], (string?)error["title"]!["nb"]));
+        Assert.Equal(Guid.Parse(author), (Guid)error["entry"]!);
+        Assert.Equal("en", (string?)error["locale"]);
+    }
+
+    [Fact]
+    public async Task A_disposal_error_from_the_check_scope_is_logged_and_the_checks_result_stands()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(cms =>
+        {
+            cms.Services.AddScoped<ScopedCheckDependency>();
+            cms.AddValidator<Form, ScopedFormCheck>();
+        }, logs);
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        probe.Reject = true;
+        probe.DisposeError = new OperationCanceledException("secret-dispose-content");
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/title", "en", "The scoped check rejected the form");
+        Assert.Equal(1, probe.ScopeDependenciesDisposed);
+        Assert.Contains(logs.Messages, m => m.Contains("Disposing publish check", StringComparison.Ordinal) && m.Contains("OperationCanceledException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-dispose-content", StringComparison.Ordinal));
+
+        probe.Reject = false;
+        probe.DisposeError = new InvalidOperationException("secret-dispose-content");
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, probe.ScopeDependenciesDisposed);
+        Assert.Contains(logs.Messages, m => m.Contains("Disposing publish check", StringComparison.Ordinal) && m.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-dispose-content", StringComparison.Ordinal));
     }
 }

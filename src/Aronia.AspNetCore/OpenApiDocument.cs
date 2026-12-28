@@ -306,7 +306,7 @@ public static partial class OpenApiDocument
                             ["message"] = new JsonObject { ["type"] = "string" },
                             ["title"] = new JsonObject
                             {
-                                ["type"] = "object",
+                                ["type"] = new JsonArray("object", "null"),
                                 ["description"] = "A publish check's title, in English and Norwegian (checkFailed errors only).",
                                 ["properties"] = new JsonObject
                                 {

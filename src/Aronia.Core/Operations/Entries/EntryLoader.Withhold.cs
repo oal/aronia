@@ -347,6 +347,22 @@ internal static partial class EntryLoader
             }
         }
 
+        if (WithholdsCheckText(actor, schema, type, problem))
+        {
+            return problem with
+            {
+                Extensions = extensions,
+                Detail = null,
+                Hint = null,
+                Errors = [.. problem.Errors.Select(e => e with
+                {
+                    Pointer = HiddenKey(actor, schema, type, e.Pointer) is not null ? "/entry" : e.Pointer,
+                    Message = WithheldText,
+                    Title = new LocalizedText(WithheldText),
+                })],
+            };
+        }
+
         var replaced = new List<(string From, string To)>();
         var targets = new HashSet<string>(StringComparer.Ordinal);
         List<ProblemError> errors = [];
@@ -403,6 +419,18 @@ internal static partial class EntryLoader
     private static bool HoldsForeignText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
         (problem.Reason == "syncSourceUnavailable" && actor.WithholdsPersonalData)
         || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || QuotesSitesNotRead(actor, problem) || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
+
+    /// <summary>
+    /// Whether all text of a publish check's problem is withheld from the actor: a check can quote anything it reads, so
+    /// for an actor that withholds personal data it is withheld as a whole when the entry's type holds personal data
+    /// anywhere; a problem kept without its type counts when any type does. An actor that reads no content gets no check
+    /// text either. A problem that repeats a check's problem (<c>breaksScheduled</c>) is withheld the same way.
+    /// </summary>
+    private static bool WithholdsCheckText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
+        (problem.Reason == "checkFailed"
+            || problem.Errors.Any(e => e.Code == "checkFailed")
+            || problem.Extensions?["cause"] is JsonObject cause && (string?)cause["reason"] == "checkFailed")
+        && (!actor.ReadsContent || (actor.WithholdsPersonalData && (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData))));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];

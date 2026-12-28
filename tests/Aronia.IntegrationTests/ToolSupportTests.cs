@@ -1,8 +1,11 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.Identity;
+using Aronia.Json;
+using Aronia.Mcp;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Search;
@@ -124,6 +127,42 @@ public sealed class ToolSupportTests
         await host.Services.GetRequiredService<OperationExecutor>().ExecuteAsync(new Announce { Word = word },
             new ExecutionOptions(Actor.ForCode("test.announcer", access)), ct);
         Assert.Equal(3, Announced());
+    }
+
+    [Fact]
+    public async Task An_mcp_tool_error_keeps_a_publish_checks_error_title()
+    {
+        const string leak = "kari@example.org";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>().AddMcp();
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Author, LeakyAuthorCheck>();
+        });
+        var probe = host.Services.GetRequiredService<CheckProbe>();
+        var author = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author",
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["fields"] = new JsonObject { ["name"] = "Kari", ["bio"] = "Writes about bikes.", ["email"] = leak },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{author}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "MCP check");
+        (await Cs.PatchAsync(host, author, changeset, new JsonObject { ["name"] = "Kari N" })).Expect(HttpStatusCode.OK);
+        probe.Reject = true;
+        var toolset = host.Services.GetRequiredService<McpToolset>();
+        var arguments = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+            new JsonObject { ["changeset"] = changeset, ["dryRun"] = true }.ToJsonString())!;
+        var result = await toolset.CallAsync(host.Actor, null!, "publish_changeset", arguments, TestContext.Current.CancellationToken);
+        Assert.True(result.IsError);
+        var text = Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(Assert.Single(result.Content)).Text;
+        var error = JsonNode.Parse(text)!["error"]!;
+        Assert.Equal("checkFailed", (string?)error["reason"]);
+        var item = Assert.Single(error["errors"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal($"Bad email {leak}", (string?)item["message"]);
+        Assert.Equal($"Bad email {leak}", (string?)item["title"]!["en"]);
+        Assert.Equal($"Dårlig e-post {leak}", (string?)item["title"]!["nb"]);
     }
 
     [Fact]

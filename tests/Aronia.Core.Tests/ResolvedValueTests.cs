@@ -163,4 +163,30 @@ public sealed class ResolvedValueTests
             Assert.Null(FieldJson.RequiredReference(FieldJson.ToRef<Person>([], "x"), "x"));
         }
     }
+
+    private enum RemovedStatus
+    {
+        Draft,
+        Live,
+    }
+
+    [Fact]
+    public void A_check_reads_a_removed_list_member_as_the_default_while_computed_values_leave_it_out()
+    {
+        static RemovedStatus Parse(JsonNode node) => node.GetValue<string>() switch
+        {
+            "draft" => RemovedStatus.Draft,
+            "live" => RemovedStatus.Live,
+            _ => throw new JsonException(),
+        };
+        var fields = new JsonObject { ["history"] = new JsonArray("gone", "draft") };
+        using (FieldJson.Lenient(removedMembers: true, defaultRemovedInLists: true))
+        {
+            Assert.Equal([RemovedStatus.Draft, RemovedStatus.Draft], FieldJson.ToList(fields, "history", Parse));
+        }
+        using (FieldJson.Lenient(removedMembers: true))
+        {
+            Assert.Equal([RemovedStatus.Draft], FieldJson.ToList(fields, "history", Parse));
+        }
+    }
 }

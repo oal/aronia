@@ -492,12 +492,12 @@ comes due. So scheduled changesets count as part of the **future published state
   ([09](09-security.md#grant-limits-m21)). Taking it off the schedule and rejecting it ask only that
   the actor's grants reach every entry: they stop a publish, so nobody needs `content.delete` everywhere to hold back a delete.
 - A due changeset is validated again when it runs, under the publish lock. It runs as the actor who scheduled it,
-  and that actor's publish rights are checked again at that time. As built (M8-B2), the stored actor itself is checked
-  again too (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was
+  and that actor's publish rights are checked again at that time. The stored actor itself is checked again too
+  (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was
   revoked can't act, so the changeset fails when due (`changeset.failed`, `unauthenticated`/`tokenRevoked`) instead of
-  publishing; their rights are read from their grants now, narrowed by the scopes they scheduled with.
-- Some failures can't be prevented this way: a schema change, the scheduling actor losing their rights, or a
-  database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
+  publishing; their rights now come from their grants, narrowed by the scheduled scopes.
+- Some failures can't be prevented: a schema change, the scheduler losing their rights, a check that passes
+  when scheduled but fails when due, or a database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
   (which webhooks can deliver), and keeps its drafts, so it can be fixed and scheduled again. **Overlapping scheduled
   changesets on the same entry** also fail the second this way: an approval binds to the entry's published base version
   as well as its draft, so the earlier publish makes the later changeset's approval stale (`approvalStale`); unschedule

@@ -202,8 +202,11 @@ public sealed class WithheldProblemTests
 
         var shown = EntryLoader.Withhold(Withholding, Schema, problem);
         Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
-        Assert.Null(shown.Errors[0].Title);
-        Assert.Contains("withheld", shown.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("/entry", shown.Errors[0].Pointer);
+        Assert.Equal(EntryLoader.WithheldText, shown.Errors[0].Message);
+        Assert.Equal(new LocalizedText(EntryLoader.WithheldText), shown.Errors[0].Title);
+        Assert.Null(shown.Detail);
+        Assert.Null(shown.Hint);
 
         var kept = EntryLoader.Withhold(Reader, Schema, problem);
         Assert.Equal("Bioen: Kari Nordmann", kept.Errors[0].Title?.Nb);

@@ -514,7 +514,8 @@ internal static class ChangesetPublishing
                 ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason },
             });
         // It repeats the problem, so who may read it is the problem's too.
-        return problem.EntrySite is { } site ? Routing.InSite(site, refusal) : refusal;
+        var repeated = new ProblemException(refusal.Problem with { EntryType = problem.EntryType, EntrySite = problem.EntrySite }) { Entry = refusal.Entry };
+        return problem.EntrySite is { } site ? Routing.InSite(site, repeated) : repeated;
     }
 
     /// <summary>

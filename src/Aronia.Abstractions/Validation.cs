@@ -4,10 +4,12 @@ namespace Aronia;
 
 /// <summary>
 /// A publish check for a content type <typeparamref name="T"/> (docs/spec/04-schema.md#validation), registered with
-/// <c>cms.AddValidator&lt;TEntry, TValidator&gt;()</c>. It runs synchronously, without a database session, once for each
+/// <c>cms.AddValidator&lt;TEntry, TValidator&gt;()</c>. It runs synchronously in the publish's transaction, under the
+/// publish lock and without a database session, so keep it quick and make no network calls. It runs once for each
 /// language the publish makes live (or once for a type without variants, with a null
-/// <see cref="ValidationContext.Locale"/>), after the core's own checks of the entry have passed. A check that throws
-/// refuses the publish with an internal problem.
+/// <see cref="ValidationContext.Locale"/>), after the core's own checks of the entry have passed. A required field with
+/// no value (content published before the field became required) reads as null, or a value type's default, in a member
+/// that isn't nullable; a check that throws refuses the publish with an internal problem.
 /// </summary>
 /// <typeparam name="T">The entry type, or an interface it has.</typeparam>
 public interface IValidator<T> where T : class
@@ -75,8 +77,4 @@ public sealed record LocalizedText
 
     /// <summary>A text written in one language only, used as it is for both.</summary>
     public static implicit operator LocalizedText(string text) => new(text);
-
-    /// <summary>The text for a language: Norwegian for <c>nb</c>, <c>no</c> and <c>nn</c> (any region), English for the rest.</summary>
-    public string In(string? language) =>
-        language is not null && language.Split('-')[0].ToLowerInvariant() is "nb" or "no" or "nn" ? Nb : En;
 }

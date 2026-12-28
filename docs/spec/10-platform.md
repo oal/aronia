@@ -1069,7 +1069,7 @@ public sealed class NewsletterModule : IAroniaModule
 | Extension point | Kind | Runs |
 |---|---|---|
 | Content types and field types | Model | Compile time and startup |
-| `IValidator<T>` | Synchronous, in the publish's transaction, without a database session | On publish and when a publish is validated ahead (validation, scheduling, dry runs, simulations) |
+| `IValidator<T>` | Synchronous, in the publish's transaction under the publish lock, without a database session; keep checks quick and make no network calls | On publish and when a publish is validated ahead (validation, scheduling, dry runs, simulations) |
 | `IChangesetValidator`, `IBeforeSave<T>` | Not built yet | – |
 | Operations | Through the executor | Requests |
 | Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
@@ -1110,7 +1110,8 @@ consumers come with M18-A's event handlers, and admin extensions later. What a m
 - operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
   ([08](08-agents.md#module-tools));
 - publish checks for a content type with `cms.AddValidator<TEntry, TValidator>()`
-  ([04](04-schema.md#validation)), which a site registers the same way;
+  ([04](04-schema.md#validation)), which a site registers the same way; a check runs in the publish transaction under
+  the publish lock for the database transaction's duration, so it must be quick and make no network calls;
 - event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name that follows the webhook event rule
   and avoids the core's event areas, a retention class and labels in English and Norwegian; the first version has no
   document or entry flag;

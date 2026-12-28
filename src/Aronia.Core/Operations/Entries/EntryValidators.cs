@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -34,7 +33,7 @@ internal sealed record ValidatorRegistration(Type EntryType, Type ValidatorType)
 /// The DI scope of one publish validation's checks, created only when a check actually runs and disposed at the end of
 /// the validation (also when it throws).
 /// </summary>
-internal sealed class ValidationScope(IServiceScopeFactory? scopeFactory) : IAsyncDisposable
+internal sealed class ValidationScope(IServiceScopeFactory? scopeFactory, ILogger logger) : IAsyncDisposable
 {
     private AsyncServiceScope? _scope;
 
@@ -56,7 +55,14 @@ internal sealed class ValidationScope(IServiceScopeFactory? scopeFactory) : IAsy
         if (_scope is { } scope)
         {
             _scope = null;
-            await scope.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await scope.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Disposing publish check scope failed with {Error}", ex.GetType().Name);
+            }
         }
     }
 }
@@ -134,7 +140,7 @@ internal sealed partial class EntryValidators
     }
 
     /// <summary>The scope holder of one validation; its scope is made when a check runs.</summary>
-    public ValidationScope CreateScope() => new(_scopeFactory);
+    public ValidationScope CreateScope() => new(_scopeFactory, _logger);
 
     /// <summary>
     /// Checks the entry's values in each language this publish makes live (once for a type without variants), after the
@@ -211,11 +217,13 @@ internal sealed partial class EntryValidators
             // The typed read sees the entry without retired fields and what is inside them: the core accepts such stored
             // values (they are served as they are), but the generated reader may not understand their shape.
             var readFields = (JsonObject)fields.DeepClone();
-            StripRetired(type.Schema!, type, readFields);
+            RetiredFields.Strip(type.Schema!, type, readFields);
             object value;
             try
             {
-                using (FieldJson.Lenient(removedMembers: true))
+                // Unlike computed values and migrations, checks keep list positions: a removed enum member reads as
+                // the item's default value rather than disappearing.
+                using (FieldJson.Lenient(removedMembers: true, defaultRemovedInLists: true))
                 {
                     value = check.Info.FromFields(readFields);
                 }
@@ -292,78 +300,6 @@ internal sealed partial class EntryValidators
         var detail = errors.Count == 1 && singleProblem is not null ? singleProblem.Detail ?? singleProblem.Title.En : null;
         var hint = errors.Count == 1 && singleProblem is not null ? singleProblem.Hint : null;
         throw Fail.Validation(ValidationReason.CheckFailed, "The entry can't be published", detail, hint, errors);
-    }
-
-    /// <summary>
-    /// Removes retired fields from a copy of <paramref name="values"/>, at every level: entry fields, components,
-    /// component lists, plain objects, object lists and components inside rich text.
-    /// </summary>
-    private static void StripRetired(ContentSchema schema, IFieldSet set, JsonObject values)
-    {
-        foreach (var field in set.Fields)
-        {
-            if (!values.ContainsKey(field.Key))
-            {
-                continue;
-            }
-            if (field.Retired)
-            {
-                values.Remove(field.Key);
-                continue;
-            }
-            if (values[field.Key] is { } value)
-            {
-                StripRetiredValue(schema, field, value);
-            }
-        }
-    }
-
-    private static void StripRetiredValue(ContentSchema schema, FieldSchema field, JsonNode value)
-    {
-        switch (field.Kind)
-        {
-            case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                StripRetired(schema, objectSchema, obj);
-                break;
-            case FieldKind.Objects when value is JsonArray objects && field.Object is { } itemSchema:
-                foreach (var item in objects)
-                {
-                    if (item is JsonObject entry && entry["fields"] is JsonObject fields)
-                    {
-                        StripRetired(schema, itemSchema, fields);
-                    }
-                }
-                break;
-            case FieldKind.Component when value is JsonObject component:
-                StripRetiredComponent(schema, component);
-                break;
-            case FieldKind.Components when value is JsonArray components:
-                foreach (var item in components)
-                {
-                    if (item is JsonObject component)
-                    {
-                        StripRetiredComponent(schema, component);
-                    }
-                }
-                break;
-            case FieldKind.RichText when value is JsonObject doc && field.Components.Count > 0:
-                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
-                {
-                    StripRetiredComponent(schema, attrs);
-                }
-                break;
-        }
-    }
-
-    private static void StripRetiredComponent(ContentSchema schema, JsonObject component)
-    {
-        var typeKey = component.ContainsKey("componentType") ? "componentType" : "type";
-        if (component[typeKey] is JsonValue name && name.GetValueKind() == JsonValueKind.String &&
-            schema.FindTypeOrAlias(name.GetValue<string>()) is { IsComponent: true } type &&
-            component["fields"] is JsonObject fields)
-        {
-            StripRetired(schema, type, fields);
-        }
     }
 
     private static ProblemException Internal(Guid entry, string detail) =>
