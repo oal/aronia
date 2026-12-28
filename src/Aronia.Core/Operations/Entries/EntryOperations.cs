@@ -204,6 +204,31 @@ public sealed record GetEntry : IOperation<EntryView>
     public Guid? Changeset { get; init; }
 }
 
+[Operation("entries.validate", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it.")]
+[HttpEndpoint("POST", "entries/{entry}/validate")]
+[OperationExample("Would it publish?", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Entry)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ValidateEntry : IOperation<EntryValidation>
+{
+    public required EntryRef Entry { get; init; }
+}
+
+/// <summary>
+/// What validating an entry's shared drafts found: valid (also with nothing to publish), or every problem publishing them would
+/// raise, collected as <see cref="Changesets.ChangesetValidation"/> is: <see cref="Problem"/> is the first of
+/// <see cref="Problems"/>, which stops at 100 while <see cref="ProblemCount"/> counts them all.
+/// </summary>
+public sealed record EntryValidation(bool Valid, Problem? Problem)
+{
+    /// <summary>Every problem found, in the order the validation found them (at most 100; empty when valid).</summary>
+    public IReadOnlyList<Changesets.ChangesetProblem> Problems { get; init; } = [];
+
+    /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
+    public int ProblemCount { get; init; }
+}
+
 [Operation("entries.publish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
     Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together.")]
 [HttpEndpoint("POST", "entries/{entry}/publish")]

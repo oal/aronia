@@ -105,6 +105,34 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task A_writer_who_may_not_publish_is_told_what_stops_the_writing()
+    {
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Access:Roles:writer:0"] = "content.read",
+            ["Aronia:Access:Roles:writer:1"] = "content.write",
+            ["Aronia:Access:Grants:ingrid@example.com:Roles:0"] = "writer",
+        });
+        var id = await Entries.CreateAsync(host, new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["summary"] = "Only a summary" } });
+        using var writer = host.CreateAuthoringClient(await TokenForAsync(host, "ingrid@example.com"));
+
+        (await writer.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.Forbidden);
+        var found = (await writer.PostJson($"entries/{id}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)found["valid"]!);
+        Assert.Equal(1, (int)found["problemCount"]!);
+        Assert.Equal(id, (string?)found["problems"]![0]!["entry"]);
+        Assert.Equal(["/fields/slug", "/fields/heading", "/fields/publishedOn"], found["problems"]![0]!["problem"]!["errors"]!.AsArray().Select(e => (string?)e!["pointer"]));
+
+        (await writer.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["set"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-03-01" },
+        })).Expect(HttpStatusCode.OK);
+        Assert.True((bool)(await writer.PostJson($"entries/{id}/validate")).Expect(HttpStatusCode.OK).Json["valid"]!);
+        // It only looked.
+        Assert.Null((await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["publishedAt"]);
+    }
+
+    [Fact]
     public async Task A_singleton_of_a_site_the_actor_does_not_read_answers_as_a_missing_one()
     {
         await using var host = await StartAsync();

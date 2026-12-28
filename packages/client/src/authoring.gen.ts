@@ -5067,6 +5067,59 @@ export interface EntriesUpdateResult {
   dryRun: boolean;
 }
 
+export interface EntriesValidateInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+}
+
+export interface EntriesValidateResult {
+  valid: boolean;
+  problem: {
+    code: JsonValue;
+    reason?: string | null;
+    title: string;
+    detail?: string | null;
+    hint?: string | null;
+    fix?: {
+      operation: string;
+      input: { [key: string]: JsonValue };
+    } | null;
+    errors?: ({
+      pointer: string;
+      code: string;
+      message: string;
+      entry?: string | null;
+      locale?: string | null;
+      target?: string | null;
+    })[];
+    extensions?: { [key: string]: JsonValue } | null;
+  } | null;
+  problems?: ({
+    entry: string | null;
+    problem: {
+      code: JsonValue;
+      reason?: string | null;
+      title: string;
+      detail?: string | null;
+      hint?: string | null;
+      fix?: {
+        operation: string;
+        input: { [key: string]: JsonValue };
+      } | null;
+      errors?: ({
+        pointer: string;
+        code: string;
+        message: string;
+        entry?: string | null;
+        locale?: string | null;
+        target?: string | null;
+      })[];
+      extensions?: { [key: string]: JsonValue } | null;
+    };
+  })[];
+  problemCount?: number;
+}
+
 export interface EntriesVersionsInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
@@ -7865,6 +7918,8 @@ export interface AuthoringOperations {
   "entries.unpublish": { input: EntriesUnpublishInput; result: EntriesUnpublishResult };
   /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. */
   "entries.update": { input: EntriesUpdateInput; result: EntriesUpdateResult };
+  /** Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it. */
+  "entries.validate": { input: EntriesValidateInput; result: EntriesValidateResult };
   /** List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion. */
   "entries.versions": { input: EntriesVersionsInput; result: EntriesVersionsResult };
   /** List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out. */
@@ -8072,6 +8127,7 @@ export const AUTHORING_ROUTES = {
   "entries.singleton": { method: "GET", path: "singletons/{type}", params: ["type"], status: 200, dryRun: false, file: false },
   "entries.unpublish": { method: "POST", path: "entries/{entry}/unpublish", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.update": { method: "PATCH", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: true, file: false },
+  "entries.validate": { method: "POST", path: "entries/{entry}/validate", params: ["entry"], status: 200, dryRun: false, file: false },
   "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false },
   "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false },
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
