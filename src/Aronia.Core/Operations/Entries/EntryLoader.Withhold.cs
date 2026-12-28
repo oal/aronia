@@ -106,6 +106,7 @@ internal static partial class EntryLoader
             },
             ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(actor, schema, null, published.Warnings) },
             ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(actor, schema, null, scheduled.Warnings) },
+            ChangesetUpdateScheduledResult updated => updated with { Changeset = Changeset(updated.Changeset), Warnings = WithholdWarnings(actor, schema, null, updated.Warnings) },
             PlanApplyResult plan => plan with
             {
                 Run = plan.Run is { } run ? Run(run) : null,
