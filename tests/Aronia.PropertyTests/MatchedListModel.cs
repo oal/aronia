@@ -610,7 +610,7 @@ internal sealed class MatchedModel
         {
             writerLost = [.. writerLost.Union(ChangedTexts(writerBefore, writerAfter))];
         }
-        if (writerLost.Count > 0)
+        if (writerLost.Count > 0 && (!command.Changeset || writerHadDraft))
         {
             outcome.Lost.Add(new LostTexts(command.Changeset, command.Locale, writerLost));
         }
@@ -629,7 +629,7 @@ internal sealed class MatchedModel
             UpdateDraft(command.Changeset, locale, after);
             Stamps(command.Changeset, locale)["inputs"] = stamp;
             var allLost = hadDraft ? [.. lost.Union(ChangedTexts(before, after))] : lost;
-            if (allLost.Count > 0)
+            if (allLost.Count > 0 && (!command.Changeset || hadDraft))
             {
                 outcome.Lost.Add(new LostTexts(command.Changeset, locale, allLost));
             }
