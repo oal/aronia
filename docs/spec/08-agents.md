@@ -1300,14 +1300,14 @@ twice), and a write's result names the entry it wrote (`entry: { id, type, local
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
 (`[Description]`, and `[AllowedValues]` as an `enum`): `update_entry` documents its `set` paths, its `ops` (`insert`,
 `move`, `remove`) and `$markdown` with directives. `get_entry`'s `select` and the CLI's `--select` pick fields on the client: the Authoring
-API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
-`[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
-per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
-yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
-approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
-project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
-alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
+API reads whole entries. The catalog's `[McpTool]` gives both servers `get_history`, `get_version` and `restore_version`
+(`entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's per-client
+changeset unless told otherwise), `search` (`entries.search`: full text over the agent's view, drafts included),
+`diff_versions` (`entries.diff`) and `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
+yet: `resolve_url`, `view_media`, resources, MCP tasks and upload from a URL. For `request_review` (above), `aronia mcp` opens the
+approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL. `upload_asset` takes a file from the
+project folder by the file-reference rule: uploaded unless the host has it, then an asset entry created with its
+alt text in the agent's target, returned with its blob. Server instructions are the
 rules below plus the actor, the environment and what its token may do. The version warning and the
 warnings about the connection known when the server starts come once in the `initialize` instructions.
 
