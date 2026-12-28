@@ -45,6 +45,7 @@ import { EarlierVersion } from "./versions/EarlierVersion.js";
 import { useEarlier } from "./versions/useEarlier.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
+import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
@@ -723,19 +724,19 @@ function Editor({
   });
   useEffect(() => onDecided(), [decisionKey, onDecided]);
   /** Goes to a field after a press, unless the one open over the page asks: the drawer is drawn first, so the focus lands in the same turn. */
-  const goToField = (path: string) => {
+  const goToField = (path: string, caret?: CaretPlace) => {
     if (!mayLeaveField()) return;
     flushSync(() => {
       setOpenField(null);
       closeEarlier();
       if (!formOnStage) drawer.show("fields");
     });
-    revealPath(path);
+    revealPath(path, caret);
   };
   /** Whether a path has rows of its own here (not a hidden field's, or a shared component's). */
   const nameable = (path: string) => placeField(model, type, (at) => session.valueAt(at), path, fieldWords(model, t)) !== null;
   /** Opens a field over the page beside its region, in place of the one open. */
-  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null }));
+  const openOver = (focus: FocusRequest) => setOpenField((before) => ({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, switched: before !== null, press: { caret: focus.caret } }));
   /** The person goes on elsewhere (the drawer, a dialog): the open field closes first, unless it asks. */
   const leaveField = (go: () => void) => {
     if (!mayLeaveField()) return;
@@ -779,17 +780,22 @@ function Editor({
     if (mode === "browse") return;
     const own = focus.entry === target.entry;
     const here = own && (!type.localized || target.locale === null || focus.locale === target.locale);
-    // The one open: a press on its own region changes nothing.
-    if (field !== null && here && focus.path === field.region.path) return;
+    // The one open: a press on its own region puts the keyboard back in it, which the page took with the press.
+    if (field !== null && here && focus.path === field.region.path) {
+      setOpenField((open) => (open?.region.path === focus.path ? { ...open, press: { caret: focus.caret } } : open));
+      return;
+    }
     if (!mayLeaveField()) return;
     led.current = null;
     setElsewhere(own ? null : focus);
-    awaitSecondPress(channel.element, focus.rect ?? null);
+    awaitSecondPress(channel.element, focus.rect ?? null, () =>
+      setOpenField((open) => (open?.press?.caret && open.region.path === focus.path ? { ...open, press: { caret: { ...open.press.caret, select: true } } } : open)),
+    );
     if (!here) {
       setOpenField(null);
       if (own) editThere(focus);
     } else if (channel.has("open") && !fieldsBeside && nameable(focus.path)) openOver(focus);
-    else goToField(focus.path);
+    else goToField(focus.path, focus.caret);
   });
   /** The entry a region belongs to, in Edit, with the region's field open over the page. */
   const editThere = (focus: FocusRequest) => {

@@ -22,6 +22,7 @@
 // and draws no overlay: a picture of the page. `aronia:browse` from the admin (the `browse` feature) turns the regions off
 // while a person only looks around: the page answers a click as the site does, and nothing is outlined under the pointer.
 
+import { placeAt, type CaretPlace } from "./caret.js";
 import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
 import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
@@ -326,6 +327,9 @@ export const STATIC_FEATURES: readonly string[] = ["compare", "static"];
 /** The person's own gestures in a frame, after which its scrolling is theirs for a moment (M24). */
 const GESTURES = ["wheel", "touchstart", "touchmove", "keydown", "pointerdown"] as const;
 
+/** How long the admin waits for a second click before it opens a field the page can edit. */
+const TYPED_AT_ONCE_MS = 500;
+
 /** Where a region is, in the pixels of the page's own viewport. */
 export interface RegionRect {
   x: number;
@@ -345,6 +349,8 @@ export interface FocusMessage {
   rect?: RegionRect | null;
   /** With `open` in `aronia:fields` (M23): the person asked for the field (a double-click, Enter, Alt-click). */
   open?: true;
+  /** Where in the region's text the person clicked, for the caret in the field. */
+  caret?: CaretPlace;
 }
 
 /** Admin to preview (M23): the region whose field is open over the page (its place is sent as it moves), or null for none. */
@@ -826,7 +832,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         hoveredLink = tapped = null;
         drawLinkHint();
       }
-      if (event.detail <= 1 || event.altKey) postFocus(ref, regionAt(event.target as Element, event), event.altKey);
+      // A third click's press took the keyboard back to the page: the field gets it again, with the word.
+      const region = regionAt(event.target as Element, event);
+      if (event.detail <= 1 || event.altKey) postFocus(ref, region, event.altKey, event);
+      else if (event.detail > 2 && opened !== null) postFocus(ref, region, true, event);
+      clicked = event.detail <= 1 && !event.altKey && editTargetAt(event.target as Element, event) !== null ? { event, until: event.timeStamp + TYPED_AT_ONCE_MS } : null;
       if (link !== null && link === tapped) {
         drawLinkHint();
         announce(linkHint.textContent);
@@ -920,16 +930,19 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const box = element.getBoundingClientRect();
     return marks.at(element, box.left + box.width / 2, box.top + box.height / 2);
   };
-  const postFocus = (ref: Ref, region: Element | MarkRegion | null, open: boolean) => {
+  /** `at`: the click it comes from, for where in the text it was. */
+  const postFocus = (ref: Ref, region: Element | MarkRegion | null, open: boolean, at?: MouseEvent) => {
     const opens = fields?.open !== undefined;
     if (opens && region !== null) {
       meant = { ref, region };
       meantIn = win.innerHeight;
     }
+    const caret = at === undefined || region === null ? null : placeAt(isMark(region) ? region.element : region, at.clientX, at.clientY, at.detail > 1);
     const message: FocusMessage = {
       type: "aronia:focus",
       version: PREVIEW_PROTOCOL_VERSION,
       ...ref,
+      ...(caret === null ? {} : { caret }),
       ...(opens ? { rect: region === null ? null : rectOf(region) } : {}),
       ...(opens && open ? { open: true } : {}),
     };
@@ -969,7 +982,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const region = regionAt(element, event);
     const ref = region === null ? null : isMark(region) ? region.ref : parseEditableRef(region.getAttribute("data-aronia"));
     if (!ref) return false;
-    postFocus(ref, region, true);
+    postFocus(ref, region, true, event);
     return true;
   };
   /**
@@ -1009,7 +1022,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       target,
       messages: fields?.messages ?? {},
       announce,
-      ...(event ? { point: { x: event.clientX, y: event.clientY } } : {}),
+      ...(event ? { point: { x: event.clientX, y: event.clientY, select: event.detail > 1 } } : {}),
       post: (phase, value) => {
         const message: EditMessage = { type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: target.ref.entry, locale: target.ref.locale, path: target.ref.path, value, phase };
         win.parent.postMessage(message, adminOrigin!);
@@ -1051,6 +1064,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       event.preventDefault();
       event.stopPropagation();
     }
+  };
+  // Typing right after a click on a field the page can edit: the admin still waits for a second click, so the field is edited
+  // in place from where the click was, and the key pressed goes into it.
+  let clicked: { event: MouseEvent; until: number } | null = null;
+  const onTypedAtOnce = (event: KeyboardEvent) => {
+    const from = clicked;
+    if (from === null || event.key === "Shift") return;
+    clicked = null;
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.timeStamp > from.until || opened !== null) return;
+    if (from.event.target instanceof Element && from.event.target.isConnected) startEdit(from.event.target, from.event);
   };
   // Enter on a region with keyboard focus edits it in place; on a link it follows the link, as on the site (M17-C3).
   // Alt+Enter focuses the field of the region with keyboard focus (a link included) in the form.
@@ -1684,6 +1707,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   doc.addEventListener("mousedown", onPressed, true);
   doc.addEventListener("click", onClick, true);
   doc.addEventListener("dblclick", onDoubleClick, true);
+  doc.addEventListener("keydown", onTypedAtOnce, true);
   doc.addEventListener("keydown", onEnterKey, true);
   doc.addEventListener("mousemove", onPointerMove, true);
   doc.addEventListener("mouseout", onPointerOut, true);
@@ -1713,6 +1737,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     doc.removeEventListener("mousedown", onPressed, true);
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("dblclick", onDoubleClick, true);
+    doc.removeEventListener("keydown", onTypedAtOnce, true);
     doc.removeEventListener("keydown", onEnterKey, true);
     doc.removeEventListener("mousemove", onPointerMove, true);
     doc.removeEventListener("mouseout", onPointerOut, true);
