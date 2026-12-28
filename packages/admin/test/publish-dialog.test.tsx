@@ -281,6 +281,36 @@ describe("what an entry refers to that isn't on the site", () => {
     expect(await checked(dialog, "ridge.jpg")).toBe(true);
   });
 
+  it("the picture is ticked when it is known who the person is, however late that comes", async () => {
+    let known: () => void = () => undefined;
+    const late = new Promise<void>((done) => (known = done));
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, held: (call) => (pathOf(call) === "/access" ? late : undefined) }));
+    await ready(dialog, HERE);
+    await within(dialog).findByRole("checkbox", { name: "ridge.jpg" });
+    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+    known();
+    await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
+    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+  });
+
+  it.each([1, 3])("the picture isn't ticked again by an answer that comes after the person unticked it (pressed %i times)", async (times) => {
+    let known: () => void = () => undefined;
+    const late = new Promise<void>((done) => (known = done));
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE], [MINE]: [PICTURE] }, held: (call) => (pathOf(call) === "/access" ? late : undefined) }));
+    await ready(dialog, HERE);
+    // Ticked and unticked again: the last word is the person's.
+    for (let i = 0; i < times + 1; i++) fireEvent.click(await box(dialog, "ridge.jpg"));
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+    known();
+    await new Promise((done) => setTimeout(done, 300));
+    await ready(dialog, HERE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+    // Nor by another entry that needs it.
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await ready(dialog, MINE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+  });
+
   it("without the picture, says what will be missing before the button, when it is scheduled too", async () => {
     const fake = host({ rows: with_(picture), absent: { [HERE]: [PICTURE] } });
     const dialog = await open(fake);

@@ -129,7 +129,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var command = program[step];
                 try
                 {
+                    var before = model.Clone();
                     await ExecuteAsync(command, model, entries, changesets);
+                    CheckNothingLost(command, before, model);
                     await CompareAsync(model, entries, changesets);
                     await SettleRevisionsAsync(entries, worker: command is Tick);
                     await invariants.CheckAsync();
@@ -248,6 +250,23 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         if (answer is not null && (bool)answer["unchanged"]! == model.Saved)
         {
             throw new PropertyFailure($"{command} answered unchanged: {answer["unchanged"]}; the model says it {(model.Saved ? "saves" : "doesn't save")} a draft.");
+        }
+    }
+
+    /// <summary>
+    /// What nobody chose to give up is still there: a value kept in conflict goes only by deciding it or throwing its draft or changeset
+    /// away, and everything a changeset had of an entry moved out of it is a value of the shared draft, or kept in conflict there.
+    /// </summary>
+    private static void CheckNothingLost(Command command, NoteModel before, NoteModel after)
+    {
+        if (command is not (ResolveAll or Discard or AbandonChangeset) && before.KeptValues().Except(after.KeptValues()).ToList() is { Count: > 0 } gone)
+        {
+            throw new PropertyFailure($"{command} lost what was kept in conflict: {string.Join(", ", gone)}.");
+        }
+        if (command is MoveOut m && before.Written(m.Entry, m.Slot).Where(w => !after.Written(m.Entry, m.Slot).Contains(w) && !after.Written(m.Entry, null).Contains(w)
+            && after.View(m.Entry, w.Part, null)[w.Field] != w.Value).ToList() is { Count: > 0 } lost)
+        {
+            throw new PropertyFailure($"{command} lost what the changeset had: {string.Join(", ", lost)}.");
         }
     }
 
@@ -1162,8 +1181,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     {
         var row = await QueryAsync(
             "SELECT conflicts FROM aronia.drafts WHERE entry_id = $1 AND locale = $2 AND changeset_id IS NOT DISTINCT FROM $3", entry, locale, changeset);
-        var actual = row is null ? [] : JsonNode.Parse(row)!.AsArray().Select(m => (string)m!["field"]!).Order(StringComparer.Ordinal).ToList();
-        var wanted = expected?.Conflicts.Order(StringComparer.Ordinal).ToList() ?? [];
+        var actual = row is null ? [] : JsonNode.Parse(row)!.AsArray().Select(m => (string)m!["field"]! is var field && m["changeset"] is not null
+            ? $"{field}: {(field == "sections" ? SectionKeys(m["theirs"]) : (string?)m["theirs"]) ?? "null"}" : field).Order(StringComparer.Ordinal).ToList();
+        var wanted = expected is null ? [] : expected.FromPublish.Concat(expected.Theirs.Select(t => $"{t.Key}: {t.Value ?? "null"}")).Order(StringComparer.Ordinal).ToList();
         if (!actual.SequenceEqual(wanted))
         {
             throw new PropertyFailure($"The {what} has conflicts [{string.Join(", ", actual)}]; the model says [{string.Join(", ", wanted)}].");

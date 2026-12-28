@@ -842,8 +842,8 @@ internal static class Publisher
         }
         var names = conflicts.Select(c => $"'{(string?)c.Marker["field"]}'" + (c.Part.IsInvariant ? "" : $" ({c.Part.Locale})")).Distinct().ToList();
         throw Fail.Conflict(ConflictReason.FieldConflict,
-            $"{string.Join(", ", names)} of '{entryId}' changed in published content since the draft changed {(names.Count == 1 ? "it" : "them")}, to a different value.",
-            "Resolve each conflict (drafts.resolveConflicts: keep yours, take the published value, or set a new one), then publish again.",
+            $"{string.Join(", ", names)} of '{entryId}' changed in published content, or in a changeset the entry was moved out of, to a different value than the draft's.",
+            "Resolve each conflict (drafts.resolveConflicts: keep yours, take the other value, or set a new one), then publish again.",
             [.. conflicts.Select(c => new ProblemError("/fields/" + (string?)c.Marker["field"], "fieldConflict", "Changed on both sides")
             {
                 Entry = entryId,
@@ -1527,7 +1527,7 @@ internal static class Publisher
         var schema = part.Schema;
         draft = EntryLoader.WithCurrentKeys(schema.Type, draft);
         var outcome = Conflicts.Rebase(schema, schema.Upgrade(draft.Data), draft.ChangedFields, draft.Bases, draft.Conflicts, oldBase, newBase, versionId, ctx.Now);
-        if (outcome.Dropped.Count == 0 && outcome.Conflicted.Count == 0 && outcome.ViewChanged.Count == 0)
+        if (outcome.Dropped.Count == 0 && outcome.Conflicted.Count == 0 && outcome.ViewChanged.Count == 0 && JsonNode.DeepEquals(outcome.Conflicts, draft.Conflicts))
         {
             // Nothing to rebase, but a shared draft that changes nothing goes as it does after a rebase (an unpublish left
             // one so publishing again brings the part back; once a changeset published it again, it is spent). Its view is

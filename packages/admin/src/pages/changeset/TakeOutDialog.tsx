@@ -81,7 +81,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
       async (checked) => {
         if (!live.current) return;
         setStage(checked);
-        if (checked.kind === "ready" && checked.needs.length > 0) setEdits(null);
+        if (checked.kind === "ready" && checked.needs.length + checked.undecided.length > 0) setEdits(null);
         // The page showed something older.
         if (checked.kind === "blocked" && checked.view.version !== view.version) await refreshAfterChange(client, view.id);
       },
@@ -115,7 +115,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
     );
     onClose();
   };
-  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean } = {}) => {
+  const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean } = {}) => {
     const removing = options.removing ?? true;
     setStage({ kind: "running", ready, step: null, removing });
     await settle(ready, await work.run({ ...options, edits: edits ?? "keep", onStep: (step) => setStage({ kind: "running", ready, step, removing }) }));
@@ -225,7 +225,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
               entry={ready.entry}
               value={edits}
               onChange={setEdits}
-              keepStopped={ready.needs.length > 0 ? t("takeOut.blocked.needs", { names: names(ready.needs) }) : null}
+              keepStopped={ready.needs.length > 0 ? t("takeOut.blocked.needs", { names: names(ready.needs) }) : ready.undecided.length > 0 ? t("takeOut.blocked.marker", { fields: i18n.list(labels(ready, ready.undecided)) }) : null}
               discardStopped={ready.entry.created && ready.usedBy.length > 0 ? t("takeOut.blocked.referenced", { names: names(ready.usedBy) }) : null}
             />
           ) : null}
@@ -317,13 +317,14 @@ function WhereItStopped({ at, entry, kept, name, changeset, inZone }: { at: Stop
           </ul>
         </>
       ) : null}
+      {at.why === "widens" ? <p data-testid="take-out-widens">{t("takeOut.widens", { title: name })}</p> : null}
       {at.why === "lapse" ? <LapseNotice lapse={at.lapse} /> : null}
     </>
   );
 }
 
 /** What can be done from where it stopped. The first is what brings it back on a schedule, or to who can. */
-function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, onRun }: { at: Stopped; entry: string; loose: boolean; dueAt: string; mayRequestReview: boolean; onClose: () => void; onNext: (dialog: "requestReview" | "schedule") => void; onRun: (options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean }) => void }) {
+function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, onRun }: { at: Stopped; entry: string; loose: boolean; dueAt: string; mayRequestReview: boolean; onClose: () => void; onNext: (dialog: "requestReview" | "schedule") => void; onRun: (options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean }) => void }) {
   const { t } = useI18n();
   const away = (
     <Button onPress={onClose} data-testid="take-out-leave">
@@ -362,7 +363,7 @@ function WaysOn({ at, entry, loose, dueAt, mayRequestReview, onClose, onNext, on
     ) : null;
   } else {
     on = (
-      <Button variant="primary" onPress={() => onRun({ despiteLease: at.why === "leased", despiteLapse: at.why === "lapse" })} data-testid="take-out-go-on">
+      <Button variant="primary" onPress={() => onRun({ despiteLease: at.why === "leased" || at.why === "widens", despiteLapse: at.why === "lapse", despiteWidening: at.why === "widens" })} data-testid="take-out-go-on">
         {t(still ? "takeOut.goOn" : "takeOut.scheduleAgain")}
       </Button>
     );

@@ -9,6 +9,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { dryRunOutdated } from "../../api.js";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -16,6 +17,7 @@ import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
+import { dryRun } from "../../editor/publish/sharedMove.js";
 import { EditsGoChoice, NotAsItIsNotice, notAsItIs, type EditsGo } from "./EditsGo.js";
 import { useFormModel } from "./PublishProblems.js";
 
@@ -80,7 +82,9 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
   const client = useQueryClient();
   const model = useFormModel();
   const [edits, setEdits] = useState<EditsGo>("keep");
-  const [checked, setChecked] = useState<AuthoringResult<"changesets.removeEntry"> | null>(null);
+  const [checked, setChecked] = useState<{ result: AuthoringResult<"changesets.removeEntry">; token: string | null } | null>(null);
+  // Counts the checks: one more when what the last one showed is out of date.
+  const [round, setRound] = useState(0);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -100,10 +104,9 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
     let live = true;
     setChecked(null);
     setError(null);
-    api
-      .call("changesets.removeEntry", input(entry), { dryRun: true })
-      .then((result) => {
-        if (live) setChecked(result);
+    dryRun((options) => api.call("changesets.removeEntry", input(entry), options))
+      .then((dry) => {
+        if (live) setChecked(dry);
       })
       .catch((err: unknown) => {
         if (live) setError(err);
@@ -111,23 +114,23 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
     return () => {
       live = false;
     };
-  }, [entry?.id, edits]);
+  }, [entry?.id, edits, round]);
   const remove = () => {
     if (entry === null) return;
     setBusy(true);
     setError(null);
     api
-      .call("changesets.removeEntry", input(entry))
+      .call("changesets.removeEntry", input(entry), checked?.token ? { confirmToken: checked.token } : {})
       .then(async () => {
         await refreshAfterChange(client, view.id);
         onClose();
       })
-      .catch((err: unknown) => setError(err))
+      .catch((err: unknown) => (dryRunOutdated(err) ? setRound((n) => n + 1) : setError(err)))
       .finally(() => setBusy(false));
   };
   const children = namedInRefusal(error, view);
-  const said = notAsItIs(checked?.warnings);
-  const leased = (checked?.warnings ?? []).filter((w) => w.code === "leasedBy");
+  const said = notAsItIs(checked?.result.warnings);
+  const leased = (checked?.result.warnings ?? []).filter((w) => w.code === "leasedBy");
   const removeFirst = (held: Held) => {
     turned.current = true;
     onRemoveInstead(held);
@@ -144,6 +147,11 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
               <div className="dialog-body">
                 <EditsGoChoice entry={entry} value={edits} onChange={setEdits} isDisabled={busy} />
                 <NotAsItIsNotice leftOut={said.leftOut} fields={said.fields.map((key) => labelOf(model, entry.type, key, builtInLabel(t)))} />
+                {checked?.token ? (
+                  <Notice tone="warning" testId="remove-entry-widens">
+                    <p>{t("takeOut.widens", { title: entry.title ?? t("entry.untitled") })}</p>
+                  </Notice>
+                ) : null}
                 {leased.length > 0 ? (
                   <Notice tone="warning" testId="remove-entry-leased">
                     <p>{t("csEntries.removeLeased")}</p>

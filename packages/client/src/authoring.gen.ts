@@ -7933,7 +7933,7 @@ export interface AuthoringOperations {
   "drafts.list": { input: DraftsListInput; result: DraftsListResult };
   /** Give up an edit lease the caller holds (a form closing). A lease someone else holds is left alone (released: false). */
   "drafts.releaseLease": { input: DraftsReleaseLeaseInput; result: DraftsReleaseLeaseResult };
-  /** Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value. */
+  /** Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language. */
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };

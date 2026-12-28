@@ -1,6 +1,7 @@
 // Covers: EditsGo.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
+import { expect, within } from "storybook/test";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, changesetView, ids, inHours } from "../../../testing/fixtures.js";
@@ -24,6 +25,8 @@ function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?:
     const url = new URL(call.path, "https://cms.example.com");
     const dry = url.searchParams.get("dryRun") === "true";
     const at = url.pathname.split(`/changesets/${changesets.summer}`)[1];
+    if (url.pathname.endsWith(`/entries/${ids.gardenTalk}`) && call.method === "GET") return { status: 200, body: { id: ids.gardenTalk, type: "eventPage", locale: "en", sys: { title: "Garden talk in April", url: null, status: "changed", parent: null, conflicts: [] }, fields: {} } };
+    if (!options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [] } };
     if (options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [{ changeset: null, locale: "en", revision: 12, changedFields: (now["entries"] as { parts: { changedFields: string[] }[] }[]).flatMap((e) => e.parts.flatMap((p) => p.changedFields)).slice(0, 1), conflicts: 0 }] } };
     const refused = (reason: string, detail: string) => ({ status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "refused", reason, detail, hint: null } });
     if (url.pathname.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
@@ -97,10 +100,16 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const WhatWillHappen: Story = {};
+const said = (testId: string) => within(document.body).findByTestId(testId);
+
+export const WhatWillHappen: Story = {
+  play: async () => {
+    await expect((await said("take-out-steps")).children).toHaveLength(3);
+  },
+};
 
 /** The shared draft changed one of the same fields: both edits are kept, to choose between. */
-export const BothChanged: Story = { parameters: { fakeHost: steps({ both: true }) } };
+export const BothChanged: Story = { parameters: { fakeHost: steps({ both: true }) }, play: async () => void (await said("edits-not-as-is")) };
 
 /** The person chose to throw the edits away. */
 export const ThrowAway: Story = { args: { discard: true } };

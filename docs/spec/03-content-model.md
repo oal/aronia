@@ -614,13 +614,20 @@ comes due.
 - **Taking an entry out of a changeset** (`changesets.removeEntry`) throws its drafts there away, or with `move: true` moves
   them into the shared draft, as `changesets.addEntry` with `move` moves a shared draft in. The parts are merged field by
   field against what is published: a field only one side changed is taken, and one both changed to different values keeps the
-  shared draft's with a conflict marker that holds the changeset's (`fieldConflict` warning). A field whose marker in the
-  shared draft isn't resolved refuses the move. No fork point is recorded, so a field copied into the changeset
+  shared draft's with a conflict marker that holds the changeset's (`fieldConflict` warning). No fork point is recorded, so a field copied into the changeset
   and edited there counts as changed on both sides. The drafts keep their authors, and each part leaves a checkpoint.
   - An entry made in the changeset is then one in the shared draft. It can't go before what it refers to or is under there
     (`createdInChangeset`, naming them); what refers to it or is under it in the changeset may stay.
-  - An unpublished page's move and visibility go along. A published entry's move, visibility change, unpublish or delete
-    would be on the site at once, so it is dropped, with a `changeLeftOut` warning.
+  - An unpublished page's move and an unpublished entry's visibility go along. A published entry's move, wider visibility,
+    unpublish or delete would be on the site at once, so it is dropped, with a `changeLeftOut` warning. With `parts`, only
+    those drafts move and every structural change stays in the changeset.
+  - **A narrower visibility is never dropped**: where it can't go along, the move is refused (`visibilityLeftOut`).
+    Changing who may read the entry, also through its new place, asks for what `entries.setVisibility` asks for:
+    `content.visibility` where the entry is and goes, and a confirm token when more may read it.
+  - **A value kept under a changeset's marker goes away only when a person chooses.** Moves, publishes and other writes
+    carry it. A move that would need a third value for the field is refused (`fieldConflict`) and says where to choose first.
+  - A [matched list](#components) whose items would differ between languages after the move is a conflict in each language the
+    changeset changed it in, and choosing in one carries the items to the others.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
@@ -654,9 +661,10 @@ comes due.
   of shared components and size. The expanded stubs are never stored, so resolving a marker writes the plain reference.
   Every publish rebases the other drafts of each part it changes, in the same transaction: a field
   set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
+  A changeset's marker stays, and keeps its field in the draft, so a field can have both; the changeset's is resolved first.
   An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
   fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
-  version that changed it), `theirs` (take the published value; the field leaves the draft, unless the marker names a changeset, whose value it then takes) or `value` (a new value).
+  version that changed it), `theirs` (take the published value; the field leaves the draft, unless the marker names a changeset, whose value it then takes) or `value` (a new value). A choice for a matched list carries its items to the other languages.
   A patch keeps a field's marker unless the field leaves the draft.
 - **Publishing a changeset** takes the publish lock, locks the changeset, then its entries in id order (advisory
   locks, all before the first write; see [05 Storage](05-storage.md#transactions-and-concurrency)), and runs

@@ -146,7 +146,12 @@ internal static partial class EntryLoader
 
         EntryWriteResult Write(EntryWriteResult write)
         {
-            var own = WriteOne(write);
+            // A warning about one of the entries published with it goes by that entry's type (null: one whose type isn't told, so any type's).
+            var own = WriteOne(write) with
+            {
+                Warnings = [.. write.Warnings.SelectMany(w => WithholdWarnings(actor, schema,
+                    schema.FindType(w.Entry is { } about && about != write.Entry.Id ? write.With?.FirstOrDefault(e => e.Entry == about)?.Type ?? "" : write.Entry.Type), [w]))],
+            };
             return own.With is { } with
                 ? own with { With = [.. with.Select(w => Hidden(w.Type) is { } hidden ? w with { Changes = WithholdChanges(hidden, w.Changes) } : w)] }
                 : own;
@@ -159,7 +164,6 @@ internal static partial class EntryLoader
             SideEffects = WithholdChanges(hidden, write.SideEffects),
             Draft = write.Draft is { } draft ? draft with { Conflicts = WithholdMarkers(hidden, draft.Conflicts) } : null,
             Undo = write.Undo is { } undo ? WithholdUndo(actor, hidden, undo) : null,
-            Warnings = WithholdWarnings(actor, schema, schema.FindType(write.Entry.Type), write.Warnings),
         };
 
         VersionView Version(VersionView version)

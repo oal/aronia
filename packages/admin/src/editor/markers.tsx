@@ -102,7 +102,8 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
 /** Above the form while the draft has markers: how many, and that publishing waits for them. */
 export function MarkersNotice({ markers }: { markers: readonly Marker[] }) {
   const { t } = useI18n();
-  const count = markers.length;
+  // A field with two is one to decide: they are shown in turn.
+  const count = new Set(markers.map((m) => `${m.locale ?? ""}:${m.field}`)).size;
   if (count === 0) return null;
   return (
     <Notice tone="warning" testId="markers-notice" title={t(markers.some((m) => m.changeset !== null) ? "marker.summaryBoth" : "marker.summary", { count })}>

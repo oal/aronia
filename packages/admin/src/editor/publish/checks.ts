@@ -340,9 +340,10 @@ class Asker {
         const way = await wayTo(entry, ref.target, ref.locales);
         const type = (await this.#head(ref.target))?.type ?? null;
         const shared = sharedOf(drafts.get(ref.target) ?? []);
-        const by = shared.map((d) => d.updatedBy).find((actor) => actor.id !== me) ?? null;
+        // Until it is known who the person is, nobody is someone else, and nothing is ticked for them.
+        const by = me === null ? null : (shared.map((d) => d.updatedBy).find((actor) => actor.id !== me) ?? null);
         const asks = !asking && probed.some((e) => e.entry === ref.target && isRight(e));
-        const follows = way.kind === "tick" && shared.length > 0 && by === null && !asks && type !== null && this.#isMedia(type);
+        const follows = way.kind === "tick" && shared.length > 0 && me !== null && by === null && !asks && type !== null && this.#isMedia(type);
         lacks.set(entry, [...(lacks.get(entry) ?? []), { ...ref, type, way, by, asks, follows }]);
       }
     }
@@ -424,6 +425,14 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     },
     [pump],
   );
+  // Who the person is came after the first answer: asked again, since what goes along depends on it.
+  const me = access?.actor.id ?? null;
+  useEffect(() => {
+    const { question } = wanted.current;
+    if (me === null || question.entries.length === 0) return;
+    asker.current = null;
+    ask(question);
+  }, [me, ask]);
   const again = useCallback(async (question: Question) => {
     const run = (wanted.current = { question, run: wanted.current.run + 1 }).run;
     asker.current = new Asker(live.current.api, live.current.access, live.current.isMedia);

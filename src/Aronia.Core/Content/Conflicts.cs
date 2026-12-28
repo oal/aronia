@@ -59,12 +59,37 @@ public static class Conflicts
         ["at"] = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", System.Globalization.CultureInfo.InvariantCulture),
     };
 
-    /// <summary>The markers, without those on <paramref name="fields"/>.</summary>
-    public static JsonArray Without(JsonArray markers, IEnumerable<string> fields)
+    /// <summary>The fields whose marker holds a changeset's value. They stay in the draft whatever its own value is: only a person's choice ends such a conflict.</summary>
+    public static IReadOnlyList<string> Kept(JsonArray markers) => Fields([.. markers.OfType<JsonObject>().Where(m => m[FromChangeset] is not null).Select(m => m.DeepClone())]);
+
+    /// <summary>
+    /// The markers after a decision on <paramref name="field"/>, one conflict at a time: a changeset's value first, and then what was
+    /// published meanwhile, compared with the draft's value as the decision left it.
+    /// </summary>
+    public static JsonArray Decided(JsonArray markers, string field, JsonNode? mine)
     {
-        var drop = fields.ToHashSet(StringComparer.Ordinal);
-        return new JsonArray([.. markers.OfType<JsonObject>().Where(m => (string?)m["field"] is not { } f || !drop.Contains(f)).Select(m => (JsonNode)m.DeepClone())]);
+        var first = TryGetChangesetValue(markers, field, out _);
+        var left = new JsonArray();
+        foreach (var marker in markers.OfType<JsonObject>())
+        {
+            var its = (string?)marker["field"] == field;
+            if (its && (!first || marker[FromChangeset] is not null))
+            {
+                continue;
+            }
+            var copy = (JsonObject)marker.DeepClone();
+            if (its)
+            {
+                copy["mine"] = mine?.DeepClone();
+            }
+            left.Add((JsonNode)copy);
+        }
+        return left;
     }
+
+    /// <summary>The markers without the ones on <paramref name="field"/> that a publish made.</summary>
+    private static JsonArray WithoutPublished(JsonArray markers, string field) =>
+        [.. markers.OfType<JsonObject>().Where(m => (string?)m["field"] != field || m[FromChangeset] is not null).Select(m => m.DeepClone())];
 
     /// <summary>The markers on fields the draft still changes; a field that left the draft can't be in conflict.</summary>
     public static JsonArray OnlyChanged(JsonArray markers, IEnumerable<string> changed)
@@ -76,7 +101,8 @@ public static class Conflicts
     /// <summary>
     /// Rebases a draft from <paramref name="oldBase"/> to <paramref name="newBase"/> (both in the part's shape): a
     /// changed field whose new published value equals the draft's leaves the draft; one the publish changed to
-    /// something else gets a conflict marker. Fields the running schema doesn't know are carried as they are.
+    /// something else gets a conflict marker. A marker that holds a changeset's value stays, and keeps its field in the draft.
+    /// Fields the running schema doesn't know are carried as they are.
     /// </summary>
     public static RebaseOutcome Rebase(
         IFieldSet schema, JsonObject draftFields, IReadOnlyList<string> changedFields, JsonObject bases, JsonArray markers,
@@ -87,6 +113,7 @@ public static class Conflicts
         var conflicts = (JsonArray)markers.DeepClone();
         var dropped = new List<string>();
         var conflicted = new List<string>();
+        var kept = Kept(markers);
         foreach (var field in changedFields)
         {
             if (schema.FindField(field) is null)
@@ -97,15 +124,23 @@ public static class Conflicts
             }
             if (JsonNode.DeepEquals(draftFields[field], newBase[field]))
             {
-                dropped.Add(field);
-                conflicts = Without(conflicts, [field]);
+                conflicts = WithoutPublished(conflicts, field);
+                if (kept.Contains(field))
+                {
+                    changed.Add(field);
+                    newBases[field] = newVersion?.ToString();
+                }
+                else
+                {
+                    dropped.Add(field);
+                }
                 continue;
             }
             changed.Add(field);
             newBases[field] = bases[field]?.DeepClone();
             if (!JsonNode.DeepEquals(oldBase[field], newBase[field]))
             {
-                conflicts = Without(conflicts, [field]);
+                conflicts = WithoutPublished(conflicts, field);
                 conflicts.Add((JsonNode)Marker(field, bases[field], newVersion, newBase[field], draftFields[field], at));
                 conflicted.Add(field);
             }

@@ -217,6 +217,36 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect((await screen.findByTestId("compare-done")).textContent).toContain("changes of its own to Heading");
   });
 
+  it("doesn't offer to keep them where a choice between two versions waits already", async () => {
+    const marker: Json = { field: "heading", base: null, published: null, theirs: "Theirs", mine: null, at: null, locale: "en", changeset: CS };
+    const host = hostOf(world({ shared: ["heading"] }), (_, __, call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: [{ changeset: null, locale: "en", revision: 9, changedFields: ["heading"], conflicts: 1, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] } };
+      if (path.endsWith(`/entries/${E1}`)) return { status: 200, body: { id: E1, type: "article", locale: "en", sys: { title: null, url: null, status: "changed", parent: null, conflicts: [marker] }, fields: {} } };
+      return undefined;
+    });
+    const dialog = await open(host);
+    expect((await within(dialog).findByTestId("edits-keep")).textContent).toContain("Heading already has two versions to choose between");
+    expect((within(dialog).getByTestId("take-out-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(writes(host)).toEqual([]);
+  });
+
+  it("asks before more people may read the entry, also after it asked about someone's editing", async () => {
+    const w = world({ leased: true });
+    const host = hostOf(w, (step, dry, call) => {
+      if (step !== "remove") return undefined;
+      if (!dry) return call.confirmToken === "wider" ? undefined : problem(409, "needs_confirmation", "confirmTokenRequired", "Needs confirming.", "Confirm it.");
+      return { status: 200, headers: { "aronia-confirm-token": "wider" }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "leasedBy", path: null, message: "Nora is editing it." }] } };
+    });
+    const dialog = await start(host);
+    fireEvent.click(await within(dialog).findByTestId("take-out-go-on"));
+    expect((await within(dialog).findByTestId("take-out-widens")).textContent).toContain("can be read by more people");
+    expect(writes(host)).toEqual(["unschedule"]);
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+  });
+
   it("doesn't offer to keep what needs something only the changeset has, nor to throw away what others need", async () => {
     let dialog = await open(hostOf(world({ refersTo: { [E1]: E2 } })));
     const keep = await within(dialog).findByTestId("edits-keep");

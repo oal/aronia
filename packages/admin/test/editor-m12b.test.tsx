@@ -495,6 +495,29 @@ describe("conflict markers", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("asks about a changeset's edit and a published one to the same field in turn", async () => {
+    const changeset = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    const published = { field: "summary", base: null, published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T09:00:00Z", locale: "en" };
+    const h = host(
+      ((call, state) => {
+        if (pathOf(call) !== `${BASE}/entries/${ID}/conflicts`) return undefined;
+        state.sys = { conflicts: [published] };
+        state.revision++;
+        return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), resolved: ["summary"] } };
+      }),
+      (state) => {
+        state.sys = { conflicts: [changeset, published] };
+      },
+    );
+    await open(h);
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits");
+    const box = await screen.findByTestId("field-marker");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).queryByText("Published by Kari")).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(within(screen.getByTestId("field-marker")).getByText("Published by Kari")).toBeTruthy());
+  });
+
   it("shows base, published and this draft on the field, and resolves it with drafts.resolveConflicts", async () => {
     const marker = { field: "summary", base: "v-1", published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en" };
     const h = host(

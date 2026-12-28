@@ -403,7 +403,7 @@ public sealed record WhereUsed : IOperation<ReferenceList>, IValidatableOperatio
 }
 
 [Operation("drafts.resolveConflicts", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value.")]
+    Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language.")]
 [HttpEndpoint("POST", "entries/{entry}/conflicts")]
 [OperationExample("Keep mine for one field, theirs for another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "resolutions": [ { "field": "heading", "take": "mine" }, { "field": "summary", "take": "theirs" } ] }""")]
 [OperationReasons(NotFoundReason.Entry, ConflictReason.RevisionMismatch, UsageReason.BadInput, ValidationReason.FieldInvalid, RefusedReason.DraftLeased)]

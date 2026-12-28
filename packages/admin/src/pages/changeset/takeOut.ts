@@ -8,6 +8,7 @@ import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@ar
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
 import { notAsItIs, type EditsGo, type NotAsItIs } from "./EditsGo.js";
+import { readMarkers } from "../../editor/session.js";
 import { CallKeys, dryRun, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
 type View = AuthoringResult<"changesets.get">;
@@ -43,6 +44,8 @@ export interface CanGo {
   needs: Named[];
   /** What won't be in the shared draft as it is, as far as it can be read. The step's own dry run decides. */
   notAsItIs: NotAsItIs;
+  /** The fields both sides changed where one of them has a choice waiting already: the edits can't be kept before it is made. */
+  undecided: string[];
 }
 
 export type Checked = CanGo | ({ kind: "blocked" } & Blocked);
@@ -56,6 +59,8 @@ export type Why =
   | { why: "changed" }
   /** Someone is editing the entry's draft in the changeset. */
   | { why: "leased"; messages: string[] }
+  /** With its edits kept, more people may read the entry than before. */
+  | { why: "widens" }
   | { why: "lapse"; lapse: Lapse };
 
 export type Outcome =
@@ -132,16 +137,16 @@ export class TakeOut {
       const children = await this.#children(view);
       if (children.length > 0) return { kind: "blocked", why: "children", view, entries: children };
     }
-    const [needs, notAsItIs] = await Promise.all([this.#needs(view), this.#notKept(entry)]);
+    const [needs, { undecided, ...notAsItIs }] = await Promise.all([this.#needs(view), this.#notKept(entry)]);
     this.#at = view.publishAt;
     this.#version = view.version;
     this.#print = printOf(entry);
     this.#rest = restOf(view, this.#entry);
-    return { kind: "ready", view, at: view.publishAt, entry, usedBy, needs, notAsItIs };
+    return { kind: "ready", view, at: view.publishAt, entry, usedBy, needs, notAsItIs, undecided };
   }
 
   /** The three steps, from where the changeset is. `removing` false: only schedules it again, with the entry still in it. */
-  async run({ removing = true, edits = "keep", despiteLease = false, despiteLapse = false, onStep }: { removing?: boolean; edits?: EditsGo; despiteLease?: boolean; despiteLapse?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
+  async run({ removing = true, edits = "keep", despiteLease = false, despiteLapse = false, despiteWidening = false, onStep }: { removing?: boolean; edits?: EditsGo; despiteLease?: boolean; despiteLapse?: boolean; despiteWidening?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
     this.#removing = removing;
     this.#edits = edits;
     this.#error = null;
@@ -156,7 +161,7 @@ export class TakeOut {
       last = step;
       onStep?.(step);
       try {
-        const why = await this.#step(step, view, despiteLease, despiteLapse);
+        const why = await this.#step(step, view, despiteLease, despiteLapse, despiteWidening);
         if (why !== null) return { kind: "stopped", view, ...why };
       } catch (error) {
         this.#error = error;
@@ -225,7 +230,7 @@ export class TakeOut {
   }
 
   /** One step. What needs the person's word first is answered instead, with nothing written. */
-  async #step(step: TakeOutStep, view: View, despiteLease: boolean, despiteLapse: boolean): Promise<Why | null> {
+  async #step(step: TakeOutStep, view: View, despiteLease: boolean, despiteLapse: boolean, despiteWidening: boolean): Promise<Why | null> {
     if (step === "unschedule") {
       await this.#unschedule();
       return null;
@@ -238,6 +243,8 @@ export class TakeOut {
       const { result, token } = await dryRun(send);
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
       if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
+      // The core asks for a word on a removal only when more people may read the entry afterwards.
+      if (token !== null && !despiteWidening) return { why: "widens" };
       this.#notAsItIs = notAsItIs(result.warnings);
       await this.#write("changesets.removeEntry", input, token, send);
       return null;
@@ -284,13 +291,26 @@ export class TakeOut {
   }
 
   /** A published entry's structural changes, and the fields that the shared draft changes too. */
-  async #notKept(entry: Held): Promise<NotAsItIs> {
-    if (entry.created) return NOTHING;
+  async #notKept(entry: Held): Promise<NotAsItIs & { undecided: string[] }> {
+    if (entry.created) return { ...NOTHING, undecided: [] };
     const { items } = await this.#api.call("drafts.list", { entry: this.#entry });
-    const fields = entry.parts.flatMap((p) => items.filter((d) => d.changeset === null && d.locale === p.locale).flatMap((d) => p.changedFields.filter((f) => d.changedFields.includes(f))));
+    const fields: string[] = [];
+    const undecided: string[] = [];
+    for (const part of entry.parts) {
+      const shared = items.find((d) => d.changeset === null && d.locale === part.locale);
+      const both = part.changedFields.filter((f) => shared?.changedFields.includes(f));
+      fields.push(...both);
+      if (shared === undefined || both.length === 0) continue;
+      const waiting = new Set(readMarkers(part.conflicts).map((m) => m.field));
+      if (shared.conflicts > 0) {
+        const read = await this.#api.call("entries.get", { entry: this.#entry, ...(part.locale !== null ? { locale: part.locale } : {}) });
+        for (const { field } of readMarkers(read.sys.conflicts)) waiting.add(field);
+      }
+      undecided.push(...both.filter((f) => waiting.has(f)));
+    }
     const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create");
     const live = kinds.length > 0 && (await this.#api.call("entries.get", { entry: this.#entry })).sys.status !== "unpublished";
-    return { leftOut: live ? kinds : [], fields: [...new Set(fields)] };
+    return { leftOut: live ? kinds : [], fields: [...new Set(fields)], undecided: [...new Set(undecided)] };
   }
 
   /** The entries whose drafts in the changeset refer to one. */

@@ -14,7 +14,7 @@ namespace Aronia.IntegrationTests;
 /// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets): what a changeset has of an entry goes back into
 /// the shared draft, merged with what is there, and nothing is lost on the way.
 /// </summary>
-public sealed class MoveOutOfChangesetTests
+public sealed partial class MoveOutOfChangesetTests
 {
     private const string Kari = "kari@example.com";
     private const string Ola = "ola@example.com";
@@ -243,16 +243,18 @@ public sealed class MoveOutOfChangesetTests
     }
 
     [Fact]
-    public async Task A_published_pages_move_and_visibility_are_left_out_and_an_unpublished_ones_go_along()
+    public async Task A_published_pages_move_and_wider_visibility_are_left_out_and_an_unpublished_ones_go_along()
     {
         await using var host = await StartAsync();
         var (root, pages) = await Cs.PagesAsync(host, "first", "second");
         var draft = await Entries.CreateAsync(host, Entries.LandingPage("draft", "Draft", "main", root));
         var changeset = await Cs.CreateAsync(host);
-        foreach (var entry in (string[])[pages[0], draft])
+        // The published page is for members, and the changeset opens it to everyone.
+        (await host.Authoring.PostJson($"entries/{pages[0]}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        foreach (var (entry, visibility) in ((string, string)[])[(pages[0], "public"), (draft, "members")])
         {
             (await Routes.MoveAsync(host, entry, new JsonObject { ["parent"] = pages[1], ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
-            (await host.Authoring.PostJson($"entries/{entry}/visibility", new JsonObject { ["visibility"] = new JsonArray("members"), ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostConfirmed($"entries/{entry}/visibility", new JsonObject { ["visibility"] = new JsonArray(visibility), ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
             (await Cs.PatchAsync(host, entry, changeset, new JsonObject { ["summary"] = "Edited" })).Expect(HttpStatusCode.OK);
         }
 
@@ -261,12 +263,11 @@ public sealed class MoveOutOfChangesetTests
         Assert.Equal(2, Warnings((await MoveOutAsync(host, changeset, pages[0])).Expect(HttpStatusCode.OK).Json).Count);
         Assert.Empty(Warnings((await MoveOutAsync(host, changeset, draft)).Expect(HttpStatusCode.OK).Json));
 
-        // On the site nothing moved, and the text is in the shared draft.
-        Assert.Equal(pages[0], await Routes.EntryAtAsync(host, "/first"));
+        // The published page stays where it is, and the text is in the shared draft.
         Assert.Equal(("Edited", root), (await FieldAsync(host, pages[0], "summary"), (string?)(await Cs.EntryAsync(host, pages[0]))["sys"]!["parent"]));
         Assert.Equal(("Edited", pages[1]), (await FieldAsync(host, draft, "summary"), (string?)(await Cs.EntryAsync(host, draft))["sys"]!["parent"]));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND visibility LIKE '%members%'", draft));
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND visibility LIKE '%members%'", pages[0]));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND visibility LIKE '%members%'", pages[0]));
         JsonAssert.Empty((await Cs.GetAsync(host, changeset))["entries"]);
     }
 

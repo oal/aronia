@@ -248,8 +248,25 @@ public static class Programs
             .. ops,
         ]));
 
+    /// <summary>
+    /// An entry written in every layer, moved out of the changesets one after another, with publishes, edits and decisions in between: where
+    /// several values of a field meet.
+    /// </summary>
+    private static readonly Gen<Command[]> SeveralChangesets = Gen.Select(Entry, Part).SelectMany(t =>
+    {
+        var write = Gen.Select(Layer, FieldValue(t.Item2)).Select((layer, f) => (Command)new Set(layer, t.Item1, t.Item2, f.Field, f.Value));
+        return Gen.Frequency(
+            (6, write),
+            (4, Slot.Select(c => (Command)new MoveOut(c, t.Item1))),
+            (1, Slot.Select(c => (Command)new MoveIn(c, t.Item1))),
+            (2, Slot.Select(c => (Command)new PublishChangeset(c))),
+            (1, Gen.Const((Command)new PublishEntry(t.Item1))),
+            (1, Gen.Select(Layer, Gen.Bool, (c, mine) => (Command)new ResolveAll(c, t.Item1, t.Item2, mine)))).Array[6, 20];
+    });
+
     public static readonly Gen<Command[]> Program = Gen.Frequency(
         (6, Command.Array[1, 24]),
+        (4, SeveralChangesets),
         (1, Gen.Select(UnshownList, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])),
         (2, Gen.Select(UnwrittenPart, Command.Array[1, 18], (start, rest) => (Command[])[.. start, .. rest])));
 

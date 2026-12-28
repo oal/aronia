@@ -13,7 +13,8 @@ namespace Aronia.Operations.Changesets;
 /// <summary>
 /// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets): an entry's drafts go from the changeset into the
 /// shared draft, merged field by field with what is there (<see cref="DraftMerge"/>), and so do the structural changes that are drafts in the
-/// shared draft too. What would be on the site at once is left out, with a warning.
+/// shared draft too, when the whole entry moves. What would be on the site at once is left out, with a warning, but never a restriction on who
+/// may read the entry: then the move is refused.
 /// </summary>
 internal static class MoveOut
 {
@@ -53,7 +54,7 @@ internal static class MoveOut
         await EntryLimits.RequireAsync(ctx, loaded, whole ? EntryLimits.All(loaded) : [.. parts.SelectMany(EntryLimits.Of)], ct).ConfigureAwait(false);
 
         // Where a page that isn't published goes in the shared draft: where the changeset made it, or moved it to.
-        var place = loaded.Type.IsTreePage && (created || loaded.Moved) && await ctx.Content.GetPlacementAsync(entry.Id, ct).ConfigureAwait(false) is null;
+        var place = whole && loaded.Type.IsTreePage && (created || loaded.Moved) && await ctx.Content.GetPlacementAsync(entry.Id, ct).ConfigureAwait(false) is null;
         await RequireOutsideAsync(ctx, changeset, loaded, parts, place, ct).ConfigureAwait(false);
         if (place)
         {
@@ -69,39 +70,33 @@ internal static class MoveOut
             await ctx.Content.SetCreatedInAsync(entry.Id, null, ct).ConfigureAwait(false);
         }
         var shared = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
+        var visibility = await VisibilityAsync(ctx, loaded, shared, created, whole, place, ct).ConfigureAwait(false);
         var leftOut = changes.Where(c => c.Kind is not (ChangeKinds.Create or ChangeKinds.Move or ChangeKinds.Visibility)).Select(c => c.Kind).ToHashSet(StringComparer.Ordinal);
         if (place)
         {
             await PlaceAsync(ctx, loaded, shared, created, ct).ConfigureAwait(false);
         }
-        else if (loaded.Moved)
+        else if (whole && loaded.Moved)
         {
             leftOut.Add(ChangeKinds.Move);
         }
-        if (whole && loaded.VisibilityChange is { } visibility && visibility != entry.Visibility)
+        if (visibility is not null)
         {
-            if (shared.AllParts.Any(p => p.Published is not null) || !ctx.Actor.HasPermission(Permissions.ContentVisibility))
-            {
-                leftOut.Add(ChangeKinds.Visibility);
-            }
-            else
-            {
-                await ctx.Content.SetEntryVisibilityAsync(entry.Id, visibility, ct).ConfigureAwait(false);
-                var effective = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements;
-                ctx.Emit(EventTypes.EntryVisibilityChanged, entry.Id, null,
-                    new EntryVisibilityChangedPayload(entry.Type, entry.SiteId, VisibilityRule.Parse(visibility).ToNames(), effective, loaded.WasEverLive ? effective : null),
-                    AroniaJson.Context.EntryVisibilityChangedPayload);
-                ctx.RecordSharedStateChange(entry.Id);
-            }
+            await ctx.Content.SetEntryVisibilityAsync(entry.Id, visibility.Encoded, ct).ConfigureAwait(false);
+            var effective = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements;
+            ctx.Emit(EventTypes.EntryVisibilityChanged, entry.Id, null,
+                new EntryVisibilityChangedPayload(entry.Type, entry.SiteId, visibility.ToNames(), effective, loaded.WasEverLive ? effective : null),
+                AroniaJson.Context.EntryVisibilityChangedPayload);
+            ctx.RecordSharedStateChange(entry.Id);
+        }
+        else if (whole && loaded.Visibility != entry.Visibility)
+        {
+            leftOut.Add(ChangeKinds.Visibility);
         }
 
         // One revision for every part: a revision belongs to one layer, here the shared draft (IEventStore.IsRevisionOfAnotherLayerAsync).
         long? revision = null;
-        var merges = parts.Select(part =>
-        {
-            var into = shared.AllParts.First(p => p.Locale == part.Locale);
-            return (Part: part, Into: into, Merged: Merge(ctx, changeset, into, part));
-        }).ToList();
+        var merges = Merges(ctx, changeset, loaded.Type, shared, parts);
         foreach (var (part, into, merged) in merges)
         {
             if (part.Draft!.ChangedFields.Count > 0)
@@ -201,15 +196,135 @@ internal static class MoveOut
         }
     }
 
-    private static MergeOutcome Merge(OperationContext ctx, ChangesetRow changeset, PartState into, PartState part)
+    /// <summary>
+    /// The visibility the entry takes along into the shared draft, or null when none does. The shared draft holds one only for an entry that
+    /// isn't published. A narrower one that would be left behind refuses the move, since the entry's texts would then go to more readers than
+    /// the changeset gives them. It asks for what <c>entries.setVisibility</c> asks for: the permission where the entry is and goes, and a
+    /// confirm token when more people may read it, also because of the place it goes to.
+    /// </summary>
+    private static async ValueTask<VisibilityRule?> VisibilityAsync(OperationContext ctx, LoadedEntry loaded, LoadedEntry shared, bool created, bool whole, bool place, CancellationToken ct)
     {
-        var merged = DraftMerge.Merge(Side(into), Side(part), changeset.Id, ctx.Now);
-        if (merged.Unresolved.Count > 0)
+        var entry = loaded.Entry;
+        var own = VisibilityRule.Parse(entry.Visibility);
+        var rule = loaded.Visibility == entry.Visibility ? null : VisibilityRule.Parse(loaded.Visibility);
+        if (rule is not null && (!whole || shared.AllParts.Any(p => p.Published is not null)))
         {
-            throw Fail.Conflict(ConflictReason.FieldConflict,
-                $"The shared draft has a conflict that isn't resolved on {string.Join(", ", merged.Unresolved.Select(f => $"'{f}'"))}{(part.IsInvariant ? "" : $" in '{part.Locale}'")}, and the changeset has another value for it.",
-                "Resolve it in the shared draft first (entries.resolveConflicts), then move the entry out of the changeset.",
-                [.. merged.Unresolved.Select(f => new ProblemError($"/fields/{f}", "fieldConflict", $"'{f}' has a conflict in the shared draft") { Entry = part.Part.EntryId, Locale = part.IsInvariant ? null : part.Locale })]);
+            if (!own.Implies(rule))
+            {
+                throw Fail.Validation(ValidationReason.VisibilityLeftOut, "The entry's visibility can't go along",
+                    $"In the changeset fewer may read '{entry.Id}' ({rule.Describe()}) than outside it ({own.Describe()}), and {(whole ? "a published entry's visibility can't wait in the shared draft" : "its visibility stays there when a part moves alone")}.",
+                    "Set the visibility outside the changeset first (entries.setVisibility), or set it back in the changeset, then move the entry out.",
+                    [new ProblemError("/changes/visibility", "visibilityLeftOut", "The visibility is narrower in the changeset")]);
+            }
+            rule = null;
+        }
+        if (rule is null && !place)
+        {
+            return null;
+        }
+        var parent = place ? loaded.CurrentParent : shared.CurrentParent;
+        var info = await Visibilities.AffectedAsync(ctx, shared, entry.Visibility, created ? parent : shared.CurrentParent, rule ?? own, parent, ct).ConfigureAwait(false);
+        if (rule is not null || info.Widens)
+        {
+            IReadOnlyList<string> needed = [Permissions.ContentVisibility];
+            await EntryLimits.RequireAsync(ctx, created ? loaded : shared, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
+            if (place)
+            {
+                await EntryLimits.RequireUnderAsync(ctx, entry.Id, entry.SiteId, loaded.Type.Key, entry.CreatedBy.Id, parent, loaded.Layer, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
+            }
+        }
+        if (info.Widens)
+        {
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Making content more public needs confirming",
+                $"In the shared draft more readers may read {(info.Count == 1 ? "1 page" : $"{info.Count} pages")} once it publishes.");
+        }
+        return rule;
+    }
+
+    /// <summary>
+    /// Each part's drafts merged. A matched list has the same items in every language, so one language's items are never taken where another
+    /// keeps its own: then the list is a conflict in each language the changeset changed it in, and a person decides.
+    /// </summary>
+    private static List<(PartState Part, PartState Into, MergeOutcome Merged)> Merges(OperationContext ctx, ChangesetRow changeset, ContentTypeSchema type, LoadedEntry shared, List<PartState> parts)
+    {
+        List<(PartState Part, PartState Into, MergeOutcome Merged)> All(IReadOnlySet<string>? decide) =>
+            [.. parts.Select(part =>
+            {
+                var into = shared.AllParts.First(p => p.Locale == part.Locale);
+                // A language the shared draft doesn't have yet has no list of its own to keep.
+                return (part, into, DraftMerge.Merge(Side(into), Side(part), changeset.Id, ctx.Now, into.Exists ? decide : null));
+            })];
+
+        var merges = All(null);
+        var decide = type.Fields.Where(f => type.HasVariants && f.IsMatchedList(MatchedContext.Entry) && Apart(f)).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        if (decide.Count > 0)
+        {
+            merges = All(decide);
+        }
+        foreach (var (part, _, merged) in merges)
+        {
+            Tell(ctx, part, merged);
+        }
+        return merges;
+
+        bool Apart(FieldSchema field)
+        {
+            var taking = merges.Where(m => m.Into.Exists && m.Merged.Taken.Contains(field.Key)).ToList();
+            if (taking.Count == 0)
+            {
+                return false;
+            }
+            if (merges.Any(m => m.Merged.Conflicted.Contains(field.Key)))
+            {
+                return true;
+            }
+            // What each language would have after the move, against the first one that takes the changeset's items.
+            var first = taking[0].Part.CurrentFields[field.Key];
+            return shared.Variants.Values.Where(v => v.Exists)
+                .Select(v => merges.FirstOrDefault(m => m.Into.Locale == v.Locale && m.Merged.Taken.Contains(field.Key)).Part ?? v)
+                .Any(v => !SameItems(field, first, v.CurrentFields[field.Key]));
+        }
+
+        // Whether carrying one language's list over another's changes nothing there.
+        bool SameItems(FieldSchema field, JsonNode? from, JsonNode? list) =>
+            !MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, list as JsonArray, from as JsonArray, list as JsonArray).Changed;
+    }
+
+    /// <summary>What the draft's view differs in from what is published, the values kept under its markers, and the fields only a newer model has.</summary>
+    private static DraftSide Side(PartState part)
+    {
+        var fields = part.CurrentFields;
+        if (part.Draft is not { } draft)
+        {
+            return DraftSide.Nothing with { Fields = fields };
+        }
+        var changed = part.Schema.ChangedFields(fields, part.BaseFields);
+        foreach (var unknown in part.UnknownChangedFields.Where(f => !changed.Contains(f)))
+        {
+            changed.Add(unknown);
+            fields[unknown] = draft.Data[unknown]?.DeepClone();
+        }
+        changed.AddRange(Conflicts.Kept(draft.Conflicts).Where(f => !changed.Contains(f)));
+        var bases = (JsonObject)draft.Bases.DeepClone();
+        foreach (var field in changed.Where(f => !bases.ContainsKey(f)))
+        {
+            bases[field] = part.Base?.Id.ToString();
+        }
+        return new DraftSide(fields, changed, bases, draft.Conflicts);
+    }
+
+    /// <summary>Refuses a merge that would need a value decided first, and warns of the fields it leaves in conflict.</summary>
+    private static void Tell(OperationContext ctx, PartState part, MergeOutcome merged)
+    {
+        foreach (var (fields, where) in new[] { (merged.Unresolved, "shared draft"), (merged.UnresolvedMoved, "changeset") })
+        {
+            if (fields.Count > 0)
+            {
+                throw Fail.Conflict(ConflictReason.FieldConflict,
+                    $"The {where} has a conflict that isn't resolved on {string.Join(", ", fields.Select(f => $"'{f}'"))}{(part.IsInvariant ? "" : $" in '{part.Locale}'")}, and the shared draft and the changeset have different values for it.",
+                    $"Resolve it in the {where} first (drafts.resolveConflicts), then move the entry out of the changeset.",
+                    [.. fields.Select(f => new ProblemError($"/fields/{f}", "fieldConflict", $"'{f}' has a conflict in the {where}") { Entry = part.Part.EntryId, Locale = part.IsInvariant ? null : part.Locale })]);
+            }
         }
         foreach (var field in merged.Conflicted)
         {
@@ -219,29 +334,6 @@ internal static class MoveOut
                 Entry = part.Part.EntryId,
                 Locales = part.IsInvariant ? null : [part.Locale],
             });
-        }
-        return merged;
-
-        // What the draft's view differs in from what is published, and the fields only a newer model has.
-        static DraftSide Side(PartState part)
-        {
-            if (part.Draft is not { } draft)
-            {
-                return DraftSide.Nothing;
-            }
-            var fields = part.CurrentFields;
-            var changed = part.Schema.ChangedFields(fields, part.BaseFields);
-            foreach (var unknown in part.UnknownChangedFields.Where(f => !changed.Contains(f)))
-            {
-                changed.Add(unknown);
-                fields[unknown] = draft.Data[unknown]?.DeepClone();
-            }
-            var bases = (JsonObject)draft.Bases.DeepClone();
-            foreach (var field in changed.Where(f => !bases.ContainsKey(f)))
-            {
-                bases[field] = part.Base?.Id.ToString();
-            }
-            return new DraftSide(fields, changed, bases, draft.Conflicts);
         }
     }
 
@@ -263,8 +355,9 @@ internal static class MoveOut
     private static string LeftOutMessage(Guid entry, string kind) => kind switch
     {
         ChangeKinds.Move => $"The page '{entry}' is published, so moving it in the shared draft would move it on the site now. The changeset's move was dropped: move it again (entries.move) when it should go.",
-        ChangeKinds.Visibility => $"The changeset's visibility for '{entry}' was dropped: a published entry's changes on the site at once, and any other needs the permission '{Permissions.ContentVisibility}'. Set it again (entries.setVisibility) when it should change.",
+        ChangeKinds.Visibility => $"The changeset's visibility for '{entry}' was dropped: a published entry's changes on the site at once. Set it again (entries.setVisibility) when it should change.",
         ChangeKinds.Unpublish => $"The changeset would have unpublished '{entry}'. That can't wait in the shared draft, so it was dropped.",
+        ChangeKinds.Restore => $"The changeset would have restored '{entry}', which isn't deleted any more, so that was dropped.",
         _ => $"The changeset would have deleted '{entry}'. That can't wait in the shared draft, so it was dropped.",
     };
 }

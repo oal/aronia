@@ -451,6 +451,17 @@ describe("a changeset under review", () => {
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map((c) => c.body)).toMatchObject([{ move: true }, { move: true }]);
   });
 
+  it("says that more people may read it, and sends the word given to that", async () => {
+    const at = `${BASE}/changesets/${CS}/entries/${E2}/remove`;
+    const fake = host("open", (call) => (pathOf(call) === at ? { status: 200, headers: { "aronia-confirm-token": "wider" }, body: view("open") } : undefined));
+    renderAt(`/admin/changesets/${CS}`, fake);
+    fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
+    const dialog = await screen.findByTestId("remove-entry");
+    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toContain("can be read by more people");
+    fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === at).map((c) => c.confirmToken)).toEqual([null, "wider"]));
+  });
+
   it("throws an entry's edits away when that is chosen, and says what the shared draft doesn't get", async () => {
     const at = `${BASE}/changesets/${CS}/entries/${E2}/remove`;
     const warnings = [{ code: "changeLeftOut", path: "/changes/visibility", message: "Left out." }, { code: "fieldConflict", path: "/fields/heading", message: "Both." }, { code: "leasedBy", path: null, message: "Nora is editing it." }];

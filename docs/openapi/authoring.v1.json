@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:1f3a39ef4489e67f15ccc63aab6f6f22eea96c2da5db9780100832c098c15043"
+    "x-aronia-catalog-hash": "sha256:1f512420aa6056ab0816240e0ff5c90680ce9c1cf4ab7a7b1ac3a17a258cae3a"
   },
   "servers": [
     {
@@ -1243,9 +1243,12 @@
           "conflict/fieldConflict",
           "usage/badInput",
           "refused/draftLeased",
+          "refused/missingPermission",
+          "needs_confirmation/confirmTokenRequired",
           "validation/referenced",
           "validation/draftedChildren",
           "validation/createdInChangeset",
+          "validation/visibilityLeftOut",
           "validation/entryDeleted"
         ]
       }
@@ -3665,7 +3668,7 @@
     "/entries/{entry}/conflicts": {
       "post": {
         "operationId": "drafts.resolveConflicts",
-        "summary": "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value.",
+        "summary": "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language.",
         "tags": [
           "drafts"
         ],
@@ -52924,6 +52927,7 @@
               "userRequired",
               "variantExists",
               "version",
+              "visibilityLeftOut",
               "webhook",
               "writeBusy",
               null
@@ -53704,6 +53708,12 @@
             "reason": "createdInChangeset",
             "description": "What is moved out of the changeset refers to, or is under, entries that exist only there.",
             "hint": "Move the entries in 'entries' out first (changesets.removeEntry with move)."
+          },
+          {
+            "code": "validation",
+            "reason": "visibilityLeftOut",
+            "description": "The entry has a narrower visibility in the changeset, which can't go along into the shared draft.",
+            "hint": "Set it outside the changeset first (entries.setVisibility), then move the entry out."
           },
           {
             "code": "validation",

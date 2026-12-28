@@ -278,8 +278,8 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 [HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
 [OperationExample("Move an entry's work back into the shared draft", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
 [OperationExample("Throw away what a changeset has of an entry", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, UsageReason.BadInput, RefusedReason.DraftLeased,
-    ValidationReason.Referenced, ValidationReason.DraftedChildren, ValidationReason.CreatedInChangeset, ValidationReason.EntryDeleted)]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, UsageReason.BadInput, RefusedReason.DraftLeased, RefusedReason.MissingPermission,
+    NeedsConfirmationReason.ConfirmTokenRequired, ValidationReason.Referenced, ValidationReason.DraftedChildren, ValidationReason.CreatedInChangeset, ValidationReason.VisibilityLeftOut, ValidationReason.EntryDeleted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -294,8 +294,10 @@ public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidata
     /// Move the drafts into the shared draft, as <c>changesets.addEntry</c>'s <c>move</c> moves a shared draft in, with a checkpoint of each
     /// (reason <c>discard</c>). A field only one of them changed is merged. One that both changed keeps the shared draft's value, with a
     /// conflict marker that holds the changeset's (a <c>fieldConflict</c> warning). An entry created in the changeset is then one in the shared
-    /// draft, and an unpublished page's move and visibility go with it. A published entry's move, visibility change, unpublish or delete would
-    /// be on the site at once, so it is dropped with a <c>changeLeftOut</c> warning.
+    /// draft, and an unpublished page's move and visibility go with it; letting more people read it needs <c>content.visibility</c> and the dry
+    /// run's confirm token. A published entry's move, wider visibility, unpublish or delete would be on the site at once, so it is dropped with a
+    /// <c>changeLeftOut</c> warning; a narrower visibility is never dropped, and refuses the move (<c>visibilityLeftOut</c>). With <c>parts</c>,
+    /// structural changes stay in the changeset.
     /// </summary>
     public bool? Move { get; init; }
 

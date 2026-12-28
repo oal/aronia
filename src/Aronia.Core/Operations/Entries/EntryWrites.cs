@@ -482,6 +482,8 @@ internal static class EntryWrites
         var snapshot = schema.Carry(fields, part.RawCurrent);
         var changed = schema.ChangedFields(fields, part.BaseFields);
         changed.AddRange(part.UnknownChangedFields.Where(f => !changed.Contains(f)));
+        // A changeset's value kept under a marker stays until someone decides, also when the draft's own value is the published one.
+        changed.AddRange(Conflicts.Kept(part.Draft?.Conflicts ?? []).Where(f => !changed.Contains(f)));
         var entryId = part.Part.EntryId;
         var layer = part.Layer;
 

@@ -264,8 +264,9 @@ export function PublishEntryDialog({
   };
   const tick = (entry: string, on: boolean) => {
     const others = [...leftOut].filter((e) => e !== entry);
-    if (under.has(entry)) choose(picked, new Set(on ? others : [...others, entry]));
-    else choose(new Set(on ? [...picked, entry] : [...picked].filter((e) => e !== entry)), new Set(others));
+    // Unticked once, it is never ticked for the person again.
+    if (!on) choose(new Set([...picked].filter((e) => e !== entry)), new Set([...others, entry]));
+    else choose(under.has(entry) ? picked : new Set([...picked, entry]), new Set(others));
   };
   /** Ticks the entries one needs, which may be in no list yet. */
   const bring = (entries: readonly string[]) => {

@@ -128,6 +128,10 @@ async function tick(entry: string, state = "ready") {
   await waitFor(() => expect(row.dataset["state"]).toBe(state));
 }
 
+async function pictureTicked(on: boolean) {
+  await waitFor(() => expect(dialog().getByRole<HTMLInputElement>("checkbox", { name: "Seed trays on a bench" }).checked).toBe(on));
+}
+
 /**
  * Publishing from the entry editor: the opened entry ticked, the person's other unpublished edits and others' under it,
  * and for each ticked one what publishing them together does or why it can't go. They are scheduled and sent for approval
@@ -171,14 +175,16 @@ export const NeedsWhatIsInAChangeset: Story = { parameters: { fakeHost: publishH
 export const NeedsAnother: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) } };
 
 /** The picture the person uploaded for it goes out with it. */
-export const WithItsPicture: Story = { parameters: { fakeHost: publishHost({ lacks: [PICTURE] }) } };
+export const WithItsPicture: Story = { parameters: { fakeHost: publishHost({ lacks: [PICTURE] }) }, play: () => pictureTicked(true) };
 
 /** The picture left out: what will be missing is said before the button. */
 export const WithoutItsPicture: Story = {
   parameters: { fakeHost: publishHost({ lacks: [PICTURE] }) },
   play: async () => {
-    await userEvent.click(await dialog().findByRole("checkbox", { name: "Seed trays on a bench" }));
+    await pictureTicked(true);
+    await userEvent.click(dialog().getByRole("checkbox", { name: "Seed trays on a bench" }));
     await dialog().findByTestId("not-live");
+    await pictureTicked(false);
   },
 };
 

@@ -66,12 +66,13 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             LEFT JOIN aronia.parts p ON p.entry_id = e.id AND p.locale = ''
             WHERE pd.entry_id = ANY($1) AND (e.lifecycle <> 'active' OR p.published_version_id IS NULL)
             """);
-        await ZeroAsync(connection, ids, "a draft's changed field equals the published value (identical values never stay in a draft)", connection.Of("""
+        await ZeroAsync(connection, ids, "a draft's changed field equals the published value (identical values stay in a draft only beside a changeset's value kept in conflict)", connection.Of("""
             SELECT count(*) FROM aronia.drafts d
             JOIN aronia.parts p ON p.entry_id = d.entry_id AND p.locale = d.locale
             JOIN aronia.versions v ON v.id = p.published_version_id
             CROSS JOIN LATERAL unnest(d.changed_fields) AS f(field)
             WHERE d.entry_id = ANY($1) AND (v.data -> f.field) IS NOT DISTINCT FROM (d.data -> f.field)
+              AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(d.conflicts) AS m(marker) WHERE m.marker ->> 'field' = f.field AND m.marker ->> 'changeset' IS NOT NULL)
             """, SqliteChecks.UnchangedFields));
         await ZeroAsync(connection, ids, "a conflict marker is on a field the draft doesn't change", connection.Of("""
             SELECT count(*) FROM aronia.drafts d CROSS JOIN LATERAL jsonb_array_elements(d.conflicts) AS m(marker)
