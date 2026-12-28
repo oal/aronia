@@ -901,6 +901,7 @@ export const en = {
   "approval.review": "Review it",
   "approval.open": "See the review",
   "tools.hint": "Click any text and write. Press {slash} to add something, and {at} to link to a page.",
+  "tools.keys": "{keys} goes to the tools.",
   "tools.hintPage": "Click anything on the page to change it.",
   "tools.same": "Same as on the site",
   "tools.changed": "Changed",

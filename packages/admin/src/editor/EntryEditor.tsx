@@ -688,13 +688,15 @@ function Editor({
   // Asked to go on writing here, or just made: the caret goes where the writing does.
   const startWriting = useLatest((where: "end" | "empty") => {
     const place = placeToWrite(model, type, session.values, where, ctx.readOnlyFields);
-    if (place === null) return;
     writeAt(place, (path) => {
       if (!formOnStage) drawer.show("fields");
       document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
     });
   });
-  useCaretWish(target.entry, ownStage !== null && mode === "edit" && !readOnly && !frame.pending && focusField === null, startWriting);
+  // Not where it can only be read, over an earlier version, or where the person was led to a field.
+  const elsewhereBound = away !== null || earlier.version !== null || focusField !== null || deciding !== null || field !== null;
+  const caretState = access.isPending ? "wait" : elsewhereBound || mode !== "edit" || readOnly ? "no" : ownStage === null || frame.pending ? "wait" : "ready";
+  useCaretWish(target.entry, [target.entry, target.locale, mode].join("|"), caretState, startWriting);
 
   // A problem's link in the publish dialog, to a field the address names already: nothing changes there, so it is opened here.
   const onFollow = (to: URL) => {
@@ -813,12 +815,22 @@ function Editor({
     void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
   });
 
-  // Status changes said aloud: a write that didn't arrive, a lease taken over.
-  const lastState = useRef(session.state);
+  // Something typed isn't saved, or waits for the person, until all of it is saved (trying again doesn't end it): the bar
+  // shows then, and each kind is said once. A conflict's own box says itself.
+  const held = session.heldAt().length;
+  const troubled = canWrite && (session.state === "unsaved" || session.state === "attention" || decisions.length > 0);
+  const [trouble, setTrouble] = useState(false);
+  if (troubled !== trouble && (troubled || session.state === "saved")) setTrouble(troubled);
+  const saidOf = useRef({ unsaved: false, held: 0 });
   useEffect(() => {
-    if (session.state === "unsaved" && lastState.current !== "unsaved") announce(t("editor.save.unsavedAnnounce"));
-    lastState.current = session.state;
-  }, [session.state, announce, t]);
+    if (!trouble) saidOf.current = { unsaved: false, held: 0 };
+    const was = saidOf.current;
+    if (session.state === "unsaved" && !was.unsaved) {
+      was.unsaved = true;
+      announce(t("editor.save.unsavedAnnounce"));
+    } else if (held > was.held) announce(t("refused.summary", { count: held }));
+    was.held = held;
+  }, [trouble, session.state, held, announce, t]);
 
   const runCheck = () => {
     frame.openTab("problems");
@@ -931,7 +943,7 @@ function Editor({
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly && !covered;
-  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools }), [setChrome, ownStage, mode, modes, pane, covered, tools]);
+  useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools, trouble }), [setChrome, ownStage, mode, modes, pane, covered, tools, trouble]);
 
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const mayHistory = mayRun(access.data, "entries.versions");

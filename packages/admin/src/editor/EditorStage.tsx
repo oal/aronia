@@ -36,6 +36,8 @@ export interface EditorChrome {
   pane: PaneSpec | null;
   /** The person can write rich text here: its tools have their strip over the bar. */
   tools: boolean;
+  /** Something typed isn't saved or waits for the person: the bar, which says it, stays in sight. */
+  trouble: boolean;
   /** An earlier version has the stage, over what is there. */
   covered: boolean;
 }
@@ -146,7 +148,7 @@ export function useEditorFrame(): EditorFrame {
 
 export function EditorLayout({ pending, editorKey, onMode, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; children: ReactNode }) {
   const { t } = useI18n();
-  const [chrome, setChromeState] = useState<EditorChrome>({ stage: null, mode: "browse", modes: [], pane: null, covered: false, tools: false });
+  const [chrome, setChromeState] = useState<EditorChrome>({ stage: null, mode: "browse", modes: [], pane: null, covered: false, tools: false, trouble: false });
   // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
   // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
   const channel = useMemo(() => new PreviewChannel(), []);
@@ -154,14 +156,15 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     setChromeState((before) => {
       const stage = next.stage ?? before.stage;
       const modes = next.modes.join() === before.modes.join() ? before.modes : next.modes;
-      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.covered === before.covered && next.tools === before.tools && samePane(before.pane, next.pane)) return before;
-      return { stage, mode: next.mode, modes, pane: next.pane, covered: next.covered, tools: next.tools };
+      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.covered === before.covered && next.tools === before.tools && next.trouble === before.trouble && samePane(before.pane, next.pane)) return before;
+      return { stage, mode: next.mode, modes, pane: next.pane, covered: next.covered, tools: next.tools, trouble: next.trouble };
     });
   }, []);
   const { stage, pane } = chrome;
   const page = stage === "page";
   const [strayed, setAway] = useState<Away | null>(null);
   const away = page ? strayed : null;
+  const [pageShows, setPageShows] = useState(false);
   const covered = chrome.covered && away === null;
   const compact = useCompactBar();
   const view = useRef<ViewMenuProps | null>(null);
@@ -267,7 +270,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
     <TextToolsSlot element={toolsSlot}>
-      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-covered={covered ? "true" : undefined} data-drawer={open ? "open" : "closed"}>
+      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-trouble={chrome.trouble ? "true" : undefined} data-covered={covered ? "true" : undefined} data-drawer={open ? "open" : "closed"}>
         <div className="editor-main">
           <div ref={stageRef} className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
             <div className="editor-heading" ref={setHeading} />
@@ -290,6 +293,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     onFocus={pane.onFocus}
                     onFollow={pane.onFollow}
                     onAway={setAway}
+                    onPage={setPageShows}
                     fields={pane.fields}
                     onEdit={pane.onEdit}
                     onPageLoad={pane.onPageLoad}
@@ -315,7 +319,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         <div className="editor-strip" data-testid="editor-strip">
           <div className="editor-slot" ref={setStrip} />
         </div>
-        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} page={page} /> : null}
+        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={!page ? "text" : pageShows ? "page" : null} /> : null}
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>

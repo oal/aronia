@@ -11802,10 +11802,20 @@ table.redirect-table th:nth-child(2) {
     padding-block: 0;
   }
 }
-/* The tools of the text take the bar's place until the keyboard goes, or the line being written has no room. */
-:root[data-low][data-keyboard]:has(.editor-tools .rt-toolbar) {
+/* The tools of the text take the bar's place until the keyboard goes, or the line being written has no room. With something
+   that isn't saved the bar has it, to say so and to act on it. */
+:root[data-low][data-keyboard] .editor[data-trouble] .editor-tools {
+  display: none;
+}
+:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) {
   --bar-top: var(--keyboard);
 }
-:root[data-low][data-keyboard]:has(.editor-tools .rt-toolbar) .bar {
+:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) .bar {
   visibility: hidden;
+}
+/* A shortcut is told where there may be keys to press: not on a device with touch alone. */
+@media not all and (any-pointer: fine) {
+  .keys-only {
+    display: none;
+  }
 }

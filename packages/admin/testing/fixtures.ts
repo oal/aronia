@@ -2,7 +2,7 @@
 // Norwegian, its page tree with drafts, a lease and a deleted page, changesets in every state (an agent's among them),
 // and the people who work on it. Everything answers through the shared fake host (fakeHost.tsx): `libraryHost` is a
 // Handler, with options for where the tab's edits go. Never imported by the app.
-import { accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
+import { ADMIN_CLIENT, accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -17,9 +17,9 @@ export function inHours(hours: number): string {
 }
 
 export const people = {
-  ola: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" },
-  nora: { kind: "user", id: "nora@example.com", client: null, name: "Nora Berg" },
-  kari: { kind: "user", id: "kari@example.com", client: null, name: "Kari Nilsen" },
+  ola: { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" },
+  nora: { kind: "user", id: "nora@example.com", client: ADMIN_CLIENT, name: "Nora Berg" },
+  kari: { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nilsen" },
   /** Claude, working for Kari: an agent is always named, by its client. */
   claude: { kind: "user", id: "kari@example.com", client: "Claude", name: "Kari Nilsen" },
 } as const satisfies { [key: string]: Json };
@@ -163,7 +163,7 @@ export function node(id: string, type: string, title: string, depth: number, par
 export const eventsRoot = "0195f3b0-0000-7000-8000-0000000e0001";
 
 /** Nora has Opening hours open in a form. */
-const noraLease: Json = { locale: "en", layer: null, actor: { kind: "user", id: people.nora.id, client: null }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
+const noraLease: Json = { locale: "en", layer: null, actor: { kind: "user", id: people.nora.id, client: ADMIN_CLIENT }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
 /** Claude has About us open in its changeset. */
 const claudeLease: Json = { locale: "nb", layer: changesets.claude, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(2), expiresAt: inHours(0.1) };
 
@@ -1656,7 +1656,7 @@ const webhookBase = {
 };
 
 export const webhooks = {
-  search: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000001", name: "search-index", kind: "events", source: "api", url: "https://search.example.com/hooks/aronia", events: ["entry.published", "entry.unpublished"], types: ["article"], include: "document", where: { category: "news" }, select: "title,summary", reader: { kind: "user", id: "ola@example.com", client: null } },
+  search: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000001", name: "search-index", kind: "events", source: "api", url: "https://search.example.com/hooks/aronia", events: ["entry.published", "entry.unpublished"], types: ["article"], include: "document", where: { category: "news" }, select: "title,summary", reader: { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT } },
   frontend: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000002", name: "front-end", kind: "revalidate", source: "config", url: "https://www.example.com/api/revalidate", events: ["*"], headers: ["X-Api-Key"] },
   slack: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000003", name: "chat-notices", kind: "events", source: "api", url: "https://chat.example.com/hooks/T0001", events: ["changeset.*"], headers: ["X-Channel-Key"], failures: 4, failingSince: ago(90) },
   old: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000004", name: "old-archive", kind: "events", source: "api", url: "https://archive.example.org/in", events: ["*"], enabled: false, failures: 20, disabledReason: "Disabled after 20 failed deliveries in a row (the last: HTTP 410)." },
@@ -1719,7 +1719,7 @@ function runOf(job: string, n: number, state: string, minutes: number, extra: { 
     trigger: "manual",
     state,
     attempts: 1,
-    actor: { kind: "user", id: "ola@example.com", client: null },
+    actor: { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT },
     createdAt: ago(minutes),
     startedAt: state === "queued" ? null : ago(minutes),
     finishedAt: state === "succeeded" || state === "failed" ? ago(minutes - 0.5) : null,

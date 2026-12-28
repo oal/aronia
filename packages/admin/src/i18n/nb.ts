@@ -889,6 +889,7 @@ export const nb: Catalog = {
   "approval.review": "Se gjennom",
   "approval.open": "Se gjennomgangen",
   "tools.hint": "Klikk på en tekst og skriv. Trykk {slash} for å legge til noe, og {at} for å lenke til en side.",
+  "tools.keys": "{keys} går til verktøyene.",
   "tools.hintPage": "Klikk på noe på siden for å endre det.",
   "tools.same": "Som på nettstedet",
   "tools.changed": "Endret",

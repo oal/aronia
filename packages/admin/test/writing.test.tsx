@@ -5,15 +5,17 @@ import { composeStories, setProjectAnnotations } from "@storybook/react-vite";
 import { render } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import type { JsonValue } from "@aronia-cms/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import preview from "../.storybook/preview.js";
-import { askForCaret } from "../src/editor/caret.js";
+import { askForCaret, useCaretWish } from "../src/editor/caret.js";
 import { noteCreated } from "../src/editor/created.js";
 import * as strips from "../src/editor/TextToolsStrip.stories.js";
+import { en } from "../src/i18n/en.js";
+import { nb } from "../src/i18n/nb.js";
 import { readForm } from "../src/model/form.js";
 import type { JsonObject } from "../src/model/diff.js";
 import { hasRichText, isBlank, placeToWrite } from "../src/model/writing.js";
-import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
+import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
 
 setProjectAnnotations(preview);
 const { WritingChanged, WritingUnchanged } = composeStories(strips);
@@ -61,6 +63,7 @@ const manifest: Json = {
   enums: [],
   labels: {},
 };
+const pages: Json = { ...(manifest as { [key: string]: Json }), types: (manifest as { types: { [key: string]: Json }[] }).types.map((one) => (one["key"] === "article" ? { ...one, kind: "page", writeMode: false, route: { pattern: "/{slug}" } } : one)) };
 const model = readForm(manifest as Parameters<typeof readForm>[0], "en");
 const type = (key: string) => model.types.get(key)!;
 const at = (key: string, values: { [key: string]: Json }, where: "end" | "empty", locked?: ReadonlySet<string>) => placeToWrite(model, type(key), values as unknown as JsonObject, where, locked);
@@ -91,34 +94,45 @@ describe("the place to write in", () => {
 });
 
 interface Options {
+  /** The article is a page of the site, without an address yet. */
+  page?: boolean;
   state?: "open" | "in_review" | "approved";
   asker?: string;
+  /** The client the request was made through (this admin's, unless an agent asked). */
+  through?: string;
+  /** Someone else edits the entry; changed as the test goes on. */
+  leases?: Json[];
+  /** Answers a save in place of the host. */
+  save?: () => { status: number; body: Json } | undefined;
   may?: string[];
 }
 const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "schema.get", "sites.list", "changesets.get", "changesets.list"];
 
-function host({ state = "in_review", asker = ME, may = operations }: Options = {}) {
-  const now = { state, revision: 2, fields: { heading: "Hello", summary: null, hero: null, body: doc("One.", "The end."), after: doc(""), note: doc("") } as { [key: string]: Json } };
-  const by = (id: string): Json => ({ kind: "user", id, client: null, name: id === ME ? "Ola Nordmann" : "Kari Nordmann" });
+function host({ page = false, state = "in_review", asker = ME, through = ADMIN_CLIENT, leases = [], save, may = operations }: Options = {}) {
+  const now = { leases, state, revision: 2, fields: { heading: "Hello", summary: null, hero: null, body: doc("One.", "The end."), after: doc(""), note: doc("") } as { [key: string]: Json } };
+  const by = (id: string, client = ADMIN_CLIENT): Json => ({ kind: "user", id, client, name: id === ME ? "Ola Nordmann" : "Kari Nordmann" });
   const entry = (): Json => ({
     id: ID,
     type: "article",
     locale: null,
-    sys: { site: "main", version: null, revision: now.revision, status: "changed", title: "Hello", url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+    sys: { site: "main", version: null, revision: now.revision, status: "changed", title: "Hello", url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: now.leases },
     fields: now.fields,
   });
   const fake = fakeHost((call: Call) => {
     const path = new URL(call.path, "https://cms.example.com").pathname;
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: may }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: page ? pages : manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      const instead = save?.();
+      if (instead) return instead;
       now.fields = { ...now.fields, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
       now.revision++;
       if (now.state === "approved") now.state = "in_review";
       return { status: 200, body: { entry: entry(), warnings: [] } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path === `${BASE}/preview-tokens`) return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: "arp_abcdefghijklmnop" } };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: null, changeset: null, held: now.leases.length === 0, lease: now.leases[0] ?? null, takenOver: false, renewAfter: 30 } };
     if (path === `${BASE}/changesets/${CHANGESET}`) {
       return {
         status: 200,
@@ -131,7 +145,7 @@ function host({ state = "in_review", asker = ME, may = operations }: Options = {
           entries: [],
           conflicts: [],
           review: {
-            requested: now.state === "open" ? null : { by: by(asker), at: "2026-12-01T09:00:00Z", contentHash: "a", comment: null },
+            requested: now.state === "open" ? null : { by: by(asker, through), at: "2026-12-01T09:00:00Z", contentHash: "a", comment: null },
             approvals: now.state === "approved" ? [{ by: by("kari@example.com"), at: "2026-12-02T09:00:00Z", method: null, contentHash: "a", current: true, comment: null }] : [],
             rejected: null,
             approved: now.state === "approved",
@@ -190,6 +204,72 @@ describe("the caret", () => {
     expect(document.activeElement).not.toBe(textOf("body"));
   });
 
+  const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+  it.each<[string, () => void]>([
+    ["a wheel", () => fireEvent.wheel(document.body)],
+    ["a touch", () => fireEvent.touchStart(document.body)],
+    ["the stage scrolled", () => {
+      const stage = document.createElement("div");
+      stage.className = "editor-stage";
+      document.body.append(stage);
+      stage.scrollTop = 40;
+      fireEvent.scroll(stage);
+      stage.remove();
+    }],
+    ["the focus going to the page's frame or another window", () => fireEvent.blur(window)],
+    ["another tab", () => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      fireEvent(document, new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "visibilityState");
+    }],
+  ])("stays where it is after %s while the entry opens", async (_, does) => {
+    act(() => askForCaret(ID, "end"));
+    await wait(5);
+    does();
+    await open();
+    await wait(300);
+    expect(document.activeElement).not.toBe(textOf("body"));
+  });
+
+  it("doesn't go to a text that someone else was writing in when it opened, once they stop", async () => {
+    const lease = { locale: null, layer: null, actor: { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT }, name: "Kari Nordmann", since: "2026-12-01T09:00:00Z", expiresAt: "2099-12-01T09:00:00Z" };
+    const { fake, now } = host({ leases: [lease] });
+    act(() => askForCaret(ID, "end"));
+    renderAt(`/admin/entries/${ID}?mode=edit`, fake);
+    fireEvent.click(within(await screen.findByTestId("lease-other")).getByRole("button", { name: "Take over" }));
+    now.leases = [];
+    // Pressed by the test, not the person: nothing but the entry opening read-only stops the caret.
+    await waitFor(() => expect(textOf("body")?.getAttribute("contenteditable")).toBe("true"));
+    await wait(300);
+    expect(document.activeElement).not.toBe(textOf("body"));
+  });
+
+  it("is given up when the entry takes too long", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    act(() => askForCaret(ID, "end"));
+    act(() => void vi.advanceTimersByTime(60_000));
+    vi.useRealTimers();
+    await open();
+    await wait(300);
+    expect(document.activeElement).not.toBe(textOf("body"));
+  });
+
+  it("is given up for good when what opened changes, can't be written in, or is another entry", () => {
+    const went = vi.fn();
+    const Form = ({ entry = ID, opened, state }: { entry?: string; opened: string; state: "wait" | "ready" | "no" }) => (useCaretWish(entry, opened, state, went), null);
+    for (const between of [<Form key="1" opened="nb" state="wait" />, <Form key="1" opened="en" state="no" />, <Form key="2" entry="other" opened="en" state="wait" />]) {
+      const { rerender, unmount } = render(<Form key="1" opened="en" state="wait" />);
+      act(() => askForCaret(ID, "end"));
+      rerender(between);
+      rerender(<Form key="1" opened="en" state="ready" />);
+      unmount();
+    }
+    expect(went).not.toHaveBeenCalled();
+    render(<Form opened="en" state="ready" />);
+    act(() => askForCaret(ID, "end"));
+    expect(went).toHaveBeenCalledTimes(1);
+  });
+
   it("goes to the first empty place of an entry just made", async () => {
     act(() => noteCreated(ID));
     await open(host().fake, "");
@@ -218,6 +298,14 @@ describe("the text tools over the bar", () => {
     expect(screen.queryByTestId("text-tools")).toBeNull();
   });
 
+  it("say nothing of pressing on the page while there is none", async () => {
+    renderAt(`/admin/entries/${ID}?mode=edit`, host({ page: true, may: [...operations, "preview.createToken", "sites.tree", "entries.whereUsed"] }).fake, { previewUrl: "https://preview.example.com/__aronia/preview?path=/#token={token}" });
+    await screen.findByTestId("preview-no-address");
+    expect(screen.getByTestId("text-tools").textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Preview the front page" }));
+    await waitFor(() => expect(screen.getByTestId("text-tools").textContent).toBe("Click anything on the page to change it."));
+  });
+
   it("say whether the text is as it is on the site, as it is typed", async () => {
     window.matchMedia = ((query: string) => ({ matches: query.includes("min-width"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
     const { unmount } = render(<WritingChanged />);
@@ -236,7 +324,65 @@ describe("the text tools over the bar", () => {
   });
 });
 
+describe("something that stops the save, with the bar away", () => {
+  const editor = () => screen.getByTestId("entry-editor");
+  const type = async (words: string) => {
+    act(() => textOf("body")!.focus());
+    act(() => void textOf("body")!.editor!.commands.insertContent(words));
+  };
+  const said = () => screen.getByTestId("announcer").textContent ?? "";
+
+  it("brings the bar back while a save doesn't arrive, and says so once", async () => {
+    let broken = true;
+    const heard: string[] = [];
+    await open(host({ save: () => (broken ? { status: 503, body: { type: "about:blank", title: "Down", status: 503, code: "unavailable", detail: "Down." } } : undefined) }).fake);
+    const watch = new MutationObserver(() => said() && heard.push(said()));
+    watch.observe(screen.getByTestId("announcer"), { childList: true, characterData: true, subtree: true });
+    expect(editor().dataset["trouble"]).toBeUndefined();
+    await type("More.");
+    await waitFor(() => expect(editor().dataset["trouble"]).toBe("true"), { timeout: 15_000 });
+    // Tried again, and still down: the bar stays, and nothing is said anew.
+    fireEvent.click(await screen.findByTestId("save-retry"));
+    expect(editor().dataset["trouble"]).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"), { timeout: 15_000 });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(heard.filter((words) => words.startsWith("Your latest changes aren't saved."))).toHaveLength(1);
+    broken = false;
+    fireEvent.click(await screen.findByTestId("save-retry"));
+    await waitFor(() => expect(editor().dataset["trouble"]).toBeUndefined(), { timeout: 15_000 });
+    watch.disconnect();
+  }, 40_000);
+
+  it("brings it back for a change the core refuses, and says it", async () => {
+    await open(host({ save: () => ({ status: 422, body: { type: "about:blank", title: "Refused", status: 422, code: "validation_failed", detail: "Too long.", errors: [{ code: "tooLong", detail: "Too long.", pointer: "/fields/body" }] } }) }).fake);
+    await type("More.");
+    await waitFor(() => expect(editor().dataset["trouble"]).toBe("true"), { timeout: 15_000 });
+    await waitFor(() => expect(said()).toBe("1 change isn't saved"));
+  }, 20_000);
+});
+
+describe("the way from the text to its tools", () => {
+  it("is named in the text's description and in the strip, in both languages", async () => {
+    await open();
+    const text = textOf("body")!;
+    const words = () => text.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
+    expect(words()).toContain("Alt+F10");
+    expect(text.getAttribute("aria-keyshortcuts")).toBe("Alt+F10");
+    expect(screen.getByTestId("text-tools").textContent).toContain("Alt+F10");
+    for (const catalog of [en, nb]) expect(catalog["tools.keys"]).toContain("{keys}");
+    act(() => text.focus());
+    fireEvent.keyDown(text, { key: "F10", altKey: true });
+    expect(within(screen.getByTestId("text-tools")).getByRole("toolbar").contains(document.activeElement)).toBe(true);
+  });
+});
+
 describe("waiting for approval", () => {
+  it("doesn't take an agent that asked with the person's name for the person", async () => {
+    await open(host({ through: "Claude" }).fake, `?changeset=${CHANGESET}&mode=edit`);
+    expect((await screen.findByTestId("approval-note")).textContent).toContain("Ola Nordmann (Claude) asked for approval");
+    expect(screen.queryByTestId("editor-request")).toBeNull();
+  });
+
   it("says who asked and since when, with the way to it, when the person comes back", async () => {
     await open(host().fake, `?changeset=${CHANGESET}&mode=edit`);
     const note = await screen.findByTestId("approval-note");

@@ -4,7 +4,7 @@ import { useEffect, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../i18n/i18n.js";
 import { keepLineInView } from "./keepLine.js";
 
-export function TextToolsStrip({ slot, page }: { slot: (element: HTMLElement | null) => void; /** The page has the stage, not a text to write in. */ page: boolean }) {
+export function TextToolsStrip({ slot, on }: { slot: (element: HTMLElement | null) => void; /** What there is to press on: a text to write in, or the page; null for nothing. */ on: "text" | "page" | null }) {
   const { t, rich } = useI18n();
   const kbd = (key: string): ReactNode => <kbd>{key}</kbd>;
   return (
@@ -16,7 +16,10 @@ export function TextToolsStrip({ slot, page }: { slot: (element: HTMLElement | n
       }}
     >
       <div className="editor-slot" ref={slot} />
-      <p className="editor-tools-hint">{page ? t("tools.hintPage") : rich("tools.hint", { slash: kbd("/"), at: kbd("@") })}</p>
+      <p className="editor-tools-hint">
+        {on === "page" ? t("tools.hintPage") : on === "text" ? rich("tools.hint", { slash: kbd("/"), at: kbd("@") }) : null}
+        {on === "text" ? <span className="keys-only"> {rich("tools.keys", { keys: kbd("Alt+F10") })}</span> : null}
+      </p>
     </div>
   );
 }

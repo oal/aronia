@@ -33,8 +33,8 @@ export interface Sorted {
 }
 
 /** Whether the person asked for the review themselves. What an agent asked for them is theirs to look at. */
-export function askedBy(detail: Detail, person: string | null): boolean {
-  return detail.requested !== null && detail.requested.by.id === person && !detail.requested.by.client;
+export function askedBy(detail: Detail, isMe: (actor: ActorLike) => boolean): boolean {
+  return detail.requested !== null && isMe(detail.requested.by);
 }
 
 /**
@@ -51,7 +51,7 @@ export function needsDetail(item: Changeset): boolean {
   return item.state === "in_review" || (item.state === "open" && Boolean(item.reviewRequestedAt));
 }
 
-export function sortChangesets(reviews: readonly Changeset[], mine: readonly Changeset[], detailOf: DetailOf, person: string | null): Sorted {
+export function sortChangesets(reviews: readonly Changeset[], mine: readonly Changeset[], detailOf: DetailOf, isMe: (actor: ActorLike) => boolean): Sorted {
   const sorted: Sorted = { waiting: [], withEditor: [], writing: [], deciding: false, placed: new Set() };
   const placed = new Set<string>();
   const known = (item: Changeset) => {
@@ -64,7 +64,7 @@ export function sortChangesets(reviews: readonly Changeset[], mine: readonly Cha
     placed.add(item.id);
     const detail = known(item);
     if (detail === undefined) continue;
-    if (detail !== "unknown" && askedBy(detail, person)) sorted.withEditor.push({ item, as: "asked", detail });
+    if (detail !== "unknown" && askedBy(detail, isMe)) sorted.withEditor.push({ item, as: "asked", detail });
     else sorted.waiting.push(item);
   }
   for (const item of mine) {

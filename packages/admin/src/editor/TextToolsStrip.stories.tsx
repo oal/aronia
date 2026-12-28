@@ -37,7 +37,7 @@ function OverTheBar({ page }: { page: boolean }) {
               </PublishedValues>
             )}
           </ScratchForm>
-          <TextToolsStrip slot={setSlot} page={page} />
+          <TextToolsStrip slot={setSlot} on={page ? "page" : "text"} />
         </div>
       </TextToolsSlot>
     </StoryRouter>

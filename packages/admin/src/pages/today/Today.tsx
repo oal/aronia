@@ -5,7 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { mayRun, useAccess, useAnyPreview, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useAdminClient, useAnyPreview, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { useStaged } from "../../components/frame.js";
 import { Icon, type IconName } from "../../components/icons.js";
@@ -244,7 +244,7 @@ function ChangesetRow({ item, icon, says, at, quote, end, beside }: { item: Chan
 }
 
 function Authors({ item }: { item: Changeset }) {
-  return <>{authorsText(item, useI18n())}</>;
+  return <>{authorsText(item, useI18n(), useAdminClient())}</>;
 }
 
 /** The person's own changeset, or whose it is where they only wrote to it. */
@@ -266,13 +266,14 @@ function PublishesAt({ at }: { at: string | null }) {
 
 function ReviewRow({ item, waiting }: { item: Changeset; waiting: Waiting }) {
   const { t } = useI18n();
+  const adminClient = useAdminClient();
   const found = waiting.detailOf(item.id);
   const detail = found === "unknown" ? undefined : found;
   const by = detail?.requested?.by;
   return (
     <ChangesetRow
       item={item}
-      says={by ? t("today.askedBy", { who: actorWithClient(by, { t }) }) : <Authors item={item} />}
+      says={by ? t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) }) : <Authors item={item} />}
       at={item.reviewRequestedAt ?? item.updatedAt}
       end={
         detail && detail.entries > 0 ? (
@@ -288,18 +289,19 @@ function ReviewRow({ item, waiting }: { item: Changeset; waiting: Waiting }) {
 
 function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
   const { t } = useI18n();
-  const person = useSessionInfo()?.user.id ?? null;
+  const isMe = useIsMe();
+  const adminClient = useAdminClient();
   if (as === "approved") return <ChangesetRow item={item} icon="check" says={t("today.approved")} at={item.updatedAt} />;
   if (as === "returned" && detail?.returned) {
     const { by, at, comment } = detail.returned;
-    return <ChangesetRow item={item} icon="review" says={t("today.returned", { who: actorWithClient(by, { t }) })} at={at} quote={comment} />;
+    return <ChangesetRow item={item} icon="review" says={t("today.returned", { who: actorWithClient(by, { t }, adminClient) })} at={at} quote={comment} />;
   }
   const by = detail?.requested?.by;
   return (
     <ChangesetRow
       item={item}
       icon="review"
-      says={!detail || !by ? t("state.in_review") : askedBy(detail, person) ? t("today.youAsked") : t("today.askedBy", { who: actorWithClient(by, { t }) })}
+      says={!detail || !by ? t("state.in_review") : askedBy(detail, isMe) ? t("today.youAsked") : t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) })}
       at={item.reviewRequestedAt ?? item.updatedAt}
     />
   );

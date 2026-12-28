@@ -12,7 +12,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type M
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated, errorText } from "../api.js";
-import { mayRun, throughAgent, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
+import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
@@ -658,7 +658,7 @@ function PublishRow({
   // The admin itself is a client too: only another one (an agent, the CLI) is worth naming.
   const adminClient = useAdminClient();
   const last = edit?.lastEdit;
-  const by = last && !throughAgent(last.by, adminClient) ? { ...last.by, client: null } : last?.by;
+  const by = last?.by;
   return (
     <li className="publish-row" data-testid="publish-row" data-entry={entry} data-state={isTicked ? stateOf(part) : undefined}>
       <CheckboxField isSelected={isTicked} onChange={onTick} isDisabled={isDisabled} describedBy={isStopped ? `${about} ${why}` : about}>
@@ -670,7 +670,7 @@ function PublishRow({
           {edit?.status === "unpublished" ? <span>{t("publish.notLive")}</span> : null}
           {by ? (
             <span>
-              {actorWithClient(by, i18n)}, <RelativeTime value={last?.at} />
+              {actorWithClient(by, i18n, adminClient)}, <RelativeTime value={last?.at} />
             </span>
           ) : null}
         </p>

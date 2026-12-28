@@ -9118,6 +9118,43 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   }
   ok("the tools stand right over the bar, over the keyboard too, on a narrow phone and one on its side, clear of the line being written, and nothing moves as they come");
 
+  // With the bar's place taken, a save that doesn't arrive and a colleague's change bring the bar back, with what to do.
+  {
+    const low = await article("Soup keeps well.");
+    const { context, page } = await open(low, { device: "phone" });
+    await page.setViewportSize({ width: 660, height: 320 });
+    await page.locator('.rt[data-path="body"] .ProseMirror > *').first().tap();
+    let now;
+    const barTells = async (id, keys, what) => {
+      await until(() => `${what} isn't told over ${keys} px of keyboard: ${JSON.stringify(now)}`, async () => {
+        now = await measured(page);
+        const button = await page.getByTestId(id).boundingBox({ timeout: 1_000 }).catch(() => null);
+        return button !== null && button.y >= now.bar - 1 && button.y + button.height <= 320 - keys + 1 && now.tools === null && now.lineTop >= 0 && now.line <= now.bar && (await page.locator(".bar").evaluate((el) => getComputedStyle(el).visibility === "visible"));
+      });
+      want(await inText(page), `${what} took the caret`);
+    };
+    const toolsBack = (keys) => until(() => `the tools didn't come back: ${JSON.stringify(now)}`, async () => (now = await measured(page)).tools?.bottom === 320 - keys);
+    for (const keys of [150, 200]) {
+      await page.evaluate((px) => window.__keyboard(px), keys);
+      await toolsBack(keys);
+      const down = (route) => (route.request().method() === "PATCH" ? route.abort() : route.fallback());
+      await page.route("**/api/authoring/v1/entries/**", down);
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(` Kept ${keys}.`);
+      await barTells("save-retry", keys, "a save that didn't arrive");
+      await shoot(page, `low-not-saved-${keys}`);
+      await page.unroute("**/api/authoring/v1/entries/**", down);
+      await page.getByTestId("save-retry").tap();
+      await toolsBack(keys);
+    }
+    await asDev("PATCH", `entries/${low}`, { locale: "en", set: { body: md("Soup keeps for a week.") } });
+    await page.keyboard.type(" And mine.");
+    await barTells("editor-decide", 200, "a colleague's change to the same text");
+    await shoot(page, "low-to-decide");
+    await context.close();
+  }
+  ok("on a phone on its side a save that didn't arrive and a colleague's change are told in the bar, over the keyboard, with the line in sight");
+
   // 11. Carry on writing in Today: the entry in Edit, with the caret at the end of its text and in sight.
   {
     const { context, page, errors } = await openWith({ storageState, viewport: { width: 1440, height: 900 } });
@@ -9139,13 +9176,20 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   // 12. Waiting for approval: who asked and the way to the review, over the bar; editing goes on.
   const changeset = (await asDev("POST", "changesets", { title: "Soup for the winter" })).id;
   const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", publishedOn: "2026-12-14", body: md("Soup keeps well.") } })).entry.id;
-  await asDev("POST", `changesets/${changeset}/request-review`, {});
+  // Asked from the browser: the host names the admin as the client, and the person is still "you".
+  {
+    const { context, page } = await openWith({ storageState });
+    await page.goto(`${host}/admin/settings`);
+    await caller(host, await sessionToken(page))("POST", `changesets/${changeset}/request-review`, {});
+    await context.close();
+  }
   for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
     const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
     await writeMode(context);
     await page.goto(`${host}/admin/entries/${waits}?locale=en&changeset=${changeset}&mode=edit`);
     const note = page.getByTestId("approval-note");
     await note.waitFor({ timeout: 20_000 });
+    want((await note.textContent()).includes(lang === "nb" ? "Du ba om godkjenning" : "You asked for approval"), `${name}: the note doesn't know who asked: ${await note.textContent()}`);
     want((await page.locator(`a[href*="/changesets/${changeset}"]:visible`).count()) > 0, `${name}: there is no way to the review`);
     await page.locator('[data-path="heading"] :is(input, textarea)').first().fill(`A soup for ${name} days`);
     await until(`${name}: an edit while it waits wasn't saved`, async () => (await asDev("GET", `entries/${waits}?locale=en&changeset=${changeset}`)).fields.heading === `A soup for ${name} days`);

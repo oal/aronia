@@ -997,7 +997,7 @@ describe("the / menu", () => {
     const listbox = await screen.findByRole("listbox", { name: "Insert into Note" });
     expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Paragraph"]);
     const hint = document.querySelector('.rt[data-path="note"] .rt-hint')!;
-    expect(hint.textContent).toBe("Type / to insert, or @ to link.");
+    expect(hint.textContent).toBe("Type / to insert, or @ to link. Alt+F10 goes to the tools.");
     const body = document.querySelector('.rt[data-path="body"] .rt-hint')!;
     expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for a heading, - for a list/);
   });
@@ -1222,7 +1222,7 @@ describe("the @ menu", () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByTestId("slash-menu")).toBeNull();
     expect(findCalls(noLinksHost).length + searchCalls(noLinksHost).length).toBe(0);
-    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert.");
+    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert. Alt+F10 goes to the tools.");
     cleanup();
 
     const fake = host();

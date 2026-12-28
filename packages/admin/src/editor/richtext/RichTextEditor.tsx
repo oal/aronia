@@ -387,6 +387,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       class: "rt-editor",
       role: "textbox",
       "aria-multiline": "true",
+      ...(p.readOnly ? {} : { "aria-keyshortcuts": "Alt+F10" }),
       "aria-labelledby": labelId,
       ...(p.describedBy || !p.readOnly ? { "aria-describedby": [p.describedBy, p.readOnly ? null : hintId].filter(Boolean).join(" ") } : {}),
       ...(p.invalid ? { "aria-invalid": "true" } : {}),
@@ -472,6 +473,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             }}
           >
             {markdownHint(allowed, i18n)}
+            <span className="keys-only"> {t("tools.keys", { keys: "Alt+F10" })}</span>
           </p>
         )}
         {slash ? (

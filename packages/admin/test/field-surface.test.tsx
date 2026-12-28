@@ -638,6 +638,24 @@ describe("Undo changes beside another writer (M23)", () => {
     calm();
   });
 
+  it("keeps the bar in sight while two texts wait for a decision, also as a third is typed over them", async () => {
+    const { ask, site } = await open();
+    const trouble = () => screen.getByTestId("entry-editor").dataset["trouble"];
+    ask("sections[k:a]");
+    site.write("sections[k:a].headline", "Theirs");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    fireEvent.blur(headline());
+    await screen.findByRole("button", { name: "Take theirs" });
+    expect(trouble()).toBe("true");
+    expect(screen.getByTestId("editor-decide")).toBeTruthy();
+    fireEvent.change(headline(), { target: { value: "A third" } });
+    fireEvent.blur(headline());
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(trouble()).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Take theirs" }));
+    await waitFor(() => expect(trouble()).toBeUndefined());
+  });
+
   it("takes back one field of an object, not the one beside it someone else changed", async () => {
     const { ask, site, reread } = await open();
     ask("seo");

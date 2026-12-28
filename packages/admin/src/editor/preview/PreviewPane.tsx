@@ -62,6 +62,8 @@ export interface PreviewPaneProps {
   onFollow?: (place: PreviewPlace, back: () => void) => void;
   /** The person went to a page inside the frame that is no entry's: its address and the way back to the entry's page, or null again. */
   onAway?: (away: Away | null) => void;
+  /** Whether a page is there to press on, not a word about why there is none. */
+  onPage?: (shows: boolean) => void;
   /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
   fields?: PageFields | null;
   /**
@@ -134,7 +136,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, onAway, onPage, fields = null, onEdit, onPageLoad, onRegion, onShown, pointValues, visible = true, viewSlot = null, view = null, onFields }: PreviewPaneProps) {
   const { t } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
@@ -242,6 +244,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   const { fit, ...width } = usePageWidth(src);
 
   let body: ReactNode;
+  let shows = false;
   if (token.isError && changeset !== null && isAroniaError(token.error) && token.error.reason === "changesetNotOpen") {
     body = <PreviewClosed changeset={changeset} />;
   } else if (token.isError) {
@@ -307,6 +310,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   } else if (!src) {
     body = <p className="preview-state muted">{t("preview.loading")}</p>;
   } else {
+    shows = true;
     body = (
       <>
         <PreviewStage className={`preview-stage preview-stage-${width.device}`} fit={fit} device={width.device} src={src} nonce={frame.nonce} frameRef={frame.frameRef} title={t("preview.frameTitle", { title })} ready={ready} showing={showing} />
@@ -314,6 +318,10 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
       </>
     );
   }
+
+  useEffect(() => {
+    onPage?.(shows);
+  }, [shows, onPage]);
 
   const viewMenu: ViewMenuProps = {
     ...width,
