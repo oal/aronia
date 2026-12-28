@@ -331,14 +331,35 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
-button.primary {
+button.primary,
+a.button.primary {
   background: var(--accent-solid);
   border-color: var(--accent-solid);
   color: var(--on-accent);
 }
-button.primary:hover {
+button.primary:hover,
+a.button.primary:hover {
   background: var(--accent-solid-hover);
   border-color: var(--accent-solid-hover);
+  color: var(--on-accent);
+}
+main > details:not(:first-child) {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+summary {
+  color: var(--text-2);
+  cursor: pointer;
+}
+summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+details li {
+  overflow-wrap: anywhere;
 }
 p:has(> a.button) {
   display: flex;
