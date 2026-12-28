@@ -436,7 +436,7 @@ history, so a language's text and the shared fields are never two rows.
 
 - **A version picked shows on the stage**, with what differs from the draft marked. Only some versions have a page: what is published now, and both sides
   of a published changeset. The others show the differences as text, and say why.
-- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. It asks which of them when both differ, or when the
+- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. Where one of them isn't known as it was then, the stage says so and shows and brings back the other alone. It asks which of them when both differ, or when the
   shared fields change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
 - **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
 - **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else. Otherwise the
@@ -721,7 +721,7 @@ a schema plan.
 | Is published or abandoned | none: it says so | |
 
 - **Approve sends the content hash the person opened.** If the changeset has changed since, the review says so, and approving waits until they say that they have looked at the latest changes. The dialog names the entries
-  they haven't ticked. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
+  they haven't ticked, those unchanged since their own earlier review apart. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
 - **Publishing** runs `changesets.publish` as a dry run with the content hash, lists what each entry publishes, and confirms with the dry run's token and the same hash.
 - **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says beforehand what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
@@ -755,6 +755,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 **After an earlier review** the panel says who gave it and what changed since (`since` in [`changesets.diff`](06-api.md#the-operation-catalog)), and marks those changes.
 
 - **Only what changed, or everything.** Whoever gave that review starts with only what changed. Anyone else starts with everything, since they haven't read it.
+  On a phone that note and its choice come first, in view without scrolling, so nothing is left out in silence.
 - **What the earlier reviewer isn't known to have read** counts as new, never as unchanged.
 
 **The bar** steps from change to change (`k` and `j`), on into the neighbouring entry, and has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.

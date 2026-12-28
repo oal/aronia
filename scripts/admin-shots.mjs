@@ -8847,10 +8847,10 @@ export async function reviewAgainFlow({ browser, host, storageState, out, dev })
   await until("the changeset wasn't sent back", async () => (await asDev("GET", `changesets/${cs}`)).state === "open");
   await r.context.close();
   await asDev("PATCH", `entries/${old}`, { changeset: cs, locale: "en", set: { body: text(...paragraphs("Bring a box for the plants, or buy one for 6 euros with VAT."), "Dogs are welcome on a lead.") } });
-  await asDev("POST", `changesets/${cs}/request-review`, { comment: "The price has VAT now." });
+  await asDev("POST", `changesets/${cs}/request-review`, { comment: "The price has VAT now, and I wrote that dogs are welcome on a lead. The new article is as it was. Please look before Friday, when the newsletter goes out." });
 
   // 3. Again: only the sentence, from what was read; then everything, with it marked.
-  for (const [name, options] of [...views, ["phone-nb-dark", { device: "phone", lang: "nb", theme: "dark" }], ["320", { viewport: { width: 320, height: 640 }, touch: true }]]) {
+  for (const [name, options] of [...views, ["phone-nb-dark", { device: "phone", lang: "nb", theme: "dark" }], ["320", { viewport: { width: 320, height: 640 }, touch: true }], ["landscape", { viewport: { width: 844, height: 390 }, touch: true }]]) {
     const s = await open({ storageState, ...options });
     await s.page.goto(`${host}/admin/changesets/${cs}`);
     const note = s.page.getByTestId("review-since").filter({ visible: true }).first();
@@ -8859,6 +8859,16 @@ export async function reviewAgainFlow({ browser, host, storageState, out, dev })
     if (wide && (await s.page.getByTestId("compare-entry").count()) !== 1) fail("a second review lists more than the entry that changed");
     await s.page.waitForTimeout(600);
     await shoot(s.page, `since-${name}`);
+    if (!wide) {
+      // All of the note and its choice in view without scrolling, under a long comment too, and the choice a finger's size.
+      const placed = await note.evaluate((el) => {
+        const [box, own] = [(el.closest(".review-notices") ?? document.body).getBoundingClientRect(), el.getBoundingClientRect()];
+        const buttons = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+        return { inView: own.top >= box.top && own.bottom <= Math.min(box.bottom, innerHeight), least: Math.min(...buttons.map((b) => Math.min(b.height, b.width))), own: [own.top, own.bottom], box: [box.top, box.bottom] };
+      });
+      if (!placed.inView) fail(`what the second review leaves out isn't in view (${name}): ${JSON.stringify(placed)}`);
+      if (placed.least < 44) fail(`the choice of what a second review shows is ${placed.least} px, not 44 (${name})`);
+    }
     if (!wide) await s.page.getByTestId("compare-view-text").click();
     const diff = s.page.getByTestId("compare-diff");
     await diff.waitFor({ timeout: 15_000 });

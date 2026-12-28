@@ -6709,6 +6709,12 @@ img.ProseMirror-separator {
 .review-since-choice {
   flex-wrap: wrap;
 }
+@media (max-width: 759px), (pointer: coarse) {
+  .review-since-choice .review-side-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .badge-since {
   background: var(--accent-soft);
   color: var(--accent-soft-text);

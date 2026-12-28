@@ -380,7 +380,10 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     setAsked((n) => n + 1);
     replace({ ...searchRef.current, show });
   };
+  // As it was when this person last decided. Without a tick, Approve names it too, apart from the others.
+  const asRead = (r: ReviewRow) => since !== null && since.mine && !since.changed.has(r.id);
   const sinceNote = since === null ? null : <SinceNote since={since} onShow={onShow} />;
+  const noteFirst = compact || (phone && !panelShows);
   const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
   const againNote = row?.compared?.changedAgain ? t("compare.note.againShort", { who: actorName(row.compared.changedAgain.by, i18n), when: i18n.dateTime(row.compared.changedAgain.at) }) : null;
   const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: rows.length });
@@ -434,8 +437,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           decision={decision}
           busy={busy}
           previewable={previewable}
-          // What this person read in their earlier review, and is as it was, they have reviewed.
-          unticked={allRows.filter((r) => !ticked.has(r.id) && !(since?.mine && !since.changed.has(r.id))).map((r) => r.name)}
+          unticked={allRows.filter((r) => !ticked.has(r.id) && !asRead(r)).map((r) => r.name)}
+          unchanged={since?.mine ? { kind: since.kind, names: allRows.filter((r) => !ticked.has(r.id) && asRead(r)).map((r) => r.name) } : null}
           dialog={dialog}
           onDialog={setDialog}
           removing={removing}
@@ -527,6 +530,8 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             )}
       </header>
       <div className="review-notices">
+        {/* First where the space is short: what the review leaves out is said before what was asked. */}
+        {noteFirst ? sinceNote : null}
         {phone || compact ? (
           <ReviewMessage view={view}>
             {canReject && lead.main !== "reject" ? (
@@ -561,7 +566,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
             </div>
           </Notice>
         ) : null}
-        {panelShows && !compact ? null : sinceNote}
+        {noteFirst || (panelShows && !compact) ? null : sinceNote}
         {row?.compared ? <CompareNotes entry={row.compared} moved={moved} /> : null}
         {showsPage && row?.created && page?.key === "own" && page.entry === row.id && published === null ? (
           <p className="review-older" data-testid="compare-new-page">

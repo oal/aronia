@@ -1111,7 +1111,9 @@ function ValueDiff({ path, changePath, label, def, scope, before, after, model, 
   if (ctx?.created && before === null) {
     return (
       <div className="field-diff" data-field={path} data-kind="new" {...changeAttrs(`p${ctx.part}:${keyPath}`, ctx)}>
-        <h4 className="field-name">{label}</h4>
+        <h4 className="field-name">
+          {label} <SinceMark path={keyPath} />
+        </h4>
         <ValueView value={after} def={def} scope={inner(after)} model={model} titles={titles} />
       </div>
     );

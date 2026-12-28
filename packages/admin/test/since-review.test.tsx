@@ -76,6 +76,40 @@ describe("a changeset reviewed before", () => {
     expect(names()).toHaveLength(3);
   });
 
+  it("names in Approve every entry without a tick, those unchanged since the person's own review apart", async () => {
+    await open({ since: "mine", state: "in_review" });
+    const inList = (id: string) => within(screen.getByTestId(id)).getAllByRole("listitem").map((e) => e.textContent);
+    const approve = async () => {
+      fireEvent.click((await screen.findAllByRole("button", { name: /^Approve/ }))[0]!);
+      return screen.findByRole("dialog");
+    };
+    let dialog = await approve();
+    expect(inList("approve-unticked")).toEqual(["Garden talk in April", "Spring opening hours"]);
+    expect(inList("approve-unchanged")).toEqual(["Board members"]);
+    expect(screen.getByTestId("approve-unchanged").textContent).toContain("unchanged since you sent it back");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // A tick is the person's word, unchanged or not: it is named no more.
+    fireEvent.click(screen.getByTestId("since-all"));
+    await waitFor(() => expect(names()).toHaveLength(3));
+    const board = screen.getAllByTestId("compare-entry").find((e) => e.dataset["entry"] === ids.board)!;
+    fireEvent.click(within(board).getByRole("checkbox"));
+    dialog = await approve();
+    expect(screen.queryByTestId("approve-unchanged")).toBeNull();
+    expect(inList("approve-unticked")).toEqual(["Garden talk in April", "Spring opening hours"]);
+    cleanup();
+    sessionStorage.clear();
+    localStorage.clear();
+
+    // Someone else's review isn't this person's: the entry is one of those without a tick.
+    await open({ since: "other", state: "in_review" });
+    await approve();
+    expect(screen.queryByTestId("approve-unchanged")).toBeNull();
+    expect(inList("approve-unticked")).toHaveLength(3);
+  });
+
   it("sends back with the hash of what was read", async () => {
     const { fake } = await open({ state: "in_review" });
     fireEvent.click(await screen.findByRole("button", { name: /Send back/ }));
