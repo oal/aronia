@@ -566,6 +566,12 @@ public sealed record ChangesetReviewRow(Guid Id, Guid ChangesetId, string Kind, 
 {
     /// <summary>When an approval was voided (the token it was given with was revoked): it never counts again.</summary>
     public DateTimeOffset? VoidedAt { get; init; }
+
+    /// <summary>
+    /// What an approval or a rejection was made of (<see cref="Operations.Changesets.ReviewSeen"/>), null when what the reviewer saw isn't
+    /// known. Only <see cref="IContentStore.GetLastSeenReviewAsync"/> reads it.
+    /// </summary>
+    public System.Text.Json.Nodes.JsonArray? Seen { get; init; }
 }
 
 /// <summary>Someone who wrote to a changeset (an agent's writes count for its user, whose id it acts with).</summary>

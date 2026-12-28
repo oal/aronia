@@ -746,6 +746,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = $1 ORDER BY seq", MapReview, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
 
+    public ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken ct) =>
+        SingleAsync($"SELECT {ReviewSelect}, seen FROM changeset_reviews WHERE changeset_id = $1 AND seen IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            r => MapReview(r) with { Seen = r.GetArray(9) }, ct, Sql.Uuid(changesetId));
+
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, seq", MapReview, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 

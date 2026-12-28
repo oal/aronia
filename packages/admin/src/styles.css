@@ -6664,6 +6664,28 @@ img.ProseMirror-separator {
 .review-notices .notice {
   margin: 0;
 }
+.review-since {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.review-since p {
+  margin: 0;
+}
+.review-since-choice {
+  flex-wrap: wrap;
+}
+.badge-since {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+:is(.review-text, .review-wording) [data-change-since]:not([data-change-current]) {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .review-older,
 .review-unread {
   display: grid;

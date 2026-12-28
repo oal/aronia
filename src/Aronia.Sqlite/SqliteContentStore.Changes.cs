@@ -200,9 +200,9 @@ internal sealed partial class SqliteContentStore
             MapChangeset, ct, Sql.Text(ownerKey));
 
     public async ValueTask InsertReviewAsync(ChangesetReviewRow review, CancellationToken ct) =>
-        await WriteAsync("INSERT INTO changeset_reviews (id, changeset_id, kind, content_hash, actor, method, comment, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,
+        await WriteAsync("INSERT INTO changeset_reviews (id, changeset_id, kind, content_hash, actor, method, comment, at, seen) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", ct,
             Sql.Uuid(review.Id), Sql.Uuid(review.ChangesetId), Sql.Text(review.Kind), Sql.Text(review.ContentHash), Sql.NullableFullActor(review.Actor), Sql.Text(review.Method),
-            Sql.Text(review.Comment), Sql.Time(review.At)).ConfigureAwait(false);
+            Sql.Text(review.Comment), Sql.Time(review.At), Sql.NullableJsonb(review.Seen)).ConfigureAwait(false);
 
     public async ValueTask<ChangesetRow?> ClaimDueChangesetAsync(DateTimeOffset now, CancellationToken ct)
     {

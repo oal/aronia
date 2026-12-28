@@ -403,7 +403,11 @@ hash the approver sent, refused when the content changed since (`contentChanged`
 the approver (the whole actor), the time, how they stepped up (`passkey`, `oidc:{provider}`, `local`) and the comment
 (`changeset.approved`, the approver as the actor). `changesets.reject` (a `comment` of 1 to 2000 characters, needs
 `changesets.approve`) sends `in_review` or `approved` back to `open` (`changeset.rejected`); approvals before a rejection
-stop counting. **Any edit after approval drops it**: a write into an approved changeset (drafts, structural changes,
+stop counting. **The next review can tell what changed since a decision.** An approval records what its reviewer read: each
+entry's drafts as checkpoints, and a hash of what else publishing it goes by. A rejection does so when it names the
+`contentHash` the reviewer read, it is still the changeset's, and they read every site in it. `changesets.diff` compares
+with the last such record in `since`. What isn't recorded, or whose checkpoint the retention removed, counts as not read:
+it is never reported as unchanged. **Any edit after approval drops it**: a write into an approved changeset (drafts, structural changes,
 added or removed entries, from any surface) takes the changeset's lock exclusively before its entry locks, and when the
 operation ends, if the content hash no longer matches an approval, the changeset goes back to `in_review`, a `dropped`
 step is recorded and `changeset.approvalDropped` is emitted; publishing it then answers `conflict`/`approvalStale` until

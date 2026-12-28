@@ -849,6 +849,11 @@ export interface ChangesetOptions {
   approved?: boolean;
   stale?: boolean;
   rejected?: boolean;
+  /**
+   * It was sent back before, by the person signed in or somebody else: one sentence of Garden talk changed since, Spring opening
+   * hours was added, Board members is as it was, and one entry was taken out. `same`: nothing changed since.
+   */
+  since?: "mine" | "other" | "same";
   /** Validation finds problems. */
   invalid?: boolean;
   /** Validation finds a loop of pages: the changeset's moves and the published tree put each under the next. */
@@ -939,7 +944,34 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
             visibility: { before: ["members"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 3 },
           },
         ];
-  return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries: items };
+  const { since } = options;
+  const sinceOf: { [entry: string]: Json } = {
+    [ids.gardenTalk]: {
+      read: true,
+      around: false,
+      parts: [
+        {
+          locale: "en",
+          read: true,
+          changes: [
+            {
+              path: "body",
+              before: rich("Bring your questions and a cutting or two. The talk is free, and there is coffee.", "Read about our opening hours before you come.", "The courtyard is step-free; ask at the desk for a chair."),
+              after: rich("Bring your questions and a cutting or two. The talk is free, and there is coffee from half past five.", "Read about our opening hours before you come.", "The courtyard is step-free; ask at the desk for a chair."),
+            },
+          ],
+        },
+      ],
+    },
+    [ids.springHours]: { read: false, around: false, parts: [] },
+    [ids.board]: { read: true, around: false, parts: [] },
+  };
+  const compared: { [key: string]: Json } =
+    since === undefined
+      ? {}
+      : { since: { kind: "rejected", by: since === "other" ? people.nora : people.ola, at: ago(60 * 5), contentHash: since === "same" ? "c0ffee" : "decaf", removed: since === "same" ? [] : [{ entry: ids.contact, title: "Contact us" }] } };
+  const entries = since === undefined ? items : items.map((e) => ({ ...(e as { [key: string]: Json }), since: since === "same" ? { read: true, around: false, parts: [] } : sinceOf[(e as { entry: string }).entry]! }));
+  return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries, ...compared };
 }
 
 /** The changeset puts Board members under About us, published since under Board members. */

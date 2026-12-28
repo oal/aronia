@@ -384,7 +384,7 @@ describe("the changeset review page", () => {
     fireEvent.change(await screen.findByLabelText(/What needs to change/), { target: { value: "Wrong date" } });
     fireEvent.click(screen.getByTestId("compare-reject-submit"));
     expect(await screen.findByTestId("compare-done")).toBeTruthy();
-    expect(fake.calls.find((c) => c.path.endsWith("/reject"))!.body).toEqual({ comment: "Wrong date" });
+    expect(fake.calls.find((c) => c.path.endsWith("/reject"))!.body).toEqual({ comment: "Wrong date", contentHash: expect.any(String) });
   });
 
   it("hides Approve and Send back from someone access.mine says can't approve, and says why", async () => {

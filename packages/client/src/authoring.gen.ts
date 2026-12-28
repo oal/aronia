@@ -621,6 +621,21 @@ export interface ChangesetsDiffResult {
       })[];
       count: number;
     } | null;
+    since?: {
+      read: boolean;
+      around: boolean;
+      parts: ({
+        locale: string | null;
+        read: boolean;
+        changes: ({
+          path: string;
+          before: JsonValue;
+          after: JsonValue;
+          component?: string | null;
+          withheld?: boolean | null;
+        })[];
+      })[];
+    } | null;
   })[];
   total: number;
   next?: string | null;
@@ -683,6 +698,21 @@ export interface ChangesetsDiffResult {
       agent: boolean;
       firstAt: string;
       name?: string | null;
+    })[];
+  } | null;
+  since?: {
+    kind: string;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    at: string;
+    contentHash: string;
+    removed: ({
+      entry: string;
+      title: string | null;
     })[];
   } | null;
 }
@@ -984,6 +1014,7 @@ export interface ChangesetsPublishResult {
 export interface ChangesetsRejectInput {
   changeset: string;
   comment: string;
+  contentHash?: string | null;
 }
 
 export interface ChangesetsRejectResult {

@@ -150,7 +150,7 @@ The catalog today:
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`; needs the actor to own it or a grant that may change content in one of its sites, else `refused`/`missingPermission`, [09](09-security.md#changesets-and-sites)) |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` (`move` moves the shared draft instead of copying it; with it, `baseRevision` is the shared draft's revision the caller read, and a shared draft written since is refused, `conflict`/`revisionMismatch`) |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
-| `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
+| `changesets.diff` | Read | `GET /changesets/{changeset}/diff` (after a review, `since`: which one, and per entry what changed since its reviewer read it, [03](03-content-model.md#changeset-lifecycle)) |
 | `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (what the admin's review reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
@@ -159,7 +159,7 @@ The catalog today:
 | `changesets.abandon` | Write (destructive) | `POST /changesets/{changeset}/abandon` (drafts discarded and entries created in it removed, with no checkpoint, so nothing comes back: everyone confirms with the dry run's token, bound to the changeset's state and content; an edit to it since is `conflict`/`approvalStale`) |
 | `changesets.requestReview` | Write | `POST /changesets/{changeset}/request-review` (M8-B2) |
 | `changesets.approve` | Write | `POST /changesets/{changeset}/approve` (`contentHash`; a person in a first-party session with a recent step-up only, M8-B2; needs reading every site the changeset's entries are in, else `refused`/`missingPermission`) |
-| `changesets.reject` | Write | `POST /changesets/{changeset}/reject` (`comment`, M8-B2) |
+| `changesets.reject` | Write | `POST /changesets/{changeset}/reject` (`comment`; optional `contentHash`, what the reviewer read) |
 | `components.extract` | Write | `POST /entries/{entry}/components/{key}/extract` |
 | `components.inline` | Write | `POST /entries/{entry}/components/{key}/inline` |
 | `schema.get` | Read | `GET /schema` |

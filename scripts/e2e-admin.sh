@@ -186,6 +186,9 @@
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
 #      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
+#  30. A second review (scripts/admin-shots.mjs reviewAgainFlow): an article made in a changeset on its page, with nothing before;
+#      the changeset sent back, one sentence changed, and that sentence alone in the next review, then everything with it
+#      marked. Screenshots in artifacts/admin-shots/review-again/. E2E_ONLY=review-again.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

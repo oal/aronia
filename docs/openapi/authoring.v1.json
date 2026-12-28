@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:b78eddc887261875391c97ce3d30def5f039886fd1ba1df14af3443a55a738c7"
+    "x-aronia-catalog-hash": "sha256:ae41f184f72d7f5fcb709a2b88d72c31434016b115c32dec99a18511d5c2fa17"
   },
   "servers": [
     {
@@ -1417,6 +1417,13 @@
                   "summary": "Ask for changes",
                   "value": {
                     "comment": "The hero image is the old logo."
+                  }
+                },
+                "example2": {
+                  "summary": "Ask for changes to what you read",
+                  "value": {
+                    "comment": "The hero image is the old logo.",
+                    "contentHash": "sha256:0f1e2d"
                   }
                 }
               }
@@ -16406,6 +16413,53 @@
                     "pages",
                     "count"
                   ]
+                },
+                "since": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "read": {
+                      "type": "boolean"
+                    },
+                    "around": {
+                      "type": "boolean"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "read": {
+                            "type": "boolean"
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ChangesetsDiffResult/properties/entries/items/properties/parts/items/properties/changes/items"
+                            }
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "read",
+                          "changes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "read",
+                    "around",
+                    "parts"
+                  ]
                 }
               },
               "required": [
@@ -16725,6 +16779,86 @@
               "approved",
               "approvalStale",
               "approvalPath"
+            ]
+          },
+          "since": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "contentHash": {
+                "type": "string"
+              },
+              "removed": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "title"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "by",
+              "at",
+              "contentHash",
+              "removed"
             ]
           }
         },
@@ -18213,6 +18347,12 @@
           "comment": {
             "type": "string",
             "maxLength": 2000
+          },
+          "contentHash": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -18768,6 +18908,12 @@
           "comment": {
             "type": "string",
             "maxLength": 2000
+          },
+          "contentHash": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false,

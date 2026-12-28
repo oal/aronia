@@ -32,7 +32,7 @@ public static class CheckpointReasons
     /// <summary>The time-bucketed autosave history.</summary>
     public const string Autosave = "autosave";
 
-    /// <summary>A review request. M8's approvals write it through <see cref="Checkpoints.WriteAsync"/>; v0 has no review requests.</summary>
+    /// <summary>A review: a request keeps every draft, and an approval or a rejection those that changed since.</summary>
     public const string Review = "review";
 
     /// <summary>
@@ -104,6 +104,12 @@ internal static class Checkpoints
         }
         await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The checkpoint that holds the part's draft as it is: the layer's newest where it does, else one made now.</summary>
+    public static async ValueTask<(VersionRow Version, bool Made)> KeepAsync(OperationContext ctx, PartState part, string reason, Guid? parentId, CancellationToken ct) =>
+        await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false) is { } latest && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part))
+            ? (latest, false)
+            : (await WriteAsync(ctx, part, reason, null, parentId, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false), true);
 
     private static JsonObject Snapshot(PartState part) => Snapshot(part.Schema, part.RawCurrent);
 

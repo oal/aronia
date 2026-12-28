@@ -736,7 +736,7 @@ a schema plan.
 ### Comparing on the pages (M24)
 
 A changeset is reviewed on the stage: the page of the selected entry, with what the changeset changes marked, or the differences as text. The author checking their own work before
-publishing uses the same page. The address keeps the entry, the page and the view, so a reload, a shared link and Back return to the same place.
+publishing uses the same page. The address keeps the entry, the page and the view.
 `/admin/changesets/{id}/compare` leads here.
 
 **The panel** has the changeset's state and authors, what stops it, its entries with their changes, its history and its content hash.
@@ -745,6 +745,11 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 - **Ticks** are the reviewer's own notes on where they are, kept in the browser per person and changeset. Signing out forgets them. Each is bound to what the changeset changes in the entry, so an edit clears that entry's tick
   and no other. An approval stays the only decision the host stores: a stored tick would be a second, weaker one that others could mistake for a review.
 - **Reviewed, next entry** ticks the entry and goes to the next unticked one. For a published changeset the word is Checked.
+
+**After an earlier review** the panel says who gave it and what changed since (`since` in [`changesets.diff`](06-api.md#the-operation-catalog)), and marks those changes.
+
+- **Only what changed, or everything.** Whoever gave that review starts with only what changed. Anyone else starts with everything, since they haven't read it.
+- **What the earlier reviewer isn't known to have read** counts as new, never as unchanged.
 
 **The bar** steps from change to change (`k` and `j`), on into the neighbouring entry, and has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
 `F` flips between before and after where one page shows. The keys do nothing while the person types or a dialog is open.

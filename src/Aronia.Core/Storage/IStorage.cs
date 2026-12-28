@@ -1054,6 +1054,9 @@ public interface IContentStore
     /// <summary>A changeset's review history (requests, approvals, rejections, approvals dropped by edits), oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>A changeset's last approval or rejection with a record of what the reviewer saw (<see cref="ChangesetReviewRow.Seen"/>), with it.</summary>
+    ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>The review histories of several changesets (a list's page: one query), each oldest first.</summary>
     ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
 

@@ -1164,6 +1164,10 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = ANY($1) ORDER BY changeset_id, seq", MapReview, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
+    public ValueTask<ChangesetReviewRow?> GetLastSeenReviewAsync(Guid changesetId, CancellationToken ct) =>
+        SingleAsync($"SELECT {ReviewSelect}, seen FROM changeset_reviews WHERE changeset_id = $1 AND seen IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            r => MapReview(r) with { Seen = r.GetArray(9) }, ct, Sql.Uuid(changesetId));
+
     public async ValueTask<IReadOnlyList<Guid>> GetApprovedWithVoidedApprovalsAsync(CancellationToken ct) =>
         await ListAsync("""
             SELECT c.id FROM changesets c
@@ -1193,9 +1197,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             """, MapReview, ct, Sql.Time(at), Sql.Text(Operations.Actor.LocalDeveloperId)).ConfigureAwait(false);
 
     public async ValueTask InsertReviewAsync(ChangesetReviewRow review, CancellationToken ct) =>
-        await WriteAsync($"INSERT INTO changeset_reviews ({ReviewColumns.Replace("::text", "", StringComparison.Ordinal)}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,
+        await WriteAsync($"INSERT INTO changeset_reviews ({ReviewColumns.Replace("::text", "", StringComparison.Ordinal)}, seen) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", ct,
             Sql.Uuid(review.Id), Sql.Uuid(review.ChangesetId), Sql.Text(review.Kind), Sql.Text(review.ContentHash), Sql.NullableFullActor(review.Actor), Sql.Text(review.Method),
-            Sql.Text(review.Comment), Sql.Time(review.At)).ConfigureAwait(false);
+            Sql.Text(review.Comment), Sql.Time(review.At), Sql.NullableJsonb(review.Seen)).ConfigureAwait(false);
 
     public async ValueTask RecordAuthorsAsync(IReadOnlyCollection<ChangesetAuthorRow> authors, CancellationToken ct)
     {

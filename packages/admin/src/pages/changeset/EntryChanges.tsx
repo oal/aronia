@@ -26,6 +26,7 @@ export function EntryChanges({
   level = 3,
   structural = true,
   currentChange = null,
+  since,
 }: {
   entry: EntryDiff;
   /** The changeset the values are read in; null for the shared drafts. */
@@ -36,6 +37,8 @@ export function EntryChanges({
   structural?: boolean;
   /** The change the review is on (its DOM node carries `data-change-current`). */
   currentChange?: string | null;
+  /** The changes new since an earlier review, which are marked. */
+  since?: ReadonlySet<string>;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -72,7 +75,7 @@ export function EntryChanges({
               <p>{t("review.conflicts", { count: part.conflicts.length })}</p>
             </Notice>
           ) : null}
-          <DiffChanges.Provider value={{ part: index, current: currentChange }}>
+          <DiffChanges.Provider value={{ part: index, current: currentChange, created: entry.created, ...(since ? { since } : {}) }}>
             <DiffReads.Provider value={{ changeset, locale: part.locale ?? null }}>
               {groupChanges(part.changes).map((group) => (
                 <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />

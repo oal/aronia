@@ -28,6 +28,8 @@ export interface ReviewPanelProps {
   progress: { loaded: number; total: number } | null;
   problems: ReactNode;
   entries: ReactNode;
+  /** What changed since the last review, over the entries. */
+  since: ReactNode;
   history: ReactNode;
   count: number;
   ticked: number;
@@ -39,7 +41,7 @@ export interface ReviewPanelProps {
   onShowWording: (shows: boolean) => void;
 }
 
-export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
+export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, since, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
   const i18n = useI18n();
   const adminClient = useAdminClient();
   const { t } = i18n;
@@ -106,6 +108,7 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
             </p>
           ) : null}
         </div>
+        {since}
         {progress !== null ? (
           <p className="review-note" role="status" data-testid="diff-progress">
             {t("review.progress", progress)}
