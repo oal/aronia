@@ -705,7 +705,15 @@ internal static class SyncItems
     public static SyncBaseRow Base(LoadedEntry loaded)
     {
         var item = From(loaded);
-        var state = State(item, loaded.AllParts.Select(p => (p.Locale, p.Published?.Id)));
+        var stateItem = item with
+        {
+            Parent = loaded.Placement?.ParentId ?? loaded.CurrentParent,
+            Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
+            PublishUntil = loaded.Invariant.Part.PublishUntil,
+            VariantPublishUntil = loaded.Variants.Select(v => (v.Key, Time: v.Value.Part.PublishUntil)).Where(v => v.Time is not null)
+                .ToDictionary(v => v.Key, v => v.Time!.Value, StringComparer.Ordinal) is { Count: > 0 } times ? times : null,
+        };
+        var state = State(stateItem, loaded.AllParts.Select(p => (p.Locale, p.Published?.Id)));
         return new SyncBaseRow(Hash(item), state);
     }
 
@@ -977,6 +985,8 @@ internal static class SyncApplier
             }
             SyncItem? here = null;
             SyncBaseRow? hereBase = null;
+            SyncBaseRow? existingBase = null;
+            var hasBase = false;
             IReadOnlyList<string> inPending = [];
             IReadOnlyList<string> unpublishedHere = [];
             var draftedHere = false;
@@ -990,9 +1000,11 @@ internal static class SyncApplier
                     hereBase = SyncItems.Base(loaded);
                     // Written in this environment: since its identity was stamped or adopted (what a restored copy brought isn't).
                     var drafts = await ctx.Content.GetDraftsAsync(item.Entry, ct).ConfigureAwait(false);
-                    var hasBase = bases.ContainsKey(item.Entry);
+                    hasBase = bases.TryGetValue(item.Entry, out existingBase);
                     draftedHere = drafts.Any(d => d.UpdatedAt >= localSince
-                        && (d.ChangesetId is { } draftChangeset ? draftChangeset != pending : d.ChangedFields.Count > 0 || !hasBase));
+                        && (d.ChangesetId is { } draftChangeset
+                            ? draftChangeset != pending
+                            : d.ChangedFields.Count > 0 || !hasBase || (existingBase!.State is null && pending is not null)));
                     inPending = pending is null ? [] : [.. drafts.Where(d => d.ChangesetId == pending).Select(d => d.Locale)];
                     unpublishedHere = [.. loaded.AllParts.Where(part => part.Published is null).Select(part => part.Locale)];
                     publishedHere = loaded.AllParts.Any(part => part.Published is { } version && version.CreatedAt >= localSince);
@@ -1010,7 +1022,7 @@ internal static class SyncApplier
                 var hereHash = SyncItems.Hash(here);
                 if (hereHash == incoming)
                 {
-                    unchanged.Add((item.Entry, hereBase!));
+                    unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
                     continue;
                 }
                 // The source still has it live, with an end time that has passed here, and it is already down here: the
@@ -1018,14 +1030,16 @@ internal static class SyncApplier
                 // base) settles repeated syncs instead of bringing it up only to take it down again.
                 if (!here.Live && !here.Deleted && item.Live && item.PublishUntil is { } ended && ended <= ctx.Now)
                 {
-                    unchanged.Add((item.Entry, hereBase!));
+                    unchanged.Add((item.Entry, UnchangedBase(here, hereHash, hereBase!, bases)));
                     continue;
                 }
                 // The three-way check: against the base the last sync left, else (never synced) whether this environment wrote it.
                 // An entry deleted here since the last sync is changed here too: it comes back only with theirs.
-                var changedHere = draftedHere || (bases.TryGetValue(item.Entry, out var last)
-                    ? last.Hash != hereHash && (last.State is null || last.State != hereBase!.State)
-                    : publishedHere);
+                var changedHere = draftedHere || (!hasBase
+                    ? publishedHere
+                    : existingBase!.State is null
+                        ? existingBase.Hash != hereHash
+                        : !here.Live ? existingBase.State != hereBase!.State : existingBase.Hash != hereHash && existingBase.State != hereBase!.State);
                 if (changedHere && !options.Theirs)
                 {
                     conflicts.Add(new SyncConflict(item.Entry, item.Type, "changedHere",
@@ -1205,6 +1219,13 @@ internal static class SyncApplier
         return new SyncResult(key, step, changeset, written, conflicts, page.More || changeset is not null) { Cursor = page.Next, DryRun = ctx.DryRun };
     }
 
+    private static SyncBaseRow UnchangedBase(SyncItem here, string hash, SyncBaseRow hereBase, IReadOnlyDictionary<Guid, SyncBaseRow> bases) =>
+        here.Live
+            ? hereBase
+            : bases.TryGetValue(here.Entry, out var last) && last.State is not null && last.State == hereBase.State
+                ? new SyncBaseRow(hash, last.State)
+                : new SyncBaseRow(hash);
+
     private sealed record SyncTimeChange(Guid Entry, string? Locale, DateTimeOffset? Time);
 
     /// <summary>The end times that differ between the page and what this environment has: the invariant part's (Locale null) and each published variant's.</summary>
@@ -1375,7 +1396,7 @@ internal static class SyncApplier
             if (pending.TryGetValue(entry, out var hash))
             {
                 var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
-                bases.Add((entry, current.Hash == hash ? current : new SyncBaseRow(hash)));
+                bases.Add((entry, current.Base.Hash == hash && current.Live ? current.Base : new SyncBaseRow(hash)));
             }
             else if (versions[entry].ToList() is { Count: > 0 } published
                 && await PublishedStateHashAsync(ctx, entry, published, changeset.PublishedAt, ct).ConfigureAwait(false) is { } computed)
@@ -1386,16 +1407,17 @@ internal static class SyncApplier
         return (bases, entries.Count());
     }
 
-    /// <summary>The base of an entry as it is here now, with the state; a gone entry's base.</summary>
-    private static async ValueTask<SyncBaseRow> CurrentBaseAsync(OperationContext ctx, Guid entry, CancellationToken ct)
+    /// <summary>The base of an entry as it is here now, with the state and whether it is live; a gone entry's base.</summary>
+    private static async ValueTask<(SyncBaseRow Base, bool Live)> CurrentBaseAsync(OperationContext ctx, Guid entry, CancellationToken ct)
     {
         try
         {
-            return SyncItems.Base(await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false));
+            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
+            return (SyncItems.Base(loaded), SyncItems.From(loaded).Live);
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NotFound)
         {
-            return SyncItems.Gone(entry);
+            return (SyncItems.Gone(entry), false);
         }
     }
 
@@ -1559,7 +1581,7 @@ internal static class SyncApplier
         using var everySite = ctx.ReadEverySite();
         foreach (var entry in entries)
         {
-            recorded.Add((entry, await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)));
+            recorded.Add((entry, (await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)).Base));
         }
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);

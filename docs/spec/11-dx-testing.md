@@ -935,7 +935,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
-    base, or it has drafts written here; for an entry never synced, when this environment wrote it (a version or
+    base, or it has drafts written here (an empty shared draft counts when the entry has no base, or its base has no
+    state while a sync changeset is pending); for an entry never synced, when this environment wrote it (a version or
     draft since the database's identity was stamped or adopted: what a restored copy brought doesn't count). An entry
     deleted here since the last sync is changed here too. An entry whose recorded published versions and published
     state still match is unchanged, even after a model change that rewrote its values; a type's first localized field
