@@ -48,7 +48,7 @@ internal sealed class PlanWriters
 
     private sealed record Write(Writer Writer, Key Key, JsonNode? Value, int Depth, int Order);
 
-    private sealed record Segment(string? Field, string? Key);
+    internal sealed record Segment(string? Field, string? Key);
 
     public static string DefaultLocale(SchemaManifest schema, string? site)
     {
@@ -594,7 +594,7 @@ internal sealed class PlanWriters
             : Text(item["type"]) is { } typeName ? _schema.Types.FirstOrDefault(t => t.Key == typeName)?.Fields.FirstOrDefault(f => f.Key == name) : null;
 
     /// <summary>A patch path's segments, as <c>Drafts.Parse</c> reads one: <c>.name</c> or <c>[k:KEY]</c>; null for another form.</summary>
-    private static List<Segment>? ParsePath(string path)
+    internal static List<Segment>? ParsePath(string path)
     {
         var segments = new List<Segment>();
         var at = 0;
