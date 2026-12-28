@@ -1161,8 +1161,19 @@ public sealed class NoteModel
         return due;
     }
 
-    private bool ChangesetChangesLocale(int entry, string locale, int slot) =>
-        Array.IndexOf(PartLocales, locale) is var index and >= 0 && Entries[entry].Parts[index].PublishUntilIn.ContainsKey(slot);
+    /// <summary>
+    /// Whether the changeset still holds this part's end time in <paramref name="state"/>: it is scheduled, sets or clears
+    /// the part's end time and comes due at or before that old end time. Backoff leaves it scheduled, so it still holds.
+    /// </summary>
+    private bool ChangesetHoldsLocale(NoteModel state, int entry, string locale, int slot)
+    {
+        if (Array.IndexOf(PartLocales, locale) is not (var index and >= 0) || state.Slots[slot].State != SlotState.Scheduled)
+        {
+            return false;
+        }
+        var part = state.Entries[entry].Parts[index];
+        return part.PublishUntil is { } until && state.Slots[slot].DueTime <= until && part.PublishUntilIn.ContainsKey(slot);
+    }
 
     /// <summary>Takes down exactly the due parts at a moment, clearing their times: the worker's candidate, before keeping what live content needs.</summary>
     private void EndDueAt(IReadOnlySet<(int Entry, int Part)> due)
@@ -1345,7 +1356,8 @@ public sealed class NoteModel
         while (true)
         {
             var work = original.Clone();
-            var savers = rawRows.Select(row => slots.Where(s => !failed.Contains(s) && ChangesetChangesLocale(row.Entry, row.Locale, s)).ToList()).ToList();
+            var savers = rawRows.Select(row => Enumerable.Range(0, Slots.Length)
+                .Where(s => !failed.Contains(s) && ChangesetHoldsLocale(original, row.Entry, row.Locale, s)).ToList()).ToList();
             var due = ExpandDueRows(rawRows.Where((row, i) => savers[i].Count == 0));
             var before = work.Clone();
             work.EndDueAt(due);

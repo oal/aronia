@@ -50,7 +50,7 @@ public sealed partial class DueWorkPublisher(
     /// <summary>Test seam: lowers <see cref="SelectTakedownsAsync"/>'s call budget to exercise exhaustion.</summary>
     internal int? SelectionCallLimit { get; set; }
 
-    private sealed record TakeDownResult(int Entries, Dictionary<PartKey, Problem> Refused, bool Busy);
+    private sealed record TakeDownResult(int Entries, Dictionary<PartKey, Problem> Refused, bool Busy, Problem? GuardProblem = null);
     private sealed record TakeDownAttempt(TakeDownResult? Result, bool Busy, bool Unexpected, IReadOnlyList<PartUntilRow> Rows);
     private sealed record MomentResult(int Handled, Dictionary<PartKey, Problem> Refused, bool Busy, bool Changed);
     private sealed record ScheduledOutcome(int Handled, bool Busy, bool Changed);
@@ -115,7 +115,7 @@ public sealed partial class DueWorkPublisher(
                     finalRefused[key] = problem;
                 }
             }
-            var retried = await TakeDownMomentsAsync(now, skip, cancellationToken).ConfigureAwait(false);
+            var retried = await TakeDownBatchesAsync(now, now, skip, cancellationToken).ConfigureAwait(false);
             handled += retried.Entries;
             if (retried.Busy)
             {
@@ -147,25 +147,24 @@ public sealed partial class DueWorkPublisher(
     {
         DateTimeOffset? earliest = null;
         await using var session = await storage.BeginReadAsync(ct).ConfigureAwait(false);
-        var parts = await session.Content.GetDuePublishUntilAsync(now, ct).ConfigureAwait(false);
-        foreach (var row in parts)
+        var scheduled = await session.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false);
+        var endChanges = await EndTimeChangesAsync(session, scheduled, null, ct).ConfigureAwait(false);
+        foreach (var row in await session.Content.GetDuePublishUntilAsync(now, ct).ConfigureAwait(false))
         {
-            if (!attempted.Contains(new PartKey(row.EntryId, row.Locale)) && DueMoment(row) is { } moment && (earliest is null || moment < earliest))
+            if (IsHeld(row, endChanges) || attempted.Contains(new PartKey(row.EntryId, row.Locale)) || DueMoment(row) is not { } rowMoment)
             {
-                earliest = moment;
+                continue;
             }
+            earliest = earliest is null || rowMoment < earliest ? rowMoment : earliest;
         }
-        foreach (var changeset in await session.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false))
+        foreach (var changeset in scheduled)
         {
             if (changeset.PublishAt is not { } publishAt || publishAt > now || changeset.RetryAt is { } retry && retry > now)
             {
                 continue;
             }
             var moment = changeset.RetryAt ?? publishAt;
-            if (earliest is null || moment < earliest)
-            {
-                earliest = moment;
-            }
+            earliest = earliest is null || moment < earliest ? moment : earliest;
         }
         return earliest;
     }
@@ -173,34 +172,61 @@ public sealed partial class DueWorkPublisher(
     private static DateTimeOffset? DueMoment(PartUntilRow row) =>
         row.PublishUntil is not { } until ? null : row.Failure is not null && row.RetryAt is { } retry ? retry : until;
 
+    /// <summary>Whether a due part is held by a scheduled changeset that changes its end time at or before that time.</summary>
+    private static bool IsHeld(PartUntilRow row, IReadOnlyDictionary<PartKey, DateTimeOffset> endChanges) =>
+        row.PublishUntil is { } until && endChanges.TryGetValue(new PartKey(row.EntryId, row.Locale), out var at) && at <= until;
+
+    /// <summary>The earliest publish time of a scheduled changeset that sets or clears each part's end time; backoff doesn't change it.</summary>
+    private static async ValueTask<Dictionary<PartKey, DateTimeOffset>> EndTimeChangesAsync(IStorageSession session, IReadOnlyList<ChangesetRow> scheduled,
+        Guid? ownChangeset, CancellationToken ct)
+    {
+        var times = scheduled.Where(c => c.Id != ownChangeset && c.State == ChangesetStates.Scheduled && c.PublishAt is not null)
+            .ToDictionary(c => c.Id, c => c.PublishAt!.Value);
+        if (times.Count == 0) return [];
+        var result = new Dictionary<PartKey, DateTimeOffset>();
+        foreach (var change in await session.Content.GetChangesAsync([.. times.Keys], ct).ConfigureAwait(false))
+        {
+            if (change.Kind != ChangeKinds.PublishUntil)
+            {
+                continue;
+            }
+            var key = new PartKey(change.EntryId, change.Locale ?? PartRow.Invariant);
+            if (!result.TryGetValue(key, out var earlier) || times[change.ChangesetId] < earlier)
+            {
+                result[key] = times[change.ChangesetId];
+            }
+        }
+        return result;
+    }
+
     /// <summary>Processes one moment: each due changeset tries to join the takedowns not yet done, then what remains comes down, then remaining changesets.</summary>
     private async Task<MomentResult> ProcessMomentAsync(DateTimeOffset moment, HashSet<PartKey> attempted, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var dueChangesets = new List<ChangesetRow>();
+        List<ChangesetRow> dueChangesets;
+        IReadOnlyList<ChangesetRow> scheduled;
         await using (var read = await storage.BeginReadAsync(ct).ConfigureAwait(false))
         {
-            dueChangesets = [.. (await read.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false))
-                .Where(c => c.State == ChangesetStates.Scheduled && c.PublishAt is { } at && at <= now && (c.RetryAt is null || c.RetryAt <= now)
-                    && (c.RetryAt ?? at) == moment)
-                .OrderBy(c => c.PublishAt).ThenBy(c => c.Id)];
+            scheduled = await read.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false);
+            dueChangesets = [.. scheduled.Where(c => c.PublishAt is { } at && at <= now && (c.RetryAt is null || c.RetryAt <= now)
+                && (c.RetryAt ?? at) == moment).OrderBy(c => c.PublishAt).ThenBy(c => c.Id)];
         }
         var residual = new List<Guid>();
         var handled = 0;
         var changed = false;
         var allRefused = new Dictionary<PartKey, Problem>();
-        foreach (var cs in dueChangesets.Select(c => c.Id))
+        foreach (var cs in dueChangesets)
         {
             IReadOnlyList<PartUntilRow> due;
             await using (var read = await storage.BeginReadAsync(ct).ConfigureAwait(false))
             {
                 // A part refused at an earlier moment in this run is still due and may join this changeset: nothing is
                 // recorded until the run ends, and the changeset may be what makes the joint plan right.
-                due = await DuePartsAsync(read, moment, now, [], ct).ConfigureAwait(false);
+                due = await DuePartsAsync(read, moment, now, [], ct, cs.Id, scheduled).ConfigureAwait(false);
             }
             if (due.Count == 0)
             {
-                residual.Add(cs);
+                residual.Add(cs.Id);
                 continue;
             }
             IReadOnlyCollection<Guid>? related = null;
@@ -208,7 +234,7 @@ public sealed partial class DueWorkPublisher(
             {
                 try
                 {
-                    related = await SelectRelatedDueEntriesAsync(moment, cs, due, ct).ConfigureAwait(false);
+                    related = await SelectRelatedDueEntriesAsync(moment, cs.Id, due, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsBusy(ex) || storage.IsTransient(ex) || storage.IsUnavailable(ex)))
                 {
@@ -218,23 +244,23 @@ public sealed partial class DueWorkPublisher(
                     }
                     else
                     {
-                        LogRetrying(logger, ex, cs, "");
+                        LogRetrying(logger, ex, cs.Id, "");
                     }
                     return new MomentResult(handled, allRefused, true, changed);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    LogJointRefused(logger, ex, cs);
-                    residual.Add(cs);
+                    LogJointRefused(logger, ex, cs.Id);
+                    residual.Add(cs.Id);
                     continue;
                 }
                 if (related.Count == 0)
                 {
-                    residual.Add(cs);
+                    residual.Add(cs.Id);
                     continue;
                 }
             }
-            var joint = await TryJointMomentAsync(moment, cs, related, ct).ConfigureAwait(false);
+            var joint = await TryJointMomentAsync(moment, cs.Id, related, ct).ConfigureAwait(false);
             if (joint.Busy)
             {
                 return new MomentResult(handled + joint.Handled, joint.Refused, true, changed || joint.Changed);
@@ -243,57 +269,64 @@ public sealed partial class DueWorkPublisher(
             {
                 return joint;
             }
-            residual.Add(cs);
+            residual.Add(cs.Id);
         }
 
         // Takedowns not joined to any changeset, in one transaction when they fit or in bounded batches.
-        IReadOnlyList<PartUntilRow> remaining;
-        await using (var read = await storage.BeginReadAsync(ct).ConfigureAwait(false))
+        var taken = await TakeDownAtAsync(moment, now, attempted, ct).ConfigureAwait(false);
+        handled += taken.Entries;
+        changed |= taken.Entries > 0;
+        if (taken.Busy)
         {
-            remaining = await DuePartsAsync(read, moment, now, attempted, ct).ConfigureAwait(false);
+            return new MomentResult(handled, taken.Refused, true, changed);
         }
-        if (remaining.Count > 0)
+        foreach (var (key, problem) in taken.Refused)
         {
-            MomentResult taken;
-            if (remaining.Select(r => r.EntryId).Distinct().Count() > MaxEntriesPerTransaction)
-            {
-                taken = await TakeDownMomentAsync(moment, attempted, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                var once = await TakeDownOnceAsync(moment, clock.GetUtcNow(), attempted, null, ct).ConfigureAwait(false);
-                taken = new MomentResult(once.Entries, once.Refused, once.Busy, once.Entries > 0);
-            }
-            handled += taken.Handled;
-            changed |= taken.Changed;
-            if (taken.Busy)
-            {
-                return new MomentResult(handled, taken.Refused, true, changed);
-            }
-            foreach (var (key, problem) in taken.Refused)
-            {
-                allRefused[key] = problem;
-            }
+            allRefused[key] = problem;
         }
 
         foreach (var csId in residual)
         {
-            var scheduled = await TryScheduledPublishAsync(csId, ct).ConfigureAwait(false);
-            handled += scheduled.Handled;
-            changed |= scheduled.Changed;
-            if (scheduled.Busy)
+            var scheduledOutcome = await TryScheduledPublishAsync(csId, ct).ConfigureAwait(false);
+            handled += scheduledOutcome.Handled;
+            changed |= scheduledOutcome.Changed;
+            if (scheduledOutcome.Busy)
             {
                 return new MomentResult(handled, allRefused, true, changed);
+            }
+        }
+
+        // A changeset that ended as failed no longer holds what it would have set or cleared.
+        if (residual.Count > 0)
+        {
+            HashSet<PartKey> excluded = [.. attempted, .. allRefused.Keys];
+            var again = await TakeDownAtAsync(moment, now, excluded, ct).ConfigureAwait(false);
+            handled += again.Entries;
+            changed |= again.Entries > 0;
+            if (again.Busy)
+            {
+                return new MomentResult(handled, allRefused, true, changed);
+            }
+            foreach (var (key, problem) in again.Refused)
+            {
+                allRefused[key] = problem;
             }
         }
         return new MomentResult(handled, allRefused, false, changed);
     }
 
     private async Task<IReadOnlyList<PartUntilRow>> DuePartsAsync(IStorageSession session, DateTimeOffset moment, DateTimeOffset now,
-        HashSet<PartKey> attempted, CancellationToken ct)
+        HashSet<PartKey> attempted, CancellationToken ct, Guid? ownChangeset = null, IReadOnlyList<ChangesetRow>? scheduled = null)
     {
         var rows = await session.Content.GetDuePublishUntilAsync(now, ct).ConfigureAwait(false);
-        return [.. rows.Where(r => DueMoment(r) is { } at && at <= moment && !attempted.Contains(new PartKey(r.EntryId, r.Locale)))] ;
+        var due = rows.Where(r => DueMoment(r) is { } at && at <= moment && !attempted.Contains(new PartKey(r.EntryId, r.Locale))).ToList();
+        if (due.Count == 0)
+        {
+            return due;
+        }
+        scheduled ??= await session.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false);
+        var endChanges = await EndTimeChangesAsync(session, scheduled, ownChangeset, ct).ConfigureAwait(false);
+        return endChanges.Count == 0 ? due : [.. due.Where(r => !IsHeld(r, endChanges))];
     }
 
     /// <summary>
@@ -413,7 +446,8 @@ public sealed partial class DueWorkPublisher(
                 await session.RollbackAsync(ct).ConfigureAwait(false);
                 return new MomentResult(0, [], false, false);
             }
-            var due = await DuePartsAsync(session, moment, now, [], ct).ConfigureAwait(false);
+            var scheduled = await session.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false);
+            var due = await DuePartsAsync(session, moment, now, [], ct, changesetId, scheduled).ConfigureAwait(false);
             if (relatedEntries is not null)
             {
                 due = [.. due.Where(r => relatedEntries.Contains(r.EntryId))];
@@ -446,26 +480,8 @@ public sealed partial class DueWorkPublisher(
             var changesetInputs = changesetEntries.Where(inputsAll.ContainsKey).ToDictionary(id => id, id => inputsAll[id]);
             var fixedPlans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct, read: changesetInputs).ConfigureAwait(false);
             var fixedById = fixedPlans.ToDictionary(p => p.Before.Entry.Id);
-            var scheduled = (await session.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changesetId).ToList();
-            // A changeset at the same moment that sets or clears an end time is the later will: its part stays up.
-            var otherEndTimes = new HashSet<PartKey>();
-            foreach (var other in scheduled)
-            {
-                if (other.State != ChangesetStates.Scheduled || other.PublishAt is not { } otherAt || otherAt > now
-                    || other.RetryAt is { } otherRetry && otherRetry > now || (other.RetryAt ?? otherAt) != moment)
-                {
-                    continue;
-                }
-                foreach (var change in await session.Content.GetChangesAsync(other.Id, ct).ConfigureAwait(false))
-                {
-                    if (change.Kind == ChangeKinds.PublishUntil)
-                    {
-                        otherEndTimes.Add(new PartKey(change.EntryId, change.Locale ?? PartRow.Invariant));
-                    }
-                }
-            }
-            due = [.. due.Where(row => !(fixedById.TryGetValue(row.EntryId, out var plan) && plan.PublishUntilChanges.ContainsKey(row.Locale))
-                && !otherEndTimes.Contains(new PartKey(row.EntryId, row.Locale)))];
+            // The changeset's own plan decides its own end-time changes; another changeset's hold is already out of due.
+            due = [.. due.Where(row => !(fixedById.TryGetValue(row.EntryId, out var plan) && plan.PublishUntilChanges.ContainsKey(row.Locale)))];
             takedownEntries = due.Select(r => r.EntryId).Distinct().ToList();
             var takedownInputs = takedownEntries.Where(inputsAll.ContainsKey).ToDictionary(id => id, id => inputsAll[id]);
             var loaded = takedownInputs.ToDictionary(p => p.Key, p => EntryLoader.Load(ctx, p.Value, null));
@@ -498,7 +514,7 @@ public sealed partial class DueWorkPublisher(
                 baseline.Apply(outcome.After);
             }
             var endTimesChanged = changesetOutcomes.Any(o => o.Plan.PublishUntilChanges.Any(c => c.Value is not null));
-            await ChangesetPublishing.GuardScheduledAsync(ctx, scheduled, state, baseline, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
+            await ChangesetPublishing.GuardScheduledAsync(ctx, scheduled.Where(s => s.Id != changesetId), state, baseline, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
 
             var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
             var published = ChangesetRules.Touch(ctx, changeset) with
@@ -540,15 +556,16 @@ public sealed partial class DueWorkPublisher(
             var takenDown = selection.Selected.Count(p => dueParts.TryGetValue(p.Key, out var due) && PartsFor(loaded[p.Key], due, p.Value).Count > 0);
             return new MomentResult(takenDown + 1, refusedNow, false, true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && storage.IsBusy(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsBusy(ex) || storage.IsTransient(ex) || storage.IsUnavailable(ex)))
         {
-            LogBusy(logger, ex.Message);
-            await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            return new MomentResult(0, [], true, false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex)))
-        {
-            LogRetrying(logger, ex, changesetId, "");
+            if (storage.IsBusy(ex))
+            {
+                LogBusy(logger, ex.Message);
+            }
+            else
+            {
+                LogRetrying(logger, ex, changesetId, "");
+            }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new MomentResult(0, [], true, false);
         }
@@ -595,16 +612,24 @@ public sealed partial class DueWorkPublisher(
         };
     }
 
-    /// <summary>Takes down every possible entry at a moment, in bounded transactions, retrying across batch boundaries while anything still comes down.</summary>
-    private async Task<MomentResult> TakeDownMomentAsync(DateTimeOffset moment, HashSet<PartKey> attempted, CancellationToken ct)
+    /// <summary>Takes down due entries in one transaction when they fit, or in bounded batches.</summary>
+    private async Task<TakeDownResult> TakeDownAtAsync(DateTimeOffset moment, DateTimeOffset now, HashSet<PartKey> excluded, CancellationToken ct)
     {
-        var result = await TakeDownBatchesAsync(moment, clock.GetUtcNow(), attempted, ct).ConfigureAwait(false);
-        return new MomentResult(result.Entries, result.Refused, result.Busy, result.Entries > 0);
+        IReadOnlyList<PartUntilRow> remaining;
+        await using (var read = await storage.BeginReadAsync(ct).ConfigureAwait(false))
+        {
+            remaining = await DuePartsAsync(read, moment, now, excluded, ct).ConfigureAwait(false);
+        }
+        if (remaining.Count == 0)
+        {
+            return new TakeDownResult(0, [], false);
+        }
+        if (remaining.Select(r => r.EntryId).Distinct().Count() > MaxEntriesPerTransaction)
+        {
+            return await TakeDownBatchesAsync(moment, now, excluded, ct).ConfigureAwait(false);
+        }
+        return await TakeDownOnceAsync(moment, now, excluded, null, ct).ConfigureAwait(false);
     }
-
-    /// <summary>The final retry over every due end time, after all moments' changesets have run, skipping what was already refused with nothing changed since.</summary>
-    private Task<TakeDownResult> TakeDownMomentsAsync(DateTimeOffset now, HashSet<PartKey> skip, CancellationToken ct) =>
-        TakeDownBatchesAsync(now, now, skip, ct);
 
     /// <summary>Takes down due entries in batches of <see cref="MaxEntriesPerTransaction"/>, across passes while entries come down, isolating an unexpected failure.</summary>
     private async Task<TakeDownResult> TakeDownBatchesAsync(DateTimeOffset moment, DateTimeOffset now, HashSet<PartKey> excluded, CancellationToken ct)
@@ -644,73 +669,46 @@ public sealed partial class DueWorkPublisher(
         return new TakeDownResult(handled, refused, false);
     }
 
-    /// <summary>Takes down every possible due part for these entries (or all due entries) at a moment, in one transaction, isolating an unexpected failure.</summary>
+    /// <summary>Takes down what can come down from a batch, splitting until only what fails is refused, then trying its halves in smaller groups.</summary>
     private async Task<TakeDownResult> TakeDownOnceAsync(DateTimeOffset moment, DateTimeOffset now, HashSet<PartKey> excluded,
         IReadOnlyList<Guid>? entries, CancellationToken ct)
     {
-        var attempt = await TryTakeDownBatchAsync(moment, now, excluded, entries, ct).ConfigureAwait(false);
-        if (attempt.Busy)
-        {
-            return new TakeDownResult(0, [], true);
-        }
-        if (!attempt.Unexpected)
-        {
-            return attempt.Result!;
-        }
-        entries ??= [.. attempt.Rows.Select(r => r.EntryId).Distinct().Order()];
-        if (entries.Count == 0)
-        {
-            return new TakeDownResult(0, [], false);
-        }
-        if (entries.Count == 1)
-        {
-            var refused = new Dictionary<PartKey, Problem>();
-            foreach (var row in attempt.Rows)
-            {
-                refused[new PartKey(row.EntryId, row.Locale)] = GenericTakedownProblem();
-            }
-            return new TakeDownResult(0, refused, false);
-        }
-        return await SplitTakeDownAsync(moment, now, excluded, entries, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>After a batch failed unexpectedly, tries its halves in smaller groups until the entries that fail are singletons.</summary>
-    private async Task<TakeDownResult> SplitTakeDownAsync(DateTimeOffset moment, DateTimeOffset now, HashSet<PartKey> excluded,
-        IReadOnlyList<Guid> entries, CancellationToken ct)
-    {
         var handled = 0;
         var refused = new Dictionary<PartKey, Problem>();
+        var initial = true;
         var stack = new Stack<IReadOnlyList<Guid>>();
-        stack.Push(entries);
-        while (stack.Count > 0)
+        while (initial || stack.Count > 0)
         {
-            var batch = stack.Pop();
-            var attempt = await TryTakeDownBatchAsync(moment, now, excluded, batch, ct).ConfigureAwait(false);
+            var only = initial ? entries : stack.Pop();
+            initial = false;
+            var attempt = await TryTakeDownBatchAsync(moment, now, excluded, only, ct).ConfigureAwait(false);
             if (attempt.Busy)
             {
                 return new TakeDownResult(handled, refused, true);
             }
-            if (attempt.Unexpected)
+            if (!attempt.Unexpected && attempt.Result is { GuardProblem: null })
             {
-                if (batch.Count > 1)
+                handled += attempt.Result.Entries;
+                foreach (var (key, refusedProblem) in attempt.Result.Refused)
                 {
-                    var half = batch.Count / 2;
-                    stack.Push([.. batch.Skip(half)]);
-                    stack.Push([.. batch.Take(half)]);
-                }
-                else
-                {
-                    foreach (var row in attempt.Rows)
-                    {
-                        refused[new PartKey(row.EntryId, row.Locale)] = GenericTakedownProblem();
-                    }
+                    refused[key] = refusedProblem;
                 }
                 continue;
             }
-            handled += attempt.Result!.Entries;
-            foreach (var (key, problem) in attempt.Result.Refused)
+            var problem = attempt.Result?.GuardProblem ?? GenericTakedownProblem();
+            var batch = only ?? [.. attempt.Rows.Select(r => r.EntryId).Distinct().Order()];
+            if (batch.Count > 1)
             {
-                refused[key] = problem;
+                var half = batch.Count / 2;
+                stack.Push([.. batch.Skip(half)]);
+                stack.Push([.. batch.Take(half)]);
+            }
+            else if (batch.Count == 1)
+            {
+                foreach (var row in attempt.Rows)
+                {
+                    refused[new PartKey(row.EntryId, row.Locale)] = problem;
+                }
             }
         }
         return new TakeDownResult(handled, refused, false);
@@ -738,10 +736,7 @@ public sealed partial class DueWorkPublisher(
             var entryIds = rows.Select(r => r.EntryId).Distinct().ToList();
             await session.Content.LockEntriesAsync(entryIds, ct).ConfigureAwait(false);
             var result = await TakeDownInSessionAsync(session, rows, ct).ConfigureAwait(false);
-            if (result.Entries == 0 && result.Refused.Count == 0)
-            {
-                await session.RollbackAsync(ct).ConfigureAwait(false);
-            }
+            if (result.Entries == 0 && result.Refused.Count == 0) await session.RollbackAsync(ct).ConfigureAwait(false);
             return new TakeDownAttempt(result, false, false, rows);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsBusy(ex) || storage.IsTransient(ex) || storage.IsUnavailable(ex)))
@@ -754,6 +749,11 @@ public sealed partial class DueWorkPublisher(
         {
             LogUnexpectedTakedown(logger, ex.GetType().Name);
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            if (rows.Count == 0)
+            {
+                // Nothing was read to isolate the failure to; the run ends and the worker waits for its next tick.
+                throw;
+            }
             return new TakeDownAttempt(null, false, true, rows);
         }
     }
@@ -809,12 +809,7 @@ public sealed partial class DueWorkPublisher(
         catch (ProblemException ex) when (!storage.IsBusy(ex))
         {
             await session.RollbackAsync(ct).ConfigureAwait(false);
-            var all = new Dictionary<PartKey, Problem>();
-            foreach (var row in rows)
-            {
-                all[new PartKey(row.EntryId, row.Locale)] = ex.Problem;
-            }
-            return new TakeDownResult(0, all, false);
+            return new TakeDownResult(0, [], false, ex.Problem);
         }
 
         var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
@@ -1227,34 +1222,35 @@ public sealed partial class DueWorkPublisher(
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
-                return new ScheduledOutcome(1, false, false);
+                var failed = await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
+                return new ScheduledOutcome(1, false, failed);
             }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             await RecordFailureAsync(changesetId, descriptor, failure, ct).ConfigureAwait(false);
-            return new ScheduledOutcome(1, false, false);
+            return new ScheduledOutcome(1, false, true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && storage.IsBusy(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsBusy(ex) || storage.IsTransient(ex) || storage.IsUnavailable(ex)))
         {
-            LogBusy(logger, ex.Message);
-            await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            return new ScheduledOutcome(0, true, false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex)))
-        {
-            LogRetrying(logger, ex, changesetId, "");
+            if (storage.IsBusy(ex))
+            {
+                LogBusy(logger, ex.Message);
+            }
+            else
+            {
+                LogRetrying(logger, ex, changesetId, "");
+            }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new ScheduledOutcome(0, true, false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
-            return new ScheduledOutcome(1, false, false);
+            var failed = await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
+            return new ScheduledOutcome(1, false, failed);
         }
     }
 
-    private async Task RecordAttemptAsync(Guid changesetId, OperationDescriptor descriptor, Exception error, CancellationToken ct)
+    private async Task<bool> RecordAttemptAsync(Guid changesetId, OperationDescriptor descriptor, Exception error, CancellationToken ct)
     {
         int attempts;
         await using (var session = await storage.BeginAsync(ct).ConfigureAwait(false))
@@ -1264,14 +1260,14 @@ public sealed partial class DueWorkPublisher(
             if (changeset is null || changeset.State != ChangesetStates.Scheduled)
             {
                 await session.RollbackAsync(ct).ConfigureAwait(false);
-                return;
+                return false;
             }
             attempts = changeset.Attempts + 1;
             if (attempts < MaxAttempts)
             {
                 await session.Content.UpdateChangesetAsync(changeset with { Attempts = attempts, RetryAt = clock.GetUtcNow() + Backoff(attempts) }, ct).ConfigureAwait(false);
                 await session.CommitAsync(ct).ConfigureAwait(false);
-                return;
+                return false;
             }
             await session.RollbackAsync(ct).ConfigureAwait(false);
         }
@@ -1281,6 +1277,7 @@ public sealed partial class DueWorkPublisher(
             Title = "The changeset couldn't be published",
             Detail = $"Publishing failed {attempts} times with an unexpected error.",
         }, ct).ConfigureAwait(false);
+        return true;
     }
 
     private async Task RecordFailureAsync(Guid changesetId, OperationDescriptor descriptor, Problem problem, CancellationToken ct)

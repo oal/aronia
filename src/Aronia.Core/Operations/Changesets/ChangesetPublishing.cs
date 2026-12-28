@@ -252,50 +252,8 @@ internal static class ChangesetPublishing
             {
                 await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct).ConfigureAwait(false);
             }
-            FutureState? withState = null;
-            ProblemException? problem = null;
-            Exception? withFault = null;
-            try
-            {
-                (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not ProblemException)
-            {
-                withFault = ex;
-            }
-            FutureState? withoutState = null;
-            Exception? withoutFault = null;
-            try
-            {
-                (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not ProblemException)
-            {
-                withoutFault = ex;
-            }
-            if (withFault is not null)
-            {
-                // A changeset faulty by itself doesn't hold up unrelated work; when only the change makes it fault, it breaks it.
-                if (withoutFault is not null || problem is not null || withoutState is null) // both failed, or without already failed as a problem
-                {
-                    continue;
-                }
-                var fault = new Problem
-                {
-                    Code = ProblemCode.Internal,
-                    Title = "The scheduled changeset couldn't be validated",
-                    Detail = "Validating the scheduled changeset failed with an unexpected error.",
-                };
-                throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
-                    ? BreaksScheduled(changeset, fault, rerouted is not null)
-                    : BreaksUnseenScheduled(changeset, fault, rerouted is not null);
-            }
-            if (withoutFault is not null)
-            {
-                // The changeset is already faulty without the change, so it can't be broken by it.
-                with = withState ?? with;
-                continue;
-            }
+            var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
+            var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
             if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
                 throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)

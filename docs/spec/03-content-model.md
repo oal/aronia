@@ -529,8 +529,9 @@ changeset.
   end must be after `publishAt` (`usage`/`badInput`), and one approval covers the drafts, the end-time change and their
   hash.
 - **One timeline.** Scheduled changesets and end times form one future timeline: an end time goes first, except that a
-  changeset due at the same moment as a part's old end time that sets or clears that time is the later will and the
-  part stays up. An end-time change due after the old end doesn't bring a part back. Where approval is required, a
+  scheduled changeset at or before a part's old end time that sets or clears that time is the later will. The part stays
+  up until that changeset publishes or fails, including while it waits to retry after an unexpected fault. An end-time
+  change due after the old end doesn't hold the part and doesn't bring it back. Where approval is required, a
   changeset can't be scheduled at or after the end time of an entry it holds, because its approval would be stale by
   then, unless it is scheduled at that exact end time and sets or clears the end time that ends the entry; setting a
   time that would make a scheduled changeset stale is refused with `breaksScheduled`, naming the changeset, with
