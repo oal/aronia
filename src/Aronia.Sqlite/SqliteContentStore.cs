@@ -1684,6 +1684,28 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private const string DraftRouteColumns = "layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from";
 
+    /// <summary>What <c>stack_routes</c> (<see cref="PreviewStack"/>) reads of a stack of one layer, for some entries and beside their published paths: 0 is the published path, 1 a document in the layer, 2 the draft route there.</summary>
+    internal const string PageAddressesSql = """
+        SELECT entry_id, site_id, locale, max(path) FILTER (WHERE source = 0),
+               CASE max(source) WHEN 2 THEN nullif(max(path) FILTER (WHERE source = 2), '') WHEN 0 THEN max(path) END
+        FROM (
+            SELECT r.entry_id, r.site_id, r.locale, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END AS path, 0 AS source
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id WHERE r.entry_id IN (SELECT value FROM json_each($2)) AND r.kind = 'canonical'
+            UNION ALL
+            SELECT entry_id, site_id, locale, path, 2 FROM (
+                SELECT r.*, row_number() OVER (PARTITION BY r.site_id, r.locale, r.entry_id ORDER BY r.derived_from IS NOT NULL, r.rowid DESC) AS n
+                FROM draft_routes r WHERE r.entry_id IN (SELECT value FROM json_each($2)) AND +r.layer_id = $1 AND r.kind = 'canonical') WHERE n = 1
+            UNION ALL
+            SELECT x.entry_id, x.site_id, x.locale, NULL, 1 FROM draft_documents x WHERE x.entry_id IN (SELECT value FROM json_each($2)) AND x.layer_id = $1 AND x.site_id IS NOT NULL
+        ) p
+        GROUP BY entry_id, site_id, locale
+        ORDER BY entry_id, site_id, locale
+        """;
+
+    public async ValueTask<IReadOnlyList<PageAddressRow>> GetPageAddressesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(PageAddressesSql,
+            r => new PageAddressRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetText(3), r.GetText(4)), ct, Sql.Uuid(layerId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($1)) AND kind = 'canonical' AND ($2 IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale",

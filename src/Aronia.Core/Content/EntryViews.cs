@@ -80,6 +80,13 @@ public sealed record EntrySys
     /// <summary>The published URL path in the site's default locale (pages only).</summary>
     public required string? Url { get; init; }
 
+    /// <summary>
+    /// The path a preview of this read's layer has the page at (the shared draft's, or the changeset's), in the same locale as
+    /// <see cref="Url"/>: from its drafts there, else the published one. Null while it has none: no slug, no place, a mount
+    /// without an address, or taken down in the layer. A version's (<c>id@version</c>) is its <see cref="Url"/>.
+    /// </summary>
+    public string? Address { get; init; }
+
     public Dictionary<string, string> Alternates { get; init; } = [];
 
     /// <summary>The locales the entry has variants in (empty for a type without localized fields).</summary>

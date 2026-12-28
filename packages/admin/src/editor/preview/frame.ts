@@ -49,7 +49,7 @@ function renewIn(expiresAt: string | null | undefined): number | false {
 export type PreviewTokenKind = "layer" | "published" | "before" | "after";
 
 /** The preview.createToken input for a kind of token, in the admin's shown language. */
-function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind, language: string) {
+export function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind, language: string) {
   if (kind === "published") return { site, published: true, language };
   if ((kind === "before" || kind === "after") && changeset) return { site, versions: { changeset, side: kind }, language };
   return changeset ? { site, changesets: [changeset], language } : { site, shared: true, language };
@@ -114,10 +114,8 @@ export interface PreviewFrameOptions {
   changeset: string | null;
   /** The locale the link names, for a site with a host per locale (its paths name none); else null. */
   linkLocale: string | null;
-  /** The page to open; null while it isn't known (`startPending`) or there is none. */
+  /** The page to open; null while it isn't known or there is none. */
   start: string | null;
-  /** The page to open is still being read: the frame keeps the page it shows meanwhile. */
-  startPending?: boolean;
   /** A region was clicked in the frame (after a person's gesture there). */
   onFocus: (focus: FocusRequest) => void;
   /** The person went to another page inside the frame: its entry in the token's stack. Never for the frame's own loads. */
@@ -159,14 +157,14 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, onFocus, onFollow, onNowhere, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
   const { resolvePreview, checkPreview } = useApp();
   const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [ready, setReady] = useState(false);
-  // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already, or one not
-  // known yet, keeps the frame as it is: the same link, so nothing loads again.
+  // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already
+  // keeps the frame as it is: the same link, so nothing loads again.
   const linkPath = useRef<string | null>(null);
   const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
@@ -181,7 +179,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
     // Where the frame is: the page it shows, or while a link loads, that link's (the page before it is on its way out).
     const at = ready ? showing : linkPath.current;
-    const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, at));
+    const keep = fresh && sameFrame && showing !== null && at !== null && linkPath.current !== null && start !== null && samePath(start, at);
     if (!keep) {
       const before = linkPath.current;
       linkPath.current = fresh || showing === null || homing.current ? start : showing;

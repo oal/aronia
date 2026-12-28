@@ -78,7 +78,7 @@ function useAncestors(parent: string | null, changeset: string | null) {
       const out: Ancestor[] = [];
       for (let at: string | null = parent; at !== null && out.length < MAX_DEPTH; ) {
         const read: Entry = await api.call("entries.get", { entry: at, ...(changeset ? { changeset } : {}) });
-        out.push({ id: read.id, type: read.type, title: read.sys.title, url: read.sys.url, visibility: read.sys.visibility ?? ["public"] });
+        out.push({ id: read.id, type: read.type, title: read.sys.title, url: read.sys.address ?? null, visibility: read.sys.visibility ?? ["public"] });
         at = read.sys.parent;
       }
       return out;

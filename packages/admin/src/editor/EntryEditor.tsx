@@ -46,7 +46,7 @@ import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js"
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
-import { usePageEdits } from "./preview/pageEdits.js";
+import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
 import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
@@ -514,7 +514,7 @@ function Editor({
   // The form's fields the pane's page may edit in place (M17-C) and the one edit open there (M17-C2), in
   // `usePageEdits`: an edit from the page sets the field through the form as typing in it does, and its row is marked
   // (and shown, its list item opened, without taking the focus from the page) while the page has it.
-  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit } = usePageEdits({
+  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit, editing: editingOnPage } = usePageEdits({
     session,
     model,
     type,
@@ -921,6 +921,7 @@ function Editor({
   );
   // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
   const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
+  const address = useSettledAddress(sys.address ?? null, !editingOnPage && field === null && session.state === "saved" && !session.unsaved);
   // What the frame around the form shows: what has the stage, the modes and the page of this entry.
   const pane = useMemo(
     (): PaneSpec | null =>
@@ -932,7 +933,7 @@ function Editor({
             usesLocale: pages.usesLocale,
             model,
             routed: type.hasRoute,
-            url: sys.url,
+            url: address,
             title,
             onFocus: focusFromPreview,
             onFollow: follow,
@@ -944,7 +945,7 @@ function Editor({
             pointValues,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, sys.url, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly && !covered;

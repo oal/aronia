@@ -185,7 +185,7 @@
 #      chosen words and for the next ones, a link that stays on its words through edits and undo, a paragraph split and
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
-#      asked for with the page still on the stage and in Today. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
+#      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
 #  30. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
 #      article goes live with it, and what will be missing is said when it is left out. Screenshots in
 #      artifacts/admin-shots/kept/. E2E_ONLY=kept.

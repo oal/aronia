@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Json;
+using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -579,23 +580,23 @@ internal static partial class EntryLoader
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
         var readLocale = locale ?? DefaultLocale(ctx.Schema, entry.SiteId);
 
-        string? url = null;
+        string? url = null, address = null;
         var alternates = new Dictionary<string, string>(StringComparer.Ordinal);
         if (type.IsPage && site is not null)
         {
-            foreach (var route in await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false))
+            foreach (var page in await ctx.Content.GetPageAddressesAsync(loaded.Layer ?? ChangesetRules.SharedLayer, [entry.Id], ct).ConfigureAwait(false))
             {
-                if (route.SiteId != site.Id)
+                if (page.SiteId != site.Id)
                 {
                     continue;
                 }
-                if (route.Locale == readLocale)
+                if (page.Locale == readLocale)
                 {
-                    url = route.Path;
+                    (url, address) = (page.Published, page.InLayer);
                 }
-                else
+                else if (page.Published is { } path)
                 {
-                    alternates[route.Locale] = route.Path;
+                    alternates[page.Locale] = path;
                 }
             }
         }
@@ -668,6 +669,7 @@ internal static partial class EntryLoader
                 Status = status,
                 Title = title,
                 Url = url,
+                Address = AddressFor(ctx.Actor, type, url, address),
                 Alternates = alternates,
                 Locales = [.. loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Order(StringComparer.Ordinal)],
                 CreatedAt = entry.CreatedAt,
@@ -683,6 +685,15 @@ internal static partial class EntryLoader
             Withheld = withheld,
         };
     }
+
+    /// <summary>
+    /// An address in a layer as an actor may read it: none for one that withholds personal data where a personal-data field's value is part of it
+    /// and it isn't the published one (docs/spec/08-agents.md#personal-data).
+    /// </summary>
+    internal static string? AddressFor(Actor actor, ContentTypeSchema type, string? published, string? address) =>
+        address != published && actor.WithholdsPersonalData && (type.IsPersonal("slug") || type.Route?.Tokens.Any(t => t.Field is { } field && type.IsPersonal(field)) == true)
+            ? null
+            : address;
 
     private static EntryView StepView(EntryRow entry, string? locale) => new()
     {

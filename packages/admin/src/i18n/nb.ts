@@ -473,6 +473,8 @@ export const nb: Catalog = {
   "preview.tryAgain": "Prøv igjen",
   "preview.noAddress.title": "Denne siden har ingen adresse ennå",
   "preview.noAddress.text": "Den får en når den har en plass på nettstedet og en slug. Imens kan du forhåndsvise forsiden.",
+  "preview.noAddress.changeset.title": "Denne siden har ingen adresse i dette endringssettet",
+  "preview.noAddress.changeset.text": "Den trenger en slug og en plass på nettstedet her. En side som bare er i det delte utkastet, eller som endringssettet tar ned, har ingen. Imens kan du forhåndsvise forsiden.",
   "preview.closed.title": "{title} er lukket",
   "preview.closed.text": "Et publisert eller forkastet endringssett kan ikke forhåndsvises. Gå tilbake til felles utkast for å se nettstedet med de felles utkastene.",
   "preview.frontPage": "Forhåndsvis forsiden",
