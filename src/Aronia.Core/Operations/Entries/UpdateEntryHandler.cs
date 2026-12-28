@@ -532,11 +532,25 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
     /// <summary>The top-level fields a patch names.</summary>
     private static List<FieldSchema> TouchedFields(ContentTypeSchema type, UpdateEntry op) =>
-        [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? []).Select(EntryWrites.TopField)
-            .Select(f => FindField(type, f)).OfType<FieldSchema>()];
+        [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? [])
+            .Select(path => FieldOf(type, path)).OfType<FieldSchema>()];
 
-    /// <summary>A field by its key, or by one it had before a rename (a patch may name it so).</summary>
-    private static FieldSchema? FindField(ContentTypeSchema type, string key) => type.FindField(key) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
+    /// <summary>
+    /// A field by its key, or by an earlier key it was renamed from (input may name it so). A key that is a computed value's now is no field's:
+    /// what a reader got, computed values included, can be given back as input.
+    /// </summary>
+    internal static FieldSchema? FindField(ContentTypeSchema type, string key) =>
+        type.FindField(key) ?? (type.Computed.Any(c => c.Key == key) ? null : type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key)));
+
+    /// <summary>
+    /// The top-level field a path is in, named as in <see cref="FindField"/>. Only a computed value's whole key is no field's: a path
+    /// further in, by the earlier key, is the renamed field's, as <c>Drafts.Prepare</c> writes it.
+    /// </summary>
+    internal static FieldSchema? FieldOf(ContentTypeSchema type, string path)
+    {
+        var top = EntryWrites.TopField(path);
+        return top == path ? FindField(type, path) : type.FindField(top) ?? type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(top));
+    }
 
     /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
     private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>

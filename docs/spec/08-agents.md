@@ -115,8 +115,9 @@ Aronia enforces every rule in the domain core.
   `aronia login --token` is never replaced. Nothing here widens the local developer's reach: its tokens still sign in
   only in development ([09](09-security.md#identity)). `aronia doctor` names a stored token the host doesn't know.
   Every command reads
-  `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose major.minor version differs
-  from the CLI's gets a warning (operations still bind, from the server's catalog, cached per host and catalog hash).
+  `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose version differs from the CLI's gets a warning
+  that says which is older (a semantic version comparison, build metadata ignored; an unreadable version gets no warning and never
+  fails the command; operations still bind, from the server's catalog, cached per host and catalog hash).
   One sign-in runs at a time (the stdio MCP handles requests concurrently), so one agent token is minted, and it is
   minted with a client of its own: the person's token never goes out on the agent's requests. The config folder is
   created readable by the user only (mode 0700).
@@ -744,12 +745,17 @@ publish: true
   reference to an asset the plan makes only with `$asset`) gives the image a `create` step of its own, with its
   locale `set` steps; its `set` steps go with it. An image whose blob was cleared gets a step of its own with
   `blob: null`; one whose blob the host withholds keeps the plan's value. Its uses become `$key` references and its
-  visibility goes on its create step. An asset the plan makes with `$asset` whose last maker an export takes away but
-  that a remaining step names (a `set` step about it, or any reference by id, nested or in an unselected entry) keeps
-  making it: the export reads the image and adds its create step, or warns when it can't read it; an image no remaining
-  step names goes, with a warning, on its `set` step. An image that still exists and the export otherwise reads gets
-  its create step too, so the plan says what the site has. It also gets its create step when a step before its first
-  `$asset` maker names it by id, since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
+  visibility goes on its create step. An asset the plan makes with `$asset` whose last maker or the last writer of one
+  of its fields an export takes away, while a remaining step makes or names it, is read: the last remaining writer
+  gets the site's value, or the image gets a `create` step of its own. An image that an exported entry refers to, or
+  that the selection names or finds, is read too, and its last writer gets the site's value, also in a step of an
+  entry the export doesn't cover. Any other image stays untouched while the export leaves its last makers and writers
+  alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
+  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, nested or in an unselected entry); an image
+  no remaining step makes or names goes, with a warning, on its `set` step. An
+  image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
+  has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,
+  since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
   wrote it, with its reference form (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A
   value that moved to another field, or a new reference to the asset in an exported entry, gets the first `$asset`
   value the plan wrote for that asset, in step order, without the fields the asset localizes (also through an earlier

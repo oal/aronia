@@ -286,7 +286,7 @@ internal static partial class TypeScriptGenerator
         throw new CliProblemException(new CliProblem("usage", "unsupportedFieldKind",
             $"'{type.Key}.{field.Key}' has the field kind '{field.Kind}', which this version of the CLI can't generate types for.",
             Hint: "Install the aronia CLI version that matches your Aronia packages.",
-            Fix: CliProblem.Command("dotnet tool update -g Aronia.Cli")));
+            Fix: CliProblem.Command(Invocation.UpdateCommand())));
 
     private static string FieldDoc(ManifestType type, ManifestField field)
     {
