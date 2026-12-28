@@ -5,6 +5,8 @@ import { Label, Radio, RadioGroup, Text } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
+import type { FormModel } from "../../model/form.js";
+import { restricted, whoLabel } from "../../model/visibility.js";
 
 type Held = AuthoringResult<"changesets.get">["entries"][number];
 type Warnings = AuthoringResult<"changesets.removeEntry">["warnings"];
@@ -21,6 +23,13 @@ export interface NotAsItIs {
 export function notAsItIs(warnings: Warnings | null | undefined): NotAsItIs {
   const under = (code: string, prefix: string) => [...new Set((warnings ?? []).flatMap((w) => (w.code === code && w.path?.startsWith(prefix) ? [w.path.slice(prefix.length)] : [])))];
   return { leftOut: under("changeLeftOut", "/changes/"), fields: under("fieldConflict", "/fields/") };
+}
+
+export type WiderReaders = NonNullable<NonNullable<Warnings>[number]["readers"]>;
+
+/** Who may read the entry now and afterwards, when keeping its edits lets more people read it. */
+export function widerReaders(warnings: Warnings | null | undefined): WiderReaders | null {
+  return (warnings ?? []).find((w) => w.code === "widerReaders")?.readers ?? null;
 }
 
 const CHANGE_TEXT = { move: "editsGo.leftOut.move", visibility: "editsGo.leftOut.visibility", unpublish: "editsGo.leftOut.unpublish", delete: "editsGo.leftOut.delete" } as const;
@@ -61,6 +70,18 @@ export function EditsGoChoice({ entry, value, onChange, keepStopped = null, disc
       {choice("discard", t("editsGo.discard"), t(entry.created ? "editsGo.discardCreated" : "editsGo.discardText"), discardStopped)}
     </RadioGroup>
   );
+}
+
+/** That more people may read the entry in the shared draft, and what restricts it now. */
+export function WiderReadersText({ readers, model }: { readers: WiderReaders; model: FormModel | undefined }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const words = [
+    t(readers.in === "shared" ? "readers.shared" : "readers.changeset", { who: whoLabel(readers.before, model, i18n) }),
+    restricted(readers.after) ? t("readers.some", { who: whoLabel(readers.after, model, i18n) }) : t("readers.anyone"),
+    ...(readers.restrictedBy.length > 0 ? [t("readers.by", { pages: i18n.list(readers.restrictedBy.map((p) => p.title ?? t("entry.untitled"))) })] : []),
+  ];
+  return <p data-testid="wider-readers">{words.join(" ")}</p>;
 }
 
 /** What won't be in the shared draft as it was in the changeset; nothing when all of it will. `fields` are labels. */

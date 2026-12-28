@@ -7,7 +7,7 @@
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
-import { notAsItIs, type EditsGo, type NotAsItIs } from "./EditsGo.js";
+import { notAsItIs, widerReaders, type EditsGo, type NotAsItIs, type WiderReaders } from "./EditsGo.js";
 import { readMarkers } from "../../editor/session.js";
 import { CallKeys, dryRun, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
@@ -60,7 +60,7 @@ export type Why =
   /** Someone is editing the entry's draft in the changeset. */
   | { why: "leased"; messages: string[] }
   /** With its edits kept, more people may read the entry than before. */
-  | { why: "widens" }
+  | { why: "widens"; readers: WiderReaders }
   | { why: "lapse"; lapse: Lapse };
 
 export type Outcome =
@@ -243,8 +243,8 @@ export class TakeOut {
       const { result, token } = await dryRun(send);
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
       if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
-      // The core asks for a word on a removal only when more people may read the entry afterwards.
-      if (token !== null && !despiteWidening) return { why: "widens" };
+      const readers = widerReaders(result.warnings);
+      if (readers !== null && !despiteWidening) return { why: "widens", readers };
       this.#notAsItIs = notAsItIs(result.warnings);
       await this.#write("changesets.removeEntry", input, token, send);
       return null;

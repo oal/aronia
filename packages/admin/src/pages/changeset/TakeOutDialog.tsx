@@ -16,7 +16,7 @@ import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
 import { changesetTitle } from "../../model/review.js";
-import { EditsGoChoice, NotAsItIsNotice, type EditsGo } from "./EditsGo.js";
+import { EditsGoChoice, NotAsItIsNotice, WiderReadersText, type EditsGo } from "./EditsGo.js";
 import { labelOf, summaryOf } from "./ChangesetEntries.js";
 import { PublishProblems, useFormModel } from "./PublishProblems.js";
 import { LapseNotice } from "./ScheduleFields.js";
@@ -214,7 +214,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
       schedule: t("takeOut.step.schedule", { when: inZone(ready.at) }),
     };
     if (stage.kind === "stopped") {
-      body = <WhereItStopped at={stage.at} entry={entry.id} kept={edits !== "discard"} name={name} changeset={view.id} inZone={inZone} />;
+      body = <WhereItStopped model={model} at={stage.at} entry={entry.id} kept={edits !== "discard"} name={name} changeset={view.id} inZone={inZone} />;
       actions = <WaysOn at={stage.at} entry={entry.id} loose={loose} dueAt={ready.at} mayRequestReview={mayRequestReview} onClose={close} onNext={next} onRun={(options) => void run(ready, options)} />;
     } else {
       const running = stage.kind === "running" ? stage : null;
@@ -291,7 +291,7 @@ function needsApproval(access: Access | undefined, { view, entry }: Ready): bool
 }
 
 /** What the changeset is now, and why nothing more was done. */
-function WhereItStopped({ at, entry, kept, name, changeset, inZone }: { at: Stopped; entry: string; kept: boolean; name: string; changeset: string; inZone: (at: string) => string }) {
+function WhereItStopped({ model, at, entry, kept, name, changeset, inZone }: { model: ReturnType<typeof useFormModel>; at: Stopped; entry: string; kept: boolean; name: string; changeset: string; inZone: (at: string) => string }) {
   const { t } = useI18n();
   const still = holds(at.view, entry);
   const when = at.view.state === "scheduled" ? at.view.publishAt : null;
@@ -317,7 +317,7 @@ function WhereItStopped({ at, entry, kept, name, changeset, inZone }: { at: Stop
           </ul>
         </>
       ) : null}
-      {at.why === "widens" ? <p data-testid="take-out-widens">{t("takeOut.widens", { title: name })}</p> : null}
+      {at.why === "widens" ? <WiderReadersText readers={at.readers} model={model} /> : null}
       {at.why === "lapse" ? <LapseNotice lapse={at.lapse} /> : null}
     </>
   );

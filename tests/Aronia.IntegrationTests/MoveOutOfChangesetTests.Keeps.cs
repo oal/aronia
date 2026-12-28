@@ -331,4 +331,74 @@ public sealed partial class MoveOutOfChangesetTests
         (await MoveOutAsync(host, changeset, moved, client: publisher)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         (await MoveOutAsync(host, changeset, moved)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
     }
+
+    /// <summary>Asserts that the move asks because members alone may read the page in the changeset, and that the write goes through with the token.</summary>
+    private static async Task AsksAsync(AroniaTestHost host, string changeset, string page, params string[] restrictedBy)
+    {
+        var dry = (await MoveOutAsync(host, changeset, page, dryRun: true)).Expect(HttpStatusCode.OK);
+        var warning = Assert.Single(dry.Json["warnings"]!.AsArray(), w => (string?)w!["code"] == "widerReaders")!;
+        Assert.Equal("changeset", (string?)warning["readers"]!["in"]);
+        Assert.Equal("[[\"members\"]]", warning["readers"]!["before"]!.ToJsonString());
+        Assert.Equal("[]", warning["readers"]!["after"]!.ToJsonString());
+        Assert.Equal(restrictedBy, warning["readers"]!["restrictedBy"]!.AsArray().Select(r => (string)r!["entry"]!));
+        Assert.All(warning["readers"]!["restrictedBy"]!.AsArray(), r => Assert.Contains((string)r!["title"]!, (string)warning["message"]!, StringComparison.Ordinal));
+        (await MoveOutAsync(host, changeset, page)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/entries/{page}/remove", new JsonObject { ["move"] = true })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_dropped_move_under_a_restricted_page_asks_before_more_may_read_it()
+    {
+        await using var host = await StartWithPublisherAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "club", "news");
+        using var publisher = await PublisherAsync(host);
+        await SetVisibilityAsync(host, pages[0], null, "members");
+        var changeset = await Cs.CreateAsync(host);
+        (await Routes.MoveAsync(host, pages[1], new JsonObject { ["parent"] = pages[0], ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, pages[1], changeset, new JsonObject { ["summary"] = "For members" })).Expect(HttpStatusCode.OK);
+
+        (await MoveOutAsync(host, changeset, pages[1], client: publisher)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await MoveOutAsync(host, changeset, pages[1], parts: ["invariant"])).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        await AsksAsync(host, changeset, pages[1], pages[0]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_above_narrowed_only_in_the_changeset_asks_before_more_may_read_it(bool published)
+    {
+        await using var host = await StartAsync();
+        var (root, pages) = await Cs.PagesAsync(host, "club");
+        // Two levels up, so every page above counts, a drafted one too.
+        var section = Entries.LandingPage("section", "Section", "main", pages[0]);
+        var middle = published ? await Entries.CreateAndPublishAsync(host, section) : await Entries.CreateAsync(host, section);
+        var changeset = await Cs.CreateAsync(host);
+        await SetVisibilityAsync(host, pages[0], changeset, "members");
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("inside", "Inside", "main", middle).With("changeset", changeset));
+        await AsksAsync(host, changeset, page, pages[0]);
+        Assert.NotEqual(root, page);
+    }
+
+    [Fact]
+    public async Task Nothing_is_asked_when_the_same_or_fewer_may_read_it()
+    {
+        await using var host = await StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "club", "open", "staff");
+        await SetVisibilityAsync(host, pages[0], null, "members");
+        var changeset = await Cs.CreateAsync(host);
+        async Task QuietAsync(string page)
+        {
+            var moved = (await MoveOutAsync(host, changeset, page)).Expect(HttpStatusCode.OK);
+            Assert.DoesNotContain(moved.Json["warnings"]?.AsArray() ?? [], w => (string?)w!["code"] == "widerReaders");
+        }
+
+        // The same: the page above is as restricted outside the changeset.
+        await QuietAsync(await Entries.CreateAsync(host, Entries.LandingPage("inside", "Inside", "main", pages[0]).With("changeset", changeset)));
+        // Everyone in both.
+        await QuietAsync(await Entries.CreateAsync(host, Entries.LandingPage("news", "News", "main", pages[1]).With("changeset", changeset)));
+        // Fewer: the page above is narrowed outside the changeset, and made public only in it.
+        await SetVisibilityAsync(host, pages[2], null, "members");
+        await SetVisibilityAsync(host, pages[2], changeset, "public");
+        await QuietAsync(await Entries.CreateAsync(host, Entries.LandingPage("plan", "Plan", "main", pages[2]).With("changeset", changeset)));
+    }
 }

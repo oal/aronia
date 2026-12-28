@@ -18,7 +18,7 @@ import { Button, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
 import { dryRun } from "../../editor/publish/sharedMove.js";
-import { EditsGoChoice, NotAsItIsNotice, notAsItIs, type EditsGo } from "./EditsGo.js";
+import { EditsGoChoice, NotAsItIsNotice, notAsItIs, WiderReadersText, widerReaders, type EditsGo } from "./EditsGo.js";
 import { useFormModel } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
@@ -129,6 +129,7 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
       .finally(() => setBusy(false));
   };
   const children = namedInRefusal(error, view);
+  const wider = widerReaders(checked?.result.warnings);
   const said = notAsItIs(checked?.result.warnings);
   const leased = (checked?.result.warnings ?? []).filter((w) => w.code === "leasedBy");
   const removeFirst = (held: Held) => {
@@ -147,9 +148,9 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
               <div className="dialog-body">
                 <EditsGoChoice entry={entry} value={edits} onChange={setEdits} isDisabled={busy} />
                 <NotAsItIsNotice leftOut={said.leftOut} fields={said.fields.map((key) => labelOf(model, entry.type, key, builtInLabel(t)))} />
-                {checked?.token ? (
+                {wider !== null ? (
                   <Notice tone="warning" testId="remove-entry-widens">
-                    <p>{t("takeOut.widens", { title: entry.title ?? t("entry.untitled") })}</p>
+                    <WiderReadersText readers={wider} model={model} />
                   </Notice>
                 ) : null}
                 {leased.length > 0 ? (

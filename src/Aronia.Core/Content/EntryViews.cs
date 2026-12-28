@@ -321,7 +321,24 @@ public sealed record WriteWarning(string Code, string? Path, string Message)
     /// <summary>The locales it is about (<c>refNotLive</c>: where the referring entry will be live and the referenced one won't).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Who may read the entry now and afterwards (<c>widerReaders</c>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReadersChange? Readers { get; init; }
 }
+
+/// <summary>
+/// Who may read an entry once it is published, before and after a change: requirements that must all hold, each a list of names one of which
+/// admits a reader; empty for everyone.
+/// </summary>
+/// <param name="In">Where <paramref name="Before"/> holds: <c>changeset</c>, or <c>shared</c>, the shared draft until now.</param>
+/// <param name="Before">Who may read it there.</param>
+/// <param name="After">Who may read it in the shared draft afterwards.</param>
+/// <param name="RestrictedBy">The pages above it that restrict it before and not after, of those the caller may read.</param>
+public sealed record ReadersChange(string In, IReadOnlyList<IReadOnlyList<string>> Before, IReadOnlyList<IReadOnlyList<string>> After, IReadOnlyList<ReadersRestriction> RestrictedBy);
+
+/// <summary>A page that restricts who may read the pages under it.</summary>
+public sealed record ReadersRestriction(Guid Entry, string? Title);
 
 public sealed record WriteLinks(string? Preview, string? Admin, string? Live);
 

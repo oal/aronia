@@ -731,7 +731,7 @@ a schema plan.
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
 - **The edits are kept** as when removing one, and whoever wrote them finds the entry under Carry on writing. The dialog says first where they go, and that an approval is needed again where there was one.
-- When keeping them would let more people read the entry, it stops at that step and asks.
+- When keeping them would let more people read the entry, it stops at that step, says who can read it now and afterwards, and asks. Removing one says it before the button.
 - It doesn't start when the entry is the only one, when pages made in the changeset are under it, or when it is less than two minutes to the time.
 - **The changeset is read again after each step and each lost answer**, and what comes next follows from what it is, never from which call was sent.
 - **If anyone else has changed it, nothing more is done.** The dialog says what the changeset is now.

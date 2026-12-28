@@ -453,11 +453,11 @@ describe("a changeset under review", () => {
 
   it("says that more people may read it, and sends the word given to that", async () => {
     const at = `${BASE}/changesets/${CS}/entries/${E2}/remove`;
-    const fake = host("open", (call) => (pathOf(call) === at ? { status: 200, headers: { "aronia-confirm-token": "wider" }, body: view("open") } : undefined));
+    const fake = host("open", (call) => (pathOf(call) === at ? { status: 200, headers: { "aronia-confirm-token": "wider" }, body: view("open", { warnings: [{ code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["signedIn"]], after: [], restrictedBy: [] } }] }) } : undefined));
     renderAt(`/admin/changesets/${CS}`, fake);
     fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
-    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toContain("can be read by more people");
+    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toBe("In the changeset only signed-in visitors can read this. In the shared draft anyone can, once it is published.");
     fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === at).map((c) => c.confirmToken)).toEqual([null, "wider"]));
   });

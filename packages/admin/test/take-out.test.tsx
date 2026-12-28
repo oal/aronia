@@ -236,11 +236,11 @@ describe("taking an entry out of a scheduled changeset", () => {
     const host = hostOf(w, (step, dry, call) => {
       if (step !== "remove") return undefined;
       if (!dry) return call.confirmToken === "wider" ? undefined : problem(409, "needs_confirmation", "confirmTokenRequired", "Needs confirming.", "Confirm it.");
-      return { status: 200, headers: { "aronia-confirm-token": "wider" }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "leasedBy", path: null, message: "Nora is editing it." }] } };
+      return { status: 200, headers: { "aronia-confirm-token": "wider" }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "leasedBy", path: null, message: "Nora is editing it." }, { code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["signedIn"]], after: [], restrictedBy: [{ entry: E3, title: "Opening hours" }] } }] } };
     });
     const dialog = await start(host);
     fireEvent.click(await within(dialog).findByTestId("take-out-go-on"));
-    expect((await within(dialog).findByTestId("take-out-widens")).textContent).toContain("can be read by more people");
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toBe("In the changeset only signed-in visitors can read this. In the shared draft anyone can, once it is published. The restriction comes from Opening hours.");
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());

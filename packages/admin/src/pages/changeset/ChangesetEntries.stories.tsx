@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import type { Handler, Json } from "../../../testing/fakeHost.js";
-import { changesetHost, changesets, changesetView } from "../../../testing/fixtures.js";
+import { changesetHost, changesets, changesetView, ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { AddEntryDialog, RemoveEntryDialog } from "./ChangesetEntries.js";
 
@@ -46,6 +46,7 @@ export const RemoveNotAsItIs: Story = {
         { code: "changeLeftOut", path: "/changes/move", message: "The move was left out." },
         { code: "fieldConflict", path: "/fields/title", message: "Both changed it." },
         { code: "leasedBy", path: null, message: "Kari Nilsen is editing it." },
+        { code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["signedIn"]], after: [], restrictedBy: [{ entry: ids.about, title: "About us" }] } },
       ];
       return { status: 200, body: { ...(changesetView(changesets.april) as { [key: string]: Json }), warnings } };
     }) satisfies Handler,

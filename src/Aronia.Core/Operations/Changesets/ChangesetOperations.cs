@@ -294,8 +294,8 @@ public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidata
     /// Move the drafts into the shared draft, as <c>changesets.addEntry</c>'s <c>move</c> moves a shared draft in, with a checkpoint of each
     /// (reason <c>discard</c>). A field only one of them changed is merged. One that both changed keeps the shared draft's value, with a
     /// conflict marker that holds the changeset's (a <c>fieldConflict</c> warning). An entry created in the changeset is then one in the shared
-    /// draft, and an unpublished page's move and visibility go with it; letting more people read it needs <c>content.visibility</c> and the dry
-    /// run's confirm token. A published entry's move, wider visibility, unpublish or delete would be on the site at once, so it is dropped with a
+    /// draft, and an unpublished page's move and visibility go with it. When more people may read it in the
+    /// shared draft than in the changeset (<c>widerReaders</c>), it needs <c>content.visibility</c> and the dry run's confirm token. A published entry's move, wider visibility, unpublish or delete would be on the site at once, so it is dropped with a
     /// <c>changeLeftOut</c> warning; a narrower visibility is never dropped, and refuses the move (<c>visibilityLeftOut</c>). With <c>parts</c>,
     /// structural changes stay in the changeset.
     /// </summary>

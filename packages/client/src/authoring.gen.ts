@@ -177,6 +177,15 @@ export interface ChangesetsAbandonResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -298,6 +307,15 @@ export interface ChangesetsAddEntryResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -414,6 +432,15 @@ export interface ChangesetsApproveResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -589,6 +616,15 @@ export interface ChangesetsCreateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -810,6 +846,15 @@ export interface ChangesetsGetResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -971,6 +1016,15 @@ export interface ChangesetsPublishResult {
       entry?: string | null;
       target?: string | null;
       locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
   };
   entries: ({
@@ -999,6 +1053,15 @@ export interface ChangesetsPublishResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1114,6 +1177,15 @@ export interface ChangesetsRejectResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1233,6 +1305,15 @@ export interface ChangesetsRemoveEntryResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1349,6 +1430,15 @@ export interface ChangesetsRequestReviewResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1467,6 +1557,15 @@ export interface ChangesetsScheduleResult {
       entry?: string | null;
       target?: string | null;
       locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
   };
   warnings: ({
@@ -1478,6 +1577,15 @@ export interface ChangesetsScheduleResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1593,6 +1701,15 @@ export interface ChangesetsUnscheduleResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1710,6 +1827,15 @@ export interface ChangesetsUpdateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1773,6 +1899,15 @@ export interface ChangesetsValidateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1967,6 +2102,15 @@ export interface ComponentsExtractResult {
       entry?: string | null;
       target?: string | null;
       locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
     links: {
       preview: string | null;
@@ -2151,6 +2295,15 @@ export interface ComponentsInlineResult {
       entry?: string | null;
       target?: string | null;
       locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
     links: {
       preview: string | null;
@@ -2376,6 +2529,15 @@ export interface DraftsDiscardResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -2565,6 +2727,15 @@ export interface DraftsResolveConflictsResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -2746,6 +2917,15 @@ export interface EntriesAddLocaleResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -2938,6 +3118,15 @@ export interface EntriesCreateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3116,6 +3305,15 @@ export interface EntriesDeleteResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3323,6 +3521,15 @@ export interface EntriesDuplicateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3693,6 +3900,15 @@ export interface EntriesMoveResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3872,6 +4088,15 @@ export interface EntriesPublishResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4054,6 +4279,15 @@ export interface EntriesReplacePartResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4232,6 +4466,15 @@ export interface EntriesRestoreResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4414,6 +4657,15 @@ export interface EntriesRestoreVersionResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4678,6 +4930,15 @@ export interface EntriesSetVisibilityResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4910,6 +5171,15 @@ export interface EntriesUnpublishResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -5109,6 +5379,15 @@ export interface EntriesUpdateResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -5702,6 +5981,15 @@ export interface MigrationsRunResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   skipped?: ({
     entry: string;
@@ -5843,6 +6131,15 @@ export interface PlansApplyResult {
     entry?: string | null;
     target?: string | null;
     locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   skipped?: ({
     entry: string;

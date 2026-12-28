@@ -21,6 +21,9 @@ internal static class MoveOut
     /// <summary>The warning for a structural change that isn't moved.</summary>
     public const string ChangeLeftOut = "changeLeftOut";
 
+    /// <summary>The warning that more people may read the entry in the shared draft than in the changeset, or than before.</summary>
+    public const string WiderReaders = "widerReaders";
+
     /// <returns>The changeset, locked, as the move leaves it.</returns>
     public static async ValueTask<ChangesetRow> RunAsync(OperationContext ctx, RemoveChangesetEntry op, CancellationToken ct)
     {
@@ -200,7 +203,7 @@ internal static class MoveOut
     /// The visibility the entry takes along into the shared draft, or null when none does. The shared draft holds one only for an entry that
     /// isn't published. A narrower one that would be left behind refuses the move, since the entry's texts would then go to more readers than
     /// the changeset gives them. It asks for what <c>entries.setVisibility</c> asks for: the permission where the entry is and goes, and a
-    /// confirm token when more people may read it, also because of the place it goes to.
+    /// confirm token when more people may read it than in the changeset or than before, whatever restricts it there: the entry, or a page above it.
     /// </summary>
     private static async ValueTask<VisibilityRule?> VisibilityAsync(OperationContext ctx, LoadedEntry loaded, LoadedEntry shared, bool created, bool whole, bool place, CancellationToken ct)
     {
@@ -218,13 +221,13 @@ internal static class MoveOut
             }
             rule = null;
         }
-        if (rule is null && !place)
-        {
-            return null;
-        }
         var parent = place ? loaded.CurrentParent : shared.CurrentParent;
-        var info = await Visibilities.AffectedAsync(ctx, shared, entry.Visibility, created ? parent : shared.CurrentParent, rule ?? own, parent, ct).ConfigureAwait(false);
-        if (rule is not null || info.Widens)
+        var there = await AudienceAsync(ctx, loaded, loaded.Visibility, loaded.CurrentParent, ct).ConfigureAwait(false);
+        var before = created ? there : await AudienceAsync(ctx, shared, entry.Visibility, shared.CurrentParent, ct).ConfigureAwait(false);
+        var after = await AudienceAsync(ctx, shared, (rule ?? own).Encoded, parent, ct).ConfigureAwait(false);
+        ctx.Observe($"readers:{entry.Id}", $"{there.Rule.Encoded}>{before.Rule.Encoded}>{after.Rule.Encoded}");
+        var widens = after.Rule.Widens(there.Rule) || after.Rule.Widens(before.Rule);
+        if (rule is not null || widens)
         {
             IReadOnlyList<string> needed = [Permissions.ContentVisibility];
             await EntryLimits.RequireAsync(ctx, created ? loaded : shared, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
@@ -233,12 +236,42 @@ internal static class MoveOut
                 await EntryLimits.RequireUnderAsync(ctx, entry.Id, entry.SiteId, loaded.Type.Key, entry.CreatedBy.Id, parent, loaded.Layer, EntryLimits.All(loaded), ct, needed).ConfigureAwait(false);
             }
         }
-        if (info.Widens)
+        if (widens)
         {
-            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Making content more public needs confirming",
-                $"In the shared draft more readers may read {(info.Count == 1 ? "1 page" : $"{info.Count} pages")} once it publishes.");
+            var inChangeset = after.Rule.Widens(there.Rule);
+            var from = inChangeset ? there : before;
+            var restricting = from.Parents.Where(p => !after.Rule.Implies(Visibilities.Effective(p.Type, p.Visibility, null)))
+                .Where(p => ctx.Actor.ReadsContent && ctx.Actor.ReadsSite(p.Entry.SiteId))
+                .Select(p => new ReadersRestriction(p.Entry.Id, EntryLoader.Title(p.Type, p.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, p))))).ToList();
+            var by = restricting.Count == 0 ? "" : $" The restriction comes from {string.Join(", ", restricting.Select(r => r.Title is { } title ? $"'{title}' ({r.Entry})" : $"'{r.Entry}'"))}.";
+            var message = $"{(inChangeset ? "In the changeset" : "In the shared draft until now,")} {from.Rule.Describe()} may read the entry. In the shared draft {after.Rule.Describe()} may, once it is published.{by}";
+            ctx.Warn(new WriteWarning(WiderReaders, null, message)
+            {
+                Entry = entry.Id,
+                Readers = new ReadersChange(inChangeset ? "changeset" : "shared", from.Rule.Requirements, after.Rule.Requirements, restricting),
+            });
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Making content more public needs confirming", message);
         }
         return rule;
+    }
+
+    /// <summary>
+    /// Who may read an entry in a layer once it is published there: its own visibility, its type's minimum, and those of the pages above it as
+    /// the layer has them, published or not.
+    /// </summary>
+    private static async ValueTask<(VisibilityRule Rule, List<LoadedEntry> Parents)> AudienceAsync(OperationContext ctx, LoadedEntry loaded, string own, Guid? parent, CancellationToken ct)
+    {
+        var rule = Visibilities.Effective(loaded.Type, own, null);
+        var parents = new List<LoadedEntry>();
+        var above = loaded.Type.IsTreePage ? parent : null;
+        while (above is { } id && id != loaded.Entry.Id && parents.All(p => p.Entry.Id != id))
+        {
+            var page = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: loaded.Layer).ConfigureAwait(false);
+            rule = rule.And(Visibilities.Effective(page.Type, page.Visibility, null));
+            parents.Add(page);
+            above = page.CurrentParent;
+        }
+        return (rule, parents);
     }
 
     /// <summary>
