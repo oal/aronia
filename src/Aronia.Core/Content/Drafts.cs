@@ -224,7 +224,9 @@ public static partial class Drafts
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
                 Func<JsonNode?>? wholeNext = rootField is null ? null : () => WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
-                var settleValue = pruned.TryGetValue(i, out var withoutInner) ? withoutInner : change.Value;
+                var settleValue = pruned.TryGetValue(i, out var withoutInner) && rootField?.IsMatchedList(MatchedContext.Entry) == true
+                    ? withoutInner
+                    : change.Value;
                 if (change.Segments[^1].Key is not null && settleValue is JsonObject item)
                 {
                     MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
