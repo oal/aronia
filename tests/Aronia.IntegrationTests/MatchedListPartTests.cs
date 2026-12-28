@@ -887,6 +887,42 @@ public sealed class MatchedListPartTests
         Assert.Empty(await CheckpointsAsync("nb"));
     }
 
+    [Fact]
+    public async Task A_carry_into_a_changeset_keeps_the_other_languages_end_time()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = await CreateChangesetAsync(host, "Carry with an end time");
+        var until = host.Clock.GetUtcNow().AddHours(2).ToString("O");
+        (await host.Authoring.PostJson($"entries/{id}/publish-until", new JsonObject
+        {
+            ["publishUntil"] = until, ["locales"] = new JsonArray("nb"), ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+
+        // Editing en in the changeset carries the new item to nb, which the changeset forks; its end time stays.
+        var written = (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "b"], Keys(nb));
+        Assert.Equal(DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture), (DateTimeOffset)nb["sys"]!["publishUntil"]!);
+        Assert.True((bool?)nb["sys"]!["publishUntilChanged"]);
+        var diff = (await host.Authoring.GetJson($"changesets/{changeset}/diff")).Expect(HttpStatusCode.OK).Json;
+        var part = diff["entries"]!.AsArray().Single()!["publishUntil"]!["parts"]!.AsArray().Single()!;
+        Assert.Equal(DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture), (DateTimeOffset)part["after"]!);
+
+        // The end time still applies after nb is translated and when the changeset publishes.
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:b].label"] = "B nb" }, changeset)).Expect(HttpStatusCode.OK);
+        var translated = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture), (DateTimeOffset)translated["sys"]!["publishUntil"]!);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        var published = await EntryAsync(host, id, "nb");
+        Assert.Equal(DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture), (DateTimeOffset)published["sys"]!["publishUntil"]!);
+        Assert.Equal(["a", "b"], Keys(published));
+    }
+
 }
 
 /// <summary>The test model with de added to the docs site's locales, for three-language tests.</summary>
