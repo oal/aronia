@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -56,6 +56,7 @@ const m24Out = join(repo, "artifacts/admin-shots/m24");
 const multisiteOut = join(repo, "artifacts/admin-shots/multisite");
 const writemodeOut = join(repo, "artifacts/admin-shots/writemode");
 const stageOut = join(repo, "artifacts/admin-shots/stage");
+const weekOut = join(repo, "artifacts/admin-shots/week");
 const redirectsOut = join(repo, "artifacts/admin-shots/redirects");
 const statisticsOut = join(repo, "artifacts/admin-shots/statistics");
 const hintsOut = join(repo, "artifacts/admin-shots/hints");
@@ -71,7 +72,7 @@ const phoneOut = join(repo, "artifacts/admin-shots/phone");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, week, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -458,6 +459,8 @@ try {
   // Writing with real mouse, keys and touch (stageFlow): words chosen and linked in the picker, Bold, undo around a link,
   // Enter, pastes, on a desktop and a phone.
   if (runs("stage")) files.push(...(await stageFlow({ browser, host, storageState: state, out: stageOut, dev: devToken })));
+  // A writer's and her editor's first week, from their invitations to a scheduled page (weekFlow).
+  if (runs("week")) files.push(...(await weekFlow({ browser, host, out: weekOut, dev: devToken, mailDir: join(work, "mail") })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a
   // redirect from findings, Pages with a page's chart, Searches, Missing pages, Sources, Home, the editor's Details and
   // Unpublish, All sites; Norwegian and dark, phone and 320 px; statistics.

@@ -83,7 +83,7 @@ const shots = {
   asset: {
     scene: "asset",
     alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
-    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: '[data-testid="editor-nothing"]' },
+    pins: { altText: "main input[type=text]", focal: '[aria-label="Part to keep in view"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {
     scene: "redirects",

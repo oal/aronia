@@ -58,6 +58,7 @@ export const E2E_FLOWS = {
   multisite: { fns: ["multisiteFlow"], article: true },
   writemode: { fns: ["writemodeFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
+  week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
@@ -82,7 +83,7 @@ export const E2E_PARTS = {
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "stage"],
-  fields: ["m18c", "m23", "statistics"],
+  fields: ["m18c", "m23", "week", "statistics"],
 };
 
 /** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
@@ -3897,7 +3898,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const articleTitle = (await asDev("GET", `entries/${article}?locale=en`)).sys.title;
   const f = await open();
   await f.page.goto(`${host}/admin/entries/${heroId}?locale=en&mode=edit`);
-  const marker = f.page.getByRole("slider", { name: "Focal point" });
+  const marker = f.page.getByRole("slider", { name: "Part to keep in view" });
   await marker.waitFor({ timeout: 20_000 }).catch(() => fail("the image's form has no focal point picker"));
   await marker.focus();
   await f.page.keyboard.press("Shift+ArrowRight");
@@ -8743,6 +8744,213 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`Redirects is axe and CSP clean in English and Norwegian, light and dark, from 320 px up; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * A first week in the admin: Ingrid, who writes and may not publish, and Anna, her editor, both from their invitations. Ingrid
+ * goes from her passkey into the admin, makes an article under the page articles are listed at, checks it for problems and asks
+ * for approval; Anna sends it back; Ingrid finds it in Today, writes again and asks again; Anna publishes it, sees it on the
+ * site, schedules another page and writes on in the shared draft. Screenshots in artifacts/admin-shots/week/.
+ */
+export async function weekFlow({ browser, host, out, dev, mailDir }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, waitState, approve, mailTo, invitationLink } = flowKit({ browser, host, out, asDev, written });
+  const seen = (locator, what, timeout = 20_000) => locator.first().waitFor({ timeout }).catch(async () => fail(`${what}: ${(await locator.page().locator("body").innerText().catch(() => "")).slice(0, 900)}`));
+  const saved = (page) => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  /** From the invitation's email, with a new passkey, by the page's main button into the admin. */
+  const arrive = async (email, name, role) => {
+    await asDev("POST", "users", { email, name, roles: [role] });
+    const link = invitationLink(await mailTo(mailDir, email));
+    const at = await open({ passkeys: [] });
+    await at.page.goto(link);
+    await at.page.getByRole("button", { name: "Register a passkey" }).click();
+    await at.page.waitForURL(/\/auth\/done/, { timeout: 15_000 });
+    return at;
+  };
+  const [ingrid, anna] = await Promise.all([arrive("ingrid.week@example.com", "Ingrid Solberg", "author"), arrive("anna.week@example.com", "Anna Berg", "editor")]);
+  const i = ingrid.page;
+  const a = anna.page;
+
+  // 1. The page after the passkey leads into the admin, signed in; what is for developers is folded away.
+  const main = i.locator("a.button.primary");
+  await seen(main, "the page after the first sign-in has no main button");
+  if (await i.getByText("aronia login").isVisible()) fail("the page after the first sign-in shows the CLI to a writer");
+  await check(i, ingrid.errors, "after the first sign-in", { strict: true });
+  await shoot(i, "first-sign-in-en-light-desktop");
+  await main.click();
+  await i.waitForURL(/\/admin\//, { timeout: 15_000 });
+  await seen(i.getByTestId("entry-editor"), "the main button doesn't open the admin signed in");
+  await a.locator("a.button.primary").click();
+  await seen(a.getByTestId("entry-editor"), "the main button doesn't open the admin signed in for Anna");
+  ok("after the invitation and the passkey, the main button opens the admin, signed in");
+
+  // 2. "+" under the page articles are listed at offers Article first; New has it too.
+  const news = (await asDev("GET", "entries?type=newsPage&site=main&limit=50")).items.find((e) => e.url?.endsWith("/news")) ?? fail("no News page");
+  await i.goto(`${host}/admin/entries/${news.id}?locale=en`);
+  await i.getByTestId("panel-tab-site").click();
+  // A person of two sites begins under All sites.
+  await i.getByTestId("site-switcher").locator("button").first().click();
+  await i.getByRole("option", { name: "Example" }).click();
+  const row = i.locator(`[data-testid="panel"] [role="row"][data-key="${news.id}"]`);
+  await seen(row, "News isn't in the panel");
+  await i.getByTestId("new-page").click();
+  const types = i.getByTestId("new-entry-types");
+  await types.waitFor({ timeout: 10_000 });
+  if (!/Article/.test(await types.innerText())) fail(`New doesn't offer Article: ${await types.innerText()}`);
+  await i.keyboard.press("Escape");
+  await types.waitFor({ state: "detached", timeout: 5_000 });
+  await row.hover();
+  await until("+ under News isn't offered", async () => (await row.getByRole("button", { name: /^New under/ }).count()) > 0);
+  await row.getByRole("button", { name: /^New under/ }).click();
+  await types.waitFor({ timeout: 10_000 });
+  const first = await types.locator("label").first().innerText();
+  if (!first.startsWith("Article")) fail(`+ under News offers ${JSON.stringify(first)} first, not Article`);
+  await check(i, ingrid.errors, "+ under News", { strict: true });
+  await shoot(i, "new-under-news-en-light-desktop");
+  await types.locator("button[type=submit]").click();
+  const step = i.getByTestId("create-step");
+  await step.waitFor({ timeout: 10_000 });
+  await until("the cursor isn't in the new article's first field", async () => i.evaluate(() => document.activeElement?.closest('[data-testid="create-step"]') !== null && document.activeElement?.tagName === "INPUT"));
+  const heading = "Five knots worth knowing";
+  await i.keyboard.type(heading);
+  await step.locator("button[type=submit]").click();
+  await i.waitForURL((u) => u.pathname.includes("/entries/") && !u.pathname.endsWith(news.id), { timeout: 15_000 });
+  const article = new URL(i.url()).pathname.split("/").pop();
+  await seen(i.getByTestId("editor-publish"), "the new article has no main action");
+  ok("+ under the page articles are listed at offers Article first, New offers it too, and the cursor is in its first field");
+
+  // 3. Check for problems: what stops the writing, not what Ingrid may not run.
+  await i.getByTestId("editor-more").click();
+  await i.getByTestId("editor-menu-check").click();
+  const problems = i.getByTestId("problems-panel");
+  await seen(problems, "the problems didn't open");
+  await until("the check didn't finish", async () => /No problems|publish/i.test(await problems.innerText()));
+  if (/permission|entries\.publish/.test(await problems.innerText())) fail(`Check for problems says ${await problems.innerText()}`);
+  if (!/Published on/.test(await problems.innerText())) fail(`Check for problems doesn't name the missing date: ${await problems.innerText()}`);
+  await check(i, ingrid.errors, "Check for problems as a writer", { strict: true });
+  await shoot(i, "problems-as-a-writer-en-light-desktop");
+  await asDev("PATCH", `entries/${article}`, { target: "shared", locale: "en", set: { publishedOn: "2026-12-01", summary: "Two for the tent, three for the boat." } });
+  await i.reload();
+  await seen(i.getByTestId("editor-publish"), "the article didn't come back");
+  await i.getByTestId("editor-more").click();
+  await i.getByTestId("editor-menu-check").click();
+  await until("the check still finds something", async () => /No problems/i.test(await problems.innerText().catch(() => "")));
+  ok("Check for problems names what is missing in the writing, for someone who may not publish");
+
+  // 4. She asks for approval with a message; Anna sends it back with one.
+  const say = "Is the last knot too hard for beginners?";
+  await i.getByTestId("editor-publish").click();
+  const dialog = i.getByTestId("publish-entry");
+  await dialog.waitFor({ timeout: 10_000 });
+  const ask = dialog.getByTestId("publish-ask").and(i.locator(":enabled"));
+  const confirm = dialog.getByTestId("publish-request-confirm");
+  await ask.or(confirm).first().waitFor({ timeout: 15_000 });
+  if (await ask.isVisible()) await ask.click();
+  await dialog.getByRole("textbox").last().fill(say);
+  await confirm.and(i.locator(":enabled")).click({ timeout: 15_000 });
+  await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
+  await seen(i.getByTestId("approval-note"), "the article doesn't say that it waits");
+  const changeset = new URL(i.url()).searchParams.get("changeset") ?? fail(`the article isn't open in its changeset: ${i.url()}`);
+  // On a phone the message and Send back are over the page.
+  await a.setViewportSize({ width: 390, height: 844 });
+  await a.goto(`${host}/admin/changesets/${changeset}`);
+  const message = a.getByTestId("review-message").filter({ visible: true });
+  await seen(message.filter({ hasText: say }), "the writer's message isn't in sight on a phone");
+  await noSidewaysScroll(a, "the review on a phone");
+  await check(a, anna.errors, "a review on a phone", { strict: true });
+  await shoot(a, "review-en-light-phone");
+  await a.setViewportSize({ width: 320, height: 640 });
+  await noSidewaysScroll(a, "the review at 320 px");
+  await a.setViewportSize({ width: 390, height: 844 });
+  await a.getByTestId("review-send-back").click();
+  await until("the cursor isn't in Send back's field", async () => a.evaluate(() => document.activeElement?.tagName === "TEXTAREA"));
+  const comment = "Leave out the last knot, and say when to use the first.";
+  await a.keyboard.type(comment);
+  await a.getByTestId("compare-reject-submit").click();
+  await waitState(changeset, "open", "after Anna sent it back");
+  ok("on a phone, the writer's message and Send back are in sight, and the cursor is in the comment");
+
+  // 5. Sent back stands first in Today, opens where it is written, with the comment in sight and asking again as the main action.
+  await i.goto(`${host}/admin/`);
+  await i.getByTestId("panel-tab-today").click();
+  const back = i.getByTestId("today-returned").filter({ hasText: comment });
+  await seen(back, "Today doesn't have what was sent back");
+  await shoot(i, "sent-back-today-en-light-desktop");
+  await back.click();
+  await seen(i.getByTestId("approval-comment").filter({ hasText: comment }), "the comment isn't in sight in the editor");
+  if (new URL(i.url()).searchParams.get("mode") !== "edit") fail(`it opened in ${i.url()}, not in Edit`);
+  await openDrawer(i);
+  const summary = i.locator('[data-path="summary"] textarea').first();
+  await summary.fill("The first is for the tent, the second for the boat.");
+  await saved(i);
+  const again = i.getByTestId("editor-publish").filter({ hasText: "Ask for approval again" });
+  await seen(again, "the main action doesn't ask again");
+  await check(i, ingrid.errors, "sent back, in the editor", { strict: true });
+  await shoot(i, "sent-back-editor-en-light-desktop");
+  for (const width of [390, 320]) {
+    await i.setViewportSize({ width, height: 800 });
+    await i.waitForTimeout(200);
+    await noSidewaysScroll(i, `sent back, in the editor at ${width} px`);
+    if (width === 390) await shoot(i, "sent-back-editor-en-light-phone");
+  }
+  await i.setViewportSize({ width: 1440, height: 900 });
+  await i.emulateMedia({ colorScheme: "dark" });
+  await check(i, ingrid.errors, "sent back, in the editor (dark)", { strict: true });
+  await shoot(i, "sent-back-editor-en-dark-desktop");
+  await i.emulateMedia({ colorScheme: "light" });
+  await again.click();
+  await i.getByTestId("request-review").getByTestId("request-review-confirm").click();
+  await waitState(changeset, "in_review", "after asking again");
+  ok("what was sent back stands first in Today, opens in Edit with the comment in sight, and is asked about again from the bar");
+
+  // 6. Anna approves and publishes: the way to the page on the site, there and in the entry's menu.
+  await a.setViewportSize({ width: 1440, height: 900 });
+  await a.goto(`${host}/admin/changesets/${changeset}`);
+  await approve(a, changeset);
+  await reviewAct(a, "manage-publish");
+  await a.getByTestId("publish-changeset").getByTestId("publish-confirm").click({ timeout: 15_000 });
+  await waitState(changeset, "published", "after publishing");
+  const live = a.getByTestId("review-on-site");
+  await seen(live, "the published changeset has no link to the site");
+  const address = await live.getAttribute("href");
+  if (!/^https?:\/\/.+five-knots/.test(address ?? "") || (await live.getAttribute("target")) !== "_blank") fail(`"See it on the site" goes to ${address}`);
+  await check(a, anna.errors, "published, with the way to the site", { strict: true });
+  await shoot(a, "published-en-light-desktop");
+  await i.goto(`${host}/admin/entries/${article}?locale=en`);
+  await seen(i.getByTestId("editor-more"), "the published article doesn't open");
+  await i.getByTestId("editor-more").click();
+  const inMenu = i.getByRole("menuitem", { name: "See it on the site" });
+  await seen(inMenu, "the live article's menu has no way to the site");
+  if ((await inMenu.getAttribute("href")) !== address) fail(`the menu goes to ${await inMenu.getAttribute("href")}, not ${address}`);
+  await shoot(i, "live-menu-en-light-desktop");
+  await i.keyboard.press("Escape");
+  ok("published work links to its page on the site, after publishing and in its menu");
+
+  // 7. A page Anna schedules: she is back in the shared draft, told so with a link, and what she writes next is saved.
+  const root = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
+  const tours = (await asDev("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: root, fields: { slug: "winter-tours", heading: "Winter tours", summary: "On skis from January." } })).entry.id;
+  await asDev("POST", `entries/${tours}/publish`, {});
+  await asDev("PATCH", `entries/${tours}`, { target: "shared", locale: "en", set: { summary: "On skis from February." } });
+  await a.goto(`${host}/admin/entries/${tours}?locale=en&mode=edit`);
+  await a.getByTestId("editor-publish").click();
+  const publishing = a.getByTestId("publish-entry");
+  await publishing.getByTestId("publish-schedule").click({ timeout: 15_000 });
+  await publishing.getByTestId("schedule-date").fill("2030-12-02");
+  await publishing.getByTestId("schedule-time").fill("09:00");
+  await publishing.getByTestId("publish-schedule-confirm").and(a.locator(":enabled")).click({ timeout: 15_000 });
+  await publishing.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`scheduling stopped: ${await publishing.innerText()}`));
+  await seen(a.getByTestId("toast").filter({ hasText: /shared draft/ }), "nothing says where the next edits go");
+  if ((await a.getByTestId("toast").getByRole("button", { name: "Open the changeset" }).count()) !== 1) fail("the line has no way to the scheduled changeset");
+  await check(a, anna.errors, "scheduled, back in the shared draft", { strict: true });
+  await shoot(a, "scheduled-en-light-desktop");
+  await openDrawer(a);
+  await a.locator('[data-path="summary"] :is(input, textarea)').first().fill("On skis from February, with a guide.");
+  await until("what Anna wrote after scheduling isn't in the shared draft", async () => (await asDev("GET", `entries/${tours}?locale=en`)).fields.summary === "On skis from February, with a guide.");
+  ok("after scheduling, the next edit is saved in the shared draft, and a line says so with the way to the changeset");
+  await Promise.all([ingrid.context.close(), anna.context.close()]);
   return written;
 }
 
