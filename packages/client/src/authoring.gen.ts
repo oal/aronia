@@ -1675,6 +1675,130 @@ export interface ChangesetsUpdateResult {
   })[];
 }
 
+export interface ChangesetsUpdateScheduledInput {
+  changeset: string;
+  entries?: string[] | null;
+}
+
+export interface ChangesetsUpdateScheduledResult {
+  changeset: {
+    id: string;
+    title: string;
+    description: string | null;
+    mayRename?: boolean | null;
+    kind: string;
+    state: string;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    publishAt: string | null;
+    version: number;
+    contentHash: string;
+    createdAt: string;
+    updatedAt: string;
+    publishedAt: string | null;
+    failure: { [key: string]: JsonValue } | null;
+    entries: ({
+      id: string;
+      type: string;
+      title: string | null;
+      created: boolean;
+      parts: ({
+        locale: string | null;
+        revision: number;
+        changedFields: string[];
+        conflicts: JsonValue[];
+      })[];
+      changes: ({
+        kind: string;
+        locale: string | null;
+      })[];
+    })[];
+    conflicts: number;
+    review: {
+      requested: {
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        comment: string | null;
+      } | null;
+      approvals: ({
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        method: string | null;
+        contentHash: string;
+        current: boolean;
+        comment: string | null;
+      })[];
+      rejected: {
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        comment: string | null;
+      } | null;
+      approved: boolean;
+      approvalStale: boolean;
+      approvalPath: string;
+      history?: ({
+        kind: string;
+        by: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          name: string | null;
+        };
+        at: string;
+        contentHash: string;
+        method: string | null;
+        comment: string | null;
+      })[];
+      authors?: ({
+        kind: "user" | "service" | "system";
+        id: string;
+        agent: boolean;
+        firstAt: string;
+        name?: string | null;
+      })[];
+    };
+    sites?: string[];
+    warnings?: ({
+      code: string;
+      path: string | null;
+      message: string;
+      count?: number | null;
+      entries?: string[] | null;
+    })[];
+  };
+  publishAt: string;
+  updated: boolean;
+  approvalRequired?: boolean;
+  warnings?: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+  })[];
+}
+
 export interface ChangesetsValidateInput {
   changeset: string;
 }
@@ -7655,6 +7779,8 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
+  /** Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be. Where approval is required, the content is taken in, a review is requested and the changeset stays in review with its time as the wish. */
+  "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
   /** Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. A client an agent or the assistant registers is an agent too: its tokens are agents' tokens and are refused operations marked NoAgents. */
@@ -7898,6 +8024,7 @@ export const AUTHORING_ROUTES = {
   "changesets.schedule": { method: "POST", path: "changesets/{changeset}/schedule", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.unschedule": { method: "POST", path: "changesets/{changeset}/unschedule", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.update": { method: "PATCH", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: true, file: false },
+  "changesets.updateScheduled": { method: "POST", path: "changesets/{changeset}/update-scheduled", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.validate": { method: "POST", path: "changesets/{changeset}/validate", params: ["changeset"], status: 200, dryRun: false, file: false },
   "clients.create": { method: "POST", path: "clients", params: [], status: 201, dryRun: true, file: false },
   "clients.delete": { method: "POST", path: "clients/{client}/delete", params: ["client"], status: 200, dryRun: true, file: false },

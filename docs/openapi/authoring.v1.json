@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:28057e138148573e4dad98832082466de481abffae9dfbe749f3c3e6aaff64a5"
+    "x-aronia-catalog-hash": "sha256:9b3a1ce9258533466dfa58ec7d4eef0e19b71e1633c1df1f48a62760bd45cf3a"
   },
   "servers": [
     {
@@ -1827,6 +1827,144 @@
           "not_found/changeset",
           "conflict/revisionMismatch",
           "conflict/changesetNotOpen"
+        ]
+      }
+    },
+    "/changesets/{changeset}/update-scheduled": {
+      "post": {
+        "operationId": "changesets.updateScheduled",
+        "summary": "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be. Where approval is required, the content is taken in, a review is requested and the changeset stays in review with its time as the wish.",
+        "tags": [
+          "changesets"
+        ],
+        "parameters": [
+          {
+            "name": "changeset",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangesetsUpdateScheduledBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Update what is scheduled from the shared drafts",
+                  "value": {}
+                },
+                "example2": {
+                  "summary": "Update one entry of the changeset",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesetsUpdateScheduledResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "publish",
+        "x-aronia-scope": "content:publish",
+        "x-aronia-permissions": [
+          "content.publish",
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/changeset",
+          "not_found/entry",
+          "conflict/changesetNotOpen",
+          "conflict/fieldConflict",
+          "conflict/routeTaken",
+          "conflict/approvalStale",
+          "conflict/singletonExists",
+          "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
+          "validation/requiredMissing",
+          "validation/fieldInvalid",
+          "validation/invariantNotPublished",
+          "validation/requiredRefNotLive",
+          "validation/parentNotLive",
+          "validation/notUnique",
+          "validation/breaksScheduled",
+          "validation/notAllowedChild",
+          "validation/referenced",
+          "validation/liveChildren",
+          "validation/entryDeleted",
+          "validation/treeCycle",
+          "validation/singleton",
+          "validation/mountNotLive",
+          "validation/mountInUse",
+          "validation/referenceRestricted",
+          "validation/publishUntilConflict",
+          "validation/publishUntilPassed",
+          "usage/badInput",
+          "refused/missingPermission",
+          "refused/approvalRequired",
+          "refused/draftLeased"
         ]
       }
     },
@@ -21978,6 +22116,612 @@
               "integer",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangesetsUpdateScheduledInput": {
+        "type": "object",
+        "properties": {
+          "changeset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "changeset"
+        ],
+        "additionalProperties": false
+      },
+      "ChangesetsUpdateScheduledResult": {
+        "type": "object",
+        "properties": {
+          "changeset": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mayRename": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "publishAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "contentHash": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "publishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "failure": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "revision": {
+                            "type": "integer"
+                          },
+                          "changedFields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "conflicts": {
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "locale",
+                          "revision",
+                          "changedFields",
+                          "conflicts"
+                        ]
+                      }
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "locale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "locale"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "title",
+                    "created",
+                    "parts",
+                    "changes"
+                  ]
+                }
+              },
+              "conflicts": {
+                "type": "integer"
+              },
+              "review": {
+                "type": "object",
+                "properties": {
+                  "requested": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "by": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "user",
+                              "service",
+                              "system"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "client": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "client",
+                          "name"
+                        ]
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "contentHash": {
+                        "type": "string"
+                      },
+                      "comment": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "by",
+                      "at",
+                      "contentHash",
+                      "comment"
+                    ]
+                  },
+                  "approvals": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "by": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client",
+                            "name"
+                          ]
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "method": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contentHash": {
+                          "type": "string"
+                        },
+                        "current": {
+                          "type": "boolean"
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "by",
+                        "at",
+                        "method",
+                        "contentHash",
+                        "current",
+                        "comment"
+                      ]
+                    }
+                  },
+                  "rejected": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "by": {
+                        "$ref": "#/components/schemas/ChangesetsUpdateScheduledResult/properties/changeset/properties/review/properties/requested/properties/by"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "contentHash": {
+                        "type": "string"
+                      },
+                      "comment": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "by",
+                      "at",
+                      "contentHash",
+                      "comment"
+                    ]
+                  },
+                  "approved": {
+                    "type": "boolean"
+                  },
+                  "approvalStale": {
+                    "type": "boolean"
+                  },
+                  "approvalPath": {
+                    "type": "string"
+                  },
+                  "history": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "by": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client",
+                            "name"
+                          ]
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "contentHash": {
+                          "type": "string"
+                        },
+                        "method": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "by",
+                        "at",
+                        "contentHash",
+                        "method",
+                        "comment"
+                      ]
+                    }
+                  },
+                  "authors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "user",
+                            "service",
+                            "system"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "agent": {
+                          "type": "boolean"
+                        },
+                        "firstAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id",
+                        "agent",
+                        "firstAt"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "requested",
+                  "approvals",
+                  "rejected",
+                  "approved",
+                  "approvalStale",
+                  "approvalPath"
+                ]
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "entries": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "path",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "kind",
+              "state",
+              "owner",
+              "publishAt",
+              "version",
+              "contentHash",
+              "createdAt",
+              "updatedAt",
+              "publishedAt",
+              "failure",
+              "entries",
+              "conflicts",
+              "review"
+            ]
+          },
+          "publishAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated": {
+            "type": "boolean"
+          },
+          "approvalRequired": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangesetsUpdateScheduledResult/properties/changeset/properties/warnings/items"
+            }
+          }
+        },
+        "required": [
+          "changeset",
+          "publishAt",
+          "updated"
+        ]
+      },
+      "ChangesetsUpdateScheduledBody": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         },
         "additionalProperties": false

@@ -757,32 +757,7 @@ internal sealed class RequestChangesetReviewHandler : IOperationHandler<RequestC
         {
             throw ChangesetRules.NotOpen(changeset, "Only an open changeset can be put up for review.");
         }
-        // Validation runs before review (docs/spec/03-content-model.md#changeset-lifecycle): a reviewer sees what would publish.
-        await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
-
-        // The review checkpoints: each draft as the reviewer will see it, through the same function as a save.
-        var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
-        var entries = drafts.Select(d => d.EntryId).Distinct().Order().ToList();
-        await ctx.Content.LockEntriesAsync(entries, ct).ConfigureAwait(false);
-        foreach (var id in entries)
-        {
-            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
-            foreach (var part in loaded.AllParts.Where(p => p.Draft is not null && p.Layer == changeset.Id))
-            {
-                var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Review, op.Comment is { } c ? c[..Math.Min(c.Length, 500)] : null, loaded.CurrentParent,
-                    ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
-                ctx.Emit(EventTypes.EntryCheckpointSaved, id, changeset.Id,
-                    new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);
-            }
-        }
-
-        var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var reviewing = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.InReview };
-        await ctx.Content.UpdateChangesetAsync(reviewing, ct).ConfigureAwait(false);
-        await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Requested, hash, ctx.Actor, null, op.Comment, ctx.Now), ct)
-            .ConfigureAwait(false);
-        ctx.Emit(EventTypes.ChangesetReviewRequested, null, changeset.Id, new ChangesetReviewPayload(changeset.Title, hash, null, op.Comment) { Kind = changeset.Kind, Owner = changeset.Owner },
-            AroniaJson.Context.ChangesetReviewPayload);
+        var reviewing = await ChangesetScheduling.RequestReviewAsync(ctx, changeset, op.Comment, ct).ConfigureAwait(false);
         return await ChangesetViews.BuildAsync(ctx, reviewing, ct).ConfigureAwait(false);
     }
 }

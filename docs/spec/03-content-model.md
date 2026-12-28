@@ -731,6 +731,17 @@ relations.
   abandoned.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
+- **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts of a scheduled changeset's
+  entries (all of them, or the named ones) into the changeset and schedules it again for the same `publishAt`, in one
+  transaction. For each part with a shared draft that differs from what the changeset has, the shared draft replaces the
+  part where the changeset has no draft, and merges field by field where it has one; a field changed on both sides to
+  different values refuses with `conflict`/`fieldConflict`, naming the entry and the field. The shared drafts leave the
+  shared layer as they do when moved into a changeset, and the changeset's other changes stay. Shared drafts without
+  newer content change nothing (`nothingNewer`). The validation and refusals are those of scheduling, so a refusal
+  leaves the changeset scheduled with what it had. Where approval is required, the new content isn't approved: the
+  changeset moves to `in_review` and the time is kept as the wish in the result until a person approves it and
+  schedules it again. It needs the rights of unscheduling, editing the entries and scheduling together, and confirms
+  when scheduling does.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
   every valid changeset due before it produces, following the timeline above, and refuses with its own problem if that
   fails. A publishUntil change it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it

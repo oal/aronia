@@ -433,6 +433,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         PublishChangeset p => p.Slot,
         AbandonChangeset a => a.Slot,
         Schedule s => s.Slot,
+        UpdateScheduled s => s.Slot,
         SetPublishUntil s => s.Slot,
         SetTarget s => s.Slot,
         Unschedule u => u.Slot,
@@ -518,6 +519,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             RestoreIn r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", new JsonObject { ["changeset"] = changesets[r.Slot].ToString() }),
             Schedule s => (HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule",
                 new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).AddSeconds(Interlocked.Increment(ref _scheduled)).ToString("O") }),
+            UpdateScheduled u => (HttpMethod.Post, $"changesets/{changesets[u.Slot]}/update-scheduled",
+                u.Entry < 0 ? null : new JsonObject { ["entries"] = new JsonArray(entries[u.Entry].ToString()) }),
             Unschedule u => (HttpMethod.Post, $"changesets/{changesets[u.Slot]}/unschedule", null),
             RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
             Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
@@ -570,6 +573,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.RestoreIn(r.Slot, r.Entry);
             case Schedule s:
                 return model.Schedule(s.Slot);
+            case UpdateScheduled u:
+                return model.UpdateScheduled(u.Slot, u.Entry < 0 ? null : u.Entry);
             case Unschedule u:
                 return model.Unschedule(u.Slot);
             case ResolveAll r:
@@ -856,6 +861,13 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 // Strictly later than every changeset scheduled before, so the due order is the scheduling order.
                 var at = host.Clock.GetUtcNow().AddHours(1).AddSeconds(++_scheduled);
                 await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") }, model.Schedule(s.Slot));
+                break;
+            }
+            case UpdateScheduled u:
+            {
+                var body = u.Entry < 0 ? null : new JsonObject { ["entries"] = new JsonArray(entries[u.Entry].ToString()) };
+                var reason = model.Write(m => m.UpdateScheduled(u.Slot, u.Entry < 0 ? null : u.Entry), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[u.Slot]}/update-scheduled", body, reason, leased);
                 break;
             }
             case ScheduleMoment s:

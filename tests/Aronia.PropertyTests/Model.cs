@@ -206,10 +206,10 @@ public sealed class NoteModel
 
     private const string Limited = "missingPermission";
 
-    /// <summary>Whether a changeset holds a foreign entry: a draft of one of its parts, or a recorded delete or restore.</summary>
+    /// <summary>Whether a changeset holds a foreign entry: a draft or end-time change of one of its parts, or a recorded delete or restore.</summary>
     private bool HoldsForeign(int slot) =>
-        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot)
-            || Entries[e].UnpublishedIn.Contains(slot));
+        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot))
+            || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
     // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer; actor 2
@@ -257,7 +257,7 @@ public sealed class NoteModel
 
     private void Wrote(int entry, int part, int? slot) => _writes?.Add(new LeaseKey(entry, part, slot));
 
-    private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State == SlotState.Open;
+    private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State is SlotState.Open or SlotState.Scheduled;
 
     /// <summary>Whether a write to a part in a layer meets a lease another holds: on that variant, or any on the entry in the layer for the invariant part.</summary>
     private bool LeasedByOther(LeaseKey write) => Leases.Any(l =>
@@ -2000,6 +2000,161 @@ public sealed class NoteModel
             }
         }
         Slots[slot].State = SlotState.Open;
+        return null;
+    }
+
+    /// <summary>
+    /// changesets.updateScheduled: the shared drafts of the named entry (null: every entry the changeset has) that differ
+    /// from the changeset's view enter it and leave the shared drafts, the changeset is validated as scheduling at the same
+    /// time validates it, and its time stays. A shared draft changed on a field the changeset also changed, to a different
+    /// value, is <c>fieldConflict</c>; nothing newer changes nothing.
+    /// </summary>
+    public string? UpdateScheduled(int slot, int? entry)
+    {
+        if (Slots[slot].State != SlotState.Scheduled)
+        {
+            return "changesetNotOpen";
+        }
+        if (Slots[slot].DueTime <= Now)
+        {
+            return "badInput";
+        }
+        var inChangeset = Enumerable.Range(0, Entries.Length).Where(e => ChangesetTouches(e, slot)).ToList();
+        List<int> selected;
+        if (entry is { } one)
+        {
+            if (!inChangeset.Contains(one))
+            {
+                return "badInput";
+            }
+            selected = [one];
+        }
+        else
+        {
+            selected = inChangeset;
+        }
+        if (HoldsForeign(slot))
+        {
+            return Limited;
+        }
+        var takes = new List<(int Entry, int Part, Draft Merged)>();
+        foreach (var e in selected)
+        {
+            foreach (var part in new[] { 0, 1, 2 })
+            {
+                var p = Entries[e].Parts[part];
+                var shared = p.Shared;
+                if (shared is null || (shared.Changed.Count == 0 && shared.Conflicts.Count == 0))
+                {
+                    continue;
+                }
+                if (shared.Conflicts.Count > 0)
+                {
+                    return "fieldConflict";
+                }
+                var cs = p.Changesets.GetValueOrDefault(slot);
+                if (cs is not null && cs.Conflicts.Count > 0)
+                {
+                    return "fieldConflict";
+                }
+                Draft merged;
+                if (cs is null)
+                {
+                    merged = shared.Clone();
+                }
+                else
+                {
+                    merged = cs.Clone();
+                    foreach (var (field, value) in shared.Changed)
+                    {
+                        if (cs.Changed.TryGetValue(field, out var changed))
+                        {
+                            if (changed != value)
+                            {
+                                return "fieldConflict";
+                            }
+                        }
+                        else
+                        {
+                            merged.Changed[field] = value;
+                        }
+                    }
+                }
+                var before = View(e, part, slot);
+                var differs = merged.Changed.Any(pair => before.GetValueOrDefault(pair.Key) != pair.Value);
+                if (!differs && cs is not null)
+                {
+                    differs = cs.Changed.Any(pair => merged.Changed.GetValueOrDefault(pair.Key) != pair.Value);
+                }
+                if (differs)
+                {
+                    if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot))
+                    {
+                        return "badInput";
+                    }
+                    takes.Add((e, part, merged));
+                }
+            }
+        }
+        if (takes.Count == 0)
+        {
+            return null;
+        }
+        foreach (var (e, part, _) in takes)
+        {
+            Wrote(e, part, null);
+            Wrote(e, part, slot);
+        }
+        if (Blocking && _writes is not null && _writes.Any(LeasedByOther))
+        {
+            return "draftLeased";
+        }
+        var after = Clone();
+        foreach (var (e, part, merged) in takes)
+        {
+            var p = after.Entries[e].Parts[part];
+            p.Changesets[slot] = merged.Clone();
+            p.Shared = p.Published is null ? new Draft() : null;
+        }
+        var dueTime = after.Slots[slot].DueTime;
+        var future = after.Clone();
+        foreach (var earlier in after.ScheduledInOrder().TakeWhile(s => s != slot))
+        {
+            future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
+            if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
+            {
+                future.ApplyChangeset(earlier);
+            }
+        }
+        foreach (var e in future.Entries)
+        {
+            foreach (var part in e.Parts)
+            {
+                if (part.PublishUntilIn.TryGetValue(slot, out var until) && until is { } at && at <= dueTime)
+                {
+                    return "badInput";
+                }
+            }
+        }
+        future.EndTimesAt(dueTime, slot);
+        var without = future.Clone();
+        if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
+        {
+            return problem;
+        }
+        var with = future.Clone();
+        with.ApplyChangeset(slot);
+        var later = after.ScheduledInOrder().SkipWhile(s => s != slot).Skip(1).ToList();
+        if (later.Count > 0 && Guard(later, with, without) is { } broken)
+        {
+            return broken;
+        }
+        foreach (var (e, part, merged) in takes)
+        {
+            var p = Entries[e].Parts[part];
+            p.Changesets[slot] = merged;
+            p.Shared = p.Published is null ? new Draft() : null;
+        }
         return null;
     }
 
