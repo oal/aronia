@@ -349,7 +349,8 @@ As built (M6-B):
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the
-    plan can be fixed and applied with `aronia seed`; the plan's warnings are printed too.
+    plan can be fixed and applied with `aronia seed`; the warnings collected while seeding and writing the skill are
+    printed once each.
   - It keeps the repository's skill (`.claude/skills/aronia` beside `aronia.json`, when there is one) in step with the
     host: at start and whenever the host's catalog or schema hash changes (a model change rebuilds and restarts it), a
     stale, unedited skill is rewritten, and an edited one is kept with doctor's warning and the command that would

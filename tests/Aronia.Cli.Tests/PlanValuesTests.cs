@@ -57,4 +57,38 @@ public sealed class PlanValuesTests
         Assert.True(shaped!["fields"]!.AsObject().ContainsKey("oldLabel"));
         Assert.Null(shaped["fields"]!["oldLabel"]);
     }
+
+    /// <summary>What the export writes for a plan's value when the host has <paramref name="stored"/>.</summary>
+    private static JsonNode? Exported(string stored, string before, ManifestField field) =>
+        new PlanValueMapper(Schema, "/plan", "plan.yaml", new PlanLinks(_ => Guid.Empty, _ => null), [], new Dictionary<JsonObject, string?>(), [], [], [],
+            key => key, [], connection: null!, []).MapField(JsonNode.Parse(stored), JsonNode.Parse(before), beforePresent: true, field, "/steps/0");
+
+    [Theory]
+    [InlineData("paragraph", true)]
+    [InlineData("heading", false)]
+    public void Html_stays_only_where_the_field_allows_what_it_gives(string node, bool stays)
+    {
+        const string before = """{ "$html": "<p>Hello</p>" }""";
+        var written = Exported(
+            """{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Hello" }] }] }""",
+            before, new ManifestField { Key = "body", Kind = "richText", Allow = new ManifestRichTextAllow { Nodes = [node], Marks = [] } });
+
+        Assert.Equal(stays, JsonNode.DeepEquals(JsonNode.Parse(before), written));
+    }
+
+    [Theory]
+    [InlineData("\"0.50\"", true)]
+    [InlineData("0.5", true)]
+    [InlineData("5e-1", true)]
+    [InlineData("\".5\"", false)]
+    [InlineData("\"5e-1\"", false)]
+    [InlineData("\"+0.5\"", false)]
+    [InlineData("\"00.5\"", false)]
+    [InlineData("\" 0.5\"", false)]
+    public void A_decimal_stays_only_where_the_host_accepts_it(string before, bool stays)
+    {
+        var written = Exported("\"0.5\"", before, new ManifestField { Key = "price", Kind = "decimal" });
+
+        Assert.Equal(stays ? JsonNode.Parse(before)!.ToJsonString() : "\"0.5\"", written!.ToJsonString());
+    }
 }

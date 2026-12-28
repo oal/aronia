@@ -754,7 +754,7 @@ publish: true
   alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
   spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, or a Markdown link to it in a rich-text
   `$markdown` value, inline or from a file, nested or in an unselected entry); an image
-  no remaining step makes or names goes, with a warning, on its `set` step. An
+  no remaining step makes or names goes, with a warning, on its `set` step. An untyped `$asset` reads links with all asset types' fields; fields every type makes JSON or computes are skipped. An
   image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
   has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,
   since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
@@ -773,7 +773,7 @@ publish: true
   and compares values in the form a write stores: numbers by value, a link's `anchor` and `query` without a leading `#`
   or `?` and empty ones absent, an instant in UTC with `Z`, a time as `HH:mm:ss` with a fraction when present, a
   decimal without trailing zeros, an earlier enum member as its current key, a reference id as a canonical GUID, a
-  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. Outside JSON
+  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. Warnings don't break a `$markdown`/`$html` match. Outside JSON
   fields, `null` and a missing value compare alike and a `null` list compares as `[]`. A `json` field compares exactly
   and is written in full, with no link, null or value rules at any depth. An asset's blob keeps the plan's own `$blob`
   path while its hash is the same; another file writes the exported `$blob` reference. When `Same`, the
@@ -814,7 +814,7 @@ publish: true
   top-level fields and locales too. A file named by a nested
   `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
   value that still says what the file says keeps the reference, and one that says something different is written inline
-  with a warning. Values
+  with a warning. A refused text file in an unmapped step stays, warning once per file: links weren't counted. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
   (a `$key`) without the fields read with it. A `json` field is written as it is stored, at every depth. A field at its default is left out of a step unless that entry and locale's
   own steps set it; a new field of a non-localized kind goes on the create step, and a new localized field of a locale on that locale's step. Empty values inside a field are left out
@@ -1277,16 +1277,16 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 as `schema_status`, `schema_plan` and `codegen`. Coding agents that prefer MCP to shelling out get the same
 contract.
 
-As built (M5-B): JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
+JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
 to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-32700`, `-32600`, `-32601` or `-32602`,
-and closing stdin ends the server even with a question open; a question reached after it closed isn't asked), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
+and closing stdin ends the server even with a question open; a question reached after it closed isn't asked). The CLI implements this small subset itself: it keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
 `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
-`schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
+`schema_plan`, `codegen`. The mapped tools are the catalog's `[McpTool]` operations, with the title,
 description and annotations the host's catalog gives (see Tools). Each mapped tool's input schema is its operation's
 (plus `dryRun` and `confirmToken` for writes), and its annotations come from the operation's metadata: `readOnlyHint` for reads, `destructiveHint` for
 publishing, destructive and external effects, `idempotentHint` for reads and idempotent operations, `openWorldHint` for
@@ -1294,21 +1294,22 @@ external ones. A publishing or destructive call without a token runs its dry run
 elicitation where the host supports it, or returns `{ needsConfirmation, dryRun, confirmToken }` for the agent to show
 the user and call again with `confirmToken`. A problem is a tool result with `isError` and the server's code, reason,
 hint and fix. Read tools return the API's JSON (long rich text shortened unless `full`); Markdown out isn't offered
-by the tools (the C# `MarkdownWriter` exists since v1 and `aronia export --into` uses it). Since v1 a result's JSON comes
+by the tools. A result's JSON comes
 once, as text content (the tools declare no output schema, so there is no `structuredContent` for a host to pass along
 twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`) beside its `changes`
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
 (`[Description]`, and `[AllowedValues]` as an `enum`): `update_entry` documents its `set` paths, its `ops` (`insert`,
 `move`, `remove`) and `$markdown` with directives. `get_entry`'s `select` and the CLI's `--select` pick fields on the client: the Authoring
-API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
-`[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
-per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
-yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
-approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
-project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
-alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
-rules below plus the actor, the environment and what its token may do.
+API reads whole entries. The catalog's `[McpTool]` gives both servers `get_history`, `get_version` and `restore_version`
+(`entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's per-client
+changeset unless told otherwise), `search` (`entries.search`: full text over the agent's view, drafts included),
+`diff_versions` (`entries.diff`) and `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
+yet: `resolve_url`, `view_media`, resources, MCP tasks and upload from a URL. For `request_review` (above), `aronia mcp` opens the
+approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL. `upload_asset` takes a file from the
+project folder by the file-reference rule: uploaded unless the host has it, then an asset entry created with its
+alt text in the agent's target, returned with its blob. Server instructions are the
+rules below plus the actor, the environment and what its token may do. The version warning and the
+warnings about the connection known when the server starts come once in the `initialize` instructions.
 
 To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aronia.Cli/AGENTS.md`): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
@@ -1632,9 +1633,7 @@ sent, the detail of an `internal` problem kept on a changeset or a run or of one
 migration's skipped entry), the start of a webhook receiver's answer (`lastResponse`) and what a sync source answered (the detail
 of `syncSourceUnavailable`). A delivery that got a status keeps its `lastError` (`HTTP 500`), which is the core's own.
 A webhook disabled after repeated failures keeps the last attempt's error in its `disabledReason`: the error is withheld there by the
-same rule, and the rest of the reason stays. All text of a publish check (`checkFailed`) is withheld for such an actor when the
-entry's type holds personal data anywhere: message and title become the core's sentence, detail and hint go, hidden pointers
-become `/entry`, and copies follow.
+same rule, and the rest of the reason stays. Publish-check text (`checkFailed`) is withheld from such an actor when the type holds personal data; hidden pointers become `/entry`.
 
 Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs) and slugs may carry
 personal data. A search snippet (`entries.search`) is cut from the other searchable fields: an entry is still found by a
