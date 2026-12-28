@@ -84,63 +84,46 @@ internal static class ConstructorAssignmentChecker
 
         public void Start()
         {
-            foreach (var reference in target.OriginalDefinition.DeclaringSyntaxReferences)
+            var definition = target.OriginalDefinition;
+            var constructor = definition.InstanceConstructors
+                .Where(c => !c.IsStatic && !IsCopyConstructor(c) && c.Parameters.Length == 0)
+                .OrderBy(c => c.IsImplicitlyDeclared ? 1 : 0)
+                .FirstOrDefault();
+            if (constructor is null)
             {
-                var syntax = reference.GetSyntax();
-                if (!compilation.SyntaxTrees.Contains(syntax.SyntaxTree) || syntax is not TypeDeclarationSyntax typeSyntax)
-                {
-                    continue;
-                }
-                var model = compilation.GetSemanticModel(syntax.SyntaxTree);
-                var started = false;
-                foreach (var constructor in typeSyntax.Members.OfType<ConstructorDeclarationSyntax>())
-                {
-                    if (model.GetDeclaredSymbol(constructor) is not IMethodSymbol symbol || symbol.Parameters.Length != 0 || IsCopyConstructor(symbol))
-                    {
-                        continue;
-                    }
-                    started = true;
-                    ProcessConstructor(symbol, new Dictionary<string, ResolvedValue>(StringComparer.Ordinal), 0);
-                }
-                if (typeSyntax is RecordDeclarationSyntax { ParameterList: { } parameters } && parameters.Parameters.Count == 0 && !started)
-                {
-                    var primary = PrimaryConstructor(target, model, typeSyntax);
-                    if (primary is not null)
-                    {
-                        ProcessConstructor(primary, new Dictionary<string, ResolvedValue>(StringComparer.Ordinal), 0);
-                        started = true;
-                    }
-                }
-                if (!started && !typeSyntax.Members.OfType<ConstructorDeclarationSyntax>().Any(c => !IsCopyConstructor(model.GetDeclaredSymbol(c) as IMethodSymbol ?? throw new InvalidOperationException())))
-                {
-                    ProcessImplicitConstructor(typeSyntax);
-                }
+                return;
             }
-        }
-
-        private static IMethodSymbol? PrimaryConstructor(INamedTypeSymbol type, SemanticModel model, SyntaxNode syntax)
-        {
-            if (syntax is not RecordDeclarationSyntax { ParameterList: { } parameters })
+            if (constructor.IsImplicitlyDeclared && FindSource(constructor) is null)
             {
-                return null;
+                var syntax = ModelParser.SyntaxIn<TypeDeclarationSyntax>(compilation, definition.DeclaringSyntaxReferences);
+                if (syntax is not null)
+                {
+                    ProcessImplicitConstructor(syntax);
+                }
+                return;
             }
-            var name = parameters.Parameters.Select(p => p.Identifier.ValueText).ToList();
-            return type.OriginalDefinition.InstanceConstructors.FirstOrDefault(c =>
-                !IsCopyConstructor(c) && c.Parameters.Select(p => p.Name).SequenceEqual(name, StringComparer.Ordinal));
+            ProcessConstructor(constructor, new Dictionary<string, ResolvedValue>(StringComparer.Ordinal), 0);
         }
 
         private void ProcessImplicitConstructor(TypeDeclarationSyntax syntax)
         {
-            var baseType = target.BaseType;
-            if (baseType is null)
-            {
-                return;
-            }
-            var baseConstructor = baseType.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0 && !IsCopyConstructor(c));
+            var baseConstructor = ImplicitlyCallableBaseConstructor(target.BaseType);
             if (baseConstructor is not null)
             {
                 ProcessCall(baseConstructor, null, new Dictionary<string, ResolvedValue>(StringComparer.Ordinal), syntax, 0);
             }
+        }
+
+        /// <summary>The constructor C# calls for an implicit <c>base()</c>: a parameterless one, or one whose parameters are all optional.</summary>
+        private static IMethodSymbol? ImplicitlyCallableBaseConstructor(INamedTypeSymbol? baseType)
+        {
+            if (baseType is null)
+            {
+                return null;
+            }
+            var candidates = baseType.InstanceConstructors.Where(c => !c.IsStatic && !IsCopyConstructor(c)).ToList();
+            return candidates.FirstOrDefault(c => c.Parameters.Length == 0)
+                ?? candidates.FirstOrDefault(c => c.Parameters.Length > 0 && c.Parameters.All(p => p.HasExplicitDefaultValue));
         }
 
         private static bool IsCopyConstructor(IMethodSymbol constructor) =>
@@ -228,24 +211,20 @@ internal static class ConstructorAssignmentChecker
             {
                 ProcessImplicitBaseCall(constructor, record, parameters, depth);
             }
+            var constructorType = constructor.ContainingType?.Name ?? target.Name;
             if (source.Operation?.BlockBody is { } block)
             {
-                VisitAssignments(block, parameters);
+                VisitAssignments(block, parameters, constructorType);
             }
             else if (source.Operation?.ExpressionBody is { } expression)
             {
-                VisitAssignments(expression, parameters);
+                VisitAssignments(expression, parameters, constructorType);
             }
         }
 
         private void ProcessImplicitBaseCall(IMethodSymbol constructor, SyntaxNode sourceSyntax, IReadOnlyDictionary<string, ResolvedValue> parameters, int depth)
         {
-            var baseType = constructor.ContainingType?.BaseType;
-            if (baseType is null)
-            {
-                return;
-            }
-            var baseConstructor = baseType.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0 && !IsCopyConstructor(c));
+            var baseConstructor = ImplicitlyCallableBaseConstructor(constructor.ContainingType?.BaseType);
             if (baseConstructor is not null)
             {
                 ProcessCall(baseConstructor, null, parameters, sourceSyntax, depth);
@@ -305,9 +284,9 @@ internal static class ConstructorAssignmentChecker
                 passed[parameter.Name!] = value;
                 if (primary && IsStoredProperty(targetConstructor.ContainingType, parameter.Name!, out var property, out var field))
                 {
-                    if (!MatchesManifestDefault(field, property, value))
+                    if (!MatchesManifestDefault(field, property, value, argument?.Value))
                     {
-                        Report(targetConstructor.ContainingType?.Name ?? target.Name, field,
+                        Report(targetConstructor.ContainingType?.Name ?? target.Name, property, field,
                             argument?.Syntax.GetLocation() ?? callSyntax.GetLocation(), diagnostics);
                     }
                 }
@@ -348,7 +327,7 @@ internal static class ConstructorAssignmentChecker
             return true;
         }
 
-        private void VisitAssignments(IOperation operation, IReadOnlyDictionary<string, ResolvedValue> parameters)
+        private void VisitAssignments(IOperation operation, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
             // Assignments inside lambdas, local functions and methods the constructor calls are not constructor assignments.
             if (operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
@@ -358,43 +337,48 @@ internal static class ConstructorAssignmentChecker
             switch (operation)
             {
                 case IDeconstructionAssignmentOperation deconstruction:
-                    CheckDeconstruction(deconstruction.Target, deconstruction.Value, parameters);
+                    CheckDeconstruction(deconstruction.Target, deconstruction.Value, parameters, constructorType);
                     break;
                 case ISimpleAssignmentOperation simple:
-                    CheckSimpleAssignment(simple.Target, simple.Value, parameters);
+                    CheckSimpleAssignment(simple.Target, simple.Value, parameters, constructorType);
                     break;
                 case ICompoundAssignmentOperation compound when StoredTarget(compound.Target) is { } compoundTarget:
-                    if (!CompoundKeepsDefault(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0)))
+                    if (!compoundTarget.Field.Required &&
+                        !CompoundKeepsDefault(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0)))
                     {
-                        Report(compoundTarget.Property.ContainingType?.Name ?? "", compoundTarget.Field, compound.Target.Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, compoundTarget.Property, compoundTarget.Field, compound.Target.Syntax.GetLocation(), diagnostics);
                     }
                     break;
                 case ICoalesceAssignmentOperation coalescing when StoredTarget(coalescing.Target) is { } coalescingTarget:
-                    if (!CoalescingKeepsDefault(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0)))
+                    if (!coalescingTarget.Field.Required &&
+                        !CoalescingKeepsDefault(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0)))
                     {
-                        Report(coalescingTarget.Property.ContainingType?.Name ?? "", coalescingTarget.Field, coalescing.Target.Syntax.GetLocation(), diagnostics);
+                        Report(constructorType, coalescingTarget.Property, coalescingTarget.Field, coalescing.Target.Syntax.GetLocation(), diagnostics);
                     }
                     break;
                 case IIncrementOrDecrementOperation increment when StoredTarget(increment.Target) is { } incrementTarget:
-                    Report(incrementTarget.Property.ContainingType?.Name ?? "", incrementTarget.Field, increment.Target.Syntax.GetLocation(), diagnostics);
+                    if (!incrementTarget.Field.Required)
+                    {
+                        Report(constructorType, incrementTarget.Property, incrementTarget.Field, increment.Target.Syntax.GetLocation(), diagnostics);
+                    }
                     break;
             }
             foreach (var child in operation.ChildOperations)
             {
-                VisitAssignments(child, parameters);
+                VisitAssignments(child, parameters, constructorType);
             }
         }
 
-        private void CheckSimpleAssignment(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters)
+        private void CheckSimpleAssignment(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
             if (StoredTarget(target) is not { } assignment)
             {
                 return;
             }
             var resolved = Resolve(value, parameters, 0);
-            if (!MatchesManifestDefault(assignment.Field, assignment.Property, resolved))
+            if (!MatchesManifestDefault(assignment.Field, assignment.Property, resolved, value))
             {
-                Report(assignment.Property.ContainingType?.Name ?? "", assignment.Field, target.Syntax.GetLocation(), diagnostics);
+                Report(constructorType, assignment.Property, assignment.Field, target.Syntax.GetLocation(), diagnostics);
             }
         }
 
@@ -439,7 +423,7 @@ internal static class ConstructorAssignmentChecker
         private static bool CoalescingKeepsDefault(FieldModel field, ResolvedValue value) =>
             field.Default.Kind != "null" || value.Known && value.Value is null && !value.StringEmpty;
 
-        private void CheckDeconstruction(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters)
+        private void CheckDeconstruction(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
             var left = Unwrap(target);
             var right = Unwrap(value);
@@ -450,20 +434,20 @@ internal static class ConstructorAssignmentChecker
                 {
                     if (leftTuple.Elements[i] is ITupleOperation)
                     {
-                        CheckDeconstruction(leftTuple.Elements[i], rightTuple.Elements[i], parameters);
+                        CheckDeconstruction(leftTuple.Elements[i], rightTuple.Elements[i], parameters, constructorType);
                     }
                     else if (StoredTarget(leftTuple.Elements[i]) is { } assignment &&
-                        !MatchesManifestDefault(assignment.Field, assignment.Property, Resolve(rightTuple.Elements[i], parameters, 0)))
+                        !MatchesManifestDefault(assignment.Field, assignment.Property, Resolve(rightTuple.Elements[i], parameters, 0), rightTuple.Elements[i]))
                     {
-                        Report(assignment.Property.ContainingType?.Name ?? "", assignment.Field,
+                        Report(constructorType, assignment.Property, assignment.Field,
                             leftTuple.Elements[i].Syntax.GetLocation(), diagnostics);
                     }
                 }
                 return;
             }
-            if (StoredTarget(target) is { } fallback)
+            if (StoredTarget(target) is { } fallback && !fallback.Field.Required)
             {
-                Report(fallback.Property.ContainingType?.Name ?? "", fallback.Field, target.Syntax.GetLocation(), diagnostics);
+                Report(constructorType, fallback.Property, fallback.Field, target.Syntax.GetLocation(), diagnostics);
             }
         }
 
@@ -556,11 +540,15 @@ internal static class ConstructorAssignmentChecker
             return type.TypeKind == TypeKind.Enum ? 0 : null;
         }
 
-        private static bool MatchesManifestDefault(FieldModel field, IPropertySymbol property, ResolvedValue value)
+        private bool MatchesManifestDefault(FieldModel field, IPropertySymbol property, ResolvedValue value, IOperation? valueOperation = null)
         {
+            if (field.Required)
+            {
+                return true;
+            }
             if (!value.Known)
             {
-                return false;
+                return valueOperation is not null && UncomparableMayMatchDefault(field, property, valueOperation);
             }
             if (value.StringEmpty)
             {
@@ -582,6 +570,68 @@ internal static class ConstructorAssignmentChecker
                 _ => false,
             };
         }
+
+        /// <summary>
+        /// A list or plain object value isn't a constant. It is certainly the default when it writes the same
+        /// expression as the field's initializer, or is an empty collection or parameterless new() for an empty default.
+        /// </summary>
+        private bool UncomparableMayMatchDefault(FieldModel field, IPropertySymbol property, IOperation value)
+        {
+            if (field.Default.Kind is not ("list" or "emptyList" or "object" or "objects" or "richTextEmpty"))
+            {
+                return false;
+            }
+            var assigned = Unwrap(value).Syntax as ExpressionSyntax;
+            if (assigned is null)
+            {
+                return false;
+            }
+            if (InitializerExpressionOf(property) is { } initializer && SameExpressionText(assigned, initializer))
+            {
+                return true;
+            }
+            if (IsEmptyCollection(assigned) && field.Default.Kind == "emptyList")
+            {
+                return true;
+            }
+            if (IsParameterlessNew(assigned) && field.Default.Kind is "object" or "emptyList")
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private ExpressionSyntax? InitializerExpressionOf(IPropertySymbol property)
+        {
+            for (var at = property; at is not null; at = ModelParser.BaseFieldDeclaration(at))
+            {
+                var syntax = ModelParser.SyntaxIn<PropertyDeclarationSyntax>(compilation, at.DeclaringSyntaxReferences);
+                if (syntax?.Initializer?.Value is { } initializer)
+                {
+                    return initializer;
+                }
+            }
+            return null;
+        }
+
+        private static bool SameExpressionText(ExpressionSyntax left, ExpressionSyntax right) =>
+            string.Equals(left.WithoutTrivia().NormalizeWhitespace().ToFullString(),
+                right.WithoutTrivia().NormalizeWhitespace().ToFullString(), StringComparison.Ordinal);
+
+        private static bool IsEmptyCollection(ExpressionSyntax expression) => expression switch
+        {
+            CollectionExpressionSyntax { Elements.Count: 0 } => true,
+            ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
+            ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
+            _ => false,
+        };
+
+        private static bool IsParameterlessNew(ExpressionSyntax expression) => expression switch
+        {
+            ImplicitObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList.Arguments.Count == 0,
+            ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
+            _ => false,
+        };
 
         private static bool MatchesEnumDefault(FieldModel field, IPropertySymbol property, object value)
         {
@@ -617,7 +667,8 @@ internal static class ConstructorAssignmentChecker
             return false;
         }
 
-        private static void Report(string owner, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
-            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, owner, field.PropertyName));
+        private static void Report(string constructorType, IPropertySymbol property, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, constructorType,
+                property.ContainingType?.Name ?? "", field.PropertyName));
     }
 }

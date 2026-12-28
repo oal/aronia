@@ -3069,12 +3069,21 @@ internal static class ModelParser
         return model;
     }
 
+    private enum RedeclaredGetterKind { NotRedeclared, Backing, Base, Other }
+
     private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem)
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem) =>
+        ResolveDefaultCore(property, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out problem, nested: false);
+
+    private static FieldDefault? ResolveDefaultCore(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem, bool nested)
     {
         problem = null;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
         var fromMetadata = UsesPackageMetadata(property, context, syntax);
+        var baseField = BaseFieldDeclaration(property);
+        var getter = baseField is not null && syntax is not null ? RedeclaredGetterKindOf(syntax, property.Name) : RedeclaredGetterKind.NotRedeclared;
+        var writtenOutGetter = getter is RedeclaredGetterKind.Base or RedeclaredGetterKind.Other;
         var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
         if (defaultAttribute is not null)
         {
@@ -3083,7 +3092,7 @@ internal static class ModelParser
             {
                 return null;
             }
-            if (context.Package is null && property.ContainingAssembly is { } ownAssembly &&
+            if (!nested && !writtenOutGetter && context.Package is null && property.ContainingAssembly is { } ownAssembly &&
                 SymbolEqualityComparer.Default.Equals(ownAssembly, context.Compilation.Assembly))
             {
                 if (syntax?.Initializer?.Value is { } declared)
@@ -3136,6 +3145,15 @@ internal static class ModelParser
         }
         if (initializer is null)
         {
+            if (getter == RedeclaredGetterKind.Base && baseField is not null)
+            {
+                return ResolveDefaultCore(baseField, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out problem, nested: true);
+            }
+            if (getter == RedeclaredGetterKind.Other)
+            {
+                problem = "its getter doesn't only return the base field, so the default can't be read here: add [Default(…)] (an initializer doesn't compile on a property with a written-out getter)";
+                return null;
+            }
             return accessor switch
             {
                 "int32" or "int64" => new FieldDefault("number", "0"),
@@ -3149,6 +3167,56 @@ internal static class ModelParser
             };
         }
         return EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
+    }
+
+    /// <summary>The base declaration whose field a derived field overrides or redeclares, or null when there is none.</summary>
+    internal static IPropertySymbol? BaseFieldDeclaration(IPropertySymbol property)
+    {
+        for (var current = property.ContainingType?.BaseType; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            foreach (var candidate in current.GetMembers(property.Name).OfType<IPropertySymbol>())
+            {
+                if (IsFieldProperty(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>What a property's getter reads: its own backing field (`get;` or `field`), only <c>base.X</c>, or something else.</summary>
+    private static RedeclaredGetterKind RedeclaredGetterKindOf(PropertyDeclarationSyntax syntax, string propertyName)
+    {
+        var getter = syntax.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+        if (getter is null)
+        {
+            return RedeclaredGetterKind.Other;
+        }
+        if (getter.Body is null && getter.ExpressionBody is null)
+        {
+            return RedeclaredGetterKind.Backing;
+        }
+        var returned = getter.ExpressionBody?.Expression as ExpressionSyntax;
+        if (returned is null && getter.Body is { Statements.Count: 1 } body &&
+            body.Statements[0] is ReturnStatementSyntax { Expression: { } returnedExpression })
+        {
+            returned = returnedExpression;
+        }
+        while (returned is ParenthesizedExpressionSyntax parenthesized)
+        {
+            returned = parenthesized.Expression;
+        }
+        if (returned is FieldExpressionSyntax or IdentifierNameSyntax { Identifier.ValueText: "field" })
+        {
+            return RedeclaredGetterKind.Backing;
+        }
+        if (returned is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax, Name.Identifier.ValueText: var name } &&
+            name == propertyName)
+        {
+            return RedeclaredGetterKind.Base;
+        }
+        return RedeclaredGetterKind.Other;
     }
 
     /// <summary>Evaluates a source initializer a site's own type writes, or null when it isn't a simple constant the manifest can record.</summary>

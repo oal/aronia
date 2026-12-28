@@ -779,11 +779,14 @@ them is a concept of its own: the manifest lists each content type with all of i
   attributes. A field declared with `override` inherits the attributes it doesn't repeat; a repeated attribute replaces
   the base's, except `[RenamedFrom]`, which adds earlier keys. A `new` field is another property of the same key that
   contributes only its own attributes, and warns when it drops `[Visibility]`, `[RequiresPermission<…>]` or
-  `[PersonalData]`. A derived declaration that isn't a field can't hide or override a base field. An override without
-  an initializer records the C# default of a new instance, because an overriding auto-property has a backing field of
-  its own and the base's initializer only sets the base's field. A constructor's assignment to a stored field isn't
-  recorded in the manifest, and a site type's constructor that assigns one warns, including a base record's constructor
-  in the same compilation and base arguments passed to positional primary-constructor fields.
+  `[PersonalData]`. A derived declaration that isn't a field can't hide or override a base field. A redeclared field
+  without an initializer records the C# default of a new instance when its getter is an auto-property's (including the
+  `field` keyword), because it has a backing field of its own and the base's initializer only sets the base's field. A
+  getter that only returns `base.X` takes the default of the base declaration by the same rules, through every level.
+  Any other getter on a redeclared field without `[Default]` is `ARN0045`; `[Default(…)]` on such a getter is accepted
+  as it stands. A constructor's assignment to a stored field isn't recorded in the manifest, and a site type's
+  constructor that assigns one warns, including a base record's constructor in the same compilation and base arguments
+  passed to positional primary-constructor fields.
 
   ```csharp
   public abstract record Content : IEntry
