@@ -35,7 +35,14 @@ public sealed class MatchedListsTests
                 { "key": "detail", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
                 { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
-                { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] }
+                { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] },
+                { "key": "shared", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["hero"] }
+              ]
+            },
+            {
+              "key": "hero", "name": "Hero", "kind": "component", "localized": false, "titleField": "headline", "route": null, "standalone": true,
+              "fields": [
+                { "key": "headline", "kind": "text", "format": null, "required": true, "nullable": false, "localized": true, "default": null, "constraints": {}, "builtIn": false }
               ]
             },
             {
@@ -103,7 +110,7 @@ public sealed class MatchedListsTests
     };
 
     private static JsonObject FieldSet(string key, string type, string? label, string? name, JsonArray? options = null, JsonArray? choices = null,
-        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null) => new()
+        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null, JsonObject? shared = null) => new()
     {
         ["key"] = key,
         ["type"] = type,
@@ -117,7 +124,22 @@ public sealed class MatchedListsTests
             ["extra"] = extra,
             ["fixed"] = @fixed ?? new JsonArray(),
             ["tree"] = tree,
+            ["shared"] = shared,
         },
+    };
+
+    private static JsonObject SharedHero() => new()
+    {
+        ["key"] = "s1",
+        ["type"] = "hero",
+        ["sys"] = new JsonObject { ["ref"] = "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" },
+    };
+
+    private static JsonObject EmbeddedHero(string? headline) => new()
+    {
+        ["key"] = "s1",
+        ["type"] = "hero",
+        ["fields"] = new JsonObject { ["headline"] = headline },
     };
 
     private static JsonArray List(params JsonObject[] items) => new([.. items]);
@@ -563,4 +585,32 @@ public sealed class MatchedListsTests
         Assert.True(small > 2_000, $"only {small} steps for 2,000 items");
         Assert.True(large < small * 3, $"{small} steps for 2,000 items and {large} for 4,000: not linear");
     }
+    [Fact]
+    public void Replacing_a_shared_component_reference_in_another_language_loses_its_texts()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n", shared: SharedHero()));
+        var after = List(FieldSet("a", "input", "A en", "n", shared: EmbeddedHero("Hero en")));
+        var other = List(FieldSet("a", "input", "A nb", "n", shared: SharedHero()));
+
+        var result = Carry(before, after, other);
+
+        Assert.True(result.Changed);
+        Assert.True(result.OtherLostTexts);
+        Assert.Null(Nested(Item(result.List, "a")!, "shared")!["fields"]!["headline"]);
+    }
+
+    [Fact]
+    public void Removing_a_whole_item_that_holds_only_a_shared_component_loses_no_texts()
+    {
+        var before = List(FieldSet("a", "input", null, "n", shared: SharedHero()));
+        var other = List(FieldSet("a", "input", null, "n", shared: SharedHero()));
+
+        var result = Carry(before, new JsonArray(), other);
+
+        Assert.True(result.Changed);
+        Assert.Empty(result.List);
+        Assert.False(result.OtherLostTexts);
+        Assert.False(result.WriterLostTexts);
+    }
+
 }

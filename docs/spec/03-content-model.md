@@ -954,12 +954,15 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     `conflict`/`fieldConflict` naming the field.
   - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
     in it, unless an added or moved item takes them by its key and type as above. A component or plain object replaced
-    instead of kept loses its texts even when its type is the same. Before that happens, a checkpoint of
-    each language whose texts in the removed or replaced value are lost is written, whether the write language or the
-    other language, even when both writes fall in the same autosave interval, unless the latest checkpoint already holds
-    those contents; a published language with no draft has no checkpoint to write because its published version holds
-    the texts. The checkpoint's reason is `autosave`, with the draft's author and time, so the texts stay in the history
-    for `entries.restoreVersion`.
+    instead of kept loses its texts even when its type is the same. Replacing a language's shared component reference
+    with an embedded value or clearing it also counts as losing its texts there; removing a whole item that holds a
+    shared reference does not, since the shared entry keeps them. Before that happens, a checkpoint of each language
+    whose texts in the removed or replaced value are lost is written, whether the write language or the other
+    language, even when both writes fall in the same autosave interval, unless the latest checkpoint already holds
+    those contents; a part with no draft before a changeset forks it has no checkpoint to write because its published
+    version holds the texts. The result warns `textsLost` at the field's pointer, naming the language lost from. The
+    checkpoint's reason is `autosave`, with the draft's author and time, so the texts stay in the history for
+    `entries.restoreVersion`.
   - **Leases and grants.** A lease on another language warns `leasedBy` or, with blocking leases, refuses the whole
     write with `draftLeased`. A grant limited to some languages may edit texts in a covered language; a change that
     alters another language outside the grant is refused whole with `missingPermission` before any part is saved, and
@@ -970,9 +973,11 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     translated or taken out of the changeset.
   - **Restore and discard.** Restoring one language's version brings its texts back for the items that version held.
     Its list is the version's items in their order followed by the items added since, in the order they have now, with
-    their current values. A restored item that is gone carries to the other languages as a new item (its key, type,
+    their current values. Items are matched by key over the whole matched field: an item the version held that moved
+    to another nested list or into an item added since returns to the version's place, and its copy there is not
+    duplicated. A restored item that is gone carries to the other languages as a new item (its key, type,
     shared component reference and invariant values, defaults for its other fields); items added since stay in every
-    language, the restored one included. Resolving a conflict on a matched list is a draft write and carries like any
+    language, the restored one included, without nested items the version had. Resolving a conflict on a matched list is a draft write and carries like any
     other; a carried change leaves another language's existing conflict marker in place. Discarding one language's
     draft puts back that language's published texts (defaults when never published), while its list keeps the items
     the other languages in the layer have, in their order and with their shared component references and invariant

@@ -657,6 +657,236 @@ public sealed class MatchedListPartTests
             Assert.Equal(locale == "en" ? "Child en" : "Child nb", (string?)children[0]!["fields"]!["text"]);
         }
     }
+    [Fact]
+    public async Task Finding_1_replacing_a_shared_reference_in_another_language_checkpoints_warns_and_restores()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var version = await LatestPublishedAsync(host, id, "en");
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+
+        var restored = (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        var nb = await EntryAsync(host, id, "nb");
+        var embedded = Item(nb, "a")["fields"]!["shared"]!.AsObject();
+        Assert.Null(embedded["sys"]?["ref"]);
+        Assert.Null(embedded["fields"]!["headline"]);
+        // The language whose shared reference was replaced has a checkpoint of its draft, holding the reference.
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=nb&kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var checkpoint = Assert.Single(checkpoints, v => (string?)v!["reason"] == "autosave")!;
+        Assert.Contains(restored["warnings"]!.AsArray(), w =>
+            ((string?)w!["message"] ?? "").Contains("'nb'", StringComparison.Ordinal) &&
+            ((string?)w!["message"] ?? "").Contains("inputs", StringComparison.Ordinal));
+        var saved = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}")).Expect(HttpStatusCode.OK).Json;
+        var savedShared = saved["fields"]!["inputs"]![0]!["fields"]!["shared"]!;
+        Assert.Equal(sharedId, (string?)(savedShared["sys"]?["ref"] ?? savedShared["ref"]));
+
+        // Restoring the checkpoint brings the shared reference back.
+        (await host.Authoring.PostJson($"entries/{id}/versions/{checkpoint["id"]}/restore", new JsonObject { ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK);
+        var back = Item(await EntryAsync(host, id, "nb"), "a")["fields"]!["shared"]!.AsObject();
+        Assert.Equal(sharedId, (string?)(back["sys"]?["ref"] ?? back["ref"]));
+    }
+
+    [Fact]
+    public async Task Finding_1_resolving_a_conflict_with_an_embedded_value_checkpoints_and_warns_the_other_language()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        var changeset = await CreateChangesetAsync(host, "Published label");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en changeset" }, changeset)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Contains((await EntryAsync(host, id, "en"))["sys"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "inputs");
+
+        var resolved = (await host.Authoring.PostJson($"entries/{id}/conflicts", new JsonObject
+        {
+            ["locale"] = "en",
+            ["resolutions"] = new JsonArray(new JsonObject
+            {
+                ["field"] = "inputs",
+                ["take"] = "value",
+                ["value"] = new JsonArray(Input("a", "A en resolved", "inv-a", shared: Hero("s1", "Hero en resolved"))),
+            }),
+        })).Expect(HttpStatusCode.OK).Json;
+        var nb = Item(await EntryAsync(host, id, "nb"), "a")["fields"]!["shared"]!.AsObject();
+        Assert.Null(nb["sys"]?["ref"]);
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=nb&kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var checkpoint = Assert.Single(checkpoints, v => (string?)v!["reason"] == "autosave")!;
+        Assert.Contains(resolved["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        var saved = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}")).Expect(HttpStatusCode.OK).Json;
+        var savedShared = saved["fields"]!["inputs"]![0]!["fields"]!["shared"]!;
+        Assert.Equal(sharedId, (string?)(savedShared["sys"]?["ref"] ?? savedShared["ref"]));
+    }
+
+    [Fact]
+    public async Task Finding_1_removing_a_whole_item_that_holds_a_shared_reference_writes_no_checkpoint()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", null, "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", null, "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK);
+        async Task<int> CheckpointsAsync(string locale) =>
+            (await host.Authoring.GetJson($"entries/{id}/versions?locale={locale}&kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count;
+        var enBefore = await CheckpointsAsync("en");
+        var nbBefore = await CheckpointsAsync("nb");
+
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        Assert.Empty(Inputs(await EntryAsync(host, id, "en")));
+        Assert.Empty(Inputs(await EntryAsync(host, id, "nb")));
+        Assert.Equal(enBefore, await CheckpointsAsync("en"));
+        Assert.Equal(nbBefore, await CheckpointsAsync("nb"));
+    }
+
+    [Fact]
+    public async Task Finding_2_restoring_a_version_brings_back_an_item_moved_between_nested_matched_lists()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en",
+            Input("a", "A en", "inv-a", new JsonArray(Option("o1", "v1", "Opt 1 en"))),
+            Input("b", "B en", "inv-b"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema",
+            Input("a", "A nb", "inv-a", new JsonArray(Option("o1", "v1", "Opt 1 nb"))),
+            Input("b", "B nb", "inv-b")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var version = await LatestPublishedAsync(host, id, "en");
+
+        // The draft moves o1 from a's options to b's options in both languages.
+        (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:a].options"] = new JsonArray(),
+            ["inputs[k:b].options"] = new JsonArray(Option("o1", "v1", "Opt 1 en moved")),
+        })).Expect(HttpStatusCode.OK);
+        Assert.Equal(["o1"], OptionKeys(await EntryAsync(host, id, "en"), "b"));
+        Assert.Equal("Opt 1 nb", (string?)OptionAt(await EntryAsync(host, id, "nb"), "b", "o1")["fields"]!["text"]);
+
+        var restored = (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(restored["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale);
+            Assert.Equal(["o1"], OptionKeys(entry, "a"));
+            Assert.Empty(OptionKeys(entry, "b"));
+        }
+        Assert.Equal("Opt 1 en", (string?)OptionAt(await EntryAsync(host, id, "en"), "a", "o1")["fields"]!["text"]);
+        Assert.Equal("Opt 1 nb", (string?)OptionAt(await EntryAsync(host, id, "nb"), "a", "o1")["fields"]!["text"]);
+    }
+
+    [Fact]
+    public async Task Finding_2_restoring_a_version_prunes_a_version_item_moved_into_an_item_added_since()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en",
+            Input("a", "A en", "inv-a"),
+            Input("b", "B en", "inv-b", new JsonArray(Option("o1", "v1", "Opt 1 en"))));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema",
+            Input("a", "A nb", "inv-a"),
+            Input("b", "B nb", "inv-b", new JsonArray(Option("o1", "v1", "Opt 1 nb")))), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var version = await LatestPublishedAsync(host, id, "en");
+
+        // The draft adds c and moves o1 from b's options into c's options.
+        (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs[k:b].options"] = new JsonArray(),
+        }, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en", "inv-c", new JsonArray(Option("o1", "v1", "Opt 1 en moved"))) })))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal(["o1"], OptionKeys(await EntryAsync(host, id, "en"), "c"));
+        Assert.Equal("Opt 1 nb", (string?)OptionAt(await EntryAsync(host, id, "nb"), "c", "o1")["fields"]!["text"]);
+
+        (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale);
+            Assert.Equal(["a", "b", "c"], Keys(entry));
+            Assert.Equal(["o1"], OptionKeys(entry, "b"));
+            Assert.Empty(OptionKeys(entry, "c"));
+        }
+        Assert.Equal("Opt 1 en", (string?)OptionAt(await EntryAsync(host, id, "en"), "b", "o1")["fields"]!["text"]);
+        Assert.Equal("Opt 1 nb", (string?)OptionAt(await EntryAsync(host, id, "nb"), "b", "o1")["fields"]!["text"]);
+    }
+
+    [Fact]
+    public async Task Finding_3_discarding_one_language_that_removes_its_draft_emits_draftSaved_with_the_revision()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en draft" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "A nb draft" })).Expect(HttpStatusCode.OK);
+        var discarded = (await host.Authoring.PostJson($"entries/{id}/drafts/discard", new JsonObject { ["target"] = "shared", ["locale"] = "nb" }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("nb", (string?)discarded["parts"]![0]!["locale"]);
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal("A nb", (string?)ItemFields(nb, "a")["label"]);
+        var revision = (long)nb["sys"]!["revision"]!;
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE entry_id = $1 AND type = 'entry.draftSaved' AND payload ->> 'locale' = 'nb' AND CAST(payload ->> 'revision' AS BIGINT) = $2",
+            Guid.Parse(id), revision));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE entry_id = $1 AND type = 'entry.draftDiscarded' AND payload ->> 'locale' = 'nb'",
+            Guid.Parse(id)));
+    }
+
+    [Fact]
+    public async Task Finding_4_a_changeset_carry_or_writer_write_checkpoints_only_a_part_that_had_a_draft()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = await CreateChangesetAsync(host, "Carry");
+        async Task<JsonArray> CheckpointsAsync(string locale) =>
+            (await host.Authoring.GetJson($"entries/{id}/versions?locale={locale}&kind=checkpoint&changeset={changeset}"))
+            .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+
+        // A dry run and a real write fork both en and nb from their published versions; neither has a draft to checkpoint.
+        var body = new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset,
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }),
+        };
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        Assert.Empty(await CheckpointsAsync("en"));
+        Assert.Empty(await CheckpointsAsync("nb"));
+        var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
+        Assert.Empty(Inputs(await EntryAsync(host, id, "en", changeset)));
+        Assert.Empty(Inputs(await EntryAsync(host, id, "nb", changeset)));
+        Assert.Empty(await CheckpointsAsync("en"));
+        Assert.Empty(await CheckpointsAsync("nb"));
+
+        // A writer part that already has a changeset draft still keeps its texts in a checkpoint when they are removed.
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        var enCheckpoints = await CheckpointsAsync("en");
+        var enCheckpoint = Assert.Single(enCheckpoints, v => (string?)v!["reason"] == "autosave")!;
+        var enSaved = (await host.Authoring.GetJson($"entries/{id}/versions/{enCheckpoint["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("B en", (string?)FieldsOf(Item(enSaved, "b"))["label"]);
+        Assert.Empty(await CheckpointsAsync("nb"));
+    }
+
 }
 
 /// <summary>The test model with de added to the docs site's locales, for three-language tests.</summary>

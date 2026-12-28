@@ -256,6 +256,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             var fields = outcome.ChangedFields.Where(f => schema.FindField(f) is not null).ToList();
             var part = schema.IsInvariant ? working.Invariant : working.Variant(locale);
+            var beforeFork = schema.IsInvariant ? loaded.Invariant : loaded.Variant(locale);
             var forkChanged = part is { Draft: not null } && loaded.AllParts.FirstOrDefault(p => p.Locale == part.Locale)?.Draft is null
                 ? schema.ChangedFields(part.CurrentFields, loaded.AllParts.First(p => p.Locale == part.Locale).CurrentFields)
                 : [];
@@ -287,7 +288,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 saved = part with { Part = bumped };
             }
             var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, fields.Concat(forkChanged),
-                autosave: true, checkpointBeforeRemoval: carryPlan.WriterLostTexts && !schema.IsInvariant, checkpointBefore: writerBefore).ConfigureAwait(false);
+                autosave: true, checkpointBeforeRemoval: carryPlan.WriterLostTexts && !schema.IsInvariant && beforeFork?.Draft is not null,
+                checkpointBefore: writerBefore, checkpointPart: beforeFork).ConfigureAwait(false);
             saved = saved with { Draft = draft };
             after = after.WithPart(saved);
             EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], fields);

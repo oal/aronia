@@ -59,6 +59,11 @@ internal static class MatchedWrites
         {
             var before = writerBefore[field.Key] as JsonArray ?? [];
             var probe = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, before, writerAfter[field.Key] as JsonArray ?? [], before);
+            if (probe.WriterLostTexts)
+            {
+                ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                    $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they were saved as a checkpoint in the entry's history."));
+            }
             writerLost |= probe.WriterLostTexts;
             carries[field.Key] = probe.Changed;
         }
@@ -84,6 +89,11 @@ internal static class MatchedWrites
                 }
                 after[field.Key] = carried.List;
                 changed.Add(field.Key);
+                if (carried.OtherLostTexts)
+                {
+                    ctx.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
+                        $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they were saved as a checkpoint in the entry's history."));
+                }
                 lost |= carried.OtherLostTexts;
             }
             if (changed.Count > 0)
@@ -179,6 +189,7 @@ internal static class MatchedWrites
         {
             EntryWrites.CheckFieldWrites(ctx, type, carry.Before, carry.After, carry.ChangedFields);
             var part = carry.Part;
+            var checkpointPart = part;
             if (target.Layer is not null && part.Draft is null)
             {
                 // A published language comes into the changeset from its published version.
@@ -190,8 +201,8 @@ internal static class MatchedWrites
                 await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
                 part = part with { Part = bumped };
             }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, part, carry.After, parentId, revision, ct, carry.ChangedFields, autosave: true, checkpointBeforeRemoval: carry.LostTexts)
-                .ConfigureAwait(false);
+            var draft = await EntryWrites.SaveDraftAsync(ctx, part, carry.After, parentId, revision, ct, carry.ChangedFields,
+                autosave: true, checkpointBeforeRemoval: carry.LostTexts, checkpointPart: checkpointPart).ConfigureAwait(false);
             var saved = part with { Draft = draft };
             after = after.WithPart(saved);
             EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision, draft?.ChangedFields ?? [], carry.ChangedFields);

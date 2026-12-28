@@ -222,10 +222,7 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
             saved = part with { Part = bumped };
             var draft = await EntryWrites.SaveDraftAsync(ctx, saved with { Draft = null }, result, loaded.CurrentParent, revision, ct, resultChanged).ConfigureAwait(false);
             saved = saved with { Draft = draft };
-            if (draft is not null && resultChanged.Count > 0)
-            {
-                EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft.ChangedFields, resultChanged);
-            }
+            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], changed);
             return;
         }
         var written = await EntryWrites.SaveDraftAsync(ctx, cleared, result, loaded.CurrentParent, revision, ct, resultChanged).ConfigureAwait(false);

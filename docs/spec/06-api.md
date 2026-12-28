@@ -750,7 +750,8 @@ the first one's id and number at the top for single-part entries, the locales th
   revision for every part it changes), and the fields its draft changes. It is empty unless a carry changed another
   language, and every entry write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale`
   with `from` report it empty, and a dry run gives the same as the real call. A matched-list carry warns
-  `matchedListKeys` as [03](03-content-model.md#components) says.
+  `matchedListKeys`, and `textsLost` naming each language whose texts it removed or replaced, as
+  [03](03-content-model.md#components) says.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
