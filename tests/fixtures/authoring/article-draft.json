@@ -8,6 +8,11 @@
       "public"
     ],
     "effectiveVisibility": [],
+    "publishUntil": null,
+    "publishUntilEntry": null,
+    "publishUntilLocale": null,
+    "publishUntilFailed": null,
+    "publishUntilChanged": null,
     "visibilityChanged": false,
     "version": null,
     "revision": 1,

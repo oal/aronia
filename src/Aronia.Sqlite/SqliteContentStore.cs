@@ -82,8 +82,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         // Placements and drafted places in one read: a tree page has one or the other.
         var places = await ListAsync(
             $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id IN (SELECT value FROM json_each($1)) " +
-            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, true FROM draft_places WHERE entry_id IN (SELECT value FROM json_each($1))",
-            r => r.GetBoolean(5) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
+            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, NULL, true FROM draft_places WHERE entry_id IN (SELECT value FROM json_each($1))",
+            r => r.GetBoolean(6) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false);
         var placements = places.OfType<PlacementRow>().ToDictionary(p => p.EntryId);
         var drafted = places.OfType<DraftPlaceRow>().ToDictionary(p => p.EntryId);
@@ -356,17 +356,41 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     private const string PartColumns =
-        "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions";
+        "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions, " +
+        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts";
 
     private static PartRow MapPart(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt64(5), r.GetObject(6), r.GetTime(7), r.GetTime(8))
         {
             PublishedRevision = r.GetInt64(9),
             PublishedFieldRevisions = r.GetObject(10),
+            PublishUntil = r.GetTimeOrNull(11),
+            PublishUntilFailure = r.IsDBNull(12) ? null : r.GetObject(12),
+            PublishUntilRetryAt = r.GetTimeOrNull(13),
+            PublishUntilAttempts = r.GetInt32(14),
         };
 
     public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = $1 ORDER BY locale", MapPart, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<PartUntilRow>> GetPublishUntilAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            "SELECT entry_id, locale, published_version_id IS NOT NULL, publish_until, publish_until_retry_at, publish_until_attempts, publish_until_failure " +
+            "FROM parts WHERE entry_id IN (SELECT value FROM json_each($1)) AND publish_until IS NOT NULL",
+            r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
+            ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<PartUntilRow>> GetDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id, locale, published_version_id IS NOT NULL, publish_until, publish_until_retry_at, publish_until_attempts, publish_until_failure " +
+            "FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
+            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) ORDER BY publish_until, entry_id, locale",
+            r => new PartUntilRow(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt32(5), r.IsDBNull(6) ? null : r.GetObject(6)),
+            ct, Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasDuePublishUntilAsync(DateTimeOffset now, CancellationToken ct) =>
+        (await ListAsync("SELECT 1 FROM parts WHERE published_version_id IS NOT NULL AND publish_until IS NOT NULL AND publish_until <= $1 " +
+            "AND (publish_until_retry_at IS NULL OR publish_until_retry_at <= $1) LIMIT 1", r => r.GetInt32(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count > 0;
 
     private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
 
@@ -474,10 +498,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "INSERT INTO parts (entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, " +
-            "published_revision, published_field_revisions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.CreatedAt), Sql.Time(part.UpdatedAt),
-            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
     }
 
     public async ValueTask UpdatePartAsync(PartRow part, CancellationToken ct)
@@ -485,10 +511,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "UPDATE parts SET published_version_id = $3, published_at = $4, first_published_at = $5, revision = $6, field_revisions = $7, updated_at = $8, " +
-            "published_revision = $9, published_field_revisions = $10 WHERE entry_id = $1 AND locale = $2",
+            "published_revision = $9, published_field_revisions = $10, publish_until = $11, publish_until_failure = $12, publish_until_retry_at = $13, " +
+            "publish_until_attempts = $14 WHERE entry_id = $1 AND locale = $2",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.UpdatedAt),
-            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
     }
 
     public async ValueTask SaveDraftAsync(DraftRow draft, CancellationToken ct)
@@ -883,10 +911,15 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 AND derived_from IS NULL AND kind <> 'mount' AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
 
-    private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path";
+    private const string PlacementUntil = "(SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = placements.entry_id AND p.publish_until IS NOT NULL)";
+    private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path, " + PlacementUntil;
 
     private static PlacementRow MapPlacement(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3)) { TreePath = r.GetString(4) };
+        new(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3))
+        {
+            TreePath = r.GetString(4),
+            PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(5)),
+        };
 
     public ValueTask<PlacementRow?> GetPlacementAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id = $1", MapPlacement, ct, Sql.Uuid(entryId));
@@ -928,6 +961,19 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             "SELECT p.entry_id FROM placements p JOIN routes r ON r.entry_id = p.entry_id AND r.kind = 'canonical' AND r.site_id = $2 AND r.locale = $3 " +
             "WHERE p.parent_id = $1 ORDER BY p.sort_key",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+
+    public async ValueTask<ILookup<Guid, Guid>> GetRoutedChildrenAsync(IReadOnlyCollection<Guid> entryIds, string siteId, string locale, CancellationToken ct)
+    {
+        if (entryIds.Count == 0)
+        {
+            return Array.Empty<(Guid, Guid)>().ToLookup(x => x.Item1, x => x.Item2);
+        }
+        var rows = await ListAsync(
+            "SELECT p.parent_id, p.entry_id FROM placements p JOIN routes r ON r.entry_id = p.entry_id AND r.kind = 'canonical' AND r.site_id = $2 AND r.locale = $3 " +
+            "WHERE p.parent_id IN (SELECT value FROM json_each($1)) ORDER BY p.parent_id, p.sort_key, p.entry_id",
+            r => (Parent: r.GetGuid(0), Child: r.GetGuid(1)), ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+        return rows.ToLookup(x => x.Parent, x => x.Child);
+    }
 
     public async ValueTask<TreeChildPage> GetTreeChildrenAsync(string siteId, Guid? parentId, TreeChildRow? after, IReadOnlyCollection<Guid> excluded, int limit,
         CancellationToken ct)
@@ -1022,11 +1068,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     // There are no round trips to save here: many are asked one by one.
     public async ValueTask<ILookup<Guid, Guid>> GetSubtreesAsync(IReadOnlyList<Guid> entryIds, CancellationToken ct)
     {
-        var rows = new List<(Guid Root, Guid Entry)>();
-        foreach (var root in entryIds)
+        if (entryIds.Count == 0)
         {
-            rows.AddRange((await GetSubtreeAsync(root, ct).ConfigureAwait(false)).Select(entry => (root, entry)));
+            return Array.Empty<(Guid, Guid)>().ToLookup(x => x.Item1, x => x.Item2);
         }
+        var rows = await ListAsync(
+            "SELECT r.value, p.entry_id FROM json_each($1) r JOIN placements t ON t.entry_id = r.value " +
+            "JOIN placements p ON p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0' ORDER BY r.value, p.entry_id",
+            r => (Root: r.GetGuid(0), Entry: r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
         return rows.ToLookup(r => r.Root, r => r.Entry);
     }
 
@@ -1210,6 +1259,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public ValueTask<RouteRow?> GetCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
         SingleAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'",
             MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
+
+    public ValueTask<RouteRow?> GetCanonicalRouteWithUntilAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
+        SingleAsync($"""
+            SELECT r.site_id, r.locale,
+                   CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END,
+                   r.entry_id, r.kind, r.created_at, coalesce(r.anchor_key, a.anchor_key), coalesce(r.anchor_entry_id, a.anchor_entry_id), a.path,
+                   r.status, r.location, r.source_entry_id, r.expires_at, r.id, r.anchor_route_id,
+                   (SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p
+                    WHERE p.entry_id = r.entry_id AND p.publish_until IS NOT NULL)
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+            WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'
+            """,
+            r => MapRoute(r) with { PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(15)) },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
 
     internal const string HoldersSql = """
         SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL AS anchor_path, r.status, r.location, r.source_entry_id, r.expires_at,

@@ -7,6 +7,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Plans;
 using Aronia.TestStorage;
 using Aronia.Testing;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -134,7 +135,7 @@ public sealed partial class RemoteMcpTests
             (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["changeset"] = b, ["set"] = new JsonObject { ["name"] = "Ada Lovelace" } })).Expect(HttpStatusCode.OK);
             (await host.Authoring.PostJson($"changesets/{b}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1) })).Expect(HttpStatusCode.OK);
             host.Clock.Advance(TimeSpan.FromHours(2));
-            Assert.True(await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct) > 0);
+            Assert.True(await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct) > 0);
         }
         else
         {

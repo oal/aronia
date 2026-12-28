@@ -113,6 +113,10 @@ internal sealed partial class SqliteContentStore
             {
                 conditions.Add($"({row}.site_id IS NULL OR {row}.site_id IN (SELECT value FROM json_each({Param(Sql.TextArray(readable))})))");
             }
+            if (query.PublishUntilFailed is { } failed)
+            {
+                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {row}.entry_id AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
+            }
             return string.Join(" AND ", conditions);
         }
         string Titled(string id, string? unprojected)

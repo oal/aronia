@@ -425,10 +425,17 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                 {
                     visibility = null; // a move that changes nobody's reading
                 }
+                var untilChanges = plan.Changes.Where(c => c.Kind == ChangeKinds.PublishUntil).Select(c =>
+                {
+                    var key = c.Locale ?? PartRow.Invariant;
+                    var before = loaded.AllParts.FirstOrDefault(p => p.Locale == key)?.Part.PublishUntil;
+                    return new PublishUntilPartChange(c.Locale, before, EntryLoader.ParsePublishUntil(c.Payload));
+                }).ToList();
                 entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, EntryLoader.Title(loaded.Type, loaded.CurrentFields(locale)), plan.Create, parts,
                     [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
                 {
                     Visibility = visibility,
+                    PublishUntil = untilChanges.Count == 0 ? null : new PublishUntilDiff(untilChanges),
                 });
             }
         }
@@ -520,13 +527,14 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
-        var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct, deciding: true).ConfigureAwait(false);
+        var endTimesChanged = await ChangesetPublishing.CheckScheduleAsync(ctx, changeset, publishAt, state, ct).ConfigureAwait(false);
+        var (withChangeset, problem) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct, deciding: true, at: publishAt).ConfigureAwait(false);
         if (problem is not null)
         {
             throw new ProblemException(problem);
         }
         // And it mustn't break a changeset scheduled after it.
-        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct).ConfigureAwait(false);
+        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
 
         var scheduled = ChangesetRules.Touch(ctx, changeset) with
         {
