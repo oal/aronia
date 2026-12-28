@@ -565,6 +565,8 @@ export const en = {
   "compare.placeholder.noneText": "This page doesn't exist on this side.",
   "compare.placeholder.newTitle": "Not published yet",
   "compare.placeholder.newText": "The changeset creates this page; it has no live version.",
+  "compare.newPage": "This page is new: nothing on it is on the site yet.",
+  "compare.outline.new": "{type} (new): {title}",
   "since.rejected.you": "You sent this back {when}.",
   "since.rejected.other": "{who} sent this back {when}.",
   "since.approved.you": "You approved this {when}.",

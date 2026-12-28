@@ -6686,7 +6686,6 @@ img.ProseMirror-separator {
 :is(.review-text, .review-wording) [data-change-since]:not([data-change-current]) {
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.review-older,
 .review-unread {
   display: grid;
   justify-items: start;
@@ -6700,6 +6699,12 @@ img.ProseMirror-separator {
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-sm);
+}
+.review-older {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-2);
 }
 .review-older .icon {
   flex: none;

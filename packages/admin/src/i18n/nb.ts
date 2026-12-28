@@ -553,6 +553,8 @@ export const nb: Catalog = {
   "compare.placeholder.noneText": "Denne siden finnes ikke på denne siden av sammenligningen.",
   "compare.placeholder.newTitle": "Ikke publisert ennå",
   "compare.placeholder.newText": "Endringssettet oppretter denne siden; den har ingen publisert versjon.",
+  "compare.newPage": "Denne siden er ny: ingenting på den er på nettstedet ennå.",
+  "compare.outline.new": "{type} (ny): {title}",
   "since.rejected.you": "Du sendte dette tilbake {when}.",
   "since.rejected.other": "{who} sendte dette tilbake {when}.",
   "since.approved.you": "Du godkjente dette {when}.",

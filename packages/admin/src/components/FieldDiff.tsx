@@ -1108,6 +1108,14 @@ function ValueDiff({ path, changePath, label, def, scope, before, after, model, 
   const inner = (value: JsonValue) => scopeInside(def, value, scope);
   const keyPath = changePath ?? path;
   const attrs = richText || ctx === null ? {} : changeAttrs(`p${ctx.part}:${keyPath}`, ctx);
+  if (ctx?.created && before === null) {
+    return (
+      <div className="field-diff" data-field={path} data-kind="new" {...changeAttrs(`p${ctx.part}:${keyPath}`, ctx)}>
+        <h4 className="field-name">{label}</h4>
+        <ValueView value={after} def={def} scope={inner(after)} model={model} titles={titles} />
+      </div>
+    );
+  }
   return (
     <ReferenceChanges values={[before, after]} titles={titles}>
       <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")} {...attrs}>
@@ -1173,7 +1181,7 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
   return (
     <li className={`component-row component-${status}`} data-item={item.path} {...wholeAttrs}>
       <p title={t("diff.key", { key: item.key })}>
-        <span className={`badge badge-${status}`}>{t(ITEM_STATUS[item.status])}</span> <strong>{typeName}</strong>
+        {ctx?.created && item.status === "added" ? null : <span className={`badge badge-${status}`}>{t(ITEM_STATUS[item.status])}</span>} <strong>{typeName}</strong>
         {summary ? <span className="component-summary"> {summary}</span> : null}
         {list.inner.length > 0 ? <span className="muted"> {t("diff.in", { list: list.inner })}</span> : null}
         {item.status === "changed" ? null : <SinceMark path={item.path} />}

@@ -543,6 +543,12 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
         ) : null}
         {panelShows && !compact ? null : sinceNote}
         {row?.compared ? <CompareNotes entry={row.compared} moved={moved} /> : null}
+        {showsPage && row?.created && page?.key === "own" && page.entry === row.id && published === null ? (
+          <p className="review-older" data-testid="compare-new-page">
+            <Icon name="info" />
+            {t("compare.newPage")}
+          </p>
+        ) : null}
         {showsPage && (older || unsynced) ? (
           <p className="review-older" role="status" data-testid={older ? "compare-older" : "compare-unsynced"}>
             <Icon name="info" />

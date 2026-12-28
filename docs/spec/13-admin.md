@@ -754,7 +754,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 **The bar** steps from change to change (`k` and `j`), on into the neighbouring entry, and has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
 `F` flips between before and after where one page shows. The keys do nothing while the person types or a dialog is open.
 
-- **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, a new page opens on that page, and anything else opens side by side. A
+- **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, a new entry opens on its page, and anything else opens side by side. A
   view the person chose stays.
 - **Too narrow for two pages**, one shows at a time. A phone has steps and sides over the bar.
 - An entry that no page shows has its text.
@@ -764,11 +764,11 @@ publishing uses the same page. The address keeps the entry, the page and the vie
 - **Before and after.** For an open changeset, before is what is published now, and after is the changeset's preview stack. For a published one both are a [version overlay](03-content-model.md#preview) on today's site: the
   entries at the versions the changeset replaced and at those it published. An abandoned changeset, and a publish without a changeset, have no pages to compare.
   A version overlay made before a schema plan was applied is made again once, unasked. Only if that one is outdated too does the side say so.
-- **A side where the page doesn't exist** says so. A page the changeset moves opens at each side's own address. An entry published again since says so, and still shows the changeset's version. One whose
+- **A side where the page doesn't exist** says so. A new entry's page is new as a whole: its text and blocks aren't marked one by one, and only the field the bar is at is outlined. A page the changeset moves opens at each side's own address. An entry published again since says so, and still shows the changeset's version. One whose
   replaced version the database doesn't have shows as published.
 - **The changed fields are outlined** wherever the entry shows on the page, solid after and dashed before, the current change stronger. In rich text each changed block or table row is outlined by itself. A block that isn't found
   falls back to its field.
-- **Two pages scroll together** by the content they share, not by pixels, since their lengths differ.
+- **Two pages scroll together** by the content they share.
 - **What the marks don't show:** visibility is today's on both sides, members-only content shows as in any preview, and a reference that shows only as a title isn't outlined.
 - **Each page is compared on its own site**, at that site's preview address. A site without one says which setting is missing.
 - **An overlay without the `compare` feature** can't keep two frames of a tab apart ([07](07-frontend.md#comparing-two-frames-m24)), so its site is shown one side at a time.

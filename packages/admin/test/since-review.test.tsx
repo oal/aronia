@@ -112,4 +112,9 @@ describe("which changes are new", () => {
     expect([...marks.keys]).toEqual([changes[0]!.key]);
     expect(marks.back).toEqual(["heading"]);
   });
+
+  it("makes each field of a new entry one change", () => {
+    const e = { ...entry([{ path: "heading", before: null, after: "New" }, { path: "body", before: null, after: doc("One", "Two") }], null), created: true };
+    expect(listEntryChanges(e, model).map((c) => c.kind)).toEqual(["field", "field"]);
+  });
 });
