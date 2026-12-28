@@ -49,11 +49,16 @@ internal sealed partial class SqliteContentStore
     public ValueTask<int> GetLastVersionNumberAsync(Guid entryId, string locale, CancellationToken ct) =>
         NumberAsync("SELECT coalesce(max(number), 0) FROM versions WHERE entry_id = $1 AND locale = $2", ct, Sql.Uuid(entryId), Sql.Text(locale));
 
-    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<LiveDocumentRow>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var rows = ids.Count == 0 ? [] : await ListAsync("SELECT entry_id, site_id, locale FROM published_documents WHERE entry_id IN (SELECT value FROM json_each($1))",
-            r => (Id: r.GetGuid(0), Key: new DocumentKey(r.GetText(1), r.GetString(2))), ct, Sql.UuidArray(ids)).ConfigureAwait(false);
-        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
+        var rows = ids.Count == 0 ? [] : await ListAsync(
+            "SELECT d.entry_id, d.site_id, d.locale, " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = ''), " +
+            "(SELECT p.publish_until FROM parts p WHERE p.entry_id = d.entry_id AND p.locale = d.locale) " +
+            "FROM published_documents d WHERE d.entry_id IN (SELECT value FROM json_each($1))",
+            r => new LiveDocumentRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4)),
+            ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+        return rows.GroupBy(r => r.EntryId).ToDictionary(g => g.Key, g => (IReadOnlyList<LiveDocumentRow>)[.. g]);
     }
 
     public async ValueTask<IReadOnlyList<Guid?>> FindLiveDuplicatesAsync(string type, string? siteId, string locale, string field, IReadOnlyList<string> valuesJson,

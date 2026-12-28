@@ -10,10 +10,15 @@ namespace Aronia.Postgres;
 // read with full paths: an anchored row's stored rest is joined to its anchor's path.
 internal sealed partial class PostgresContentStore
 {
-    private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path";
+    private const string PlacementUntil = "(SELECT jsonb_agg(jsonb_build_array(p.locale, p.publish_until::text))::text FROM parts p WHERE p.entry_id = placements.entry_id AND p.publish_until IS NOT NULL)";
+    private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path, " + PlacementUntil;
 
     private static PlacementRow MapPlacement(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3)) { TreePath = r.GetString(4) };
+        new(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3))
+        {
+            TreePath = r.GetString(4),
+            PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(5)),
+        };
 
     public ValueTask<PlacementRow?> GetPlacementAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id = $1", MapPlacement, ct, Sql.Uuid(entryId));
@@ -68,6 +73,19 @@ internal sealed partial class PostgresContentStore
     {
         await using var command = await CommandAsync(ct, "SELECT EXISTS (SELECT 1 FROM entries)");
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<ILookup<Guid, Guid>> GetRoutedChildrenAsync(IReadOnlyCollection<Guid> entryIds, string siteId, string locale, CancellationToken ct)
+    {
+        if (entryIds.Count == 0)
+        {
+            return Array.Empty<(Guid, Guid)>().ToLookup(x => x.Item1, x => x.Item2);
+        }
+        var rows = await ListAsync(
+            "SELECT p.parent_id, p.entry_id FROM placements p JOIN routes r ON r.entry_id = p.entry_id AND r.kind = 'canonical' AND r.site_id = $2 AND r.locale = $3 " +
+            "WHERE p.parent_id = ANY($1) ORDER BY p.parent_id, p.sort_key, p.entry_id",
+            r => (Parent: r.GetGuid(0), Child: r.GetGuid(1)), ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+        return rows.ToLookup(x => x.Parent, x => x.Child);
     }
 
     public async ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken ct)
@@ -234,7 +252,7 @@ internal sealed partial class PostgresContentStore
     /// A title text is looked for in the documents titles are read from (<see cref="FindTitleKey"/>). What is asked about a document names
     /// that document's entry, never <paramref name="id"/>: Postgres can then hash the documents once instead of looking them up for each entry.
     /// </summary>
-    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
+    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false", bool? publishUntilFailed = null) => $"""
         AND ($4::text[] IS NULL
              OR EXISTS (SELECT 1 FROM draft_documents d
                         WHERE d.entry_id = {id} AND d.layer_id = coalesce($5, $21) AND NOT d.tombstone
@@ -266,6 +284,10 @@ internal sealed partial class PostgresContentStore
                           AND lower((CASE WHEN sd.entry_id IS NOT NULL THEN sd.data
                                           WHEN d.entry_id IS NOT NULL AND (v.id IS NULL OR bf.key = ANY (d.changed_fields)) THEN d.data ELSE v.data END)
                                     -> bf.key ->> 'mediaType') LIKE $12))
+        {(publishUntilFailed is null ? "" : $"""
+        AND {(publishUntilFailed == true ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts p
+                    WHERE p.entry_id = {id} AND p.publish_until IS NOT NULL AND p.publish_until_failure IS NOT NULL)
+        """)}
         """;
 
     /// <summary>The earliest publish of a scheduled changeset that changes the entry <paramref name="entry"/>.</summary>
@@ -456,7 +478,7 @@ internal sealed partial class PostgresContentStore
                               WHERE d.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR d.locale IN ($7, '')))
                    OR EXISTS (SELECT 1 FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
                               WHERE ch.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR ch.locale IS NULL OR ch.locale = $7)))
-              {FindContentFilters("e.id", unprojected: FindUnprojectedMatch)}
+              {FindContentFilters("e.id", unprojected: FindUnprojectedMatch, publishUntilFailed: query.PublishUntilFailed)}
               AND {position}
             ORDER BY {key} {direction}{nulls}, e.id {direction}
             LIMIT $16
@@ -541,7 +563,7 @@ internal sealed partial class PostgresContentStore
         }
         // The editor's rows are who last wrote each part in the view: the same rule as the editedBy filter over entries,
         // which isn't checked again here (the changeset's own entries, walked apart, check it).
-        var where = string.Join(" AND ", conditions) + "\n" + FindContentFilters("k.entry_id", editedBy: !byEditor);
+        var where = string.Join(" AND ", conditions) + "\n" + FindContentFilters("k.entry_id", editedBy: !byEditor, publishUntilFailed: query.PublishUntilFailed);
 
         // Scheduled: the entries scheduled changesets change (few), each looked up in the keys (OFFSET 0 keeps the lateral).
         var source = query.Status == "scheduled"
@@ -731,8 +753,16 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask<ILookup<Guid, Guid>> GetSubtreesAsync(IReadOnlyList<Guid> entryIds, CancellationToken ct)
     {
-        var found = await ListEachAsync(SubtreeSql, [.. entryIds.Select(id => new[] { Sql.Uuid(id) })], r => r.GetGuid(0), ct).ConfigureAwait(false);
-        return entryIds.Zip(found).SelectMany(x => x.Second.Select(entry => (Root: x.First, Entry: entry))).ToLookup(x => x.Root, x => x.Entry);
+        if (entryIds.Count == 0)
+        {
+            return Array.Empty<(Guid, Guid)>().ToLookup(x => x.Item1, x => x.Item2);
+        }
+        var rows = await ListAsync(
+            "SELECT t.entry_id, p.entry_id FROM unnest($1::uuid[]) AS r(id) JOIN placements t ON t.entry_id = r.id " +
+            "CROSS JOIN LATERAL (SELECT p.entry_id FROM placements p WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0') OFFSET 0) p " +
+            "ORDER BY t.entry_id, p.entry_id",
+            r => (Root: r.GetGuid(0), Entry: r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+        return rows.ToLookup(x => x.Root, x => x.Entry);
     }
 
     internal const string SubtreeSql =
@@ -979,6 +1009,20 @@ internal sealed partial class PostgresContentStore
     public ValueTask<RouteRow?> GetCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
         SingleAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'",
             MapRoute, ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
+
+    public ValueTask<RouteRow?> GetCanonicalRouteWithUntilAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
+        SingleAsync($"""
+            SELECT r.site_id, r.locale,
+                   CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END,
+                   r.entry_id, r.kind, r.created_at, coalesce(r.anchor_key, a.anchor_key), coalesce(r.anchor_entry_id, a.anchor_entry_id), a.path,
+                   r.status, r.location, r.source_entry_id, r.expires_at, r.id, r.anchor_route_id,
+                   (SELECT jsonb_agg(jsonb_build_array(p.locale, p.publish_until::text))::text FROM parts p
+                    WHERE p.entry_id = r.entry_id AND p.publish_until IS NOT NULL)
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+            WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'
+            """,
+            r => MapRoute(r) with { PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(15)) },
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
 
     /// <summary>
     /// The routes of a kind ($4) at a full path ($3): a full-path row, or one below an anchor whose path is one of the

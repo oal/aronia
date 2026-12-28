@@ -46,7 +46,7 @@ public sealed class HasEntriesTests
     }
 
     [Fact]
-    public async Task Entries_in_drafts_changesets_and_other_sites_count_for_a_limited_caller_and_the_answer_has_only_hasEntries()
+    public async Task An_entry_only_in_a_draft_counts_for_a_limited_caller_and_the_answer_has_only_hasEntries()
     {
         const string Writer = "writer@example.com";
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(
@@ -56,22 +56,32 @@ public sealed class HasEntriesTests
                 [$"Aronia:Access:Grants:{Writer}:Roles:0"] = "editor",
                 [$"Aronia:Access:Grants:{Writer}:Site"] = "main",
             });
-
         using var writer = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Writer, "Writer", ["content:read", "content:write"], Ct));
         Assert.False(await HasEntriesAsync(writer));
 
         // Only a shared draft: never published.
-        var author = await Entries.CreateAsync(host, Entries.Author("Draft only"));
-        // A draft in the other site, which the limited writer cannot read.
-        var docs = await Entries.CreateAsync(host, Entries.Article("guide", "Guide", author));
+        await Entries.CreateAsync(host, Entries.Author("Draft only"));
         Assert.True(await HasEntriesAsync(writer));
-        (await writer.GetJson($"entries/{docs}")).Expect(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task An_entry_only_in_a_changeset_counts_for_a_limited_caller()
+    {
+        const string Writer = "writer@example.com";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                [$"Aronia:Access:Grants:{Writer}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Writer}:Site"] = "main",
+            });
+        using var writer = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Writer, "Writer", ["content:read", "content:write"], Ct));
+        Assert.False(await HasEntriesAsync(writer));
 
         // An entry created in a changeset: it is in no shared view at all.
         var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Draft work" })).Id;
         await host.ExecuteAsync(new CreateEntry { Type = "author", Changeset = changeset, Fields = new JsonObject { ["name"] = "In a changeset" } });
         Assert.True(await HasEntriesAsync(writer));
-        Assert.Equal(["hasEntries"], (await writer.GetJson("system/has-entries")).Expect(HttpStatusCode.OK).Json.Select(pair => pair.Key));
     }
 
     [Fact]
@@ -85,10 +95,11 @@ public sealed class HasEntriesTests
                 [$"Aronia:Access:Grants:{Writer}:Roles:0"] = "editor",
                 [$"Aronia:Access:Grants:{Writer}:Site"] = "main",
             });
-        var author = await Entries.CreateAsync(host, Entries.Author("Draft only"));
-        var docs = await Entries.CreateAsync(host, Entries.Article("guide", "Guide", author));
-
         using var mainWriter = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Writer, "Writer", ["content:read", "content:write"], Ct));
+        Assert.False(await HasEntriesAsync(mainWriter));
+
+        // A page on the other site alone, which the limited writer cannot read.
+        var docs = await Entries.CreateAsync(host, Entries.LandingPage("guide", "Guide", site: "docs"));
         (await mainWriter.GetJson($"entries/{docs}")).Expect(HttpStatusCode.NotFound);
         var answer = (await mainWriter.GetJson("system/has-entries")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(["hasEntries"], answer.Select(pair => pair.Key));

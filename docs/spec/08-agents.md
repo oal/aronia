@@ -837,7 +837,7 @@ publish: true
   short mapping or list of scalars or short mappings on one line (`{ $key: front }`, `[{ $key: a }, { $key: b }]`),
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
   project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`). `aronia seed --if-empty` applies it only when
-  the database has no entries (`system.hasEntries`). It skips a database with any entries with
+  the database has no entries (`system.hasEntries`). It skips a database that has entries with
   `{ "seeded": false, "reason": "hasEntries" }` in JSON and names `aronia seed` for applying it later. The sample's (Halvard Outdoor's site, in en
   and nb) seeds its pages, the journal's articles with their fact boxes, sections and lead images (`$asset`), authors,
   tags, settings, the `main` and `footer` menus and redirects, with bodies as the document format, as Markdown from

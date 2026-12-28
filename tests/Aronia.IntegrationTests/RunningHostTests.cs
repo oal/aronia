@@ -16,6 +16,7 @@ using Aronia.Search;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Aronia.Webhooks;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -295,7 +296,7 @@ public sealed class RunningHostTests
         var services = host.Services;
         return
         [
-            await services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct), await services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct),
+            await services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct), await services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct),
             await services.GetRequiredService<JobScheduler>().RunDueAsync(Ct), await services.GetRequiredService<EventHandlers>().RunAsync(Ct),
             await services.GetRequiredService<SearchIndexer>().RunAsync(Ct), await services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct),
             await services.GetRequiredService<WebhookSender>().RunAsync(Ct),

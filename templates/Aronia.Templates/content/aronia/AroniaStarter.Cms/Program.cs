@@ -18,9 +18,9 @@ using AroniaStarter.Model;
 
 //#if (razor)
 // The Aronia host, which renders the site too: App.razor is its document, Templates/ has a component per content type.
-// `aspire run` (or `aronia dev`) starts it with Postgres and applies the seed only when the database is empty; a change to a component shows at once. At startup the
+// `aspire run` (or `aronia dev`) starts it with Postgres and the seed; the seed runs only when the database is empty, and a change to a component shows at once. At startup the
 //#else
-// The Aronia host. `aspire run` (or `aronia dev`) starts it with Postgres, the front end and the seed only when the database is empty. At startup the
+// The Aronia host. `aspire run` (or `aronia dev`) starts it with Postgres, the seed and the front end; the seed runs only when the database is empty. At startup the
 //#endif
 // system schema migrates and the content model's schema plan applies. AddMcp() serves the remote MCP server at /mcp
 // with its OAuth flow and sign-in page: in development on this machine the local developer signs in there; people sign

@@ -5,6 +5,7 @@ using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.TestModel;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -190,7 +191,7 @@ public sealed class FallbackRouteHistoryTests
         Assert.Equal("/nb/del/leaf", (string?)(await Routes.ResolveAsync(host, "/nb/seksjon/leaf", site)).Expect(HttpStatusCode.OK).Json["location"]);
 
         host.Clock.Advance(TimeSpan.FromHours(1));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(TestContext.Current.CancellationToken);
         var answer = (await Routes.ResolveAsync(host, "/nb/seksjon/leaf", site)).Expect(HttpStatusCode.OK).Json;
         if (site == "canonical")
         {

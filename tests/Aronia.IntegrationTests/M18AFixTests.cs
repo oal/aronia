@@ -12,6 +12,7 @@ using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -327,7 +328,7 @@ public sealed class M18AFixTests
         await host.Executor.ExecuteAsync(new Operations.Changesets.ScheduleChangeset { Changeset = changeset, PublishAt = host.Clock.GetUtcNow().AddHours(1) },
             new Operations.ExecutionOptions(Operations.Actor.ForCode("test.echo-author", access, "test.loop")), Ct);
         host.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.Equal(1, await host.Services.GetRequiredService<Operations.Changesets.ScheduledPublisher>().RunDueAsync(Ct));
+        Assert.Equal(1, await host.Services.GetRequiredService<Operations.DueWorkPublisher>().RunDueAsync(Ct));
         Assert.Equal("test.loop", await Database.ScalarTextAsync(host, "SELECT actor->>'origin' FROM aronia.events WHERE type = 'changeset.published'"));
 
         // A handler and a job can't share a name (they would be one actor).
