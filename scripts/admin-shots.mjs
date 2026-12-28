@@ -6384,7 +6384,12 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   if ((await a.kind()) === "popover") {
     await a.site.locator(".article-header .byline, header").first().click({ position: { x: 4, y: 4 } });
     await a.gone("a click elsewhere on the page didn't close the field");
-  } else await a.page.getByTestId("field-surface-done").click();
+  } else {
+    // In a dialog over the photo, a press within half a second counts as the double press's second (secondPress.ts).
+    await a.page.waitForTimeout(600);
+    await a.page.getByTestId("field-surface-done").click();
+    await a.gone("Done didn't close the photo's field");
+  }
   ok("plain text is still edited in place; a click elsewhere on the page closes the field");
   // All fields from the open field: the drawer, at the same field, the page still there.
   const pageBefore = await a.page.getByTestId("preview-frame").evaluate((el) => ((el.__e2e = "same"), el.src));
