@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -14,19 +15,50 @@ namespace Aronia.Operations.Entries;
 
 /// <summary>
 /// One <see cref="IValidator{T}"/> a host registered with <c>cms.AddValidator&lt;TEntry, TValidator&gt;()</c>: its entry
-/// type, its own type (resolved from DI when it runs), and the typed call into it.
+/// type, its own type (resolved from the validation's DI scope when it runs), and the typed call into it.
 /// </summary>
 internal sealed record ValidatorRegistration(Type EntryType, Type ValidatorType)
 {
-    public required Func<IServiceProvider, object, ValidationContext, IEnumerable<ValidationProblem>> Check { get; init; }
+    public required Func<IServiceProvider, object, ValidationContext, CancellationToken, IEnumerable<ValidationProblem>> Check { get; init; }
 
     public static ValidatorRegistration For<TEntry, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>()
         where TEntry : class
         where TValidator : class, IValidator<TEntry> =>
         new(typeof(TEntry), typeof(TValidator))
         {
-            Check = (services, value, context) => services.GetRequiredService<TValidator>().Validate((TEntry)value, context),
+            Check = (services, value, context, cancellationToken) => services.GetRequiredService<TValidator>().Validate((TEntry)value, context, cancellationToken),
         };
+}
+
+/// <summary>
+/// The DI scope of one publish validation's checks, created only when a check actually runs and disposed at the end of
+/// the validation (also when it throws).
+/// </summary>
+internal sealed class ValidationScope(IServiceScopeFactory? scopeFactory) : IAsyncDisposable
+{
+    private AsyncServiceScope? _scope;
+
+    public IServiceProvider Services
+    {
+        get
+        {
+            if (_scope is null)
+            {
+                _scope = scopeFactory?.CreateAsyncScope()
+                    ?? throw new InvalidOperationException("Aronia: the host has no DI scope for its publish checks.");
+            }
+            return _scope.Value.ServiceProvider;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_scope is { } scope)
+        {
+            _scope = null;
+            await scope.DisposeAsync().ConfigureAwait(false);
+        }
+    }
 }
 
 /// <summary>
@@ -38,12 +70,13 @@ internal sealed record ValidatorRegistration(Type EntryType, Type ValidatorType)
 internal sealed partial class EntryValidators
 {
     private const string EntryPointer = "/entry";
+    private const int MaxProblemsPerCheck = 100;
 
     private static readonly string CheckFailed = ReasonRef.From(ValidationReason.CheckFailed).Reason;
 
     private sealed record EntryTypeCheck(IContentTypeInfo Info, ValidatorRegistration[] Registrations);
 
-    private readonly IServiceProvider _services;
+    private readonly IServiceScopeFactory? _scopeFactory;
     private readonly ILogger<EntryValidators> _logger;
     private readonly Dictionary<string, EntryTypeCheck> _byType;
 
@@ -51,7 +84,7 @@ internal sealed partial class EntryValidators
 
     public EntryValidators(IEnumerable<ValidatorRegistration> registrations, IServiceProvider services, ILogger<EntryValidators> logger, SchemaRegistry registry)
     {
-        _services = services;
+        _scopeFactory = services.GetService<IServiceScopeFactory>();
         _logger = logger;
         _byType = Build(registrations, registry);
     }
@@ -72,12 +105,17 @@ internal sealed partial class EntryValidators
                 {
                     continue;
                 }
+                matched = true;
                 if (!byType.TryGetValue(key, out var list))
                 {
                     byType[key] = list = [];
                 }
+                // The same validator class registered under two entry types it matches still runs once for a concrete type.
+                if (list.Any(r => r.ValidatorType == registration.ValidatorType))
+                {
+                    continue;
+                }
                 list.Add(registration);
-                matched = true;
             }
             if (!matched)
             {
@@ -90,16 +128,20 @@ internal sealed partial class EntryValidators
 
     private EntryValidators(IServiceProvider services, ILogger<EntryValidators> logger)
     {
-        _services = services;
+        _scopeFactory = services.GetService<IServiceScopeFactory>();
         _logger = logger;
         _byType = new Dictionary<string, EntryTypeCheck>(StringComparer.Ordinal);
     }
 
+    /// <summary>The scope holder of one validation; its scope is made when a check runs.</summary>
+    public ValidationScope CreateScope() => new(_scopeFactory);
+
     /// <summary>
-    /// Checks the entry's values in each language this publish makes live, after the core's checks have passed. Throws the
-    /// entry's validation problem when a check reports problems, or an internal problem when a check throws.
+    /// Checks the entry's values in each language this publish makes live (once for a type without variants), after the
+    /// core's checks have passed. Throws the entry's validation problem when a check reports problems, or an internal
+    /// problem when a check throws; a cancelled operation's cancellation propagates.
     /// </summary>
-    public void Validate(FutureState state, EntryOutcome outcome)
+    public void Validate(FutureState state, EntryOutcome outcome, ValidationScope scope, CancellationToken ct)
     {
         if (_byType.Count == 0)
         {
@@ -121,8 +163,17 @@ internal sealed partial class EntryValidators
         {
             return;
         }
-        var locales = new List<string>();
-        if (plan.Publish.Any(p => p.IsInvariant))
+        var locales = new List<string?>();
+        if (!type.HasVariants)
+        {
+            // The entry has one set of values, checked once with no language.
+            if (!plan.Publish.Any(p => p.IsInvariant || live.Any(k => k.Locale == p.Locale)))
+            {
+                return;
+            }
+            locales.Add(null);
+        }
+        else if (plan.Publish.Any(p => p.IsInvariant))
         {
             // The invariant part is shared by every live language, so all of them get new values.
             foreach (var key in live)
@@ -148,67 +199,88 @@ internal sealed partial class EntryValidators
             return;
         }
 
+        var provider = scope.Services;
         var errors = new List<ProblemError>();
-        var details = new List<string>();
-        var hints = new List<string>();
+        ValidationProblem? singleProblem = null;
         var seen = new HashSet<(string Pointer, string Locale, string Message)>();
         foreach (var locale in locales)
         {
-            var fields = type.Upgrade(Publishing.PublishedValues(after, locale));
+            ct.ThrowIfCancellationRequested();
+            var valueLocale = locale ?? live[0].Locale;
+            var fields = type.Upgrade(Publishing.PublishedValues(after, valueLocale));
+            // The typed read sees the entry without retired fields and what is inside them: the core accepts such stored
+            // values (they are served as they are), but the generated reader may not understand their shape.
+            var readFields = (JsonObject)fields.DeepClone();
+            StripRetired(type.Schema!, type, readFields);
             object value;
             try
             {
                 using (FieldJson.Lenient(removedMembers: true))
                 {
-                    value = check.Info.FromFields(fields);
+                    value = check.Info.FromFields(readFields);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                LogReadFailed(_logger, after.Entry.Id, type.Key, locale, ex.GetType().Name);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogReadFailed(_logger, after.Entry.Id, type.Key, locale ?? "invariant", ex.GetType().Name);
                 throw Internal(after.Entry.Id, "The entry's values couldn't be read for a publish check, so nothing was published.");
             }
             // A pointer may name a computed field too: the document carries its value beside the stored fields.
             var pointerFields = fields;
-            if (type.Computed.Count > 0 && outcome.Computed is { } computed && computed.TryGetValue(new DocumentKey(after.Entry.SiteId, locale), out var computedValues))
+            if (type.Computed.Count > 0 && outcome.Computed is { } computed && computed.TryGetValue(new DocumentKey(after.Entry.SiteId, valueLocale), out var computedValues))
             {
                 pointerFields = (JsonObject)fields.DeepClone();
                 ComputedValues.Set(type, pointerFields, computedValues);
             }
             var errorLocale = type.HasVariants ? locale : null;
-            var context = new ValidationContext(after.Entry.Id, locale);
+            var context = new ValidationContext(after.Entry.Id, errorLocale);
             foreach (var registration in check.Registrations)
             {
+                var count = 0;
+                ct.ThrowIfCancellationRequested();
                 try
                 {
-                    foreach (var problem in registration.Check(_services, value, context))
+                    foreach (var problem in registration.Check(provider, value, context, ct))
                     {
+                        ct.ThrowIfCancellationRequested();
                         if (problem is null)
                         {
                             continue;
                         }
+                        count++;
                         var pointer = InFields(pointerFields, problem.Pointer) ? problem.Pointer : EntryPointer;
-                        var message = problem.Title.In(locale);
+                        var message = problem.Title.En;
                         var key = (pointer, errorLocale ?? "", message);
-                        if (!seen.Add(key))
+                        if (seen.Add(key))
                         {
-                            continue;
+                            errors.Add(new ProblemError(pointer, CheckFailed, message)
+                            {
+                                Entry = after.Entry.Id,
+                                Locale = errorLocale,
+                                Title = problem.Title,
+                            });
+                            if (errors.Count == 1)
+                            {
+                                singleProblem = problem;
+                            }
                         }
-                        errors.Add(new ProblemError(pointer, CheckFailed, message) { Entry = after.Entry.Id, Locale = errorLocale });
-                        var detail = problem.Detail?.In(locale) ?? message;
-                        if (!details.Contains(detail, StringComparer.Ordinal))
+                        if (count >= MaxProblemsPerCheck)
                         {
-                            details.Add(detail);
-                        }
-                        if (problem.Hint?.In(locale) is { Length: > 0 } hint && !hints.Contains(hint, StringComparer.Ordinal))
-                        {
-                            hints.Add(hint);
+                            break;
                         }
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    LogThrew(_logger, registration.ValidatorType.Name, after.Entry.Id, type.Key, locale, ex.GetType().Name);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LogThrew(_logger, registration.ValidatorType.Name, after.Entry.Id, type.Key, errorLocale ?? "invariant", ex.GetType().Name);
                     throw Internal(after.Entry.Id, "A publish check threw an error, so nothing was published.");
                 }
             }
@@ -217,10 +289,81 @@ internal sealed partial class EntryValidators
         {
             return;
         }
-        throw Fail.Validation(ValidationReason.CheckFailed, "The entry can't be published",
-            string.Join(" ", details),
-            hints.Count > 0 ? string.Join(" ", hints) : null,
-            errors);
+        var detail = errors.Count == 1 && singleProblem is not null ? singleProblem.Detail ?? singleProblem.Title.En : null;
+        var hint = errors.Count == 1 && singleProblem is not null ? singleProblem.Hint : null;
+        throw Fail.Validation(ValidationReason.CheckFailed, "The entry can't be published", detail, hint, errors);
+    }
+
+    /// <summary>
+    /// Removes retired fields from a copy of <paramref name="values"/>, at every level: entry fields, components,
+    /// component lists, plain objects, object lists and components inside rich text.
+    /// </summary>
+    private static void StripRetired(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var field in set.Fields)
+        {
+            if (!values.ContainsKey(field.Key))
+            {
+                continue;
+            }
+            if (field.Retired)
+            {
+                values.Remove(field.Key);
+                continue;
+            }
+            if (values[field.Key] is { } value)
+            {
+                StripRetiredValue(schema, field, value);
+            }
+        }
+    }
+
+    private static void StripRetiredValue(ContentSchema schema, FieldSchema field, JsonNode value)
+    {
+        switch (field.Kind)
+        {
+            case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
+                StripRetired(schema, objectSchema, obj);
+                break;
+            case FieldKind.Objects when value is JsonArray objects && field.Object is { } itemSchema:
+                foreach (var item in objects)
+                {
+                    if (item is JsonObject entry && entry["fields"] is JsonObject fields)
+                    {
+                        StripRetired(schema, itemSchema, fields);
+                    }
+                }
+                break;
+            case FieldKind.Component when value is JsonObject component:
+                StripRetiredComponent(schema, component);
+                break;
+            case FieldKind.Components when value is JsonArray components:
+                foreach (var item in components)
+                {
+                    if (item is JsonObject component)
+                    {
+                        StripRetiredComponent(schema, component);
+                    }
+                }
+                break;
+            case FieldKind.RichText when value is JsonObject doc && field.Components.Count > 0:
+                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                {
+                    StripRetiredComponent(schema, attrs);
+                }
+                break;
+        }
+    }
+
+    private static void StripRetiredComponent(ContentSchema schema, JsonObject component)
+    {
+        var typeKey = component.ContainsKey("componentType") ? "componentType" : "type";
+        if (component[typeKey] is JsonValue name && name.GetValueKind() == JsonValueKind.String &&
+            schema.FindTypeOrAlias(name.GetValue<string>()) is { IsComponent: true } type &&
+            component["fields"] is JsonObject fields)
+        {
+            StripRetired(schema, type, fields);
+        }
     }
 
     private static ProblemException Internal(Guid entry, string detail) =>

@@ -508,7 +508,7 @@ public static class Fail
         ProblemFix? fix = null) =>
         Create(ProblemCode.Conflict, reason.ToString(), "The change conflicts with the current state", detail, hint, errors, extensions, fix);
 
-    public static ProblemException Validation(ValidationReason reason, string title, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
+    public static ProblemException Validation(ValidationReason reason, string title, string? detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
         System.Text.Json.Nodes.JsonObject? extensions = null) =>
         Create(ProblemCode.Validation, reason.ToString(), title, detail, hint, errors, extensions, fix);
 
@@ -555,7 +555,7 @@ public static class Fail
     public static bool IsBusy(Problem problem) => problem is { Code: ProblemCode.Unavailable, Reason: "changesetBusy" or "entriesBusy" or "writeBusy" };
 
     private static ProblemException Create(
-        ProblemCode code, string reason, string title, string detail, string? hint,
+        ProblemCode code, string reason, string title, string? detail, string? hint,
         IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null, ProblemFix? fix = null) =>
         new(new Problem
         {

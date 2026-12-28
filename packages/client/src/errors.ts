@@ -16,6 +16,8 @@ export interface ProblemError {
   pointer: string;
   code: string;
   message: string;
+  /** A publish check's title in English and Norwegian, shown in the admin's UI language; omitted when none. */
+  title?: { en: string; nb: string };
   /** Publishing's field problems: the entry the field belongs to. */
   entry?: string;
   /** Publishing's field problems: the variant's locale (none for a field of the invariant part). */

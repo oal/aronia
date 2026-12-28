@@ -359,7 +359,7 @@ internal static partial class EntryLoader
                 {
                     targets.Add(target.ToString());
                 }
-                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null });
+                errors.Add(error with { Message = WithheldMessage(actor, key), Target = null, Title = null });
             }
             else
             {
@@ -370,7 +370,7 @@ internal static partial class EntryLoader
         if (foreign)
         {
             // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
-            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem) } : e)];
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem), Title = null } : e)];
         }
         if (replaced.Count == 0)
         {

@@ -307,9 +307,13 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
   return { title: i18n.t("roles.signInAgain.title", { provider }), message: i18n.t("reason.providerSignInRequired.text", { provider }), hint: i18n.t("reason.providerSignInRequired.hint", { provider }) };
 }
 
-/** One error of a problem: the host's message, or the page's words where it has some. */
-export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">): string {
-  return error.code === "addressReserved" ? i18n.t("reason.addressReserved.error") : error.message;
+/** One error of a problem: the host's text in the UI language (a publish check's title), or the page's words, or the host's English message. */
+export function errorText(
+  error: { readonly code: string; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  i18n: Pick<I18n, "t" | "lang">,
+): string {
+  if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
+  return error.title?.[i18n.lang] ?? error.message;
 }
 
 function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {

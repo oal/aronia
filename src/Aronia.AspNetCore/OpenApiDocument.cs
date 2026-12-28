@@ -304,6 +304,17 @@ public static partial class OpenApiDocument
                             ["pointer"] = new JsonObject { ["type"] = "string" },
                             ["code"] = new JsonObject { ["type"] = "string" },
                             ["message"] = new JsonObject { ["type"] = "string" },
+                            ["title"] = new JsonObject
+                            {
+                                ["type"] = "object",
+                                ["description"] = "A publish check's title, in English and Norwegian (checkFailed errors only).",
+                                ["properties"] = new JsonObject
+                                {
+                                    ["en"] = new JsonObject { ["type"] = "string" },
+                                    ["nb"] = new JsonObject { ["type"] = "string" },
+                                },
+                                ["required"] = new JsonArray("en", "nb"),
+                            },
                             ["entry"] = new JsonObject { ["type"] = "string", ["format"] = "uuid", ["description"] = "Publishing's field problems: the entry the field belongs to." },
                             ["locale"] = new JsonObject { ["type"] = "string", ["description"] = "Publishing's field problems: the variant's locale (none for a field of the invariant part)." },
                         },

@@ -367,19 +367,32 @@ are built; layer 3 is not built yet ([12](12-roadmap.md#after-v1)).
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
    - the nullability rules above.
 2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
-   from DI. A check runs synchronously in the publish's transaction, without a database session, once for each
-   language the publish makes live, on the typed values that will be live, after the core's own checks. It returns
-   problems with a JSON Pointer into the entry's fields, a title and an optional detail and hint, each in English
-   and Norwegian; the text for the language being published is used. A pointer that isn't in the entry's fields is
-   reported on the entry itself (`/entry`). Each problem is an ordinary validation problem of the entry, with reason
-   `checkFailed`, and names the entry and the language. A check that throws refuses the publish with an internal
-   problem and is logged without the entry's values or the exception's message. A scheduled changeset whose check
-   throws is retried as an unexpected error, not failed at once, and after five attempts fails with an internal
-   problem that names no content.
+   from a DI scope created for each publish validation (only when a check runs). A check runs synchronously in the
+   publish's transaction, without a database session, on the typed values that will be live, after the core's own
+   checks: once for each language the publish makes live, or once with `ValidationContext.Locale` null for a type
+   without localized fields. It gets the operation's cancellation token; a cancelled operation stops the check, while
+   an `OperationCanceledException` from a check on an operation that isn't cancelled is a throwing check. It returns
+   problems with a JSON Pointer into the entry's fields, a `LocalizedText` title in English and Norwegian, and optional
+   detail and hint in English. A pointer that isn't in the entry's fields is reported on the entry itself (`/entry`).
+   Each problem is an ordinary validation problem of the entry, with reason `checkFailed`, and names the entry and the
+   language (none for a type without variants). Its error's `message` and the problem's `detail` and `hint` are English;
+   the error also carries the title in both languages (`title: { en, nb }`), which the admin shows in its UI language.
+   With one problem the problem's `detail` and `hint` are that problem's; with several they are null. A check yields at
+   most 100 problems per registered check and language; enumeration stops there. A check that throws refuses the
+   publish with an internal problem and is logged without the entry's values or the exception's message. A scheduled
+   changeset whose check throws is retried as an unexpected error, not failed at once, and after five attempts fails
+   with an internal problem that names no content.
+   - The typed values are read from the published fields with retired fields, and what is inside them, left out at
+     every level, so a retired stored value whose shape the generated type no longer reads doesn't fail the check; a
+     value that still can't be read refuses with an internal problem logged without content. Registering the same
+     validator for the same entry type twice does nothing, and a validator class registered under more than one entry
+     type that matches a concrete type runs once for that type.
    - The check runs in every way to publish (direct, in a changeset, on schedule, by a plan and by sync) and
      wherever publishing is validated ahead of time (`changesets.validate`, scheduling, dry runs and simulation
-     of scheduled changesets). It doesn't run on save, and an unpublish calls nothing. A language the publish
-     doesn't make live isn't checked. Checks across entries aren't part of it; they need `IChangesetValidator`.
+     of scheduled changesets). It doesn't run on save; an unpublish, a change to an end time and publishing another
+     entry call no check for an entry not being published. A language the publish doesn't make live isn't checked; a
+     type without variants is checked once, not once per language. Checks across entries aren't part of it; they need
+     `IChangesetValidator`.
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
 

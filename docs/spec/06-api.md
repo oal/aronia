@@ -543,7 +543,9 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   refused publish) also name the `entry` the field belongs to and, for a variant's field, its `locale`, so the
   admin's problems panel links each to its field in the right locale. Since M15-A a `requiredRefNotLive` error also
   names its `target`, the referenced entry that must be live first, so a publish dialog can list what must publish
-  with it.
+  with it. A `checkFailed` error from a publish check ([04](04-schema.md#validation)) has an English `message` and
+  carries `title: { en, nb }`, which the admin shows in its UI language; with one such error the problem's `detail`
+  and `hint` are the check's (its title when it has no detail), and with several they are null.
 - A `treeCycle` names the pages involved in `pages` (#222): each `{ entry, type, title }`, the page that would move first, each
   under the next and the last under the first (at most 100). When a changeset can't publish because its moves and the tree it
   publishes into make the loop together, `acrossLayers` is true and the hint says to move one of them out of it in the

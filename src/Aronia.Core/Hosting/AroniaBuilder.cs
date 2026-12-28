@@ -154,15 +154,22 @@ public sealed class AroniaBuilder
 
     /// <summary>
     /// Registers a publish check for a content type (docs/spec/04-schema.md#validation): a module or a site adds its
-    /// <see cref="IValidator{T}"/> here, and the core runs it in every publish, once for each language published, after
-    /// the core's own checks. The validator is resolved from DI and gets no database session.
+    /// <see cref="IValidator{T}"/> here, and the core runs it in every publish, once for each language published (or once
+    /// without a language for a type without variants), after the core's own checks. The validator is resolved from a DI
+    /// scope created for the publish validation and gets no database session. Registering the same validator for the same
+    /// entry type again does nothing.
     /// </summary>
     public AroniaBuilder AddValidator<TEntry, [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>()
         where TEntry : class
         where TValidator : class, IValidator<TEntry>
     {
-        Services.TryAddTransient<TValidator>();
-        _validators.Add(Operations.Entries.ValidatorRegistration.For<TEntry, TValidator>());
+        var registration = Operations.Entries.ValidatorRegistration.For<TEntry, TValidator>();
+        if (_validators.Any(r => r.EntryType == registration.EntryType && r.ValidatorType == registration.ValidatorType))
+        {
+            return this;
+        }
+        Services.TryAddScoped<TValidator>();
+        _validators.Add(registration);
         return this;
     }
 

@@ -3198,6 +3198,22 @@
                 "message": {
                   "type": "string"
                 },
+                "title": {
+                  "type": "object",
+                  "description": "A publish check's title, in English and Norwegian (checkFailed errors only).",
+                  "properties": {
+                    "en": {
+                      "type": "string"
+                    },
+                    "nb": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "en",
+                    "nb"
+                  ]
+                },
                 "entry": {
                   "type": "string",
                   "format": "uuid",

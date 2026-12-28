@@ -186,4 +186,27 @@ public sealed class WithheldProblemTests
         Assert.Equal(["summary"], EntryLoader.Withhold(Withholding, Schema.FindType("article")!, fields));
         Assert.Equal("""{"heading":"One","minutes":null}""", fields.ToJsonString());
     }
+
+    [Fact]
+    public void A_publish_checks_localized_title_is_withheld_with_its_message()
+    {
+        var problem = new Problem
+        {
+            Code = ProblemCode.Validation,
+            Reason = "checkFailed",
+            Title = "The entry can't be published",
+            Detail = Minimum,
+            Errors = [new("/fields/minutes", "checkFailed", Minimum) { Title = new LocalizedText(Minimum, "Bioen: Kari Nordmann") }],
+            EntryType = "article",
+        };
+
+        var shown = EntryLoader.Withhold(Withholding, Schema, problem);
+        Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
+        Assert.Null(shown.Errors[0].Title);
+        Assert.Contains("withheld", shown.Errors[0].Message, StringComparison.Ordinal);
+
+        var kept = EntryLoader.Withhold(Reader, Schema, problem);
+        Assert.Equal("Bioen: Kari Nordmann", kept.Errors[0].Title?.Nb);
+        Assert.Contains("\"title\":{\"en\":\"'minutes' is -4321.5; the minimum is 0\",\"nb\":\"Bioen: Kari Nordmann\"}", Json(kept));
+    }
 }

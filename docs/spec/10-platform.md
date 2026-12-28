@@ -109,7 +109,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   The log stays append-only: what happened is never changed. Two writes touch an event's text without its place or its cursor: deleting a
   user pseudonymizes them, and a schema plan that renames a visibility group renames it in `entry.visibilityChanged`. Expired `draft` events are removed by a declared, non-destructive maintenance job.
 - **Event types from modules.** A module registers event types with `cms.AddEventTypes(…)` ([Modules](#modules)): each has
-  its name, retention class and labels in English and Norwegian. The first version has no document or entry flag. A
+  its name, retention class and labels in English and Norwegian (`LocalizedText`, the same type publish check titles
+  use). The first version has no document or entry flag. A
   module type's name follows the webhook event rule in one place (`EventPatterns`): lower-case letters, optionally
   followed by a dot and letters, such as `form.submitted`, without digits, capitals, wildcards or extra dots. The part
   before the dot must not be one of the core's own event areas, taken from `EventTypes`, so `entry.somethingNew` is

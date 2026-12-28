@@ -67,14 +67,14 @@ public sealed record SurveyText : ISurveyInput
 /// </summary>
 public sealed class SurveyFormCheck : IValidator<SurveyForm>
 {
-    public IEnumerable<ValidationProblem> Validate(SurveyForm value, ValidationContext context)
+    public IEnumerable<ValidationProblem> Validate(SurveyForm value, ValidationContext context, CancellationToken cancellationToken)
     {
         if (value.Rounds > 5)
         {
             yield return new ValidationProblem("/fields/rounds", new LocalizedText("Too many rounds", "For mange runder"))
             {
-                Detail = new LocalizedText($"A survey takes at most 5 rounds, not {value.Rounds}.", $"Et spørreskjema tar høyst 5 runder, ikke {value.Rounds}."),
-                Hint = new LocalizedText("Set rounds to 5 or fewer.", "Sett rounds til 5 eller færre."),
+                Detail = $"A survey takes at most 5 rounds, not {value.Rounds}.",
+                Hint = "Set rounds to 5 or fewer.",
             };
         }
     }

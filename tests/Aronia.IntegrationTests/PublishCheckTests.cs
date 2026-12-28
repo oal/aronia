@@ -3,10 +3,12 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Aronia.Content;
 using Aronia.Hosting;
 using Aronia.Media.NetVips;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Sync;
@@ -18,7 +20,7 @@ namespace Aronia.IntegrationTests;
 /// <summary>What the publish checks of a test host saw and how they behave.</summary>
 public sealed class CheckProbe
 {
-    public ConcurrentQueue<(Guid Entry, string Locale)> Calls { get; } = new();
+    public ConcurrentQueue<(Guid Entry, string? Locale)> Calls { get; } = new();
 
     public ConcurrentQueue<string> Ran { get; } = new();
 
@@ -31,6 +33,18 @@ public sealed class CheckProbe
     /// <summary>When set, the checks return a problem at this pointer.</summary>
     public string? Pointer { get; set; }
 
+    public int ScopeDependenciesCreated { get; set; }
+
+    public int ScopeDependenciesDisposed { get; set; }
+
+    public int Enumerated { get; set; }
+
+    /// <summary>When set, a check calls it with the cancellation token it was given.</summary>
+    public Action<CancellationToken>? OnValidate { get; set; }
+
+    /// <summary>When set, the many-problems check calls it after each problem it yields.</summary>
+    public Action? AfterYield { get; set; }
+
     public void Reset()
     {
         Throw = null;
@@ -38,16 +52,22 @@ public sealed class CheckProbe
         Pointer = null;
         Calls.Clear();
         Ran.Clear();
+        ScopeDependenciesCreated = 0;
+        ScopeDependenciesDisposed = 0;
+        Enumerated = 0;
+        OnValidate = null;
+        AfterYield = null;
     }
 }
 
 /// <summary>A package-like module's check for a form: each input's integration name is unique in the form.</summary>
 public sealed class FormInputNameCheck(CheckProbe probe) : IValidator<Form>
 {
-    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context)
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context, CancellationToken cancellationToken)
     {
         probe.Calls.Enqueue((context.EntryId, context.Locale));
         probe.Ran.Enqueue("form-input-name");
+        probe.OnValidate?.Invoke(cancellationToken);
         if (probe.Throw is { } error)
         {
             throw error;
@@ -56,8 +76,8 @@ public sealed class FormInputNameCheck(CheckProbe probe) : IValidator<Form>
         {
             yield return new ValidationProblem("/fields/title", new LocalizedText("The form check rejected the form", "Skjemakontrollen avviste skjemaet"))
             {
-                Detail = new LocalizedText("The probe asks the form check to reject the form.", "Prøven ber skjemakontrollen avvise skjemaet."),
-                Hint = new LocalizedText("Turn the probe off, then publish again.", "Slå prøven av og publiser igjen."),
+                Detail = "The probe asks the form check to reject the form.",
+                Hint = "Turn the probe off, then publish again.",
             };
             yield break;
         }
@@ -77,8 +97,8 @@ public sealed class FormInputNameCheck(CheckProbe probe) : IValidator<Form>
             {
                 yield return new ValidationProblem($"/fields/inputs/{i}/fields/name", new LocalizedText("Each input's name must be unique", "Hvert inndatanavn må være unikt"))
                 {
-                    Detail = new LocalizedText($"'{input.Name}' is used more than once (first at input {first}).", $"'{input.Name}' brukes mer enn én gang (først ved inndata {first})."),
-                    Hint = new LocalizedText("Give each input its own name, or leave it empty.", "Gi hvert inndata sitt eget navn, eller la det stå tomt."),
+                    Detail = $"'{input.Name}' is used more than once (first at input {first}).",
+                    Hint = "Give each input its own name, or leave it empty.",
                 };
             }
             else
@@ -92,7 +112,7 @@ public sealed class FormInputNameCheck(CheckProbe probe) : IValidator<Form>
 /// <summary>A site's own check for an author: a given word is forbidden in each language's bio.</summary>
 public sealed class AuthorBioCheck(CheckProbe probe) : IValidator<Author>
 {
-    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context)
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context, CancellationToken cancellationToken)
     {
         probe.Calls.Enqueue((context.EntryId, context.Locale));
         probe.Ran.Enqueue("author-bio");
@@ -104,7 +124,7 @@ public sealed class AuthorBioCheck(CheckProbe probe) : IValidator<Author>
         {
             yield return new ValidationProblem("/fields/name", new LocalizedText("The author check rejected the author", "Forfatterkontrollen avviste forfatteren"))
             {
-                Detail = new LocalizedText("The probe asks the author check to reject the author.", "Prøven ber forfatterkontrollen avvise forfatteren."),
+                Detail = "The probe asks the author check to reject the author.",
             };
             yield break;
         }
@@ -117,8 +137,8 @@ public sealed class AuthorBioCheck(CheckProbe probe) : IValidator<Author>
         {
             yield return new ValidationProblem("/fields/bio", new LocalizedText("The bio has a forbidden word", "Bioen har et forbudt ord"))
             {
-                Detail = new LocalizedText("Remove 'bad' from the bio.", "Fjern 'bad' fra bioen."),
-                Hint = new LocalizedText("Rewrite the bio.", "Skriv bioen om."),
+                Detail = "Remove 'bad' from the bio.",
+                Hint = "Rewrite the bio.",
             };
         }
     }
@@ -127,7 +147,7 @@ public sealed class AuthorBioCheck(CheckProbe probe) : IValidator<Author>
 /// <summary>A second check for the same type, to prove every registered check of a type runs.</summary>
 public sealed class AuthorNameCheck(CheckProbe probe) : IValidator<Author>
 {
-    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context)
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context, CancellationToken cancellationToken)
     {
         probe.Calls.Enqueue((context.EntryId, context.Locale));
         probe.Ran.Enqueue("author-name");
@@ -139,7 +159,7 @@ public sealed class AuthorNameCheck(CheckProbe probe) : IValidator<Author>
         {
             yield return new ValidationProblem("/fields/name", new LocalizedText("The author name is not allowed", "Forfatternavnet er ikke tillatt"))
             {
-                Detail = new LocalizedText("Names starting with 'Bad' aren't allowed.", "Navn som starter med 'Bad' er ikke tillatt."),
+                Detail = "Names starting with 'Bad' aren't allowed.",
             };
         }
     }
@@ -148,7 +168,7 @@ public sealed class AuthorNameCheck(CheckProbe probe) : IValidator<Author>
 /// <summary>A site's check on a page's English-only fields: the heading may not repeat the summary.</summary>
 public sealed class LandingPageCheck(CheckProbe probe) : IValidator<LandingPage>
 {
-    public IEnumerable<ValidationProblem> Validate(LandingPage value, ValidationContext context)
+    public IEnumerable<ValidationProblem> Validate(LandingPage value, ValidationContext context, CancellationToken cancellationToken)
     {
         probe.Calls.Enqueue((context.EntryId, context.Locale));
         probe.Ran.Enqueue("landing-page");
@@ -165,9 +185,109 @@ public sealed class LandingPageCheck(CheckProbe probe) : IValidator<LandingPage>
         {
             yield return new ValidationProblem("/fields/heading", new LocalizedText("The heading repeats the summary", "Overskriften gjentar sammendraget"))
             {
-                Detail = new LocalizedText("The heading is the same as the summary.", "Overskriften er den samme som sammendraget."),
-                Hint = new LocalizedText("Make the heading and the summary different.", "Gjør overskriften og sammendraget forskjellige."),
+                Detail = "The heading is the same as the summary.",
+                Hint = "Make the heading and the summary different.",
             };
+        }
+    }
+}
+
+/// <summary>A check for a note, to prove a retired field with a value the type no longer reads doesn't fail the read.</summary>
+public sealed class NoteCheck(CheckProbe probe) : IValidator<Note>
+{
+    public IEnumerable<ValidationProblem> Validate(Note value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("note");
+        yield break;
+    }
+}
+
+/// <summary>A check for an article, to prove a retired field inside a plain object doesn't fail the read.</summary>
+public sealed class ArticleCheck(CheckProbe probe) : IValidator<Article>
+{
+    public IEnumerable<ValidationProblem> Validate(Article value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("article");
+        yield break;
+    }
+}
+
+/// <summary>A scoped service a publish check depends on, to prove a check is resolved from a scope per validation.</summary>
+public sealed class ScopedCheckDependency : IDisposable
+{
+    private readonly CheckProbe _probe;
+
+    public ScopedCheckDependency(CheckProbe probe)
+    {
+        _probe = probe;
+        probe.ScopeDependenciesCreated++;
+    }
+
+    public void Touch()
+    {
+    }
+
+    public void Dispose() => _probe.ScopeDependenciesDisposed++;
+}
+
+/// <summary>A check for a starter, to prove a retired field inside a rich-text component is left out of the checked values.</summary>
+public sealed class StarterCheck(CheckProbe probe) : IValidator<Starter>
+{
+    public IEnumerable<ValidationProblem> Validate(Starter value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("starter");
+        if (value.Body.ToJson().ToJsonString().Contains("\"secret\"", StringComparison.Ordinal))
+        {
+            yield return new ValidationProblem("/fields/body", new LocalizedText("The retired value was not stripped", "Den utgåtte verdien ble ikke fjernet"));
+        }
+    }
+}
+
+/// <summary>A check with a scoped dependency.</summary>
+public sealed class ScopedFormCheck(ScopedCheckDependency dependency, CheckProbe probe) : IValidator<Form>
+{
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        dependency.Touch();
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("scoped-form");
+        yield break;
+    }
+}
+
+/// <summary>A check registered under two entry types it matches: it still runs once for a concrete type.</summary>
+public sealed class DualAuthorCheck(CheckProbe probe) : IValidator<Author>, IValidator<IEntry>
+{
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("dual-author");
+        yield break;
+    }
+
+    public IEnumerable<ValidationProblem> Validate(IEntry value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("dual-entry");
+        yield break;
+    }
+}
+
+/// <summary>A check that enumerates more problems than the limit, to prove the enumeration stops at 100.</summary>
+public sealed class ManyProblemsCheck(CheckProbe probe) : IValidator<Form>
+{
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context, CancellationToken cancellationToken)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("many-problems");
+        for (var i = 0; i < 150; i++)
+        {
+            probe.Enumerated++;
+            yield return new ValidationProblem("/fields/title", new LocalizedText($"Problem {i}", $"Problem {i}"));
+            probe.AfterYield?.Invoke();
         }
     }
 }
@@ -245,6 +365,22 @@ public sealed class PublishCheckTests
         ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray([.. inputs.Select(i => (JsonNode)i.DeepClone())]) },
     };
 
+    private static async Task<string> NoteAsync(AroniaTestHost host, string heading = "A note", string tagline = "Tagline", params JsonObject[] sections)
+    {
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "note",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject
+            {
+                ["heading"] = heading,
+                ["tagline"] = tagline,
+                ["sections"] = new JsonArray([.. sections.Select(s => (JsonNode)s.DeepClone())]),
+            },
+        })).Expect(HttpStatusCode.Created);
+        return (string)created.Json["entry"]!["id"]!;
+    }
+
     private static async Task<string> CreateFormAsync(AroniaTestHost host, params JsonObject[] inputs)
     {
         var created = (await host.Authoring.PostJson("entries", FormBody(inputs))).Expect(HttpStatusCode.Created);
@@ -291,7 +427,7 @@ public sealed class PublishCheckTests
     private static async Task<long> ChangesetDraftsAsync(AroniaTestHost host, string changeset) =>
         await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1", Guid.Parse(changeset));
 
-    private static void AssertCheckFailed(JsonObject problem, string pointer, string? locale, string message)
+    private static void AssertCheckFailed(JsonObject problem, string pointer, string? locale, string message, string? titleNb = null)
     {
         Assert.Equal("validation", (string?)problem["code"]);
         Assert.Equal("checkFailed", (string?)problem["reason"]);
@@ -300,6 +436,11 @@ public sealed class PublishCheckTests
         Assert.Equal("checkFailed", (string?)error["code"]);
         Assert.Equal(locale, (string?)error["locale"]);
         Assert.Equal(message, (string?)error["message"]);
+        Assert.Equal(message, (string?)error["title"]!["en"]);
+        if (titleNb is not null)
+        {
+            Assert.Equal(titleNb, (string?)error["title"]!["nb"]);
+        }
     }
 
     [Fact]
@@ -311,7 +452,7 @@ public sealed class PublishCheckTests
         var form = await CreateFormAsync(host, Input("a", "A", "email"), Input("b", "B", "phone"), Input("c", "C", "email"));
 
         var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
-        AssertCheckFailed(refused, "/fields/inputs/2/fields/name", "en", "Each input's name must be unique");
+        AssertCheckFailed(refused, "/fields/inputs/2/fields/name", "en", "Each input's name must be unique", "Hvert inndatanavn må være unikt");
         Assert.Contains("'email' is used more than once (first at input 0).", (string?)refused["detail"]);
         Assert.Contains("Give each input its own name", (string?)refused["hint"]);
         var error = refused["errors"]!.AsArray()[0]!;
@@ -387,12 +528,12 @@ public sealed class PublishCheckTests
         Assert.Equal([(Guid.Parse(author), "en")], probe.Calls.ToArray());
         Assert.Equal(2L, await LivePartsAsync(host, author));
 
-        // Publishing nb checks it, in Norwegian, and refuses with the language on the error.
+        // Publishing nb checks it, with the language on the error and its title in both languages; the text stays English.
         probe.Calls.Clear();
         var refused = (await PublishAuthorAsync(host, author, "nb")).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
-        AssertCheckFailed(refused, "/fields/bio", "nb", "Bioen har et forbudt ord");
-        Assert.Contains("Fjern 'bad' fra bioen.", (string?)refused["detail"]);
-        Assert.Contains("Skriv bioen om.", (string?)refused["hint"]);
+        AssertCheckFailed(refused, "/fields/bio", "nb", "The bio has a forbidden word", "Bioen har et forbudt ord");
+        Assert.Contains("Remove 'bad' from the bio.", (string?)refused["detail"]);
+        Assert.Contains("Rewrite the bio.", (string?)refused["hint"]);
         Assert.Equal([(Guid.Parse(author), "nb")], probe.Calls.ToArray());
         Assert.Equal(2L, await LivePartsAsync(host, author));
 
@@ -427,8 +568,8 @@ public sealed class PublishCheckTests
         Assert.Equal([("/fields/bio", "The bio has a forbidden word"), ("/fields/name", "The author name is not allowed")], errors);
         Assert.Equal(["author-bio", "author-name"], probe.Ran);
         Assert.All(refused["errors"]!.AsArray(), e => Assert.Equal(Guid.Parse(author), (Guid)e!["entry"]!));
-        Assert.Contains("Remove 'bad' from the bio.", (string?)refused["detail"]);
-        Assert.Contains("Names starting with 'Bad' aren't allowed.", (string?)refused["detail"]);
+        Assert.Null(refused["detail"]);
+        Assert.Null(refused["hint"]);
         Assert.Equal(0L, await LivePartsAsync(host, author));
     }
 
@@ -589,8 +730,10 @@ public sealed class PublishCheckTests
         Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-content-value", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task A_throwing_check_in_a_scheduled_changeset_is_retried_and_fails_as_an_internal_error()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_throwing_check_in_a_scheduled_changeset_is_retried_and_fails_as_an_internal_error(bool cancelled)
     {
         var logs = new Logs();
         await using var host = await StartAsync(cms => cms.AddFormChecks(), logs);
@@ -607,7 +750,10 @@ public sealed class PublishCheckTests
         (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
             .Expect(HttpStatusCode.OK);
 
-        probe.Throw = new InvalidOperationException("secret-content-value-not-in-logs-or-problems");
+        var thrown = cancelled ? "OperationCanceledException" : "InvalidOperationException";
+        probe.Throw = cancelled
+            ? new OperationCanceledException("secret-content-value-not-in-logs-or-problems")
+            : new InvalidOperationException("secret-content-value-not-in-logs-or-problems");
         host.Clock.Advance(TimeSpan.FromHours(1));
         for (var attempt = 1; attempt <= ScheduledPublisher.MaxAttempts; attempt++)
         {
@@ -632,7 +778,7 @@ public sealed class PublishCheckTests
         Assert.Contains($"Publishing failed {ScheduledPublisher.MaxAttempts} times with an unexpected error.", (string?)failure["detail"]);
         Assert.Equal(1L, await ChangesetDraftsAsync(host, changeset));
         Assert.DoesNotContain("secret-content-value", view.ToJsonString(), StringComparison.Ordinal);
-        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains(thrown, StringComparison.Ordinal));
         Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-content-value", StringComparison.Ordinal));
         // Nothing of the failed changeset was published.
         var read = (await host.Authoring.GetJson($"entries/{form}?locale=en")).Expect(HttpStatusCode.OK).Json;
@@ -655,7 +801,7 @@ public sealed class PublishCheckTests
 
         var refused = (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject()))
             .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
-        AssertCheckFailed(refused, "/fields/rounds", null, "Too many rounds");
+        AssertCheckFailed(refused, "/fields/rounds", null, "Too many rounds", "For mange runder");
         Assert.Contains("A survey takes at most 5 rounds, not 10.", (string?)refused["detail"]);
         Assert.Contains("Set rounds to 5 or fewer.", (string?)refused["hint"]);
 
@@ -725,5 +871,327 @@ public sealed class PublishCheckTests
             {
             }
         }
+    }
+
+    [Fact]
+    public async Task A_retired_field_in_the_published_invariant_part_with_an_unknown_component_does_not_fail_the_check()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Note, NoteCheck>();
+        });
+        var note = await NoteAsync(older, "A note", "Tagline", new JsonObject { ["type"] = "hero", ["key"] = "h", ["fields"] = new JsonObject { ["headline"] = "Ride" } });
+        (await older.Authoring.PostJson($"entries/{note}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(older,
+            """UPDATE aronia.versions SET data = jsonb_set(data, '{sections}', '[{"key":"p","type":"promo","fields":{}}]') WHERE entry_id = $1::uuid AND locale = ''""",
+            Guid.Parse(note));
+
+        EditedModel.Use(m => EditedModel.Field(m, "note", "sections")["retired"] = true);
+        await using var host = await older.RestartAsync();
+        var probe = Probe(host);
+        (await host.Authoring.PatchJson($"entries/{note}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish", new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = false })).Expect(HttpStatusCode.OK);
+        Assert.Contains("note", probe.Ran);
+        Assert.Contains((Guid.Parse(note), "en"), probe.Calls);
+    }
+
+    [Fact]
+    public async Task A_retired_field_inside_a_component_with_an_unknown_component_does_not_fail_the_check()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Note, NoteCheck>();
+        });
+        var note = await NoteAsync(older, "A note", "Tagline", new JsonObject { ["type"] = "faq", ["key"] = "f", ["fields"] = new JsonObject { ["items"] = new JsonArray() } });
+        (await older.Authoring.PostJson($"entries/{note}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(older,
+            """UPDATE aronia.versions SET data = jsonb_set(data, '{sections}', '[{"key":"f","type":"faq","fields":{"items":[{"key":"i","type":"promo","fields":{}}]}}]') WHERE entry_id = $1::uuid AND locale = ''""",
+            Guid.Parse(note));
+
+        EditedModel.Use(m => EditedModel.Field(m, "faq", "items")["retired"] = true);
+        await using var host = await older.RestartAsync();
+        var probe = Probe(host);
+        (await host.Authoring.PatchJson($"entries/{note}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{note}/publish", new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = false })).Expect(HttpStatusCode.OK);
+        Assert.Contains("note", probe.Ran);
+        Assert.Contains((Guid.Parse(note), "en"), probe.Calls);
+    }
+
+    [Fact]
+    public async Task A_retired_field_with_a_wrong_json_type_in_a_plain_object_does_not_fail_the_check()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Article, ArticleCheck>());
+        var probe = Probe(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari", "Writes about bikes."));
+        var article = await Entries.CreateAsync(host, Entries.Article("seo", "Seo", author));
+        await Database.ExecuteAsync(host, """UPDATE aronia.drafts SET data = jsonb_set(data, '{seo,robots}', '5') WHERE entry_id = $1::uuid AND data ? 'seo'""", Guid.Parse(article));
+        (await host.Authoring.PostJson($"entries/{article}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Contains("article", probe.Ran);
+    }
+
+    [Fact]
+    public async Task A_retired_field_with_a_wrong_json_type_in_a_list_of_plain_objects_does_not_fail_the_check()
+    {
+        EditedModel.Use(m =>
+        {
+            var objectSchema = m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "FormChoice")!;
+            objectSchema["fields"]!.AsArray().Single(f => (string?)f!["key"] == "text")!["retired"] = true;
+        });
+        await using var host = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Form, FormInputNameCheck>();
+        });
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, new JsonObject
+        {
+            ["key"] = "a",
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject
+            {
+                ["label"] = "A",
+                ["name"] = "email",
+                ["choices"] = new JsonArray(new JsonObject { ["key"] = "c", ["fields"] = new JsonObject { ["value"] = "v" } }),
+            },
+        });
+        await Database.ExecuteAsync(host,
+            """UPDATE aronia.drafts SET data = jsonb_set(data, '{inputs,0,fields,choices,0,fields,text}', '5') WHERE entry_id = $1::uuid AND data ? 'inputs'""",
+            Guid.Parse(form));
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        Assert.Contains("form-input-name", probe.Ran);
+    }
+
+    [Fact]
+    public async Task A_retired_field_in_a_rich_text_component_is_left_out_of_the_checked_values()
+    {
+        EditedModel.Use(m =>
+        {
+            var notice = SchemaPlanTests.Type(m, "starterNotice");
+            notice["fields"]!.AsArray().Single(f => (string?)f!["key"] == "secret")!["retired"] = true;
+        });
+        await using var host = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<CheckProbe>();
+            cms.AddValidator<Starter, StarterCheck>();
+        });
+        var probe = Probe(host);
+        var body = new JsonObject
+        {
+            ["type"] = "doc",
+            ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject
+                {
+                    ["key"] = "n1",
+                    ["componentType"] = "starterNotice",
+                    ["fields"] = new JsonObject { ["text"] = "Notice" },
+                },
+            }),
+        };
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "starter",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = "Starter", ["body"] = body },
+        })).Expect(HttpStatusCode.Created);
+        var starter = (string)created.Json["entry"]!["id"]!;
+        await Database.ExecuteAsync(host,
+            """UPDATE aronia.drafts SET data = jsonb_set(data, '{body,content,0,attrs,fields,secret}', '5') WHERE entry_id = $1::uuid AND data ? 'body'""",
+            Guid.Parse(starter));
+        (await host.Authoring.PostJson($"entries/{starter}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Contains("starter", probe.Ran);
+    }
+
+    [Fact]
+    public async Task A_type_without_variants_runs_its_check_once_with_no_locale()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<LandingPage, LandingPageCheck>());
+        var probe = Probe(host);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", "Home", site: "docs", extra: new JsonObject { ["summary"] = "Home" }));
+        var refused = (await host.Authoring.PostJson($"entries/{page}/publish", new JsonObject())).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/heading", null, "The heading repeats the summary", "Overskriften gjentar sammendraget");
+        Assert.Equal([(Guid.Parse(page), (string?)null)], probe.Calls.ToArray());
+    }
+
+    [Fact]
+    public async Task A_publish_check_is_resolved_from_one_scope_per_validation_created_only_when_a_check_runs()
+    {
+        await using var host = await StartAsync(cms =>
+        {
+            cms.Services.AddScoped<ScopedCheckDependency>();
+            cms.AddValidator<Form, ScopedFormCheck>();
+        });
+        var probe = Probe(host);
+
+        // A core check fails before the publish check: no scope and no scoped dependency.
+        var invalid = await CreateFormAsync(host, Input("a", null, "email"));
+        (await PublishFormAsync(host, invalid)).Problem(HttpStatusCode.UnprocessableContent, "validation", "requiredMissing");
+        Assert.Equal(0, probe.ScopeDependenciesCreated);
+        Assert.Equal(0, probe.ScopeDependenciesDisposed);
+
+        // Two languages in one publish validation share one scope and one scoped dependency, disposed afterwards.
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        (await AddLocaleAsync(host, form, "nb", new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A", "email")) })).Expect(HttpStatusCode.Created);
+        probe.Calls.Clear();
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, probe.Calls.Count);
+        Assert.Equal(1, probe.ScopeDependenciesCreated);
+        Assert.Equal(1, probe.ScopeDependenciesDisposed);
+    }
+
+    [Fact]
+    public async Task The_same_check_registered_twice_runs_once()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, AuthorBioCheck>().AddValidator<Author, AuthorBioCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "bad bio");
+        var refused = (await PublishAuthorAsync(host, author)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/bio", "en", "The bio has a forbidden word");
+        Assert.Equal(["author-bio"], probe.Ran);
+        Assert.Single(probe.Calls);
+        Assert.Single(refused["errors"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task One_validator_registered_for_two_matching_entry_types_runs_once_for_the_concrete_type()
+    {
+        await using var host = await StartAsync(cms => cms
+            .AddValidator<Author, DualAuthorCheck>()
+            .AddValidator<IEntry, DualAuthorCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.");
+        (await PublishAuthorAsync(host, author, "en")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["dual-author"], probe.Ran);
+        Assert.Single(probe.Calls);
+    }
+
+    [Fact]
+    public async Task A_check_returns_at_most_100_problems_and_stops_enumerating()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Form, ManyProblemsCheck>());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        var errors = refused["errors"]!.AsArray();
+        Assert.Equal(100, errors.Count);
+        Assert.Equal("Problem 0", (string?)errors[0]!["message"]);
+        Assert.Equal("Problem 99", (string?)errors[^1]!["message"]);
+        Assert.Equal(100, probe.Enumerated);
+    }
+
+    [Fact]
+    public async Task A_live_entry_failing_its_check_does_not_block_its_end_time_unpublish_or_another_entrys_publish()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        probe.Reject = true;
+        probe.Calls.Clear();
+
+        (await host.Authoring.PostJson($"entries/{form}/publish-until", new JsonObject
+        {
+            ["publishUntil"] = host.Clock.GetUtcNow().AddHours(1).ToString("O"),
+            ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{form}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.");
+        (await PublishAuthorAsync(host, author)).Expect(HttpStatusCode.OK);
+        Assert.Empty(probe.Calls);
+    }
+
+    [Fact]
+    public async Task Publishing_one_language_of_a_live_two_language_entry_checks_only_that_language()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, AuthorBioCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.");
+        (await AddLocaleAsync(host, author, "nb", new JsonObject { ["bio"] = "Skriver om sykler." })).Expect(HttpStatusCode.Created);
+        (await PublishAuthorAsync(host, author)).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, probe.Calls.Count);
+
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["set"] = new JsonObject { ["bio"] = "bad bio" },
+        })).Expect(HttpStatusCode.OK);
+        probe.Calls.Clear();
+        var refused = (await PublishAuthorAsync(host, author, "en")).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/bio", "en", "The bio has a forbidden word");
+        Assert.Equal([(Guid.Parse(author), "en")], probe.Calls.ToArray());
+    }
+
+    [Fact]
+    public async Task A_pointer_into_a_component_in_rich_text_is_kept()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<LandingPage, LandingPageCheck>());
+        var probe = Probe(host);
+        var content = new JsonObject
+        {
+            ["type"] = "doc",
+            ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject { ["key"] = "h1", ["componentType"] = "hero", ["fields"] = new JsonObject { ["headline"] = "H" } },
+            }),
+        };
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", "Home", site: "main", extra: new JsonObject { ["content"] = content }));
+        probe.Pointer = "/fields/content/content/0/attrs/fields/headline";
+        var refused = (await host.Authoring.PostJson($"entries/{page}/publish", new JsonObject())).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, probe.Pointer, null, "The pointer check reported a problem");
+    }
+
+    [Fact]
+    public async Task A_check_gets_the_operations_cancellation_token_and_cancellation_stops_the_publish()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        using var cts = new CancellationTokenSource();
+        probe.OnValidate = token =>
+        {
+            Assert.Equal(cts.Token, token);
+            cts.Cancel();
+            token.ThrowIfCancellationRequested();
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(form)) }, new ExecutionOptions(host.Actor), cts.Token));
+        Assert.Equal(0L, await LivePartsAsync(host, form));
+    }
+
+    [Fact]
+    public async Task An_operation_cancelled_exception_from_a_check_when_the_operation_is_not_cancelled_is_internal()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(cms => cms.AddFormChecks(), logs);
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        probe.Throw = new OperationCanceledException("not cancelled");
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.InternalServerError, "internal", null!);
+        Assert.Equal("The entry couldn't be checked", (string?)refused["title"]);
+        Assert.Equal("A publish check threw an error, so nothing was published.", (string?)refused["detail"]);
+        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains("OperationCanceledException", StringComparison.Ordinal));
+        Assert.Equal(0L, await LivePartsAsync(host, form));
+    }
+
+    [Fact]
+    public async Task Cancellation_between_a_checks_problems_stops_the_publish()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Form, ManyProblemsCheck>());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        using var cts = new CancellationTokenSource();
+        probe.AfterYield = () => cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            host.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(form)) }, new ExecutionOptions(host.Actor), cts.Token));
+        Assert.Equal(0L, await LivePartsAsync(host, form));
     }
 }
