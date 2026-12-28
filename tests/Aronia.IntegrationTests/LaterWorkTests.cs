@@ -53,7 +53,7 @@ public sealed partial class RemoteMcpTests
         }
 
         host.Clock.Advance(TimeSpan.FromDays(3));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         var row = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(how is null ? "published" : "failed", (string?)row["state"]);
         Assert.Equal(how is null ? null : "tokenRevoked", (string?)row["failure"]?["reason"]);

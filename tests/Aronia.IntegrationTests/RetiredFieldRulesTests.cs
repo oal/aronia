@@ -4,6 +4,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -124,7 +125,7 @@ public sealed class RetiredFieldRulesTests
             ("/fields/blocks/0/fields/callToAction", "requiredMissing"), ("/fields/blocks/1/fields/items", "requiredMissing"));
         // The scheduled changeset publishes when it comes due, and what is stored is served as it was.
         tightened.Clock.Advance(TimeSpan.FromHours(2));
-        await tightened.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await tightened.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         Assert.Equal("published", (string?)(await Cs.GetAsync(tightened, scheduled))["state"]);
         var served = (await tightened.Query.GetJson($"entries/{items}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
         Assert.Equal(("Scheduled", 2), ((string?)served["tagline"], served["sections"]!.AsArray().Count));

@@ -18,11 +18,39 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     public async ValueTask<EntryWriteResult> Handle(PublishEntry op, OperationContext ctx, CancellationToken ct)
     {
         // ADR 0019: changes to published state are serialised, and the lock is taken before validating.
+        var until = op.PublishUntil?.ToUniversalTime();
+        if (until is { } time)
+        {
+            time = time.AddTicks(-(time.Ticks % 10));
+            if (time <= ctx.Now)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "'publishUntil' must be in the future.", "Give a later time, or set it with entries.setPublishUntil.",
+                    [new ProblemError("/publishUntil", "badInput", "Not in the future")]);
+            }
+            until = time;
+        }
         await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 
         var parts = ChooseParts(op, ctx, loaded);
-        if (parts.Count == 0)
+        var untilChanges = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+        if (until is { } at)
+        {
+            IReadOnlyList<string> targets = op.Locales is { Count: > 0 } locales
+                ? [.. locales.Distinct(StringComparer.Ordinal)]
+                : [PartRow.Invariant];
+            foreach (var locale in targets)
+            {
+                var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
+                    ?? throw Fail.Usage(UsageReason.BadInput, $"The entry has no variant in '{locale}' to set an end time on.",
+                        "Add it first with entries.addLocale.");
+                if (part.PublishUntil != at)
+                {
+                    untilChanges[locale] = at;
+                }
+            }
+        }
+        if (parts.Count == 0 && untilChanges.Count == 0)
         {
             // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
             await EntryLimits.RequireAsync(ctx, loaded, op.Locales is { Count: > 0 } asked
@@ -43,12 +71,12 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
 
         // One pipeline for every change to published state: the after-state is computed first and validated as a whole
         // (with every scheduled changeset it could break), then written.
-        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Publish = parts }], ct).ConfigureAwait(false))[0];
+        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Publish = parts, PublishUntilChanges = untilChanges }], ct).ConfigureAwait(false))[0];
 
         var after = publication.After;
         var routes = publication.Routes;
         var viewLocale = ViewLocale(ctx, after, op);
-        var first = publication.Published[0];
+        var first = publication.Published.FirstOrDefault();
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, viewLocale, ct).ConfigureAwait(false),
@@ -57,7 +85,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             Warnings = [],
             Links = new WriteLinks(null, null, routes.FirstOrDefault(r => r.Locale == (viewLocale ?? r.Locale))?.Path),
             Undo = null,
-            Published = new PublishInfo(first.Version, first.Number, [.. routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))])
+            Published = first is null ? null : new PublishInfo(first.Version, first.Number, [.. routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))])
             {
                 Parts = [.. publication.Published.Select(p => new PublishedPartInfo(p.Locale, p.Version, p.Number))],
                 Locales = [.. Publishing.LiveKeys(ctx.Schema, after).Select(k => k.Locale)],

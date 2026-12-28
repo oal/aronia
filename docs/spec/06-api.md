@@ -130,17 +130,18 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.publish` | Publish | `POST /entries/{entry}/publish` |
+| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until); later publishes keep it; a time already past is refused with `publishUntilPassed`) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
 | `entries.delete` | Publish | `POST /entries/{entry}/delete` |
 | `entries.restore` | Write | `POST /entries/{entry}/restore` |
 | `entries.whereUsed` | Read | `GET /entries/{entry}/references` (*M14-B*: `changeset`, `limit`, `cursor`, and each item's `summary`; [Where used](#where-used)) |
 | `entries.move` | Publish | `POST /entries/{entry}/move` (`parent`, `root`, `after`, `before`, `changeset`, `target`). *M14-A2*: `after`/`before` may name an unpublished sibling (its draft sort key); moving a published page in the shared draft needs the dry run's confirm token (`needs_confirmation`/`confirmTokenRequired`), and the result's `moved` (`routes`: `entry`, `site`, `locale`, `from`, `to`, the first 100; `total`) lists the addresses that change, each old one redirecting; an unplaced page (a new drafted parent and draft key) or a move recorded in a changeset needs none. *M14-A3*: the token binds to the pages that move with it, their routes and the target parent's routes, and the key it lands at, so a child published under the page or the target parent renamed and published after the dry run makes it stale (`conflict`/`approvalStale`); a neighbour that shares its sort key with other siblings has them re-keyed instead of a `noRoomBetween` ([03](03-content-model.md#entries)) |
+| `entries.setPublishUntil` | Publish | `POST /entries/{entry}/publish-until` (`publishUntil`, a time or null to cancel; `locales`, null or absent for the whole entry; `changeset`, `target`). Recorded in a changeset as a `publishUntil` change (applied when it publishes, visible in `changesets.diff`), or applied now through publishing; makes no version, needs `content.publish` and the approval a publish needs ([03](03-content-model.md#publish-until)) |
 | `entries.setVisibility` | Write | *As built (M20-A)*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20)). `entries.create` takes `visibility` too (needing `content.visibility` unless it is `["public"]`). The result's `visibility` has `before`, `after`, `widens`, the first 100 `pages` (each `entry`, `before`, `after`, `widens`) and `count`; the MCP tool is `set_entry_visibility` |
 | `entries.singleton` | Read | `GET /singletons/{type}` (`site`, `key`, `locale`, `changeset`) |
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
@@ -251,7 +252,7 @@ one problem, but its hint points a changeset of more than one entry at `changese
 visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
-`entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
+`entries.setVisibility`'s dry run is. An entry with recorded `publishUntil` changes carries `publishUntil.parts` (`locale`, null for the whole entry; `before`, `after`). `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -407,7 +408,12 @@ two can never collide:
 - Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
-  Responses that return an entry carry the revision as their `ETag`.
+  Responses that return an entry carry the revision as their `ETag`. `entries.get`'s `sys` carries `publishUntil`
+  (the effective end time for the locale read: the earlier of the entry's and its variant's), `publishUntilEntry`
+  (the entry's own time) and `publishUntilLocale` (the locale's variant's own time), beside `publishUntilFailed` (the
+  problem recorded when the worker was refused at its time, while the time stands) and `publishUntilChanged` (true when
+  the layer's changeset records an end-time change). `entries.find` summaries carry `publishUntil`, `publishUntilEntry`,
+  `publishUntilLocale` and `publishUntilFailed`, and filter with `publishUntilFailed=true|false`.
 
 ### Refs (identifiers in input)
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.Plans;
 using Aronia.Testing;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -316,7 +317,7 @@ public sealed class StoredActorTests
                 host.Clock.GetUtcNow());
         }
         host.Clock.Advance(TimeSpan.FromHours(2));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         var row = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("failed", (string?)row["state"]);
         Assert.Equal("tokenRevoked", (string?)row["failure"]!["reason"]);

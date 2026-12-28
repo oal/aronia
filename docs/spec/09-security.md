@@ -1003,7 +1003,9 @@ publish an agent's edits to the shared draft directly, without approval. Where o
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
 clients still confirm operations that change published content (scheduling a changeset included), destroy or act outside Aronia with their dry run's
-token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is.
+token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is. An
+entry's end time is part of a confirm token's state when set, so changing it after a dry run makes the token stale
+(`conflict`/`approvalStale`).
 
 The environment, its kind and the actor appear in every Authoring API `/meta` response and in CLI and MCP output,
 so production can't be mistaken for anything else.
@@ -1011,8 +1013,13 @@ so production can't be mistaken for anything else.
 ## Approvals
 
 - An approval binds to a changeset's **content hash** (what publishing would apply: its drafts and structural changes,
-  and each entry's lifecycle, published base versions, own/effective visibility, placement or drafted place, routes, and
-  its parent's published placement/routes/visibility). Any edit after approval drops it (`approvalStale`).
+  including a `publishUntil` change and each part's end time when set, each entry's lifecycle, published base versions,
+  own/effective visibility, placement or drafted place, routes, and its parent's published placement, routes and
+  visibility). Any edit after approval drops it (`approvalStale`). End times and scheduled publishes form one timeline
+  ([03](03-content-model.md#publish-until)); where approval is required, a changeset can't be scheduled at or after the
+  end time of an entry it holds, because its approval would be stale by then, unless it is scheduled at that exact end
+  time and sets or clears the end time that ends the entry (`conflict`/`approvalStale` at schedule, or
+  `breaksScheduled` with that cause when setting a time would do so).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;
   - tokens with API scopes alone can't approve.
