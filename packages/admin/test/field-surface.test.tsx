@@ -1333,8 +1333,8 @@ describe("what the keyboard covers (M23)", () => {
     viewport(390, 844);
     const view = (more: object) => vi.stubGlobal("visualViewport", { height: 844, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1, ...more });
     view({ scale: 2, height: 422, offsetTop: 100 });
-    expect(readVisible()).toEqual({ top: 0, height: 844, under: 0 });
+    expect(readVisible()).toEqual({ top: 0, height: 844, under: 0, keyboard: false });
     view({ scale: 2, height: 250, offsetTop: 100 });
-    expect(readVisible()).toEqual({ top: 0, height: 500, under: 344 });
+    expect(readVisible()).toEqual({ top: 0, height: 500, under: 344, keyboard: true });
   });
 });

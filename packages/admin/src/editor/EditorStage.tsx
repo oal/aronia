@@ -5,22 +5,23 @@
 // where it is (a moved or remounted iframe loads its page again). The form is one element too: it goes between the stage
 // and the drawer with its focus and its caret, and is never drawn twice.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { BarSlot } from "../components/frame.js";
+import { BarSlot, useCompactBar } from "../components/frame.js";
 import { Loading } from "../components/Problem.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PreviewPlace } from "../api.js";
 import type { PointedSession } from "../assistant/pointing.js";
 import type { DrawerTab } from "../model/drawer.js";
 import type { FormModel } from "../model/form.js";
-import { ModeControl } from "./EditorBar.js";
+import { ModeControl, ModeToggle } from "./EditorBar.js";
 import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
 import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
 import { PreviewPane, type Away } from "./preview/PreviewPane.js";
 import { TextToolsSlot } from "./richtext/toolsSlot.js";
+import type { ViewMenuProps } from "./preview/ViewMenu.js";
 import type { EditorMode } from "./search.js";
 import type { EditorTarget } from "./session.js";
-import { TextToolsStrip, useOverKeyboard } from "./TextToolsStrip.js";
+import { TextToolsStrip, useLineInView } from "./TextToolsStrip.js";
 
 /** What has the stage: the page, the write document, or the form as a plain document. */
 export type StageView = "page" | "document" | "form";
@@ -117,6 +118,10 @@ export interface EditorFrame extends Places {
   toggleDrawer: () => void;
   closeDrawer: () => void;
   drawerButton: RefObject<HTMLButtonElement | null>;
+  /** The person's choice of mode, for a bar without room for the modes. */
+  onMode: (mode: EditorMode) => void;
+  /** How the page is shown, for a bar without a button for it: null while no page has the stage. */
+  view: RefObject<ViewMenuProps | null>;
   /** The bar's place for the language, after the modes. */
   localeSlot: HTMLElement | null;
   /** A region pressed on the page whose field another entry's form (or language's) opens over it. */
@@ -159,7 +164,10 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const page = stage === "page";
   const [strayed, setAway] = useState<Away | null>(null);
   const away = page ? strayed : null;
-  const drawer = useDrawer();
+  const compact = useCompactBar();
+  const view = useRef<ViewMenuProps | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawer = useDrawer(drawerRef);
   const { beside, show, choose, uncover } = drawer;
   const open = drawer.open && away === null;
   const covers = open && !beside;
@@ -185,13 +193,11 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     element.className = "editor-form-host";
     return element;
   });
-  const editorRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  useOverKeyboard(editorRef, stageRef);
+  useLineInView(stageRef);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const documentRef = useRef<HTMLDivElement>(null);
   const fieldsRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLElement>(null);
   const drawerButton = useRef<HTMLButtonElement>(null);
   const [heading, setHeading] = useState<HTMLElement | null>(null);
   const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
@@ -253,15 +259,15 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const value = useMemo(
     (): EditorFrame | null =>
       heading && drawerHead && drawerPanels && strip
-        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, localeSlot, arriving, announce, setChrome }
+        ? { heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
-    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, localeSlot, announce, setChrome],
+    [heading, form, drawerHead, drawerPanels, strip, channel, stage, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
     <TextToolsSlot element={toolsSlot}>
-      <div ref={editorRef} className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-drawer={open ? "open" : "closed"}>
+      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-drawer={open ? "open" : "closed"}>
         <div className="editor-main">
           <div ref={stageRef} className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
             <div className="editor-heading" ref={setHeading} />
@@ -291,7 +297,8 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     onShown={pane.onShown}
                     pointValues={pane.pointValues}
                     visible={page && !covers}
-                    viewSlot={page ? viewSlot : null}
+                    viewSlot={page && compact === null ? viewSlot : null}
+                    view={view}
                     onFields={() => openTab("fields")}
                   />
                 ) : null}
@@ -313,7 +320,13 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         </div>
       </div>
       <BarSlot place="modes">
-        {chrome.modes.length > 1 && away === null ? <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} /> : null}
+        {chrome.modes.length > 1 && away === null ? (
+          compact === null || compact.modes ? (
+            <ModeControl modes={chrome.modes} mode={chrome.mode} onChange={onMode} />
+          ) : (
+            <ModeToggle modes={chrome.modes} mode={chrome.mode} onChange={onMode} />
+          )
+        ) : null}
         <span className="bar-part" ref={setViewSlot} />
         <span className="bar-part" ref={setLocaleSlot} />
       </BarSlot>

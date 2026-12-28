@@ -9,7 +9,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
-import { BarSlot, useBreadcrumbs, useOnStage } from "../components/frame.js";
+import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
+import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField } from "../components/ui.js";
@@ -29,7 +30,7 @@ import { FormContext, type ChangedFields, type TranslationView } from "./context
 import { useCaretWish, writeAt } from "./caret.js";
 import { takeCreated } from "./created.js";
 import { DiscardDialog } from "./Discard.js";
-import { EntryActions, Holders, SaveIndicator, type BarMenuItem, type MainAction } from "./EditorBar.js";
+import { EntryActions, Holders, SaveIndicator, type MainAction } from "./EditorBar.js";
 import { DRAWER_TABS, DrawerHead } from "./EditorDrawer.js";
 import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 import { NoEntryHere } from "./preview/NoEntryHere.js";
@@ -39,7 +40,7 @@ import { useLeaveCheck } from "./leave.js";
 import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
 import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
-import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
+import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { previewOrigin, type FocusRequest, type RegionUpdate } from "./preview/link.js";
 import { usePageEdits } from "./preview/pageEdits.js";
@@ -48,6 +49,7 @@ import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
 import { usePreviewPages } from "./preview/PreviewPane.js";
 import { PublishedValues } from "./onSite.js";
+import { ViewItems } from "./preview/ViewMenu.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
 import { ToolsInField } from "./richtext/toolsSlot.js";
 import { revealPath } from "./reveal.js";
@@ -735,6 +737,14 @@ function Editor({
     }
   };
   const workingState = useWorkingState();
+  // On a phone the menu has the language and the page's view too, each as a list of its own.
+  const compact = useCompactBar();
+  const localeProps = { target, statuses, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
+  const localized = target.locale !== null && type.localized;
+  const morePages: BarMenuPage[] = [
+    ...(localized ? [{ id: "language", label: t("locales.switcher", { language: i18n.languageName(target.locale ?? "") }), icon: "globe" as const, testId: "locale-switcher", items: () => <LocaleItems {...localeProps} /> }] : []),
+    ...(frame.stage === "page" ? [{ id: "view", label: t("preview.viewMenu"), icon: "phone" as const, testId: "preview-view", items: () => (frame.view.current ? <ViewItems {...frame.view.current} /> : null) }] : []),
+  ];
 
   // Fields the working changeset changes: the entry's draft there against what is published (entries.diff), marked
   // in the changeset colour. An entry never published has nothing to compare with: nothing is marked.
@@ -825,7 +835,9 @@ function Editor({
     if (isApproved && before !== null && before !== sys.revision) void queries.invalidateQueries({ queryKey: ["changeset", target.changeset, "get"] });
   }, [isApproved, sys.revision, queries, target.changeset]);
   const main: MainAction | null =
-    toFix > 0 && !readOnly
+    compact !== null && session.state === "unsaved" && canWrite
+      ? { kind: "retry" }
+      : toFix > 0 && !readOnly
       ? { kind: "fix", count: toFix }
       : theirRequest && target.changeset
         ? { kind: "request", changeset: target.changeset }
@@ -842,7 +854,8 @@ function Editor({
             };
   const onMain = () => leaveField(goMain);
   const goMain = () => {
-    if (main?.kind === "publish") {
+    if (main?.kind === "retry") void session.retry();
+    else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
     } else if (waits[0] !== undefined) goToField(waits[0]);
@@ -855,8 +868,8 @@ function Editor({
   return (
     <FormContext.Provider value={form}>
       {createPortal(<h1 className={formOnStage && ownStage === "form" ? "editor-title" : "visually-hidden"}>{away?.path ?? title}</h1>, frame.heading)}
-      {away === null && target.locale && type.localized && frame.localeSlot
-        ? createPortal(<LocaleSwitcher target={target} statuses={statuses} canAdd={mayRun(access.data, "entries.addLocale") && canWrite && !readOnly} onAdd={setAdding} />, frame.localeSlot)
+      {away === null && compact === null && localized && frame.localeSlot
+        ? createPortal(<LocaleSwitcher {...localeProps} />, frame.localeSlot)
         : null}
       {away !== null ? (
         <>
@@ -874,7 +887,7 @@ function Editor({
           <BarSlot place="state">
             <Holders others={holders} />
             {canWrite ? (
-              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={() => void session.retry()} />
+              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null ? () => void session.retry() : null} />
             ) : access.isPending ? null : (
               <span className="bar-state" data-testid="read-only-state">
                 <Icon name="lock" />
@@ -890,6 +903,7 @@ function Editor({
               menu={menu}
               onMenu={(id) => leaveField(() => onMenu(id))}
               busy={frame.pending}
+              compact={compact === null ? null : { modes: compact.modes || modes.length < 2 ? null : { modes, mode, onChange: frame.onMode }, pages: morePages }}
             />
           </BarSlot>
           {createPortal(

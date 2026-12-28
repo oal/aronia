@@ -3,13 +3,12 @@
 // or tapped, takes it to nearly the whole height and back; swiped down it closes, keeping the changes (as Done does). It
 // stands on the on-screen keyboard, where formatted text and lists take the height that is left.
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { LOW } from "../../components/keyboard.js";
 import { Button } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { SurfaceParts } from "./FieldSurface.js";
 import { useVisible } from "./useVisible.js";
 
-/** More of the window covered than a browser's own bar takes: the keyboard. */
-const KEYBOARD = 120;
 /** What a tap may move. */
 const TAP = 6;
 /** How far up makes it taller, and how far down smaller (or closes it). */
@@ -22,7 +21,7 @@ export function FieldDrawer({ root, titleId, title, crumb, fields, rows, questio
   const { t } = useI18n();
   const visible = useVisible();
   const [tall, setTall] = useState(false);
-  const full = tall || (wide && visible.under > KEYBOARD);
+  const full = tall || (visible.keyboard && (wide || visible.height < LOW));
   const max = full ? visible.height - TOP : Math.round(visible.height / 2);
   // The page's height follows the drawer's; nearly the whole height, the page behind keeps the one it had.
   useLayoutEffect(() => {
@@ -52,7 +51,7 @@ export function FieldDrawer({ root, titleId, title, crumb, fields, rows, questio
     };
   }, []);
   // An input focused as the keyboard comes is kept in view in what is left of the drawer.
-  const keyboard = visible.under > KEYBOARD;
+  const { keyboard } = visible;
   useEffect(() => {
     const at = document.activeElement;
     if (keyboard && at instanceof HTMLElement && root.current?.contains(at) && at !== root.current) at.scrollIntoView?.({ block: "nearest" });

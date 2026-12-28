@@ -2,7 +2,7 @@
 // found, its details and its history, as tabs. From 821 px it stands beside the stage; on a phone it lies over it, with
 // the bar still there. It is closed at first; what the person opens or closes beside the page is remembered (model/drawer.ts),
 // and what the editor opens for them (a problem's field, a region clicked) isn't.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import { useSessionInfo } from "../app.js";
 import { Icon } from "../components/icons.js";
@@ -29,7 +29,8 @@ export interface DrawerState {
   uncover: () => void;
 }
 
-export function useDrawer(): DrawerState {
+/** The drawer's state; `element` is the drawer itself. */
+export function useDrawer(element: RefObject<HTMLElement | null>): DrawerState {
   const user = useSessionInfo()?.user.id ?? null;
   const beside = useMediaQuery(DRAWER_BESIDE);
   const [state, setState] = useState<DrawerChoice>(() => readDrawer(user));
@@ -42,6 +43,15 @@ export function useDrawer(): DrawerState {
     readFor.current = user;
     setState(readDrawer(user));
   }, [user]);
+  // The phone turned, or the window went over the breakpoint: a drawer the person is writing in stays open.
+  const [was, setWas] = useState(beside);
+  if (was !== beside) {
+    setWas(beside);
+    if ((was ? state.open : over) && element.current?.contains(document.activeElement)) {
+      if (beside) setState((now) => ({ ...now, open: true }));
+      else setOver(true);
+    }
+  }
   const open = beside ? state.open : over;
   const latest = useRef({ state, open });
   latest.current = { state, open };
