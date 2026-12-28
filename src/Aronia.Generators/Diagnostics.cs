@@ -69,7 +69,7 @@ internal static class Diagnostics
 
     public static readonly DiagnosticDescriptor NoDefault = new(
         "ARN0012", "Field has no representable default",
-        "The property '{0}' is optional but has no default the manifest can record: mark it 'required', make it nullable, or give it a constant initializer",
+        "The property '{0}' is optional but has no default the manifest can record: {1}",
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor ConstraintKind = new(
