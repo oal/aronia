@@ -86,10 +86,10 @@ export function EntryPanel({ entry, target, statuses, others }: { entry: Entry["
               </dd>
             </div>
           ) : null}
-          {entry.url ? (
+          {entry.address ? (
             <div>
               <dt>{t("editor.url")}</dt>
-              <dd className="mono">{entry.url}</dd>
+              <dd className="mono">{entry.address}</dd>
             </div>
           ) : null}
         </dl>

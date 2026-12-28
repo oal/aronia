@@ -301,7 +301,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-tile-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.url })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.address ?? null })}
                   >
                     <AssetThumb file={entry.asset ?? null} alt="" width={256} />
                     <span className="picker-tile-title">{name}</span>
@@ -326,7 +326,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status, url: entry.url })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status, url: entry.address ?? null })}
                   >
                     <span className="picker-title">{entry.title ?? t("entry.untitled")}</span>
                     <span className="picker-meta">

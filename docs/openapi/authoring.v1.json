@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:e6164289fa2d5891433de079b780e4adc03daf4b4e30090f55e0253a595946fe"
+    "x-aronia-catalog-hash": "sha256:35a068907518f5a25f13a6d4aa90dcc5c9662a610ce82c2a47baf012e1ee451c"
   },
   "servers": [
     {
@@ -22562,6 +22562,12 @@
                           "null"
                         ]
                       },
+                      "address": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "alternates": {
                         "type": "object",
                         "additionalProperties": {
@@ -23422,6 +23428,12 @@
                         ]
                       },
                       "url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "address": {
                         "type": [
                           "string",
                           "null"
@@ -25537,6 +25549,12 @@
                       "null"
                     ]
                   },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -26412,6 +26430,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -27345,6 +27369,12 @@
                       "null"
                     ]
                   },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -28153,6 +28183,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -29118,6 +29154,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -30194,6 +30236,12 @@
                     "by"
                   ]
                 },
+                "address": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "scheduledAt": {
                   "type": [
                     "string",
@@ -30503,6 +30551,12 @@
                 ]
               },
               "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
                 "type": [
                   "string",
                   "null"
@@ -31007,6 +31061,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -31912,6 +31972,12 @@
                       "null"
                     ]
                   },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -32777,6 +32843,12 @@
                       "null"
                     ]
                   },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "alternates": {
                     "type": "object",
                     "additionalProperties": {
@@ -33615,6 +33687,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -34468,6 +34546,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -35410,6 +35494,12 @@
                         "by"
                       ]
                     },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "scheduledAt": {
                       "type": [
                         "string",
@@ -35778,6 +35868,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -36626,6 +36722,12 @@
                   "null"
                 ]
               },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "alternates": {
                 "type": "object",
                 "additionalProperties": {
@@ -36923,6 +37025,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -37854,6 +37962,12 @@
                     ]
                   },
                   "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
                     "type": [
                       "string",
                       "null"
@@ -39335,6 +39449,12 @@
                       "required": [
                         "at",
                         "by"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     },
                     "scheduledAt": {
@@ -42609,6 +42729,12 @@
                             "by"
                           ]
                         },
+                        "address": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "scheduledAt": {
                           "type": [
                             "string",
@@ -43014,6 +43140,12 @@
                         },
                         "lastEdit": {
                           "$ref": "#/components/schemas/RedirectsCheckResult/properties/steps/items/properties/redirect/properties/entry/properties/lastEdit"
+                        },
+                        "address": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "scheduledAt": {
                           "type": [
@@ -43426,6 +43558,12 @@
                       "required": [
                         "at",
                         "by"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     },
                     "scheduledAt": {

@@ -28,3 +28,10 @@ export function usesByEntry<T extends UsedBy>(rows: readonly T[], locale: string
   }
   return chosen;
 }
+
+/** The address a where-used row gives the entry that refers: the layer's, else its reference's where the summary's locale has none at all, or null. */
+export function addressOf(row: { from: { sys: { url?: string | null } }; summary?: { url?: string | null; address?: string | null } | null }): string | null {
+  // Published in the summary's locale and without an address: the layer takes it down.
+  if (row.summary?.url && !row.summary.address) return null;
+  return row.summary?.address ?? row.from.sys.url ?? null;
+}

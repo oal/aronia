@@ -124,7 +124,7 @@ export async function searchEntryLinks(api: AuthoringClient, scope: EntryLinkSco
             options,
           )
         ).items;
-  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.url ?? null, layer: entry.layer ?? null, status: entry.status }));
+  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.address ?? null, layer: entry.layer ?? null, status: entry.status }));
 }
 
 /**

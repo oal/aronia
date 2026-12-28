@@ -3,17 +3,19 @@
 // tab's layer (entries.search, drafts included), changesets by their title, people for those who manage them, the admin's
 // sections, the entries this person opened last in this browser, each in the layer it was opened in (model/recent.ts),
 // New … and Ask the assistant. A pasted address or path (`/about`, `https://www.example.com/about`) offers to open the page
-// published there: the core resolves it, entries.get takes a path or URL wherever it takes an entry. It is a combobox over
+// there: the published one (entries.get takes a path or URL wherever it takes an entry), else the one a preview of the tab's layer has. It is a combobox over
 // a listbox (WAI-ARIA): arrows move the active option, Enter takes it, Escape clears it and then gives the focus back to
 // where it was. The shortcut is Cmd-K on a Mac and Ctrl-K elsewhere.
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { isAroniaError } from "@aronia-cms/client";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button as AriaButton } from "react-aria-components";
 import { describeProblem } from "../api.js";
-import { mayRun, showsPeople, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
-import { siteLabelOf } from "../model/site.js";
+import { mayRun, showsPeople, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn } from "../app.js";
+import { placeOf, siteLabelOf } from "../model/site.js";
+import { tokenInput } from "../editor/preview/frame.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { creationTarget, type CreationPlace, type CreationSite } from "../model/create.js";
@@ -353,7 +355,7 @@ function Results({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api } = useApp();
+  const { api, resolvePreview } = useApp();
   const access = useAccess();
   const navigate = useNavigate();
   const { model } = useContentModel();
@@ -416,6 +418,19 @@ function Results({
     [navigate, onClose, changeset, toSharedDraft],
   );
 
+  const language = useUiLanguage();
+  // A page of the tab's layer that isn't published (at that address): the core resolves the address as a preview of the layer does.
+  const mayPreview = mayRun(access.data, "preview.createToken");
+  const findUnpublished = useCallback(
+    async (address: string) => {
+      const known = sites.find((s) => s.id === site);
+      const at = address.startsWith("/") ? (known ? { site: known, path: address.replace(/[?#].*$/, ""), locale: null } : null) : placeOf(sites, address);
+      if (!mayPreview || at === null) return null;
+      const token = await api.call("preview.createToken", tokenInput(at.site.id, changeset, "layer", language)).catch(() => null);
+      return !token?.secret ? null : resolvePreview(at.site.id, at.path, token.secret, at.site.urlStrategy === "hostPerLocale" ? (at.locale ?? at.site.defaultLocale ?? null) : null);
+    },
+    [api, resolvePreview, mayPreview, sites, site, changeset, language],
+  );
   const openAddress = useCallback(async () => {
     setRefused(null);
     setOpening(trimmed);
@@ -425,11 +440,14 @@ function Results({
       const found = await api.call("entries.get", { entry, ...(changeset ? { changeset } : {}) });
       if (words.current === trimmed) openEntry(found.id, null);
     } catch (error) {
+      const drafted = isAroniaError(error, "not_found") ? await findUnpublished(trimmed) : null;
+      if (words.current !== trimmed) return;
+      if (drafted !== null) return openEntry(drafted.entry, drafted.locale);
       setRefused({ words: trimmed, message: describeProblem(error, i18n).message });
     } finally {
       setOpening((now) => (now === trimmed ? null : now));
     }
-  }, [api, trimmed, site, changeset, openEntry, i18n]);
+  }, [api, trimmed, site, changeset, openEntry, findUnpublished, i18n]);
 
   const options: Option[] = [];
   const matches = (label: string) => trimmed.length === 0 || address || label.toLowerCase().includes(trimmed.toLowerCase());
@@ -446,7 +464,7 @@ function Results({
         group: model?.types.get(entry.type)?.tree ? "pages" : "results",
         label: entry.title ?? t("entry.untitled"),
         icon: "content",
-        description: [type, where, t(`status.${entry.status}` as PlainKey), entry.url].filter(Boolean).join(", "),
+        description: [type, where, t(`status.${entry.status}` as PlainKey), entry.address].filter(Boolean).join(", "),
         detail: (
           <>
             <span className="chip">{type}</span>
@@ -457,7 +475,7 @@ function Results({
               </span>
             ) : null}
             <EntryStatusBadge status={entry.status} />
-            {entry.url ? <span className="mono muted palette-path">{entry.url}</span> : null}
+            {entry.address ? <span className="mono muted palette-path">{entry.address}</span> : null}
           </>
         ),
         run: () => openEntry(entry.id, hit.matchedLocale ?? entry.locale),

@@ -231,6 +231,27 @@ describe("global search", () => {
     expect(screen.getByTestId("palette")).toBeTruthy();
   });
 
+  it("opens a page of the tab's layer that was never published, by the address its preview has", async () => {
+    const h = host((call) => {
+      const path = decodeURIComponent(pathOf(call));
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "preview.createToken"] }) };
+      if (path === `${BASE}/entries/main:/news/first` || path === `${BASE}/entries/main:/nothing`) return problem(404, "not_found", "entry", "No page is published there.", "Check the address.");
+      if (path === `${BASE}/preview-tokens`) return { status: 201, body: { token: { id: "t1", expiresAt: "2099-12-01T10:15:00Z" }, secret: "arp_abcdefghijklmnop" } };
+      if (path === "/api/query/v1/sites/main/resolve" && url(call).searchParams.get("path") === "/news/first") return { status: 200, body: { kind: "entry", entry: { id: STORY, locale: "en" }, route: { locale: "en" } } };
+      return undefined;
+    });
+    const { router } = renderAt("/admin/", h);
+    await frame();
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "/nothing" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect((await within(palette).findByTestId("palette-failure")).textContent).toBe("No page is published there.");
+    fireEvent.change(input, { target: { value: "/news/first" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(router.state.location.pathname).toContain(`/entries/${STORY}`));
+    expect(h.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`)!.body).toMatchObject({ site: "main", shared: true });
+  });
+
   it("keeps recent entries per user, each with the layer it was opened in", () => {
     rememberRecent("ola@example.com", { id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null });
     rememberRecent("ola@example.com", { id: STORY, title: "A story", type: "page", locale: null, changeset: CS });

@@ -185,7 +185,7 @@
 #      chosen words and for the next ones, a link that stays on its words through edits and undo, a paragraph split and
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
-#      asked for with the page still on the stage and in Today. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
+#      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
 #  30. A first week (scripts/admin-shots.mjs weekFlow): a writer who may not publish and her editor, from their invitations. The
 #      button after the passkey opens the admin; + under the page articles are listed at makes an article; Check for problems
 #      names what is missing; approval asked for, sent back on a phone, found in Today, asked for again; published with a link

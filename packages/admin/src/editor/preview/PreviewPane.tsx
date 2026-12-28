@@ -26,10 +26,10 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { Button, EmptyState } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
-import { usesByEntry } from "../../model/uses.js";
+import { addressOf, usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
+import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { useMediaQuery } from "./layout.js";
 import { ViewMenu, type ViewMenuProps } from "./ViewMenu.js";
@@ -49,7 +49,7 @@ export interface PreviewPaneProps {
   model: FormModel;
   /** The entry's type has a page of its own. */
   routed: boolean;
-  /** The entry's address in the form's locale (`sys.url`), or null. */
+  /** The entry's address in the form's layer and locale (`sys.address`), published or not, or null. */
   url: string | null;
   title: string;
   /** A region was clicked in the preview. */
@@ -129,9 +129,8 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
     // The layer's references (the core leaves out other changesets'); a page with an address in it, once: its row in
     // the form's locale, else its invariant row, else its first (a row comes back per referring locale, and another
     // locale's address opens that locale's page, so it is only the last resort).
-    const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
-    const chosen = usesByEntry(uses.data?.items ?? [], locale, (item) => !!urlOf(item));
-    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.url ? item.summary.locale : null, site: item.summary?.site ?? null }));
+    const chosen = usesByEntry(uses.data?.items ?? [], locale, (item) => addressOf(item) !== null);
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(addressOf(item)!), locale: item.summary?.address ? item.summary.locale : null, site: item.summary?.site ?? null }));
   }, [uses.data, locale, t]);
   return { uses, pages };
 }
@@ -162,21 +161,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     setCarried(!routed && showingNow !== null ? showingNow : null);
   }
 
-  // The entry's own page: its published address, else (a page not yet published) its place in the layer's tree.
-  const treeUrl = useQuery({
-    queryKey: ["preview-tree-url", site, target.entry, target.locale, changeset],
-    enabled: routed && url === null,
-    retry: false,
-    queryFn: async () => {
-      try {
-        const tree = await api.call("sites.tree", { site, root: target.entry, depth: 0, changeset, locale: target.locale, limit: 1 });
-        return tree.items.find((item) => item.id === target.entry)?.url ?? null;
-      } catch {
-        return null;
-      }
-    },
-  });
-  const own = routed ? (url ?? treeUrl.data ?? null) : null;
+  const own = routed ? url : null;
   // The pages on the pane's site (a shared entry's pages on other sites preview on theirs).
   const { uses, pages: allPages } = usePreviewPages(target, usesLocale, !routed);
   const pages = useMemo(() => allPages.filter((p) => p.site === null || p.site === site), [allPages, site]);
@@ -197,9 +182,12 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     if (!routed && only !== null && chosen === null && carried === null && !listing) setChosen(only);
   }, [routed, only, chosen, carried, listing]);
 
+  // The entry's address changed (its slug, a section above it): its page loads there, and goes to where the person had it.
+  const at = useRef<{ target: string; own: string | null; moved: boolean; scroll: ScrollPosition | null }>({ target: targetKey, own, moved: false, scroll: null });
+  if (at.current.target !== targetKey) at.current = { target: targetKey, own, moved: false, scroll: null };
+  else if (at.current.own !== own) at.current = { ...at.current, moved: at.current.own !== null && own !== null && chosen === null, own };
+
   const start = chosen ?? (own !== null ? sitePath(own) : null) ?? carried;
-  // The entry's page isn't known yet (its place in the layer's tree is being read).
-  const startPending = start === null && routed && url === null && treeUrl.isPending;
   const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
   const homeRef = useRef<() => void>(() => undefined);
   const frame = usePreviewFrame({
@@ -209,14 +197,21 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     changeset,
     linkLocale,
     start,
-    startPending,
     onFocus,
     onFollow: (place) => {
       setAway(null);
       onFollow?.(place, homeRef.current);
     },
     onNowhere: setAway,
+    onScroll: (scroll) => {
+      at.current.scroll = scroll;
+    },
     onShowing: (path, own) => {
+      // Asks the page to say where the person scrolls it.
+      channel.outline(null);
+      if (own && at.current.moved && at.current.scroll !== null) channel.scrollTo(at.current.scroll);
+      else if (!own) at.current.scroll = null;
+      at.current.moved = false;
       setShowingNow(path);
       onShown?.(!own && showingNow !== null && !samePath(path, showingNow));
     },
@@ -254,11 +249,11 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
         <Unreachable onRetry={() => void token.refetch()} onFields={onFields} />
       </div>
     );
-  } else if (routed && own === null && chosen === null && !treeUrl.isPending) {
+  } else if (routed && own === null && chosen === null) {
     body = (
       <div className="preview-state" data-testid="preview-no-address">
-        <EmptyState icon="preview" title={t("preview.noAddress.title")}>
-          <p>{t("preview.noAddress.text")}</p>
+        <EmptyState icon="preview" title={t(changeset === null ? "preview.noAddress.title" : "preview.noAddress.changeset.title")}>
+          <p>{t(changeset === null ? "preview.noAddress.text" : "preview.noAddress.changeset.text")}</p>
           <div className="buttons">
             {onFields ? (
               <Button variant="primary" onPress={onFields}>

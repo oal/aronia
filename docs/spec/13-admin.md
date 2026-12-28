@@ -405,8 +405,8 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 ### Saving
 
 - **Autosave.** A change is written about a second after typing stops, and at once when the person leaves the field, goes elsewhere or
-  hides the tab. Each write is `entries.update` with only the paths that changed, never `replacePart`, the draft revision the form last saw, and
-  an idempotency key, so a retry after a lost answer writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
+  hides the tab. Each write has only the paths that changed, the draft revision the form last saw and
+  an idempotency key, so a retry writes once. A save that didn't arrive is tried again every 30 seconds while the tab is visible, and when the
   connection comes back. The bar says Saving, Saved or Not saved, and a note says when there is no connection. Leaving with something unsaved asks first.
 - **Concurrent changes.** Every unsent change remembers the value it was based on. Whenever the form takes a newer draft, the change is kept
   if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. So nobody's save is overwritten unseen, and
@@ -415,13 +415,12 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 - **A refused change is held.** When a write is refused, the draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
   are held in their fields with the core's reason, and the rest is sent. A refusal that names none (a closed changeset, a blocking lease, a missing permission) holds them all. The person tries a held
   change again, changes it or discards it.
-- **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note. Autosave's own history is the core's
-  ([03](03-content-model.md#history)).
+- **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. There is no undo across the form. Anything larger is History.
 - **Discard** removes the draft in the current layer (`drafts.discard`), for one language or every part, after a dry run that says what is lost.
   The history keeps it.
 - **A write of another kind** (a restore, a resolved marker) waits for what was typed to be written, and takes what is typed meanwhile
-  with it.
+  with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
 **Deciding between two texts.** Two texts wait for a choice when someone else saved over what the person typed, or when a publish changed a
 field under the draft in a changeset (a conflict marker).
@@ -690,8 +689,8 @@ The library is **Media** under Also on the site (`/admin/assets`).
   person didn't see.
 - **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to. A use's own
-  text field comes first, and the line says so.
+- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to,
+  and is part of the form's saving. A use's own text field comes first.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets

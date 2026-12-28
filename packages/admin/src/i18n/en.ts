@@ -481,6 +481,8 @@ export const en = {
   "preview.tryAgain": "Try again",
   "preview.noAddress.title": "This page has no address yet",
   "preview.noAddress.text": "It gets one when it has a place in the site and an address name. Meanwhile you can preview the front page.",
+  "preview.noAddress.changeset.title": "This page has no address in this changeset",
+  "preview.noAddress.changeset.text": "It needs an address name and a place in the site here. A page that is only in the shared draft, or that the changeset takes down, has none. Meanwhile you can preview the front page.",
   "preview.closed.title": "{title} is closed",
   "preview.closed.text": "A published or abandoned changeset has no preview. Go back to the shared draft to see the site with the shared drafts.",
   "preview.frontPage": "Preview the front page",

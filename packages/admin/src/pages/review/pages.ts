@@ -7,7 +7,7 @@ import { useApp, usePreviewTemplates, useSite } from "../../app.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { previewOrigin, samePath, sitePath } from "../../editor/preview/link.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { usesByEntry } from "../../model/uses.js";
+import { addressOf, usesByEntry } from "../../model/uses.js";
 import { publishedPlace, useChangesetComparison, type PublishedPlace } from "../compare/published.js";
 import type { CompareSearch } from "../compare/search.js";
 import type { ReviewRow } from "./entries.js";
@@ -94,16 +94,18 @@ export function useReviewPages({ id, row, published, search, enabled }: { id: st
       out.push({ key: "own", label: own.after ?? own.before ?? "/", via: null, before: own.before, after: own.after, site: own.site, locale: own.locale });
     }
     const items = uses.data?.items ?? [];
-    const urlOf = (item: (typeof items)[number]) => item.summary?.url ?? item.from.sys.url ?? null;
+    const beforeOf = (item: (typeof items)[number]) => item.summary?.url ?? item.from.sys.url ?? null;
+    // Where the changeset has it; a published one's pages are where the site has them.
+    const afterOf = (item: (typeof items)[number]) => (published ? beforeOf(item) : addressOf(item));
     const all = usesByEntry(items, placeLocale);
-    const withPage = usesByEntry(items, placeLocale, (item) => !!urlOf(item));
+    const withPage = usesByEntry(items, placeLocale, (item) => (afterOf(item) ?? beforeOf(item)) !== null);
     for (const item of withPage.values()) {
       if (item.from.id === selected) continue;
-      const path = sitePath(urlOf(item)!);
-      out.push({ key: `use:${item.from.id}`, label: path, via: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), before: path, after: path, site: item.summary?.site ?? null, locale: item.summary?.locale ?? null });
+      const [before, after] = [beforeOf(item), afterOf(item)].map((url) => (url === null ? null : sitePath(url))) as [string | null, string | null];
+      out.push({ key: `use:${item.from.id}`, label: (after ?? before)!, via: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), before, after, site: item.summary?.site ?? null, locale: item.summary?.locale ?? null });
     }
     return { direct: out, withoutPage: [...all.keys()].filter((key) => !withPage.has(key) && key !== selected).length };
-  }, [own, uses.data, placeLocale, selected, t]);
+  }, [own, uses.data, placeLocale, selected, published, t]);
   // Neither a page nor a use with one: the published page the core names for it, asked only then.
   const asksShownOn = enabled && selected !== null && read && direct.length === 0;
   const comparison = useChangesetComparison(id, asksShownOn);

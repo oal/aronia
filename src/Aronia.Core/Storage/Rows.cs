@@ -357,6 +357,9 @@ public sealed record ReferencePageRow(ReferenceRow Reference, long Id);
 /// <summary>A published document's place: a site (null for a shared entry) and a locale.</summary>
 public sealed record DocumentKey(string? SiteId, string Locale);
 
+/// <summary>A page's full path in a site and locale: published, and in the layer asked about (null where it has none).</summary>
+public sealed record PageAddressRow(Guid EntryId, string SiteId, string Locale, string? Published, string? InLayer);
+
 /// <summary>The title and URL a published document carries, to tell when a publish changes what reference stubs show.</summary>
 public sealed record DocumentStub(string? SiteId, string Locale, string? Title, string? Url);
 

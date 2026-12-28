@@ -1696,11 +1696,36 @@ internal sealed partial class PostgresContentStore
         $"SELECT DISTINCT ON (site_id, locale, entry_id) {DraftRouteColumns} FROM {DraftRoutesOf("$2")} WHERE layer_id = ANY($1) AND kind = 'canonical' " +
         "ORDER BY site_id, locale, entry_id, array_position($1, layer_id), derived_from IS NOT NULL";
 
+    /// <summary>
+    /// <see cref="IContentStore.GetPageAddressesAsync"/>: what <see cref="RouteSql.Effective"/> reads of a stack of one layer, for some entries and beside
+    /// their published paths. Grouped, not joined: each table is read by entry, once, whatever the statistics say (see <see cref="DraftRoutesOf"/>).
+    /// Its sources: 0 the published path, 1 a document in the layer, 2 the draft route there.
+    /// </summary>
+    internal static readonly string PageAddressesSql = $"""
+        SELECT entry_id, site_id, locale, max(path) FILTER (WHERE source = 0),
+               CASE max(source) WHEN 2 THEN nullif(max(path) FILTER (WHERE source = 2), '') WHEN 0 THEN max(path) END
+        FROM (
+            SELECT r.entry_id, r.site_id, r.locale, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END AS path, 0 AS source
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id WHERE r.entry_id = ANY($2) AND r.kind = 'canonical'
+            UNION ALL
+            SELECT * FROM (SELECT DISTINCT ON (site_id, locale, entry_id) entry_id, site_id, locale, path, 2 FROM {DraftRoutesOf("$2")}
+                           WHERE layer_id = $1 AND kind = 'canonical' ORDER BY site_id, locale, entry_id, derived_from IS NOT NULL) d
+            UNION ALL
+            SELECT x.entry_id, x.site_id, x.locale, NULL, 1 FROM draft_documents x WHERE x.entry_id = ANY($2) AND x.layer_id = $1 AND x.site_id IS NOT NULL
+        ) p
+        GROUP BY entry_id, site_id, locale
+        ORDER BY entry_id, site_id, locale
+        """;
+
     internal static readonly string DeleteDerivedDraftRoutesSql = DeleteDraftRoutesOf("$4", "layer_id = $1 AND site_id = $2 AND locale = $3 AND derived_from IS NOT NULL");
 
     /// <summary>An entry's draft routes in a layer but a mount at it, while the drafts they were projected from are the newest.</summary>
     internal static readonly string DeleteProjectedDraftRoutesSql = DeleteDraftRoutesOf("ARRAY[$2::uuid]",
         "layer_id = $1 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)");
+
+    public async ValueTask<IReadOnlyList<PageAddressRow>> GetPageAddressesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(PageAddressesSql,
+            r => new PageAddressRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetText(3), r.GetText(4)), ct, Sql.Uuid(layerId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 ? [] : await ListAsync(

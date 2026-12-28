@@ -50,7 +50,7 @@ function useTitle(value: JsonValue | undefined): EntryTitle | null {
     staleTime: 60_000,
     queryFn: async () => {
       const entry = await api.call("entries.get", { entry: ref!.id, ...(localized ? { locale: ctx.locale } : {}), changeset: ctx.changeset });
-      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type, url: entry.sys.url });
+      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type, url: entry.sys.address ?? null });
       return entry.sys.title;
     },
   });
@@ -458,7 +458,7 @@ export function AssetEditor(p: FieldEditorProps) {
       return;
     }
     const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: ctx.changeset });
-    ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.url });
+    ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.address ?? null });
     // The field may have changed while an answered file's entry was made: the newer value stays.
     if (pickedSite === null || latest.current === was) {
       p.onChange({ id: entry.entry.id, type: target.type });

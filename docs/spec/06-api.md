@@ -430,6 +430,9 @@ version: the version's part, with the other part as it was published at the time
 later); `sys.version` is the version read and `sys.status` is `published` only when that is what is published now.
 Every write refuses a version ref (`badRef`).
 
+`sys.address` is the entry's path in the layer read, published or not: where a preview of that layer alone has the page, by the same draft routes.
+It is null when the page has none there, and an entry summary's `address` is the same; `sys.url` stays the published path.
+
 For an actor with a limited grant ([09](09-security.md#grant-limits-m21), M21-B), `entries.get` adds `sys.rights`
 (`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
 actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
