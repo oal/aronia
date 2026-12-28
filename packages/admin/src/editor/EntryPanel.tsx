@@ -1,9 +1,10 @@
-// The drawer's Details tab: the entry's languages and their status, who has it open, its last edit, and its address.
+// The drawer's Details tab: the entry's languages and their status, who has it open, its last edit, when it comes off the site, and its address.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useAdminClient, useApp } from "../app.js";
 import { EntryStatusBadge, RelativeTime } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import { endTimes } from "../model/publishUntil.js";
 import { actorName } from "../model/review.js";
 import { holderName, type Lease } from "./lease.js";
 import type { LocaleStatus } from "./locales.js";
@@ -14,6 +15,8 @@ export function EntryPanel({ entry, target, statuses, others }: { entry: Entry["
   const { t } = i18n;
   const { api } = useApp();
   const adminClient = useAdminClient();
+  const ends = endTimes(entry, target.locale);
+  const failed = entry.publishUntilFailed;
   const present = statuses.filter((s) => s.status !== null);
   const events = useQuery({
     queryKey: ["editor-last-edit", target.entry, entry.revision],
@@ -83,6 +86,18 @@ export function EntryPanel({ entry, target, statuses, others }: { entry: Entry["
               <dt>{t("editor.published")}</dt>
               <dd>
                 <RelativeTime value={entry.publishedAt} />
+              </dd>
+            </div>
+          ) : null}
+          {ends.length > 0 ? (
+            <div data-testid="publish-until">
+              <dt>{t("publishUntil.label")}</dt>
+              <dd>
+                {ends.map((end) => (
+                  <p key={end.locale ?? ""}>{end.locale === null ? i18n.dateTime(end.at) : t("publishUntil.locale", { language: i18n.languageName(end.locale), when: i18n.dateTime(end.at) })}</p>
+                ))}
+                {entry.publishUntilChanged ? <p className="muted">{t("publishUntil.inChangeset")}</p> : null}
+                {failed ? <p className="publish-until-failed">{t("publishUntil.failed", { problem: String(failed["detail"] ?? failed["title"] ?? t("publishUntil.failed.unknown")) })}</p> : null}
               </dd>
             </div>
           ) : null}

@@ -19,6 +19,7 @@ import { refreshAfterChange } from "../components/refresh.js";
 import { Button, CheckboxField, Notice, RelativeTime, TextAreaField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { endTimes } from "../model/publishUntil.js";
 import { actorWithClient } from "../model/review.js";
 import { writes, type Rights } from "../model/rights.js";
 import { siteAddress } from "../model/site.js";
@@ -26,7 +27,7 @@ import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
-import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Need, type Part } from "./publish/checks.js";
+import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Need, type Part, type Until } from "./publish/checks.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
@@ -678,7 +679,7 @@ function PublishRow({
           ) : null}
         </p>
         {part?.nothing ? <p data-testid="publish-nothing">{t("publish.entry.nothing", { title })}</p> : null}
-        {part?.publishes ? <Facts publishes={part.publishes} model={model} type={type} /> : null}
+        {part?.publishes ? <Facts publishes={part.publishes} until={part.publishes.until ?? edit} model={model} type={type} /> : null}
       </div>
       {isTicked && part === undefined && isChecking ? <Loading label={t("publish.checking")} /> : null}
       {isStopped ? (
@@ -776,8 +777,8 @@ function NeedText({ need, model, showsLanguage }: { need: Need & { title: string
   );
 }
 
-/** What a dry run says publishing does: the languages, the fields that change and the address. */
-function Facts({ publishes, model, type }: { publishes: NonNullable<Part["publishes"]>; model: FormModel; type: string }) {
+/** What a dry run says publishing does: the languages, the fields that change, the address and when it comes off the site again. */
+function Facts({ publishes, until, model, type }: { publishes: NonNullable<Part["publishes"]>; until: Until | Edit | undefined; model: FormModel; type: string }) {
   const i18n = useI18n();
   const { t } = i18n;
   const def = model.types.get(type);
@@ -790,6 +791,7 @@ function Facts({ publishes, model, type }: { publishes: NonNullable<Part["publis
   const locales = parts.flatMap((p) => (p.locale ? [i18n.languageName(p.locale)] : []));
   const invariant = parts.some((p) => p.locale === null) && def?.localized === true;
   const routes = publishes.published.routes;
+  const ends = endTimes(until, until?.locale);
   return (
     <dl className="publish-facts" data-testid="publish-facts">
       {locales.length > 0 || invariant ? (
@@ -804,6 +806,12 @@ function Facts({ publishes, model, type }: { publishes: NonNullable<Part["publis
         <>
           <dt>{t("publish.entry.address")}</dt>
           <dd className="mono">{routes.map((r) => r.path).join(", ")}</dd>
+        </>
+      ) : null}
+      {ends.length > 0 ? (
+        <>
+          <dt>{t("publishUntil.label")}</dt>
+          <dd data-testid="publish-until">{i18n.list(ends.map((end) => (end.locale === null ? i18n.dateTime(end.at) : t("publishUntil.locale", { language: i18n.languageName(end.locale), when: i18n.dateTime(end.at) }))))}</dd>
         </>
       ) : null}
     </dl>

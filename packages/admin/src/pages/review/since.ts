@@ -21,7 +21,7 @@ export function sinceDiff(entry: EntryDiff): EntryDiff {
   const { since } = entry;
   if (!since?.read) return entry;
   const conflicts = (locale: string | null) => entry.parts.find((p) => p.locale === locale)?.conflicts ?? [];
-  return { ...entry, created: false, parts: since.parts.map((p) => ({ locale: p.locale, changes: p.changes, conflicts: conflicts(p.locale) })), changes: since.around ? entry.changes : [], visibility: since.around ? (entry.visibility ?? null) : null };
+  return { ...entry, created: false, parts: since.parts.map((p) => ({ locale: p.locale, changes: p.changes, conflicts: conflicts(p.locale) })), changes: since.around ? entry.changes : [], visibility: since.around ? (entry.visibility ?? null) : null, publishUntil: since.around ? (entry.publishUntil ?? null) : null };
 }
 
 const inside = (path: string, outer: string) => path === outer || (path.startsWith(outer) && /^[.[#]/.test(path.slice(outer.length)));

@@ -38,11 +38,13 @@ interface Props {
   tab: Tab;
   check: "idle" | "running" | "none" | "found" | "entry";
   others?: boolean;
+  /** It comes off the site at a time: it will, or couldn't. */
+  ends?: "later" | "failed";
 }
 
 const claude: Lease = { locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) } as Lease;
 
-function Inspector({ tab: initial, check: state, others = false }: Props) {
+function Inspector({ tab: initial, check: state, others = false, ends }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
@@ -68,7 +70,7 @@ function Inspector({ tab: initial, check: state, others = false }: Props) {
             </div>
             <div className="inspector-panel" {...panel("details")}>
               <EntryPanel
-                entry={session.sys}
+                entry={ends === undefined ? session.sys : { ...session.sys, publishUntilEntry: "2027-05-01T16:00:00Z", ...(ends === "later" ? { publishUntilLocale: "2027-04-25T16:00:00Z", publishUntilChanged: true } : { publishUntilFailed: { title: "The entry is still used", detail: "Spring opening hours needs this entry." } }) }}
                 target={target}
                 statuses={[
                   { locale: "en", status: "changed" },
@@ -115,3 +117,9 @@ export const EntryWideProblem: Story = { args: { check: "entry" } };
 
 /** Details: the variants, who has it open, the last edit, when it was published, its address. */
 export const Details: Story = { args: { tab: "details", check: "idle", others: true } };
+
+/** It comes off the site at a time, sooner in English than as a whole, as this changeset has it. */
+export const EndTime: Story = { args: { tab: "details", check: "idle", ends: "later" } };
+
+/** Its time came and it couldn't be taken down, so it is still published. */
+export const EndTimeRefused: Story = { args: { tab: "details", check: "idle", ends: "failed" } };

@@ -484,9 +484,9 @@ problems show on their fields as they come back.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **Publish until** is beside Publish: the entry's end time (or chosen languages') can be set with `publishUntil` on
   `entries.publish` or with `entries.setPublishUntil`, cancelled with null, and recorded in a changeset as its own
-  change. Where an approval is needed, the time is part of what is approved. When the worker is refused at the time, the
-  entry stays live and keeps its time, and the editor shows the problem. `entries.find`
-  lists such entries with `publishUntilFailed`. A page with live pages below it needs each of them to end no later, and the time is refused where the unpublish
+  change, which an approval covers. When the worker is refused at the time, the
+  entry stays live and keeps its time, and Details shows the problem. The publish dialog, Details and a review say the end times.
+  `entries.find` lists refused ones with `publishUntilFailed`. A page with live pages below it needs each of them to end no later, and the time is refused where the unpublish
   would be ([03](03-content-model.md#publish-until)). The scheduled changeset's time and the entry's end time follow the
   same timeline.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
