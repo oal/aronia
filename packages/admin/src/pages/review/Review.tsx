@@ -34,7 +34,7 @@ import { relayScroll, type CompareSide } from "../compare/scroll.js";
 import type { CompareDevice, CompareSearch, CompareView } from "../compare/search.js";
 import { useReviewRows, useTicks, type ReviewRow } from "./entries.js";
 import { useReviewPages, type ReviewPage } from "./pages.js";
-import { ReviewActions, type Decision, type PublishedPage, type ReviewDialog } from "./ReviewActions.js";
+import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
 import { ChangeSteps, DisplayItems, DisplayMenu, ReviewStrip, ViewControl, type ChangeStepsProps, type DisplayMenuProps } from "./ReviewBar.js";
 import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
 import { ReviewFrames } from "./ReviewFrames.js";
@@ -290,8 +290,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   // The page on the site, of the entry on the stage, once this person published it here.
-  const [went, setWent] = useState<readonly PublishedPage[]>([]);
-  const own = went.find((p) => p.entry === selected) ?? went[0];
+  const own = decision.live.find((p) => p.entry === selected) ?? decision.live[0];
   const seen = view.state === "published" && own ? siteAddress(sites, own) : null;
   const [removing, setRemoving] = useState<Held | null>(null);
   const [takingOut, setTakingOut] = useState<Held | null>(null);
@@ -406,7 +405,6 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           busy={busy}
           previewable={previewable}
           unticked={rows.filter((r) => !ticked.has(r.id)).map((r) => r.name)}
-          onPublished={setWent}
           dialog={dialog}
           onDialog={setDialog}
           removing={removing}

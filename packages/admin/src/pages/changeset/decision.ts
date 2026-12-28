@@ -99,6 +99,14 @@ export function takeIntent(user: string | null, changeset: string, nonce: string
   return { changeset, nonce, contentHash: kept["contentHash"], comment: typeof kept["comment"] === "string" ? kept["comment"] : "", at: kept.at };
 }
 
+/** An entry's page on the site. */
+export interface PublishedPage {
+  entry: string;
+  site: string;
+  locale: string;
+  path: string;
+}
+
 export interface DecisionOptions {
   id: string;
   /** The whole diff, once every page is in (Approve waits for it); undefined meanwhile. */
@@ -127,6 +135,8 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   const [rejectComment, setRejectComment] = useState("");
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [said, setSaid] = useState<{ words: string; about: string | null } | null>(null);
+  /** Where the pages this person published here are on the site. Kept here: the review is drawn anew as a published one's. */
+  const [live, setLive] = useState<readonly PublishedPage[]>([]);
   /** What was done. `about`: the content hash it left the changeset at, where doing it changed the content. */
   const setDone = useCallback((words: string | null, about: string | null = null) => setSaid(words === null ? null : { words, about }), []);
   /** The content changed: what was said of the content before goes. */
@@ -215,5 +225,5 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
   const approveReviewed = () => {
     if (reviewedHash !== null && !changedSince) approve.mutate({ contentHash: reviewedHash, note: comment.trim() });
   };
-  return { comment, setComment, rejectComment, setRejectComment, problem, setProblem, done: said?.words ?? null, setDone, outdateDone, reviewedHash, changedSince, confirmReviewed, approve, approveReviewed, reject };
+  return { comment, setComment, rejectComment, setRejectComment, problem, setProblem, done: said?.words ?? null, setDone, outdateDone, live, setLive, reviewedHash, changedSince, confirmReviewed, approve, approveReviewed, reject };
 }

@@ -25,14 +25,6 @@ import { browserZone, formatInZone, formatShortInZone } from "../changeset/zones
 
 export type Decision = ReturnType<typeof useChangesetDecision>;
 
-/** A page this changeset put on the site. */
-export interface PublishedPage {
-  entry: string;
-  site: string;
-  locale: string;
-  path: string;
-}
-
 /** The dialog open over the review. */
 export type ReviewDialog = "publish" | "schedule" | "requestReview" | "approve" | "reject" | "addEntry" | "edit" | "abandon" | null;
 
@@ -49,8 +41,6 @@ export interface ReviewActionsProps {
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
-  /** Told which pages went live, and where they are. */
-  onPublished: (pages: readonly PublishedPage[]) => void;
   dialog: ReviewDialog;
   onDialog: (dialog: ReviewDialog) => void;
   removing: Held | null;
@@ -73,7 +63,7 @@ interface Item extends BarMenuItem {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, onPublished, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -190,8 +180,8 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
       ) : null}
       <DecisionDialog kind={dialog === "approve" || dialog === "reject" ? dialog : null} title={changesetTitle(view, i18n)} decision={decision} busy={busy} unticked={unticked} onClose={close} />
       <PublishChangesetDialog changeset={view.id} isOpen={dialog === "publish"} onOpenChange={(open) => onDialog(open ? "publish" : null)} onPublished={(result) => {
-        onPublished(result.entries.flatMap((e) => e.routes.map((r) => ({ entry: e.entry, ...r }))));
-        said(t("manage.published"));
+        decision.setLive(result.entries.flatMap((e) => e.routes.map((r) => ({ entry: e.entry, ...r }))));
+        said(t("manage.published"), result.changeset.contentHash);
       }} />
       <EditDetailsDialog view={view} isOpen={dialog === "edit"} onClose={close} />
       <RequestReviewDialog view={view} isOpen={dialog === "requestReview"} onClose={close} onDone={() => said(t("manage.reviewRequested"))} />
