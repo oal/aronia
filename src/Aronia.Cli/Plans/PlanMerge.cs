@@ -160,6 +160,50 @@ internal static class PlanMerge
         }
         await images.ScanAsync(steps).ConfigureAwait(false);
 
+        // Every entry or asset a node's references resolve to: a plain id in any spelling, { id }, { $key }
+        // (including an asset's key, "asset:<hash>"), or a $asset value.
+        // The text of a $key, and a step's own key, are names: they never count as an id, even when they look like one.
+        async Task<HashSet<string>> ReferencesInAsync(JsonNode? node)
+        {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<JsonNode?>([node]);
+            while (pending.TryPop(out var current))
+            {
+                switch (current)
+                {
+                    case JsonObject o:
+                        if (o.ContainsKey("$asset"))
+                        {
+                            ids.UnionWith(await images.IdsOfAsync(o).ConfigureAwait(false));
+                        }
+                        else if ((IsText(o["$key"]) || IsText(o["id"])) && Target(o) is { } reference)
+                        {
+                            ids.Add(reference);
+                        }
+                        var isStep = o.ContainsKey("create") || o.ContainsKey("set");
+                        foreach (var (name, child) in o)
+                        {
+                            if (name is not ("$asset" or "$key") && !(isStep && ReferenceEquals(o, node) && name == "key"))
+                            {
+                                pending.Push(child);
+                            }
+                        }
+                        break;
+                    case JsonArray array:
+                        foreach (var child in array)
+                        {
+                            pending.Push(child);
+                        }
+                        break;
+                    case JsonValue scalar when IsText(scalar) && Target(scalar) is { } id:
+                        ids.Add(id);
+                        break;
+                }
+            }
+            return ids;
+            static bool IsText(JsonNode? value) => value is JsonValue v && v.GetValueKind() == JsonValueKind.String;
+        }
+
         var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
@@ -986,9 +1030,9 @@ internal static class PlanMerge
                 if (item is string id)
                 {
                     named.Add(id);
-                    if (creates.TryGetValue(id, out var create) && await MakersOfAsync(create).ConfigureAwait(false) is { Count: > 0 } madeBy)
+                    if (creates.TryGetValue(id, out var create))
                     {
-                        named.UnionWith(madeBy);
+                        named.UnionWith(await ReferencesInAsync(create).ConfigureAwait(false));
                     }
                     continue;
                 }
@@ -1001,17 +1045,13 @@ internal static class PlanMerge
                     named.Add(entry);
                 }
                 // A step that takes an entry away names it, but not for a use of it.
-                foreach (var value in step.Where(p => p.Key is not ("set" or "delete" or "unpublish")).SelectMany(p => Walk(p.Value)))
+                foreach (var (name, value) in step)
                 {
-                    if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                    if (name is "set" or "delete" or "unpublish" or "key")
                     {
-                        named.Add(IdText(scalar.GetValue<string>()));
+                        continue;
                     }
-                    else if (value is JsonObject o && (o["$asset"] is JsonObject fileBlob ? fileBlob["sha256"] : o["$asset"]) is JsonValue file && file.GetValueKind() == JsonValueKind.String)
-                    {
-                        var from = file.GetValue<string>();
-                        named.UnionWith(images.MadeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
-                    }
+                    named.UnionWith(await ReferencesInAsync(value).ConfigureAwait(false));
                 }
             }
             return named;
@@ -1051,11 +1091,11 @@ internal static class PlanMerge
         await MoveEarlyImageSetsAsync().ConfigureAwait(false);
 
         // An image that only $asset values make has no create step, so the host doesn't make it before the first step;
-        // if an earlier step names it by id, it needs a create step of its own so the plan applies to an empty host.
+        // if an earlier step names it by id or by a reference, it needs a create step of its own so the plan applies to
+        // an empty host.
         var converted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        static bool NamesAsset(JsonObject step, string asset) =>
-            Walk(step["fields"]).OfType<JsonValue>().Any(v => v.GetValueKind() == JsonValueKind.String
-                && string.Equals(IdText(v.GetValue<string>()), asset, StringComparison.OrdinalIgnoreCase));
+        async Task<bool> NamesAssetAsync(JsonObject step, string asset) =>
+            (await ReferencesInAsync(step["fields"]).ConfigureAwait(false)).Contains(asset);
         async Task<bool> NamedBeforeMadeAsync(IReadOnlyList<JsonObject> order, string asset)
         {
             var namedEarlier = false;
@@ -1065,9 +1105,221 @@ internal static class PlanMerge
                 {
                     return namedEarlier;
                 }
-                namedEarlier |= NamesAsset(step, asset);
+                namedEarlier |= await NamesAssetAsync(step, asset).ConfigureAwait(false);
             }
             return false;
+        }
+        HashSet<string>? lostWriterCandidates = null;
+        async Task<HashSet<string>> LostWriterCandidatesAsync()
+        {
+            if (lostWriterCandidates is not null)
+            {
+                return lostWriterCandidates;
+            }
+            var candidates = images.Values.Keys.Where(asset => !images.Reads.ContainsKey(asset)).ToList();
+            var lost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (candidates.Count == 0)
+            {
+                return lostWriterCandidates = lost;
+            }
+
+            static List<object>? PathTo(JsonNode? root, JsonNode target)
+            {
+                if (root is null)
+                {
+                    return null;
+                }
+                if (ReferenceEquals(root, target))
+                {
+                    return [];
+                }
+                var parents = new Dictionary<JsonNode, (JsonNode Parent, object Segment)>(ReferenceEqualityComparer.Instance);
+                var stack = new Stack<JsonNode>();
+                stack.Push(root);
+                while (stack.TryPop(out var current))
+                {
+                    if (ReferenceEquals(current, target))
+                    {
+                        var path = new List<object>();
+                        var node = current;
+                        while (parents.TryGetValue(node, out var link))
+                        {
+                            path.Add(link.Segment);
+                            node = link.Parent;
+                        }
+                        path.Reverse();
+                        return path;
+                    }
+                    if (current is JsonObject obj)
+                    {
+                        foreach (var (name, child) in obj)
+                        {
+                            if (child is not null && !parents.ContainsKey(child))
+                            {
+                                parents[child] = (current, name);
+                                stack.Push(child);
+                            }
+                        }
+                    }
+                    else if (current is JsonArray array)
+                    {
+                        for (var i = 0; i < array.Count; i++)
+                        {
+                            if (array[i] is { } child && !parents.ContainsKey(child))
+                            {
+                                parents[child] = (current, i);
+                                stack.Push(child);
+                            }
+                        }
+                    }
+                }
+                return null;
+            }
+            static JsonNode? AtPath(JsonNode? root, IReadOnlyList<object> path)
+            {
+                var node = root;
+                foreach (var segment in path)
+                {
+                    node = segment switch
+                    {
+                        string name when node is JsonObject obj => obj[name],
+                        int index when node is JsonArray array && index < array.Count => array[index],
+                        _ => null,
+                    };
+                    if (node is null)
+                    {
+                        return null;
+                    }
+                }
+                return node;
+            }
+
+            var currentSteps = sequence.SelectMany(item => item is string id ? (IEnumerable<JsonObject>)[creates[id]]
+                : item is JsonObject step ? [step] : []).ToList();
+            var newStepOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
+            foreach (var unit in units.Values)
+            {
+                if (unit.Before is not null)
+                {
+                    newStepOf[unit.Before] = unit.CreateStep;
+                }
+            }
+            foreach (var (original, step) in setForOriginal)
+            {
+                newStepOf[original] = step;
+            }
+            var present = currentSteps.ToHashSet(ReferenceEqualityComparer.Instance);
+
+            images.InvalidateWriters();
+            var oldOccurrences = new Dictionary<string, List<PlanImages.Occurrence>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var asset in candidates)
+            {
+                oldOccurrences[asset] = [.. await images.WritersAsync(asset, steps).ConfigureAwait(false)];
+            }
+            images.InvalidateWriters();
+
+            PlanWriters TypesFor(string asset)
+            {
+                ManifestType? type = null;
+                foreach (var value in images.Values.GetValueOrDefault(asset) ?? [])
+                {
+                    if (PlanWriters.Text(value["type"]) is { } typeKey && export.Schema.Types.FirstOrDefault(t => t.Key == typeKey) is { } named)
+                    {
+                        type = named;
+                        break;
+                    }
+                }
+                type ??= export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+                return new PlanWriters(export.Schema, type ?? throw new InvalidOperationException($"No asset type for {asset}."), PlanWriters.DefaultLocale(export.Schema, null));
+            }
+            static List<(string Field, string? Locale)> IdentitiesOf(PlanImages.Occurrence occurrence, PlanWriters types)
+            {
+                var identities = new List<(string Field, string? Locale)>();
+                if (occurrence.Form is not null)
+                {
+                    identities.Add(("blob", null));
+                }
+                foreach (var (name, _) in occurrence.Writer.Target)
+                {
+                    if (occurrence.Writer.Directives && name is "$asset" or "type")
+                    {
+                        continue;
+                    }
+                    if (types.ReadKey(name) is { } key)
+                    {
+                        var identity = (key.Field.Key, types.Locale(key, occurrence.Writer.StepLocale));
+                        if (!identities.Contains(identity))
+                        {
+                            identities.Add(identity);
+                        }
+                    }
+                }
+                return identities;
+            }
+            bool TakenAway(PlanImages.Occurrence occurrence, (string Field, string? Locale) identity, PlanWriters types)
+            {
+                var oldStep = occurrence.Step;
+                if (!newStepOf.TryGetValue(oldStep, out var newStep))
+                {
+                    if (!present.Contains(oldStep))
+                    {
+                        return true;
+                    }
+                    newStep = oldStep;
+                }
+                if (occurrence.Form is not null)
+                {
+                    if (oldStep["fields"] is not { } oldFields || PathTo(oldFields, occurrence.Writer.Target) is not { } path)
+                    {
+                        return true;
+                    }
+                    var node = AtPath(newStep["fields"], path);
+                    return !(node is JsonObject newAsset && newAsset.ContainsKey("$asset") && JsonNode.DeepEquals(occurrence.Writer.Target, newAsset));
+                }
+                if (newStep["fields"] is not JsonObject fields)
+                {
+                    return true;
+                }
+                if (ReferenceEquals(fields, occurrence.Writer.Target))
+                {
+                    return false;
+                }
+                foreach (var (name, value) in occurrence.Writer.Target)
+                {
+                    if (occurrence.Writer.Directives && name is "$asset" or "type")
+                    {
+                        continue;
+                    }
+                    if (types.ReadKey(name) is { } key && key.Field.Key == identity.Field && types.Locale(key, occurrence.Writer.StepLocale) == identity.Locale
+                        && fields.TryGetPropertyValue(name, out var other) && JsonNode.DeepEquals(value, other))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            foreach (var asset in candidates)
+            {
+                var types = TypesFor(asset);
+                var last = new Dictionary<(string Field, string? Locale), PlanImages.Occurrence>();
+                foreach (var occurrence in oldOccurrences[asset])
+                {
+                    foreach (var identity in IdentitiesOf(occurrence, types))
+                    {
+                        last[identity] = occurrence;
+                    }
+                }
+                foreach (var (identity, occurrence) in last)
+                {
+                    if (TakenAway(occurrence, identity, types))
+                    {
+                        lost.Add(asset);
+                        break;
+                    }
+                }
+            }
+            return lostWriterCandidates = lost;
         }
         await ReadImagesTheStepsNeedAsync().ConfigureAwait(false);
         var earlyOrder = Projected();
@@ -1139,18 +1391,34 @@ internal static class PlanMerge
         }
 
         // An image outside this export gets a create step when the export takes away the step that made it before a step
-        // that remains names it (a set step about it, a nested or plain reference by id, an unselected entry included):
-        // read it for that step. An image the plan as written already names before it is made stays as it is.
+        // that remains names it (a set step about it, a nested or plain reference by id or key, an unselected entry
+        // included): read it for that step. An image the plan as written already names before it is made stays as it is.
+        // The same read lets the merge give the image's last remaining writer the host's value when this export takes
+        // away the writer that was last for one of its fields. An image an exported entry refers to is read already, whoever
+        // writes it; any other stays untouched while the export leaves its writers alone.
         async Task ReadImagesTheStepsNeedAsync()
         {
             var order = Projected();
-            var remainingNames = order.SelectMany(Walk).OfType<JsonValue>().Where(v => v.GetValueKind() == JsonValueKind.String)
-                .Select(v => IdText(v.GetValue<string>())).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var remainingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var step in order)
+            {
+                remainingNames.UnionWith(await ReferencesInAsync(step).ConfigureAwait(false));
+            }
             var madeNow = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
-            var needed = new List<string>();
+            var lost = await LostWriterCandidatesAsync().ConfigureAwait(false);
+            var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var asset in images.Values.Keys)
             {
-                if (converted.Contains(asset) || originals.ContainsKey(asset) || images.Reads.ContainsKey(asset) || !remainingNames.Contains(asset))
+                if (converted.Contains(asset) || images.Reads.ContainsKey(asset))
+                {
+                    continue;
+                }
+                if (lost.Contains(asset) && (madeNow.Contains(asset) || remainingNames.Contains(asset)))
+                {
+                    needed.Add(asset);
+                    continue;
+                }
+                if (originals.ContainsKey(asset) || !remainingNames.Contains(asset))
                 {
                     continue;
                 }
