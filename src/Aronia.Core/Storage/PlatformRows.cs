@@ -518,6 +518,9 @@ public interface IPlatformStore
 
     /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
     ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
+
+    /// <summary>Replaces a piece of text in the recorded sync bases' state wherever it occurs.</summary>
+    ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct);
 }
 
 /// <summary>

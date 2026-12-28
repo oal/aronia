@@ -940,6 +940,173 @@ public sealed class SyncModelChangeTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task An_unpublished_entry_survives_an_abandoned_reviewed_sync_changeset_that_added_a_locale(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Old bio"));
+        await WaitForChangeAsync(pair.Source, author, i => Text(i.Invariant, "name") == "Kari", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        (await pair.Source.Authoring.PostJson($"entries/{author}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        await pair.EnableReviewAsync();
+        (await pair.Source.Authoring.PostJson($"entries/{author}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Norsk" } }))
+            .Expect(HttpStatusCode.Created);
+        (await pair.Source.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => i.Live && i.Variants?.ContainsKey("nb") == true, pair.Target);
+        await pair.Target.ExecuteConfirmedAsync(new AbandonChangeset { Changeset = await pair.WaitingChangesetAsync() });
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb' AND published_version_id IS NULL", Guid.Parse(author)));
+        await EditAsync(pair.Source, author, "bio", "Final bio", locale: "en");
+        await WaitForChangeAsync(pair.Source, author, i => ItemField(i, "bio") == "Final bio", pair.Target);
+
+        Assert.Empty(await ConflictsAsync(pair));
+        await pair.PublishChangesetAsync(await pair.PendingChangesetAsync());
+        Assert.NotEqual(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(author)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unpublished_entry_survives_an_abandoned_local_changeset_that_added_a_locale(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Old bio"));
+        await WaitForChangeAsync(pair.Source, author, i => Text(i.Invariant, "name") == "Kari", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        (await pair.Source.Authoring.PostJson($"entries/{author}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        var local = await pair.Target.ExecuteAsync(new CreateChangeset { Title = "Norwegian" });
+        await pair.Target.ExecuteAsync(new AddLocale { Entry = new EntryRef(Guid.Parse(author)), Locale = "nb", Changeset = local.Id });
+        await pair.Target.ExecuteConfirmedAsync(new AbandonChangeset { Changeset = local.Id });
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb' AND published_version_id IS NULL", Guid.Parse(author)));
+        (await pair.Source.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, author, i => i.Live && ItemField(i, "bio") == "Old bio", pair.Target);
+
+        Assert.Empty(await ConflictsAsync(pair));
+        Assert.NotEqual(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(author)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_type_getting_its_first_localized_field_does_not_make_an_unpublished_entry_conflict(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var page = await PublishPageAsync(pair.Source, "home");
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        await pair.RestartAsync(m =>
+        {
+            var fields = SchemaPlanTests.Type(m, "landingPage")["fields"]!.AsArray();
+            var field = fields.Single(f => (string?)f!["key"] == "summary")!.DeepClone().AsObject();
+            field["key"] = "localSummary";
+            field["localized"] = true;
+            fields.Add(field);
+        });
+        (await pair.Source.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => i.Live && ItemField(i, "summary") == "Summary", pair.Target);
+
+        Assert.Empty(await ConflictsAsync(pair));
+        Assert.NotEqual(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(page)));
+    }
+
+    private static async Task<(Pair Pair, string Page)> VisibilityGroupPageAsync(bool push, string sourceBlobs, string targetBlobs)
+    {
+        EditedModel.Use(m =>
+        {
+            var group = (JsonObject)m["visibilityGroups"]!.AsArray().Single(g => (string?)g!["key"] == "members")!;
+            group["key"] = "subscribers";
+            group.Remove("renamedFrom");
+        });
+        var pair = await Pair.StartAsync(push, sourceBlobs, targetBlobs);
+        var body = Entries.LandingPage("home", "Heading home", site: "main", extra: new JsonObject { ["summary"] = "Summary" });
+        body["visibility"] = new JsonArray("subscribers", "staff");
+        var page = await Entries.CreateAndPublishAsync(pair.Source, body);
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        return (pair, page);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_renamed_visibility_group_does_not_make_an_unpublished_entry_conflict(bool push)
+    {
+        var (pair, page) = await VisibilityGroupPageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        await pair.RestartAsync(_ => { });
+        (await pair.Source.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => i.Live && ItemField(i, "summary") == "Summary", pair.Target);
+
+        Assert.Empty(await ConflictsAsync(pair));
+        Assert.NotEqual(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(page)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_renamed_visibility_group_in_a_combined_rule_does_not_make_a_live_entry_conflict(bool push)
+    {
+        var (pair, page) = await VisibilityGroupPageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        await pair.RestartAsync(_ => { });
+        await EditAsync(pair.Source, page, "summary", "New summary");
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "New summary", pair.Target);
+
+        Assert.Empty(await ConflictsAsync(pair));
+        Assert.Equal("New summary", await StoredSummaryAsync(pair.Target, page));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_move_of_an_unpublished_entry_is_kept_when_the_source_changes_it_and_then_publishes(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var root = await PublishPageAsync(pair.Source, "home");
+        var left = await PublishPageAsync(pair.Source, "left", root);
+        var middle = await PublishPageAsync(pair.Source, "middle", root);
+        var right = await PublishPageAsync(pair.Source, "right", root);
+        var page = await PublishPageAsync(pair.Source, "child", left);
+        await WaitForChangeAsync(pair.Source, page, i => ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        (await pair.Source.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        var id = Guid.Parse(page);
+        await pair.Target.ExecuteAsync(new MoveEntry { Entry = new EntryRef(id), Parent = new EntryRef(Guid.Parse(right)) });
+        (await Routes.MoveAsync(pair.Source, page, new JsonObject { ["parent"] = middle })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => !i.Live && !i.Deleted, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(right, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+
+        (await pair.Source.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, page, i => i.Live && ItemField(i, "summary") == "Summary", pair.Target);
+        Assert.Equal([id], await ConflictsAsync(pair));
+        Assert.Equal(right, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task A_type_getting_its_first_localized_field_still_makes_its_entries_conflict_and_overwrites_nothing(bool push)
     {
         EditedModel.Use(m => EditedModel.Field(m, "author", "bio")["localized"] = false);

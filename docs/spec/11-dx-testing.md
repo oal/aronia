@@ -935,14 +935,12 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
-    base, or it has drafts written here (an empty shared draft counts when the entry has no base, or its base has no
-    state while a sync changeset is pending); for an entry never synced, when this environment wrote it (a version or
-    draft since the database's identity was stamped or adopted: what a restored copy brought doesn't count). An entry
-    deleted here since the last sync is changed here too. An entry whose recorded published versions and published
-    state still match is unchanged, even after a model change that rewrote its values; a type's first localized field
-    still makes its entries conflict, because creating their variants publishes new versions, as can a model change
-    between review and settlement or a base recorded before this change. An entry already equal to the incoming one
-    just gets its base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
+    base, it was moved or given another visibility or end time while unpublished, or it has drafts written here; for
+    an entry never synced, when this environment wrote it (a version or draft since the database's identity was
+    stamped or adopted: what a restored copy brought doesn't count). An entry deleted here since the last sync is
+    changed here too. A change of the model alone is not a change here, except where it publishes new versions (a
+    type's first localized field) or comes between a sync's review and its settlement. An entry already equal to the
+    incoming one just gets its base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
     earlier pulls left (they stay marked until written). Entries that refer to an entry the target lacks and the page
     doesn't bring are reported (`missingReference`) and skipped; references are the declared reference fields
     (references, assets, links, links in rich text, shared components) and a page's parent.

@@ -731,11 +731,18 @@ internal static class SyncItems
             ["live"] = item.Live,
             ["deleted"] = item.Deleted,
             ["parent"] = item.Parent?.ToString(),
-            ["versions"] = new JsonObject(versions.Select(v => KeyValuePair.Create(v.Locale, (JsonNode?)v.Id?.ToString()))),
         };
+        if (item.Live)
+        {
+            shape["versions"] = new JsonObject(versions.Select(v => KeyValuePair.Create(v.Locale, (JsonNode?)v.Id?.ToString())));
+        }
         AddState(item, shape);
         return Query.QueryCursor.CanonicalWhere(shape)!;
     }
+
+    /// <summary>A visibility value's text inside a state, as <see cref="State"/> writes it.</summary>
+    public static string StateVisibilityText(string value) =>
+        Query.QueryCursor.CanonicalWhere(new JsonObject { ["visibility"] = value })![1..^1];
 
     private static void AddState(SyncItem item, JsonObject shape)
     {
@@ -1222,8 +1229,8 @@ internal static class SyncApplier
     private static SyncBaseRow UnchangedBase(SyncItem here, string hash, SyncBaseRow hereBase, IReadOnlyDictionary<Guid, SyncBaseRow> bases) =>
         here.Live
             ? hereBase
-            : bases.TryGetValue(here.Entry, out var last) && last.State is not null && last.State == hereBase.State
-                ? new SyncBaseRow(hash, last.State)
+            : bases.TryGetValue(here.Entry, out var last) && last.Hash == hash
+                ? last
                 : new SyncBaseRow(hash);
 
     private sealed record SyncTimeChange(Guid Entry, string? Locale, DateTimeOffset? Time);

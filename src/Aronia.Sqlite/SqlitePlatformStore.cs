@@ -729,6 +729,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
         await WriteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
 
+    public async ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct) =>
+        await WriteAsync("UPDATE sync_entries SET state = replace(state, $1, $2) WHERE instr(state, $1) > 0", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+
     public async ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
     {
         // The strictest document first: a file is never served plainly while any of its entry's documents says otherwise.
