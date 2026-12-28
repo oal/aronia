@@ -186,6 +186,9 @@
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
 #      asked for with the page still on the stage and in Today. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
+#  30. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
+#      article goes live with it, and what will be missing is said when it is left out. Screenshots in
+#      artifacts/admin-shots/kept/. E2E_ONLY=kept.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

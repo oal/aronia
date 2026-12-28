@@ -103,6 +103,62 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// The references of the published parts that will lead nowhere (<c>refNotLive</c>): optional ones, whose target won't be live in
+    /// this state where the part will be. Readers get no value for them, so whoever publishes is told; required ones are refused
+    /// (<see cref="CheckRequiredReferencesAsync"/>). A part published in no locale yet, and entries of sites the actor doesn't read, are left out.
+    /// </summary>
+    public static async ValueTask WarnReferencesNotLiveAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var found = new List<(EntryOutcome Outcome, DocumentKey Key, ReferenceOccurrence Ref)>();
+        foreach (var outcome in outcomes.Where(o => o.Plan.Publish.Count > 0 && ctx.Actor.ReadsSite(o.After.Entry.SiteId)))
+        {
+            var after = outcome.After;
+            var published = outcome.Plan.Publish.Select(p => p.IsInvariant ? null : p.Locale).ToHashSet();
+            foreach (var key in state.LiveKeys(after).Where(k => published.Contains(null) || published.Contains(k.Locale)))
+            {
+                found.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
+                    .Where(site => !site.Retired && published.Contains(after.Type.HasVariants && Outermost(site).Field.Localized ? key.Locale : null))
+                    .SelectMany(ValueWalker.References)
+                    .Where(r => !r.Required && r.Target != after.Entry.Id && !(after.Type.IsRedirect && RedirectRules.IsTargetReference(r)))
+                    .Select(r => (outcome, key, r)));
+            }
+        }
+        if (found.Count == 0)
+        {
+            return;
+        }
+        var docs = await state.LiveDocumentsAsync([.. found.Select(f => f.Ref.Target).Distinct()], ct).ConfigureAwait(false);
+        var missing = found
+            .Where(f => !IsLiveIn(docs.GetValueOrDefault(f.Ref.Target), f.Key.SiteId, EntryLoader.FallbackChain(ctx.Schema, f.Key.SiteId, f.Key.Locale)))
+            .GroupBy(f => (f.Outcome.After.Entry.Id, f.Ref.Pointer, f.Ref.Target))
+            .Select(g =>
+            {
+                var reference = g.First().Ref;
+                IReadOnlyList<string> locales = [.. g.Select(f => f.Key.Locale).Distinct()];
+                return new WriteWarning("refNotLive", reference.Pointer,
+                    $"'{reference.Path}' of '{g.Key.Id}' points to '{g.Key.Target}', which won't be live in {string.Join(", ", locales.Select(l => $"'{l}'"))}, so readers won't get it there. Publish it too, or change the field.")
+                {
+                    Entry = g.Key.Id,
+                    Target = g.Key.Target,
+                    Locales = locales,
+                };
+            });
+        foreach (var warning in Plans.PlanExecutor.CapWarnings([.. missing]))
+        {
+            ctx.Warn(warning);
+        }
+
+        static FieldSite Outermost(FieldSite site)
+        {
+            while (site.Around is { } around)
+            {
+                site = around;
+            }
+            return site;
+        }
+    }
+
+    /// <summary>
     /// A required reference's target must be readable by everyone who can read the referrer (docs/spec/09-security.md#visibility):
     /// in this state, the referrer's effective visibility implies the target's. Checked both ways: the entry's own
     /// required references, and, when its effective visibility narrows, the required references published content holds

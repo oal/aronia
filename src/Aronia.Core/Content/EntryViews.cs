@@ -302,6 +302,18 @@ public sealed record WriteWarning(string Code, string? Path, string Message)
 
     /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order).</summary>
     public IReadOnlyList<Guid>? Entries { get; init; }
+
+    /// <summary>The entry the warning is about, when the result is about more than one (<c>refNotLive</c>: the entry that refers).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Entry { get; init; }
+
+    /// <summary>The other entry it is about (<c>refNotLive</c>: the referenced entry that won't be live).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Target { get; init; }
+
+    /// <summary>The locales it is about (<c>refNotLive</c>: where the referring entry will be live and the referenced one won't).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Locales { get; init; }
 }
 
 public sealed record WriteLinks(string? Preview, string? Admin, string? Live);

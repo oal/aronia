@@ -3,11 +3,13 @@
 // decides what may go. Three things are read beside the dry run: each shared draft's revision (drafts.list), which a move
 // into a changeset names, so an edit saved since is noticed; whether the person may write an entry they may not publish
 // (entries.get), which asking for approval takes; and for an entry that needs another which isn't live, whether ticking that
-// one would do, which a second dry run with it answers.
+// one would do, which a second dry run with it answers. The same goes for what an entry refers to and won't be live, which the core
+// only warns about: a picture the person uploaded goes along unless they leave it out, and anything else is named.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
+import { notLiveIn, type NotLive } from "../../model/notLive.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
 import { dryRun, fewAtATime, mayPass } from "./sharedMove.js";
 
@@ -35,6 +37,25 @@ export interface Need {
   way: Way;
 }
 
+/** An entry that this one refers to and that won't be on the site: nothing is refused, but readers get nothing there. */
+export interface Lack extends NotLive {
+  type: string | null;
+  way: Way;
+  /** Who else edited it last, whom it takes a word with first. */
+  by: Drafts[number]["updatedBy"] | null;
+  /** Publishing it takes an approval that nothing else ticked does. */
+  asks: boolean;
+  /** It goes with the entry, unless the person leaves it out: media with their own edits, which can go out as they are. */
+  follows: boolean;
+}
+
+/** Media that goes out because entries need it. */
+export interface Brought {
+  target: string;
+  type: string | null;
+  by: readonly string[];
+}
+
 /** One entry's part of the answer. */
 export interface Part {
   /** What it publishes; null when it wouldn't, or when a problem of any of them kept the dry run from saying. */
@@ -47,6 +68,8 @@ export interface Part {
   /** The whole refusal, when it is about this entry alone and may say more than its errors do. */
   refusal: AroniaError | null;
   needs: readonly Need[];
+  /** What it refers to that won't be on the site. */
+  lacks: readonly Lack[];
   /** It isn't live, and its edits left the shared draft for these changesets. */
   away: readonly { id: string; title: string }[];
   /** There is no such entry any more. */
@@ -58,6 +81,8 @@ export type Answer =
       kind: "answered";
       input: PublishInput;
       parts: ReadonlyMap<string, Part>;
+      /** The media that went along with what was asked about, each after an entry that needs it. */
+      brought: readonly Brought[];
       /** The confirm token, when all of it can go. */
       token: string | null;
       /** A refusal that isn't about one of the entries (a scheduled changeset they would break, say). */
@@ -80,7 +105,7 @@ export function wentLive(result: PublishResult, entry: string): string[] {
 
 /** What a part shows, to say which entries changed since. */
 const shown = (part: Part | undefined) =>
-  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.away, part.gone, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes]]);
+  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.lacks, part.away, part.gone, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes]]);
 
 /** A problem of another entry kept the dry run from saying anything of this one. */
 const silent = (part: Part | undefined) => part !== undefined && !part.nothing && !part.approval && part.publishes === null && !stopped(part);
@@ -113,40 +138,84 @@ const isNeed = (e: ProblemError) => (e.code === "requiredRefNotLive" || e.code =
 const onlyFields = (error: AroniaError) => error.reason === "requiredMissing" || error.reason === "fieldInvalid";
 const isRight = (e: ProblemError) => e.code === "approvalRequired" || e.code === "missingPermission";
 
+type Tried = { result: PublishResult; token: string | null; error: null } | { result: null; token: null; error: AroniaError };
+interface Head {
+  type: string;
+  mayWrite: boolean;
+}
+
+/** What is asked about: the entries the person ticked, and the media they left out that would go with them. */
+export interface Question {
+  entries: readonly string[];
+  leftOut: ReadonlySet<string>;
+}
+const NOTHING: Question = { entries: [], leftOut: new Set() };
+
 class Asker {
   readonly #api: AuthoringClient;
   readonly #access: Access | undefined;
+  readonly #isMedia: (type: string) => boolean;
+  readonly #heads = new Map<string, Promise<Head | null>>();
+  /** The dry run that asked whether what is missing would do, which is the answer when all of it goes along. */
+  #probe: { entries: string; tried: Tried } | null = null;
   readonly #read = new Map<string, Promise<Drafts | null>>();
 
-  constructor(api: AuthoringClient, access: Access | undefined) {
+  constructor(api: AuthoringClient, access: Access | undefined, isMedia: (type: string) => boolean) {
     this.#api = api;
     this.#access = access;
+    this.#isMedia = isMedia;
   }
 
-  async ask(entries: readonly string[]): Promise<Answer> {
+  /** Asks about these entries and the media that goes along with them, which may need more of it. */
+  async ask({ entries, leftOut }: Question): Promise<Answer> {
+    const brought = new Map<string, { target: string; type: string | null; by: string[] }>();
+    for (;;) {
+      const answer = await this.#askAbout([...entries, ...brought.keys()]);
+      if (answer.kind !== "answered") return answer;
+      const known = brought.size;
+      for (const [entry, part] of answer.parts) {
+        for (const { target, type, follows } of part.lacks) {
+          if (!follows || leftOut.has(target)) continue;
+          const at = brought.get(target);
+          if (at === undefined) brought.set(target, { target, type, by: [entry] });
+          else if (!at.by.includes(entry)) at.by.push(entry);
+        }
+      }
+      if (brought.size === known) return { ...answer, brought: [...brought.values()] };
+    }
+  }
+
+  async #askAbout(entries: readonly string[]): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
       const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
       const input: PublishInput = { entry: entries[0]!, with: entries.slice(1) };
-      const { result, token, error } = await this.#try(input);
-      if (result !== null) return { kind: "answered", input, parts: partsOf(input, result), token, refused: null, revisions };
+      const known = this.#probe?.entries === entries.join() ? this.#probe.tried : null;
+      this.#probe = null;
+      const { result, token, error } = known ?? (await this.#try(input));
+      const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
+      if (result !== null) {
+        const { lacks } = await this.#missing(entries, [], refs);
+        const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
+        return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
+      }
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
-      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), token: null, refused: error, revisions };
-      const needs = await this.#needs(entries, errors.filter(isNeed));
+      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
+      const { needs, lacks } = await this.#missing(entries, errors.filter(isNeed), refs);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own = whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors.filter((e) => e.entry === entry);
-          if (own.some((e) => e.code === "entry")) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], away: [], gone: true }];
+          if (own.some((e) => e.code === "entry")) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: true }];
           const denied = own.some((e) => e.code === "missingPermission");
           const mayAsk = denied && (await this.#mayWrite(entry));
           const items = drafts.get(entry);
           const isEmpty = items !== null && items !== undefined && sharedOf(items).length === 0;
           // The core reads a page that was never live and whose draft moved away as empty fields, which doesn't say where it went.
           const away = own.some((e) => e.code === "requiredMissing") && items ? awayIn(items) : [];
-          if (away.length > 0) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], away, gone: false }];
+          if (away.length > 0) return [entry, { publishes: null, nothing: false, approval: false, problems: [], refusal: null, needs: [], lacks: [], away, gone: false }];
           return [
             entry,
             {
@@ -156,19 +225,20 @@ class Asker {
               problems: own.filter((e) => !isNeed(e) && !(e.code === "approvalRequired") && !(e.code === "missingPermission" && mayAsk)),
               refusal: !whole && errors.every((e) => e.entry === entry && !isNeed(e) && !isRight(e)) && !onlyFields(error) ? error : null,
               needs: needs.get(entry) ?? [],
+              lacks: lacks.get(entry) ?? [],
               away: [],
               gone: false,
             },
           ];
         }),
       );
-      return { kind: "answered", input, parts, token: null, refused: null, revisions };
+      return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions };
     } catch (error) {
       return { kind: "failed", error };
     }
   }
 
-  async #try(input: PublishInput): Promise<{ result: PublishResult; token: string | null; error: null } | { result: null; token: null; error: AroniaError }> {
+  async #try(input: PublishInput): Promise<Tried> {
     try {
       return { ...(await dryRun((options) => this.#api.call("entries.publish", input, options))), error: null };
     } catch (error) {
@@ -194,15 +264,26 @@ class Asker {
     return read;
   }
 
+  /** What an entry is, or null when it can't be read. */
+  #head(entry: string): Promise<Head | null> {
+    const known = this.#heads.get(entry);
+    if (known !== undefined) return known;
+    const read = (async () => {
+      try {
+        const { type, sys } = await this.#api.call("entries.get", { entry });
+        return { type, mayWrite: mayChangeSomewhere(this.#access, sys.site, type) && writes(rightsFor(this.#access, sys.site, type, sys.rights)) };
+      } catch (error) {
+        if (mayPass(error)) throw error;
+        return null;
+      }
+    })();
+    this.#heads.set(entry, read);
+    return read;
+  }
+
   /** Whether the person may write an entry they may not publish. */
   async #mayWrite(entry: string): Promise<boolean> {
-    try {
-      const { type, sys } = await this.#api.call("entries.get", { entry });
-      return mayChangeSomewhere(this.#access, sys.site, type) && writes(rightsFor(this.#access, sys.site, type, sys.rights));
-    } catch (error) {
-      if (mayPass(error)) throw error;
-      return false;
-    }
+    return (await this.#head(entry))?.mayWrite === true;
   }
 
   async #titleIn(entry: string, changeset: string): Promise<string | null> {
@@ -214,16 +295,30 @@ class Asker {
     }
   }
 
-  /** What each entry needs, and the way to each: a dry run with all of them says whether ticking it would do. */
-  async #needs(entries: readonly string[], errors: readonly ProblemError[]): Promise<Map<string, Need[]>> {
-    const missing = [...new Set(errors.map((e) => e.target!))];
+  /**
+   * What each entry needs, and what it refers to that won't be on the site, with the way to each: a dry run with all of them says
+   * whether ticking it would do.
+   */
+  async #missing(entries: readonly string[], errors: readonly ProblemError[], refs: readonly NotLive[]): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
+    const needs = new Map<string, Need[]>();
+    const lacks = new Map<string, Lack[]>();
+    const missing = [...new Set([...errors.map((e) => e.target!), ...refs.map((r) => r.target)])];
+    if (missing.length === 0) return { needs, lacks };
     const extra = missing.filter((target) => !entries.includes(target));
-    if (missing.length === 0) return new Map();
-    const probed = extra.length === 0 ? [] : ((await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] })).error?.fieldErrors ?? []);
+    // Before the dry run, as the entries' own.
     const drafts = new Map(await fewAtATime(missing, async (e) => [e, await this.#drafts(e)] as const));
+    let probed: readonly ProblemError[] = [];
+    let absent: readonly NotLive[] = refs;
+    if (extra.length > 0) {
+      const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] });
+      this.#probe = { entries: [...entries, ...extra].join(), tried };
+      probed = tried.error?.fieldErrors ?? [];
+      absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;
+    }
     const wayTo = async (entry: string, target: string, locales: readonly string[]): Promise<Way> => {
       const items = drafts.get(target) ?? null;
-      if (extra.includes(target) && (items === null || sharedOf(items).length > 0) && !probed.some((e) => e.entry === entry && e.target === target)) {
+      const wouldnt = probed.some((e) => e.entry === entry && e.target === target) || absent.some((r) => r.entry === entry && r.target === target);
+      if (extra.includes(target) && (items === null || sharedOf(items).length > 0) && !wouldnt) {
         const own = probed.filter((e) => e.entry === target && !isNeed(e) && e.code !== "approvalRequired");
         const stop = own.find((e) => e.code !== "missingPermission") ?? (own.length > 0 && !(await this.#mayWrite(target)) ? own[0] : undefined);
         if (stop === undefined) return { kind: "tick" };
@@ -233,15 +328,25 @@ class Asker {
       const held = items?.find((d) => d.changeset !== null && (d.locale === null || locales.length === 0 || locales.includes(d.locale)));
       return held?.changeset ? { kind: "changeset", id: held.changeset.id, title: held.changeset.title, entryTitle: await this.#titleIn(target, held.changeset.id) } : { kind: "nothing" };
     };
-    const needs = new Map<string, Need[]>();
+    const asking = probed.some((e) => isRight(e) && entries.includes(e.entry ?? ""));
+    const me = this.#access?.actor.id ?? null;
     for (const entry of entries) {
       const own = errors.filter((e) => e.entry === entry);
       for (const target of new Set(own.map((e) => e.target!))) {
         const locales = [...new Set(own.flatMap((e) => (e.target === target && e.locale ? [e.locale] : [])))];
         needs.set(entry, [...(needs.get(entry) ?? []), { target, locales, way: await wayTo(entry, target, locales) }]);
       }
+      for (const ref of refs.filter((r) => r.entry === entry)) {
+        const way = await wayTo(entry, ref.target, ref.locales);
+        const type = (await this.#head(ref.target))?.type ?? null;
+        const shared = sharedOf(drafts.get(ref.target) ?? []);
+        const by = shared.map((d) => d.updatedBy).find((actor) => actor.id !== me) ?? null;
+        const asks = !asking && probed.some((e) => e.entry === ref.target && isRight(e));
+        const follows = way.kind === "tick" && shared.length > 0 && by === null && !asks && type !== null && this.#isMedia(type);
+        lacks.set(entry, [...(lacks.get(entry) ?? []), { ...ref, type, way, by, asks, follows }]);
+      }
     }
-    return needs;
+    return { needs, lacks };
   }
 }
 
@@ -259,7 +364,7 @@ function revisionOf(items: Drafts | null): number | null {
 }
 
 function partsOf(input: PublishInput, result: PublishResult): Map<string, Part> {
-  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined): Part => ({ publishes: published ? { changes, published } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], away: [], gone: false });
+  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined): Part => ({ publishes: published ? { changes, published } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false });
   return new Map([[input.entry, part(result.changes, result.published)], ...(result.with ?? []).map((w): [string, Part] => [w.entry, part(w.changes, w.published)])]);
 }
 
@@ -272,31 +377,31 @@ export interface Checks {
   /** The latest answer; while another is on its way, of what was ticked before. */
   answer: Answer | null;
   checking: boolean;
-  /** Asks about these entries: one question at a time, and the newest set once an answer is here. */
-  ask: (entries: readonly string[]) => void;
+  /** Asks about what is ticked: one question at a time, and the newest set once an answer is here. */
+  ask: (question: Question) => void;
   /** Reads everything anew, and answers with what the entries are now. */
-  again: (entries: readonly string[]) => Promise<Answer>;
+  again: (question: Question) => Promise<Answer>;
   unsaved: () => void;
   clear: () => void;
 }
 
 /** `before`: writes what the open form holds, and whether all of it is saved. */
-export function useChecks(api: AuthoringClient, access: Access | undefined, before: () => Promise<boolean>): Checks {
+export function useChecks(api: AuthoringClient, access: Access | undefined, before: () => Promise<boolean>, isMedia: (type: string) => boolean): Checks {
   const [state, setState] = useState<{ answer: Answer | null; checking: boolean }>({ answer: null, checking: false });
-  const live = useRef({ api, access, before });
-  live.current = { api, access, before };
+  const live = useRef({ api, access, before, isMedia });
+  live.current = { api, access, before, isMedia };
   const asker = useRef<Asker | null>(null);
-  /** The entries asked about last, and how many times anything was. */
-  const wanted = useRef<{ entries: readonly string[]; run: number }>({ entries: [], run: 0 });
+  /** What was asked about last, and how many times anything was. */
+  const wanted = useRef<{ question: Question; run: number }>({ question: NOTHING, run: 0 });
   const running = useRef(false);
 
   const pump = useCallback(async () => {
     for (;;) {
-      const { entries, run } = wanted.current;
+      const { question, run } = wanted.current;
       let answer: Answer | null = null;
-      if (entries.length > 0) {
+      if (question.entries.length > 0) {
         try {
-          answer = (await live.current.before()) ? await (asker.current ??= new Asker(live.current.api, live.current.access)).ask(entries) : { kind: "unsaved" };
+          answer = (await live.current.before()) ? await (asker.current ??= new Asker(live.current.api, live.current.access, live.current.isMedia)).ask(question) : { kind: "unsaved" };
         } catch (error) {
           answer = { kind: "failed", error };
         }
@@ -310,25 +415,25 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     }
   }, []);
   const ask = useCallback(
-    (entries: readonly string[]) => {
-      wanted.current = { entries: [...entries], run: wanted.current.run + 1 };
-      setState((now) => ({ ...now, checking: entries.length > 0 }));
+    (question: Question) => {
+      wanted.current = { question, run: wanted.current.run + 1 };
+      setState((now) => ({ ...now, checking: question.entries.length > 0 }));
       if (running.current) return;
       running.current = true;
       void pump();
     },
     [pump],
   );
-  const again = useCallback(async (entries: readonly string[]) => {
-    const run = (wanted.current = { entries: [...entries], run: wanted.current.run + 1 }).run;
-    asker.current = new Asker(live.current.api, live.current.access);
-    const answer = await asker.current.ask(entries);
+  const again = useCallback(async (question: Question) => {
+    const run = (wanted.current = { question, run: wanted.current.run + 1 }).run;
+    asker.current = new Asker(live.current.api, live.current.access, live.current.isMedia);
+    const answer = await asker.current.ask(question);
     if (wanted.current.run === run) setState({ answer, checking: false });
     return answer;
   }, []);
   const unsaved = useCallback(() => setState({ answer: { kind: "unsaved" }, checking: false }), []);
   const clear = useCallback(() => {
-    wanted.current = { entries: [], run: wanted.current.run + 1 };
+    wanted.current = { question: NOTHING, run: wanted.current.run + 1 };
     asker.current = null;
     setState({ answer: null, checking: false });
   }, []);

@@ -6,6 +6,7 @@ import { cyclePages, errorText, explainProblem, type CyclePage } from "../api.js
 import { useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
+import { notLiveIn, type NotLive } from "../model/notLive.js";
 import { pointerToPath } from "../model/problems.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 
@@ -37,7 +38,7 @@ export type FoundProblem =
 export type Check =
   | { state: "idle" }
   | { state: "running" }
-  | { state: "done"; problems: FoundProblem[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
+  | { state: "done"; problems: FoundProblem[]; /** References of this entry that would lead nowhere: nothing stops it, but readers get nothing there. */ notLive?: readonly NotLive[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
 
 export function useEntryCheck({ session, target, model, type, announce }: { session: EditorSession; target: EditorTarget; model: FormModel; type: TypeDef; announce: (message: string) => void }) {
   const i18n = useI18n();
@@ -54,9 +55,11 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
       let errors: ProblemError[] = [];
       const notices: EntryProblem[] = [];
       let other: unknown = null;
+      let warnings: unknown = null;
       let elsewhere: { changeset: string; count: number } | null = null;
       if (target.changeset) {
         const result = await api.call("changesets.validate", { changeset: target.changeset });
+        warnings = result.warnings;
         const all = result.problems ?? [];
         const items = all.length > 0 ? all : result.problem ? [{ entry: null, problem: result.problem }] : [];
         for (const item of items) {
@@ -87,10 +90,14 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
         }
       } else {
         try {
-          await api.call("entries.publish", { entry: target.entry }, { dryRun: true });
+          // As the dialog asks: then a refusal for an approval has the entry's own problems and warnings too.
+          warnings = (await api.call("entries.publish", { entry: target.entry, with: [] }, { dryRun: true })).warnings;
         } catch (error) {
-          if (isAroniaError(error) && error.fieldErrors.length > 0) errors = error.fieldErrors;
-          else other = error;
+          if (isAroniaError(error)) {
+            errors = error.fieldErrors.filter((e) => e.code !== "approvalRequired");
+            warnings = error.extensions["warnings"];
+          }
+          if (errors.length === 0) other = error;
         }
       }
       const mine = errors.filter((e) => e.entry === undefined || e.entry === target.entry);
@@ -104,8 +111,9 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
         }),
         ...notices.map((notice): FoundProblem => ({ notice, path: null, field: null, locale: null })),
       ];
-      setCheck({ state: "done", problems, other, elsewhere });
-      announce(problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
+      const notLive = notLiveIn(warnings).items.filter((item) => item.entry === target.entry);
+      setCheck({ state: "done", problems, notLive, other, elsewhere });
+      announce(problems.length === 0 && !other && notLive.length > 0 ? t("notLive.title") : problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
     } catch (error) {
       setCheck({ state: "done", problems: [], other: error });
     }

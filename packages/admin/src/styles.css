@@ -9687,6 +9687,25 @@ select.input.native-select {
   gap: 0 var(--space-3);
   font-size: var(--text-sm);
 }
+/* The media that goes with the entry above it. */
+.publish-along {
+  margin-top: var(--space-2);
+  padding-left: var(--space-3);
+  border-top: 0;
+  border-left: 2px solid var(--border);
+}
+.publish-along > .publish-row {
+  padding: var(--space-2) 0;
+}
+/* With the buttons, which stay in sight while the list scrolls under them. */
+.publish-missing {
+  flex: 1 0 100%;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.modal:has(.publish-missing) {
+  scroll-padding-bottom: calc(30vh + 84px);
+}
 .publish-names {
   margin: 0;
   padding-left: var(--space-5);

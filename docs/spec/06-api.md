@@ -1115,6 +1115,17 @@ the actor may not change that has another value, so send it back; a field missin
 markers follow the same rules. Computed values in input are ignored, in `PATCH` too: everything returned is accepted
 back.
 
+### References that won't be live
+
+An optional reference to an entry that isn't live is `null` on the site, so a publish that leaves one empty is allowed and says so.
+
+- **`refNotLive`** is a warning on `entries.publish`, `changesets.publish`, `changesets.schedule`, `changesets.validate`, `plans.apply` and a
+  schema run, in dry runs and in real ones, and on a refusal too. Each has the published `entry`, the `path` of the reference in it (in rich
+  text and components too), the `locales` it is in, and the `target`.
+- **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning.
+- **Only what this publish puts live is asked**, never what was live before.
+- When the caller withholds personal data and the field holds it, the warning stays without its `target`.
+
 ### Publishing entries together
 
 `entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path. It

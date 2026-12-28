@@ -95,6 +95,7 @@ internal static partial class EntryLoader
             {
                 Problem = validation.Problem is { } problem ? Withhold(actor, schema, problem) : null,
                 Problems = [.. validation.Problems.Select(p => p with { Problem = Withhold(actor, schema, p.Problem) })],
+                Warnings = WithholdWarnings(actor, schema, null, validation.Warnings),
             },
             ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(actor, schema, null, published.Warnings) },
             ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(actor, schema, null, scheduled.Warnings) },
@@ -393,8 +394,8 @@ internal static partial class EntryLoader
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];
 
-    private static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
-        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key) } : w)];
+    internal static IReadOnlyList<WriteWarning> WithholdWarnings(Actor actor, ContentSchema schema, ContentTypeSchema? type, IReadOnlyList<WriteWarning> warnings) =>
+        [.. warnings.Select(w => w.Path is { } path && HiddenKey(actor, schema, type, path) is { } key && NamesValue(w.Message) ? w with { Message = WithheldMessage(actor, key), Target = null } : w)];
 
     private static UndoCall? WithholdUndo(Actor actor, Func<string, bool> hidden, UndoCall undo)
     {

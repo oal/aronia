@@ -28,6 +28,9 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** What a page refers to and won't be on the site is named, where the approval is given. */
+export const RefersToWhatIsntLive: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { notLive: true }) } };
+
 /** Side by side: the page as it is and as it will be. */
 export const SideBySide: Story = { args: { search: { view: "pages" } } };
 

@@ -467,6 +467,10 @@ problems show on their fields as they come back.
 - **What is ticked goes live in one transaction or not at all**: one `entries.publish` with the others in `with`
   ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says that this solves it. Otherwise the row says why not.
+- **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
+  Any other entry it refers to is named, and the person ticks it. What they may not publish, or what others are editing, is named with what to do.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live, by field and entry. A changeset's review, its
+  publish dialog and Check for problems say the same.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own (`changesets.create`,

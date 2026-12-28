@@ -995,7 +995,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   validation refuses an unpublish or delete of an entry that published required references point to, unless the
   same publish also changes those referrers. There is no force flag for required references. Optional references
   to an entry that isn't live, or that the caller isn't allowed to see (its visibility), are returned as `null`, and their
-  generated TS type says `| null`.
+  generated TS type says `| null`. Publishing one is allowed, with a warning that names the field and the target
+  ([06](06-api.md#references-that-wont-be-live)).
 - *As built (M20-A):* **a required reference's target is readable by everyone who can read the referrer.** Publishing
   refuses a required reference to an entry with a narrower effective visibility than the referrer's
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value

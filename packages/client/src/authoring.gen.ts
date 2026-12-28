@@ -174,6 +174,9 @@ export interface ChangesetsAbandonResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -292,6 +295,9 @@ export interface ChangesetsAddEntryResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -405,6 +411,9 @@ export interface ChangesetsApproveResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -577,6 +586,9 @@ export interface ChangesetsCreateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -795,6 +807,9 @@ export interface ChangesetsGetResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -953,6 +968,9 @@ export interface ChangesetsPublishResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
     })[];
   };
   entries: ({
@@ -978,6 +996,9 @@ export interface ChangesetsPublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1090,6 +1111,9 @@ export interface ChangesetsRejectResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1204,6 +1228,9 @@ export interface ChangesetsRemoveEntryResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1317,6 +1344,9 @@ export interface ChangesetsRequestReviewResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1432,6 +1462,9 @@ export interface ChangesetsScheduleResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
     })[];
   };
   warnings: ({
@@ -1440,6 +1473,9 @@ export interface ChangesetsScheduleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1552,6 +1588,9 @@ export interface ChangesetsUnscheduleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1666,6 +1705,9 @@ export interface ChangesetsUpdateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -1720,6 +1762,16 @@ export interface ChangesetsValidateResult {
     };
   })[];
   problemCount?: number;
+  warnings?: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+  })[];
 }
 
 export interface ClientsCreateInput {
@@ -1909,6 +1961,9 @@ export interface ComponentsExtractResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
     })[];
     links: {
       preview: string | null;
@@ -2089,6 +2144,9 @@ export interface ComponentsInlineResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
     })[];
     links: {
       preview: string | null;
@@ -2311,6 +2369,9 @@ export interface DraftsDiscardResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
 }
 
@@ -2496,6 +2557,9 @@ export interface DraftsResolveConflictsResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -2673,6 +2737,9 @@ export interface EntriesAddLocaleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -2861,6 +2928,9 @@ export interface EntriesCreateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -3035,6 +3105,9 @@ export interface EntriesDeleteResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -3238,6 +3311,9 @@ export interface EntriesDuplicateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -3602,6 +3678,9 @@ export interface EntriesMoveResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -3777,6 +3856,9 @@ export interface EntriesPublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -3955,6 +4037,9 @@ export interface EntriesReplacePartResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -4129,6 +4214,9 @@ export interface EntriesRestoreResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -4307,6 +4395,9 @@ export interface EntriesRestoreVersionResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -4566,6 +4657,9 @@ export interface EntriesSetVisibilityResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -4793,6 +4887,9 @@ export interface EntriesUnpublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -4988,6 +5085,9 @@ export interface EntriesUpdateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   links: {
     preview: string | null;
@@ -5577,6 +5677,9 @@ export interface MigrationsRunResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   skipped?: ({
     entry: string;
@@ -5715,6 +5818,9 @@ export interface PlansApplyResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
   })[];
   skipped?: ({
     entry: string;

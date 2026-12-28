@@ -511,21 +511,28 @@ public sealed record ChangesetPartDiff(string? Locale, IReadOnlyList<FieldChange
 /// checks stop at the first; scheduled changesets report the first scheduled changeset the change breaks, as publishing
 /// does.
 /// </summary>
-public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash)
+public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash) : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     /// <summary>Every problem found, in the order the validation found them (at most 100; empty when valid).</summary>
     public IReadOnlyList<ChangesetProblem> Problems { get; init; } = [];
 
     /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
     public int ProblemCount { get; init; }
+
+    /// <summary>What publishing wouldn't refuse and is worth a look: <c>refNotLive</c>, a reference that would lead nowhere.</summary>
+    public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
 
 /// <summary>One problem a changeset's validation found, and the entry it belongs to when it names one.</summary>
 public sealed record ChangesetProblem(Guid? Entry, Problem Problem);
 
 /// <summary>What a changeset publish wrote.</summary>
-public sealed record ChangesetPublishResult
+public sealed record ChangesetPublishResult : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     public required ChangesetView Changeset { get; init; }
 
     public required IReadOnlyList<ChangesetPublishedEntryInfo> Entries { get; init; }
@@ -536,8 +543,10 @@ public sealed record ChangesetPublishResult
     public required IReadOnlyList<WriteWarning> Warnings { get; init; }
 }
 
-public sealed record ChangesetScheduleResult
+public sealed record ChangesetScheduleResult : Entries.IWarningResult
 {
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
     public required ChangesetView Changeset { get; init; }
 
     /// <summary><c>nothingToPublish</c> when the changeset has no changes, so publishing it when due will change nothing; <c>providerRolesLapse</c> when the

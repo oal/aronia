@@ -1083,6 +1083,25 @@ describe("working in a changeset", () => {
     expect(within(panel).getByTestId("problems-elsewhere-link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
   });
 
+  it("names what it refers to that won't be on the site, and doesn't say that nothing was found", async () => {
+    const picture = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e67";
+    const lost = (entry: string): Json => ({ code: "refNotLive", path: "/fields/summary", message: "It won't be live.", entry, target: picture, locales: ["en"], count: null, entries: null });
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, contentHash: "h", problem: null, problems: [], problemCount: 0, warnings: [lost(ID), lost(picture)] } };
+      if (path === `${BASE}/entries/${picture}`) return { status: 200, body: { id: picture, type: "image", locale: null, sys: { title: "ridge.jpg" }, fields: {} } };
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const notice = await within(await screen.findByTestId("problems-panel")).findByTestId("not-live");
+    await waitFor(() => expect(notice.textContent).toContain("ridge.jpg"));
+    expect(notice.querySelectorAll("li")).toHaveLength(1);
+    expect(screen.queryByText("No problems found.")).toBeNull();
+  });
+
   it("takes this entry's problems from every problem of the changeset, not only the first one", async () => {
     const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
     const h = host(((call) => {

@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
 
@@ -24,7 +26,7 @@ internal static class PublishRefusal
         var first = told[0].Problem;
         if (told.Count == 1)
         {
-            return new ProblemException(first with { Errors = errors }) { Entry = told[0].Entry };
+            return new ProblemException(first with { Errors = errors, Extensions = Warned(ctx, first.Extensions) }) { Entry = told[0].Entry };
         }
         return new ProblemException(first with
         {
@@ -33,10 +35,26 @@ internal static class PublishRefusal
             Hint = "Fix what 'errors' says of each entry, or publish without those entries.",
             Fix = null,
             Errors = errors,
-            Extensions = Extensions(told.Select(p => p.Problem)),
+            Extensions = Warned(ctx, Extensions(told.Select(p => p.Problem))),
             EntryType = null,
             EntrySite = null,
         });
+    }
+
+    /// <summary>
+    /// The extensions with what publishing would warn about (<c>warnings</c>, as a result has them): where an approval is needed, or
+    /// something else is wrong too, the refusal is the only answer whoever publishes gets.
+    /// </summary>
+    private static JsonObject? Warned(OperationContext ctx, JsonObject? extensions)
+    {
+        if (ctx.Warnings.Count == 0)
+        {
+            return extensions;
+        }
+        var warned = (JsonObject?)extensions?.DeepClone() ?? [];
+        warned["warnings"] = new JsonArray([.. EntryLoader.WithholdWarnings(ctx.Actor, ctx.Schema, null, ctx.Warnings)
+            .Select(w => JsonSerializer.SerializeToNode(w, AroniaJson.Context.WriteWarning))]);
+        return warned;
     }
 
     /// <summary>A problem's errors, naming the entry; one that has none (a refusal, say) is an error of its own.</summary>

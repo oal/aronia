@@ -58,6 +58,7 @@ export const E2E_FLOWS = {
   multisite: { fns: ["multisiteFlow"], article: true },
   writemode: { fns: ["writemodeFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
+  kept: { fns: ["keptFlow"] },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
@@ -81,7 +82,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode", "stage"],
+  changesets: ["m15a", "m24", "writemode", "stage", "kept"],
   fields: ["m18c", "m23", "statistics"],
 };
 
@@ -9248,6 +9249,107 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   }
   await asDev("POST", `changesets/${changeset}/abandon`, {});
   ok("an entry whose changeset waits for approval says who asked and since when, and takes edits");
+  return written;
+}
+
+/**
+ * No work is left behind (`kept`), with a mouse on a desktop and with touch at 390 × 844: a published article gets another picture by
+ * uploading a file, and Publish takes the picture along. Left out, the dialog names what will be missing. Asking for approval takes it
+ * along too, and the review says so when it isn't there. Axe and the CSP on each. Screenshots in artifacts/admin-shots/kept/.
+ */
+export async function keptFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const query = async (path) => (await fetch(`${host}/api/query/v1/${path}`)).json();
+  const article = async (tag) => {
+    const blob = await upload(host, dev, `before-${tag}.png`, orchard(480, 320, 1));
+    const hero = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: `before-${tag}.png` }, alt: "The ridge before" } })).entry.id;
+    await asDev("POST", `entries/${hero}/publish`, {});
+    const id = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `kept-${tag}`, heading: `A long day on the ridge ${tag}`, summary: "Up at five.", publishedOn: "2026-12-14", hero, body: md("We left before the sun was up.") } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return { id, hero, title: `A long day on the ridge ${tag}` };
+  };
+  const heroOf = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields.hero?.id ?? null;
+  const statusOf = async (id) => (await asDev("GET", `entries/${id}`)).sys.status;
+
+  for (const device of ["desktop", "phone"]) {
+    const tag = `${device}-${Date.now().toString(36)}`;
+    const p = await open({ storageState, device });
+    const { page } = p;
+    const press = (locator) => (device === "phone" ? locator.tap() : locator.click());
+    const a = await article(tag);
+    const upload = async (name, seed) => {
+      const before = await heroOf(a.id);
+      await page.goto(`${host}/admin/entries/${a.id}?locale=en&mode=edit`);
+      await formReady(page);
+      await page.locator('form.editor-form [data-path="hero"] input[type=file]').setInputFiles({ name, mimeType: "image/png", buffer: orchard(640, 420, seed) });
+      let hero = before;
+      await until(`${name} didn't become the article's picture (${device})`, async () => (hero = await heroOf(a.id)) !== before);
+      return hero;
+    };
+    const dialog = page.getByTestId("publish-entry");
+    const box = (id) => dialog.locator(`[data-testid="publish-row"][data-entry="${id}"] > .checkbox`);
+    const ticked = (id) => box(id).locator("input").isChecked();
+    const settled = () => dialog.getByTestId("publish-confirm").and(page.locator(":enabled")).waitFor({ timeout: 20_000 });
+
+    // 1. The new picture stands under the article, ticked, and goes live with it.
+    const first = await upload(`ridge-${tag}.png`, 2);
+    await page.reload();
+    await formReady(page);
+    await press(page.getByTestId("editor-publish"));
+    await settled();
+    await box(first).waitFor({ timeout: 10_000 }).catch(() => fail(`the new picture isn't in the publish dialog (${device})`));
+    if (!(await ticked(first))) fail(`the new picture isn't ticked with its article (${device})`);
+    if ((await dialog.locator(`[data-entry="${a.id}"] [data-entry="${first}"]`).count()) !== 1) fail(`the new picture doesn't stand under its article (${device})`);
+    if (!(await dialog.locator(`[data-entry="${first}"]`).textContent()).includes(`Picture in ${a.title}`)) fail(`the picture's row doesn't say whose it is (${device})`);
+    await check(page, p.errors, `the publish dialog with a new picture (${device})`, { strict: true });
+    await shoot(page, `publish-with-picture-${device}`);
+
+    // 2. Left out, the dialog says what will be missing, over the button. Ticked again, it goes.
+    await press(box(first));
+    const missing = dialog.getByTestId("not-live");
+    await missing.waitFor({ timeout: 15_000 }).catch(() => fail(`nothing says that the picture will be missing (${device})`));
+    const [notice, button] = [await dialog.locator(".publish-missing").boundingBox(), await dialog.getByTestId("publish-confirm").boundingBox()];
+    if (notice === null || button === null || notice.y + notice.height > button.y + 1) fail(`what will be missing isn't said before the button (${device}): ${JSON.stringify({ notice, button })}`);
+    await check(page, p.errors, `the publish dialog without the picture (${device})`, { strict: true });
+    await shoot(page, `publish-without-picture-${device}`);
+    await press(box(first));
+    await missing.waitFor({ state: "hidden", timeout: 15_000 });
+    await settled();
+    await press(dialog.getByTestId("publish-confirm"));
+    await until(`the picture isn't live after publishing (${device})`, async () => (await statusOf(first)) === "published" && (await statusOf(a.id)) === "published");
+    const live = await query(`entries/${a.id}?site=main&locale=en&select=heading,hero`);
+    if (!JSON.stringify(live).includes(first)) fail(`the site has the article without its new picture (${device}): ${JSON.stringify(live).slice(0, 400)}`);
+    ok(`a picture uploaded into a published article goes live with it (${device})`);
+
+    // 3. Asking for approval takes the next picture along. A changeset without it says so where it is reviewed.
+    const second = await upload(`cairn-${tag}.png`, 3);
+    const lone = (await asDev("POST", "changesets", { title: `Only the article ${tag}` })).id;
+    await asDev("POST", `changesets/${lone}/entries`, { entry: a.id, from: "shared" });
+    await page.goto(`${host}/admin/changesets/${lone}`);
+    if (device === "phone") await press(page.getByTestId("panel-toggle"));
+    await page.getByTestId("not-live").waitFor({ timeout: 20_000 }).catch(() => fail(`the review doesn't say that the picture will be missing (${device})`));
+    await check(page, p.errors, `the review of an article without its picture (${device})`, { strict: true });
+    await page.getByTestId("not-live").scrollIntoViewIfNeeded();
+    await shoot(page, `review-without-picture-${device}`);
+    await page.goto(`${host}/admin/entries/${a.id}?locale=en&mode=edit`);
+    await formReady(page);
+    await press(page.getByTestId("editor-publish"));
+    await settled();
+    await press(dialog.getByTestId("publish-ask"));
+    await press(dialog.getByTestId("publish-request-confirm").and(page.locator(":enabled")));
+    await until(`asking for approval left the picture behind (${device})`, async () => {
+      for (const { id } of (await asDev("GET", "changesets?state=in_review&limit=50")).items) {
+        const entries = (await asDev("GET", `changesets/${id}`)).entries.map((e) => e.id);
+        if (entries.includes(a.id)) return entries.includes(second);
+      }
+      return false;
+    });
+    ok(`asking for approval takes the picture along, and a review without it says so (${device})`);
+    await p.context.close();
+  }
   return written;
 }
 

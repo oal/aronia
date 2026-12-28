@@ -189,6 +189,15 @@ describe("the changeset review page", () => {
     expect(screen.getByText("4 problems in all; showing the first 3.")).toBeTruthy();
   });
 
+  it("names what won't show on the site beside what can publish as it is", async () => {
+    const picture = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+    const validation: Json = { valid: true, contentHash: "sha256:one", problem: null, problems: [], problemCount: 0, warnings: [{ code: "refNotLive", path: "/fields/hero", message: "It won't be live.", entry: picture, target: picture, locales: ["en"], count: null, entries: null }] };
+    renderAt(`/admin/changesets/${ID}`, host({ validate: validation }));
+    const notice = await screen.findByTestId("not-live");
+    expect(notice.textContent).toContain("This won't show on the site");
+    expect(notice.textContent).toContain("Add it to this changeset, or publish it first.");
+  });
+
   it("lists the pages of a loop as links, in the page's words, wherever a refusal names them", async () => {
     const [c, d] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e04"];
     const refused: Json = {

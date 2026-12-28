@@ -851,6 +851,8 @@ export interface ChangesetOptions {
   rejected?: boolean;
   /** Validation finds problems. */
   invalid?: boolean;
+  /** Garden talk in April refers to a page that isn't on the site, or in the changeset. */
+  notLive?: boolean;
   /** Validation finds a loop of pages: the changeset's moves and the published tree put each under the next. */
   loop?: boolean;
   /** The diff is still loading (it never answers). */
@@ -960,10 +962,14 @@ const loopProblem: Json = {
   },
 };
 
+/** What the core says of a reference that will lead nowhere. */
+const notLiveWarnings = (options: ChangesetOptions): Json[] =>
+  options.notLive ? [{ code: "refNotLive", path: "/fields/image", message: "It won't be live.", count: null, entries: null, entry: ids.gardenTalk, target: ids.volunteer, locales: ["en"] }] : [];
+
 /** changesets.validate: valid, or every problem publishing would hit, grouped by entry. */
 function validationOf(options: ChangesetOptions): Json {
-  if (options.loop) return { valid: false, contentHash: "c0ffee", problem: loopProblem, problems: [{ entry: ids.board, problem: loopProblem }], problemCount: 1 };
-  if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0 };
+  if (options.loop) return { valid: false, contentHash: "c0ffee", problem: loopProblem, problems: [{ entry: ids.board, problem: loopProblem }], problemCount: 1, warnings: [] };
+  if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0, warnings: notLiveWarnings(options) };
   const springHours = {
     type: "about:blank",
     title: "The entry can't be published",
@@ -993,11 +999,12 @@ function validationOf(options: ChangesetOptions): Json {
       { entry: ids.gardenTalk, problem: gardenTalk },
     ],
     problemCount: 2,
+    warnings: notLiveWarnings(options),
   };
 }
 
 /** changesets.publish as a dry run: each entry it publishes, with its languages and addresses. */
-function publishPlan(id: string, long = 0): Json {
+function publishPlan(id: string, { long = 0, ...options }: ChangesetOptions = {}): Json {
   const view = changesetView(id);
   const more = Array.from({ length: Math.max(0, long - 3) }, (_, i) => ({ entry: ids.springHours, type: "newsStory", published: [{ locale: "en", version: `v${i + 4}`, number: 1 }], unpublished: [], lifecycle: "create", routes: [{ site: "main", locale: "en", path: `/news/spring-opening-hours-${i + 2}` }] }));
   return {
@@ -1009,7 +1016,7 @@ function publishPlan(id: string, long = 0): Json {
       ...more,
     ],
     dryRun: true,
-    warnings: [],
+    warnings: notLiveWarnings(options),
   };
 }
 
@@ -1046,7 +1053,7 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
     if (path === `${BASE}/changesets/${id}/publish`) {
       if (options.needsApproval) return problemOf(409, "refused", "approvalRequired", "This changeset needs a person's approval before it is published.", "Request a review.");
       if (options.invalid) return { status: 422, body: (validationOf(options) as { problem: Json }).problem };
-      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id, options.long) } : ok({ ...(publishPlan(id, options.long) as { [key: string]: Json }), dryRun: false });
+      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id, options) } : ok({ ...(publishPlan(id, options) as { [key: string]: Json }), dryRun: false });
     }
     if (path === `${BASE}/changesets/${id}/schedule`) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_schedule" }, body: { changeset: changesetView(id, { state: "scheduled" }), warnings: [] } } : ok({ changeset: changesetView(id, { state: "scheduled" }), warnings: [] });
     if (options.removeRefused && path.startsWith(`${BASE}/changesets/${id}/entries/`) && path.endsWith("/remove") && !path.includes(ids.springHours)) {
