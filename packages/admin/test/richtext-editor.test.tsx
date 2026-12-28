@@ -197,7 +197,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const toolbarOf = (name: RegExp) => screen.getByRole("toolbar", { name });
+/** A text's tools, which stand in the strip over the bar while it has the caret. */
+function toolbarOf(name: RegExp): HTMLElement {
+  const there = screen.queryByRole("toolbar", { name });
+  if (there) return there;
+  const text = screen.getAllByRole("textbox", { name }).find((el) => el.classList.contains("ProseMirror"))!;
+  act(() => text.focus());
+  return within(screen.getByTestId("text-tools")).getByRole("toolbar", { name });
+}
 
 describe("the rich-text editor", () => {
   it("shows the stored text, labelled and described by its field, with a toolbar of only what the field allows", async () => {
@@ -990,7 +997,7 @@ describe("the / menu", () => {
     const listbox = await screen.findByRole("listbox", { name: "Insert into Note" });
     expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Paragraph"]);
     const hint = document.querySelector('.rt[data-path="note"] .rt-hint')!;
-    expect(hint.textContent).toBe("Type / to insert, or @ to link.");
+    expect(hint.textContent).toBe("Type / to insert, or @ to link. Alt+F10 goes to the tools.");
     const body = document.querySelector('.rt[data-path="body"] .rt-hint')!;
     expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for a heading, - for a list/);
   });
@@ -1215,7 +1222,7 @@ describe("the @ menu", () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByTestId("slash-menu")).toBeNull();
     expect(findCalls(noLinksHost).length + searchCalls(noLinksHost).length).toBe(0);
-    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert.");
+    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert. Alt+F10 goes to the tools.");
     cleanup();
 
     const fake = host();

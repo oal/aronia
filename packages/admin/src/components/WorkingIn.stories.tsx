@@ -39,6 +39,9 @@ export const SharedDraft: Story = {};
 
 export const InAChangeset: Story = { parameters: { workingIn: changesets.april } };
 
+/** Someone else has it, for approval. */
+export const WaitsForApproval: Story = { parameters: { workingIn: changesets.readingHour } };
+
 /** An agent's changeset: named, with its spark. */
 export const AgentsChangeset: Story = { parameters: { workingIn: changesets.claude } };
 

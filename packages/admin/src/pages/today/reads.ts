@@ -4,7 +4,7 @@
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useSessionInfo, useSite } from "../../app.js";
+import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
 
 /** How many rows a section shows at first, and how many more each time. */
@@ -154,21 +154,21 @@ export interface Waiting {
 /** The reviews this person can give, without those they asked for themselves. Read with the frame, for the number on the panel's button and its tab. */
 export function useWaiting(enabled: boolean): Waiting {
   const access = useAccess();
-  const person = useSessionInfo()?.user.id ?? null;
+  const isMe = useIsMe();
   const list = useChangesets("waiting", { awaitingMyReview: true }, enabled && (access.data?.approve ?? false));
   const detailOf = useDetails(list.items, enabled);
-  const { waiting, deciding } = sortChangesets(list.items, [], detailOf, person);
+  const { waiting, deciding } = sortChangesets(list.items, [], detailOf, isMe);
   const count = useKept(!deciding, waiting.length === 0 ? null : `${waiting.length}${list.more ? "+" : ""}`);
   return { list, items: waiting, detailOf, deciding, count };
 }
 
 /** The person's own changesets that aren't finished, whether they made them or wrote to them, sorted with the reviews. */
 export function useMine(waiting: Waiting, enabled: boolean): { owned: Listed<Changeset>; authored: Listed<Changeset>; sorted: Sorted; detailOf: Waiting["detailOf"] } {
-  const person = useSessionInfo()?.user.id ?? null;
+  const isMe = useIsMe();
   const owned = useChangesets("owned", { owner: "me", finished: false }, enabled, MINE_PAGE);
   const authored = useChangesets("authored", { author: "me", finished: false }, enabled, MINE_PAGE);
   const mine = [...owned.items, ...authored.items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const more = useDetails(mine, enabled);
   const detailOf = (id: string) => (waiting.items.some((c) => c.id === id) || waiting.list.items.some((c) => c.id === id) ? waiting.detailOf(id) : more(id));
-  return { owned, authored, sorted: sortChangesets(waiting.list.items, mine, detailOf, person), detailOf };
+  return { owned, authored, sorted: sortChangesets(waiting.list.items, mine, detailOf, isMe), detailOf };
 }

@@ -33,6 +33,7 @@ import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
 import { useTextTools } from "./toolsSlot.js";
+import { OnSite } from "../onSite.js";
 import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
@@ -386,6 +387,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       class: "rt-editor",
       role: "textbox",
       "aria-multiline": "true",
+      ...(p.readOnly ? {} : { "aria-keyshortcuts": "Alt+F10" }),
       "aria-labelledby": labelId,
       ...(p.describedBy || !p.readOnly ? { "aria-describedby": [p.describedBy, p.readOnly ? null : hintId].filter(Boolean).join(" ") } : {}),
       ...(p.invalid ? { "aria-invalid": "true" } : {}),
@@ -455,6 +457,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 toolbarRef={toolbarRef}
                 onLink={() => openLinkRef.current()}
                 onInsertComponent={insert}
+                aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
               />,
             )}
         <EditorContent editor={editor} className="rt-content" />
@@ -470,6 +473,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             }}
           >
             {markdownHint(allowed, i18n)}
+            <span className="keys-only"> {t("tools.keys", { keys: "Alt+F10" })}</span>
           </p>
         )}
         {slash ? (

@@ -1,6 +1,7 @@
 // What an entry puts in the bar (docs/spec/13-admin.md#the-bar): its modes as one joined control, who else is editing it and
 // its save state, the button for the drawer, the main action, and the rest in the "…" menu. Presentational: the editor
 // gives each what to show and what it does.
+import { Link } from "@tanstack/react-router";
 import type { Ref } from "react";
 import { MenuItem, MenuSection, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { BarMenu, type BarMenuItem, type BarMenuPage } from "../components/BarMenu.js";
@@ -81,7 +82,7 @@ export function ModeItems({ modes, mode, onChange }: { modes: readonly EditorMod
 }
 
 /** Whether what is typed is saved: an icon and a word, with Try again when it couldn't be. */
-export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; /** Null where trying again is the main action. */ onRetry: (() => void) | null }) {
+export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; /** Null where nothing failed, and where trying again is the main action. */ onRetry: (() => void) | null }) {
   const { t } = useI18n();
   const time = savedAt ? new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return (
@@ -90,7 +91,7 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
         <Icon name={state === "saved" ? "check" : state === "saving" ? "reload" : "alert"} />
         <span>{state === "saved" ? t("editor.save.saved") : state === "saving" ? t("editor.save.saving") : state === "unsaved" ? t("editor.save.unsaved") : t("editor.save.attention")}</span>
       </span>
-      {state === "unsaved" && onRetry !== null ? (
+      {onRetry !== null ? (
         <Button size="sm" onPress={onRetry} data-testid="save-retry">
           {t("editor.save.retry")}
         </Button>
@@ -135,7 +136,9 @@ export type MainAction =
   | { kind: "fix"; count: number }
   /** What is typed didn't arrive, and the bar has no other room for the button that sends it again. */
   | { kind: "retry" }
-  | { kind: "nothing" };
+  | { kind: "nothing" }
+  /** Someone else has it now, for approval: the way to what was asked. */
+  | { kind: "request"; changeset: string };
 
 /** What a phone's bar has no buttons for, in its "…" menu: the modes, and lists of their own (the language, how the page is shown). */
 export interface CompactMenu {
@@ -205,6 +208,13 @@ export function EntryActions({
             {t("bar.nothing.short")}
           </span>
         </span>
+      ) : main.kind === "request" ? (
+        <Link to="/changesets/$id" params={{ id: main.changeset }} className="button button-secondary" data-testid="editor-request">
+          <span className="bar-long">{t("approval.seeRequest")}</span>
+          <span className="bar-short" aria-hidden="true">
+            {t("approval.seeRequest.short")}
+          </span>
+        </Link>
       ) : main.kind === "retry" ? (
         <Button variant="primary" onPress={onMain} data-testid="save-retry">
           {t("editor.save.retry")}

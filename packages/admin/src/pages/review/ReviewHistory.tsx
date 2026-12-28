@@ -1,9 +1,11 @@
 // The history of a changeset's review: who wrote in it, and each asking, comment, approval and sending back.
 import { useI18n } from "../../i18n/i18n.js";
+import { useAdminClient } from "../../app.js";
 import { actorName, actorWithClient, authorText, methodLabel, stepLabel, type Review } from "../../model/review.js";
 
 export function ReviewHistory({ review }: { review: Review }) {
   const i18n = useI18n();
+  const adminClient = useAdminClient();
   const { t } = i18n;
   const history = review.history ?? [];
   const authors = review.authors ?? [];
@@ -27,7 +29,7 @@ export function ReviewHistory({ review }: { review: Review }) {
                 <div className="history-body">
                   <p>
                     <strong>{stepLabel(step.kind, i18n)}</strong>{" "}
-                    {t("review.by", { who: actorWithClient(step.by, i18n) })}
+                    {t("review.by", { who: actorWithClient(step.by, i18n, adminClient) })}
                     {method ? ` ${method}` : ""}
                   </p>
                   <p className="history-time">

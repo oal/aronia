@@ -5,7 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { mayRun, useAccess, useAnyPreview, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useAdminClient, useAnyPreview, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { useStaged } from "../../components/frame.js";
 import { Icon, type IconName } from "../../components/icons.js";
@@ -16,6 +16,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
 import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Stream } from "../../model/today.js";
+import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
 import type { FormModel } from "../../model/form.js";
@@ -243,7 +244,7 @@ function ChangesetRow({ item, icon, says, at, quote, end, beside }: { item: Chan
 }
 
 function Authors({ item }: { item: Changeset }) {
-  return <>{authorsText(item, useI18n())}</>;
+  return <>{authorsText(item, useI18n(), useAdminClient())}</>;
 }
 
 /** The person's own changeset, or whose it is where they only wrote to it. */
@@ -265,13 +266,14 @@ function PublishesAt({ at }: { at: string | null }) {
 
 function ReviewRow({ item, waiting }: { item: Changeset; waiting: Waiting }) {
   const { t } = useI18n();
+  const adminClient = useAdminClient();
   const found = waiting.detailOf(item.id);
   const detail = found === "unknown" ? undefined : found;
   const by = detail?.requested?.by;
   return (
     <ChangesetRow
       item={item}
-      says={by ? t("today.askedBy", { who: actorWithClient(by, { t }) }) : <Authors item={item} />}
+      says={by ? t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) }) : <Authors item={item} />}
       at={item.reviewRequestedAt ?? item.updatedAt}
       end={
         detail && detail.entries > 0 ? (
@@ -287,18 +289,19 @@ function ReviewRow({ item, waiting }: { item: Changeset; waiting: Waiting }) {
 
 function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
   const { t } = useI18n();
-  const person = useSessionInfo()?.user.id ?? null;
+  const isMe = useIsMe();
+  const adminClient = useAdminClient();
   if (as === "approved") return <ChangesetRow item={item} icon="check" says={t("today.approved")} at={item.updatedAt} />;
   if (as === "returned" && detail?.returned) {
     const { by, at, comment } = detail.returned;
-    return <ChangesetRow item={item} icon="review" says={t("today.returned", { who: actorWithClient(by, { t }) })} at={at} quote={comment} />;
+    return <ChangesetRow item={item} icon="review" says={t("today.returned", { who: actorWithClient(by, { t }, adminClient) })} at={at} quote={comment} />;
   }
   const by = detail?.requested?.by;
   return (
     <ChangesetRow
       item={item}
       icon="review"
-      says={!detail || !by ? t("state.in_review") : askedBy(detail, person) ? t("today.youAsked") : t("today.askedBy", { who: actorWithClient(by, { t }) })}
+      says={!detail || !by ? t("state.in_review") : askedBy(detail, isMe) ? t("today.youAsked") : t("today.askedBy", { who: actorWithClient(by, { t }, adminClient) })}
       at={item.reviewRequestedAt ?? item.updatedAt}
     />
   );
@@ -312,13 +315,14 @@ function EntryRow({ entry }: { entry: Entry }) {
   const { sites, scope } = useSite();
   const { locale, status } = editedIn(entry);
   const pick = (event: MouseEvent) => {
-    if (changeset === null || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    toSharedDraft();
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    askForCaret(entry.id, "end");
+    if (changeset !== null) toSharedDraft();
   };
   const where = sites.length > 1 && (scope === null || entry.site === null) ? (entry.site === null ? t("site.shared") : siteLabelOf(sites, entry.site, lang)) : null;
   return (
     <li className="today-row">
-      <Link to="/entries/$id" params={{ id: entry.id }} search={locale ? { locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick}>
+      <Link to="/entries/$id" params={{ id: entry.id }} search={{ ...(locale ? { locale } : {}), mode: "edit" }} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick}>
         <Face icon="pencil" />
         <RowText title={entry.title ?? t("entry.untitled")}>
           <span>{t(status === "unpublished" ? "today.notPublished" : "today.unpublishedEdits")}</span>

@@ -417,6 +417,24 @@ describe("a field open over the page (M23)", () => {
     expect(screen.getByTestId("field-surface")).toBeTruthy();
   });
 
+  it("has the formatted text's tools in the strip over the bar, and the text keeps its words and the caret", async () => {
+    const { ask } = await open();
+    ask("body");
+    const surfaceEl = await screen.findByRole("dialog", { name: "Text" });
+    await waitFor(() => expect(surfaceEl.querySelector(".ProseMirror")).toBeTruthy());
+    const editor = surfaceEl.querySelector<HTMLElement & { editor?: Editor }>(".ProseMirror")!.editor!;
+    act(() => void editor.chain().focus().selectAll().run());
+    const tools = await within(screen.getByTestId("text-tools")).findByRole("toolbar");
+    expect(within(surfaceEl).queryByRole("toolbar")).toBeNull();
+    fireEvent.click(within(tools).getByRole("button", { name: "Bold" }));
+    expect(editor.isActive("bold")).toBe(true);
+    expect(editor.state.selection.empty).toBe(false);
+    expect(surface()).toBe(surfaceEl);
+    // Pressed from the strip only, it is a change of this field all the same.
+    fireEvent.click(await screen.findByTestId("field-surface-undo"));
+    await waitFor(() => expect(screen.queryByTestId("field-surface-undo")).toBeNull());
+  });
+
   it("opens the / menu only where the person types, not in the form's own editor of the same text behind", async () => {
     const { ask } = await open();
     ask("body");
@@ -618,6 +636,24 @@ describe("Undo changes beside another writer (M23)", () => {
     undo();
     await waitFor(() => expect(getAt(site.fields(), "sections[k:a]")).toMatchObject({ fields: { headline: "Theirs", wide: false } }));
     calm();
+  });
+
+  it("keeps the bar in sight while two texts wait for a decision, also as a third is typed over them", async () => {
+    const { ask, site } = await open();
+    const trouble = () => screen.getByTestId("entry-editor").dataset["trouble"];
+    ask("sections[k:a]");
+    site.write("sections[k:a].headline", "Theirs");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    fireEvent.blur(headline());
+    await screen.findByRole("button", { name: "Take theirs" });
+    expect(trouble()).toBe("true");
+    expect(screen.getByTestId("editor-decide")).toBeTruthy();
+    fireEvent.change(headline(), { target: { value: "A third" } });
+    fireEvent.blur(headline());
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(trouble()).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Take theirs" }));
+    await waitFor(() => expect(trouble()).toBeUndefined());
   });
 
   it("takes back one field of an object, not the one beside it someone else changed", async () => {
@@ -1120,6 +1156,14 @@ describe("on a phone (M23)", () => {
     expect(document.documentElement.dataset["fieldDrawer"]).toBeUndefined();
     await waitFor(() => expect(document.activeElement).toBe(iframe));
     await waitFor(() => expect(site.fields()["heading"]).toBe("Hi"));
+  });
+
+  it("has the formatted text's tools in the drawer, which covers the strip", async () => {
+    const { tap } = await open();
+    tap("body");
+    const drawer = await screen.findByRole("dialog", { name: "Text" });
+    expect(await within(drawer).findByRole("toolbar")).toBeTruthy();
+    expect(within(screen.getByTestId("text-tools")).queryByRole("toolbar")).toBeNull();
   });
 
   it("grows and shrinks by its handle, dragged or tapped, and closes when swiped down, keeping the changes", async () => {

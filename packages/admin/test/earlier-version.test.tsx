@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { askForCaret } from "../src/editor/caret.js";
 import { PREVIEW_SUPPORT } from "../src/editor/preview/support.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
@@ -18,7 +19,7 @@ const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const pathOf = (call: Call) => url(call).pathname;
 const text = (key: string, label: string, more: { [key: string]: Json } = {}): Json => ({ key, kind: "text", label, localized: true, ...more });
 const manifest: Json = {
-  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", route: { pattern: "/{slug}" }, fields: [text("heading", "Heading", { required: true }), text("summary", "Summary", { nullable: true }), text("intro", "Intro", { nullable: true })] }],
+  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", route: { pattern: "/{slug}" }, fields: [text("heading", "Heading", { required: true }), text("summary", "Summary", { nullable: true }), text("intro", "Intro", { nullable: true }), { key: "story", kind: "richText", label: "Story", localized: true, nullable: true }] }],
   objects: [],
   enums: [],
   labels: {},
@@ -166,6 +167,19 @@ describe("an earlier version on the stage", () => {
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
     expect(screen.getByTestId("editor-mode")).toBeTruthy();
     expect(cms.restores.every((r) => r.dry)).toBe(true);
+  });
+
+  it("has the place of the text tools, and the caret asked for doesn't come after it", async () => {
+    await open(new Cms(), "&mode=edit");
+    expect(screen.getByTestId("text-tools")).toBeTruthy();
+    await pick(1);
+    expect(screen.queryByTestId("text-tools")).toBeNull();
+    act(() => askForCaret(ID, "end"));
+    fireEvent.click(screen.getByTestId("version-close"));
+    await screen.findByTestId("text-tools");
+    const at = document.activeElement;
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(document.activeElement).toBe(at);
   });
 
   it("shows what is published now by the published token, and a saved draft as text", async () => {

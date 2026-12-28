@@ -45,10 +45,13 @@ export type Handler = (call: Call) => Answer | Promise<Answer>;
 
 const BASE = "/api/authoring/v1";
 
+/** The client of the admin's own sessions, as the host names it (AuthorizationServer.SessionClientName): what a person does here has it. */
+export const ADMIN_CLIENT = "aronia-admin";
+
 /** access.mine as the fake host answers by default: Ola, a person who may approve, with no language chosen. */
 export function accessOf(overrides: { [key: string]: Json } = {}): { [key: string]: Json } {
   return {
-    actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: null, agent: false },
+    actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: ADMIN_CLIENT, agent: false },
     scopes: ["content:read", "content:write", "content:publish", "admin"],
     permissions: ["content.read", "content.write", "content.publish", "content.visibility", "changesets.approve", "tokens.manage", "users.manage"],
     publishDirectly: true,

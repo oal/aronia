@@ -17,9 +17,11 @@ import { DRAWER_TABS, useDrawer, type DrawerState } from "./EditorDrawer.js";
 import { PreviewChannel, type FocusRequest, type PageEdit, type PageFields, type RegionUpdate } from "./preview/link.js";
 import { tabIds } from "./preview/layout.js";
 import { PreviewPane, type Away } from "./preview/PreviewPane.js";
+import { TextToolsSlot } from "./richtext/toolsSlot.js";
 import type { ViewMenuProps } from "./preview/ViewMenu.js";
 import type { EditorMode } from "./search.js";
 import type { EditorTarget } from "./session.js";
+import { TextToolsStrip, useLineInView } from "./TextToolsStrip.js";
 
 /** What has the stage: the page, the write document, or the form as a plain document. */
 export type StageView = "page" | "document" | "form";
@@ -32,6 +34,10 @@ export interface EditorChrome {
   /** The modes the person has here; with one there is nothing to choose. */
   modes: readonly EditorMode[];
   pane: PaneSpec | null;
+  /** The person can write rich text here: its tools have their strip over the bar. */
+  tools: boolean;
+  /** Something typed isn't saved or waits for the person: the bar, which says it, stays in sight. */
+  trouble: boolean;
   /** An earlier version has the stage, over what is there. */
   covered: boolean;
 }
@@ -140,10 +146,9 @@ export function useEditorFrame(): EditorFrame {
   return frame;
 }
 
-
 export function EditorLayout({ pending, editorKey, onMode, children }: { pending: boolean; editorKey: string; onMode: (mode: EditorMode) => void; children: ReactNode }) {
   const { t } = useI18n();
-  const [chrome, setChromeState] = useState<EditorChrome>({ stage: null, mode: "browse", modes: [], pane: null, covered: false });
+  const [chrome, setChromeState] = useState<EditorChrome>({ stage: null, mode: "browse", modes: [], pane: null, covered: false, tools: false, trouble: false });
   // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
   // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
   const channel = useMemo(() => new PreviewChannel(), []);
@@ -151,14 +156,15 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     setChromeState((before) => {
       const stage = next.stage ?? before.stage;
       const modes = next.modes.join() === before.modes.join() ? before.modes : next.modes;
-      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.covered === before.covered && samePane(before.pane, next.pane)) return before;
-      return { stage, mode: next.mode, modes, pane: next.pane, covered: next.covered };
+      if (stage === before.stage && next.mode === before.mode && modes === before.modes && next.covered === before.covered && next.tools === before.tools && next.trouble === before.trouble && samePane(before.pane, next.pane)) return before;
+      return { stage, mode: next.mode, modes, pane: next.pane, covered: next.covered, tools: next.tools, trouble: next.trouble };
     });
   }, []);
   const { stage, pane } = chrome;
   const page = stage === "page";
   const [strayed, setAway] = useState<Away | null>(null);
   const away = page ? strayed : null;
+  const [pageShows, setPageShows] = useState(false);
   const covered = chrome.covered && away === null;
   const compact = useCompactBar();
   const view = useRef<ViewMenuProps | null>(null);
@@ -189,6 +195,9 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     element.className = "editor-form-host";
     return element;
   });
+  const stageRef = useRef<HTMLDivElement>(null);
+  useLineInView(stageRef);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const documentRef = useRef<HTMLDivElement>(null);
   const fieldsRef = useRef<HTMLDivElement>(null);
   const drawerButton = useRef<HTMLButtonElement>(null);
@@ -260,10 +269,10 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
-    <>
-      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-covered={covered ? "true" : undefined} data-drawer={open ? "open" : "closed"}>
+    <TextToolsSlot element={toolsSlot}>
+      <div className="editor" data-testid="entry-editor" data-mode={chrome.mode} data-stage={stage ?? undefined} data-trouble={chrome.trouble ? "true" : undefined} data-covered={covered ? "true" : undefined} data-drawer={open ? "open" : "closed"}>
         <div className="editor-main">
-          <div className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
+          <div ref={stageRef} className="editor-stage" data-testid="editor-stage" aria-busy={pending ? true : undefined} inert={covers}>
             <div className="editor-heading" ref={setHeading} />
             {stage === null ? <Loading label={t("common.loading")} /> : null}
             {/* Both always there: the form and the page change places without either being drawn again. */}
@@ -284,6 +293,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                     onFocus={pane.onFocus}
                     onFollow={pane.onFollow}
                     onAway={setAway}
+                    onPage={setPageShows}
                     fields={pane.fields}
                     onEdit={pane.onEdit}
                     onPageLoad={pane.onPageLoad}
@@ -309,6 +319,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         <div className="editor-strip" data-testid="editor-strip">
           <div className="editor-slot" ref={setStrip} />
         </div>
+        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={!page ? "text" : pageShows ? "page" : null} /> : null}
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>
@@ -325,7 +336,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         <span className="bar-part" ref={setLocaleSlot} />
       </BarSlot>
       {value ? <EditorFrameContext.Provider value={value}>{children}</EditorFrameContext.Provider> : null}
-    </>
+    </TextToolsSlot>
   );
 }
 

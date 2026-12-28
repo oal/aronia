@@ -113,10 +113,26 @@ export function actorName(actor: ActorLike, i18n: Pick<I18n, "t">): string {
   return actor.id;
 }
 
-/** An actor and the client it acted through, when that adds something: "Kari (Claude Code)". */
-export function actorWithClient(actor: ActorLike, { t }: Pick<I18n, "t">): string {
+/** What tells who an actor is. */
+export interface ActorRef {
+  id: string;
+  client?: string | null | undefined;
+}
+
+/** Whether an actor acted through an agent or another app, not this admin (`useAdminClient`). */
+export function throughAgent(actor: Pick<ActorRef, "client">, adminClient: string | null): boolean {
+  return Boolean(actor.client) && actor.client !== adminClient;
+}
+
+/** Whether an actor is this person themselves, in the admin (`useIsMe`). */
+export function isPerson(actor: ActorRef, person: string | null, adminClient: string | null): boolean {
+  return person !== null && actor.id === person && !throughAgent(actor, adminClient);
+}
+
+/** An actor and the client it acted through, when that adds something: "Kari (Claude Code)". The admin's own doesn't. */
+export function actorWithClient(actor: ActorLike, { t }: Pick<I18n, "t">, adminClient: string | null): string {
   const name = actorName(actor, { t });
-  return actor.client && actor.client !== name ? t("people.withClient", { who: name, client: actor.client }) : name;
+  return throughAgent(actor, adminClient) && actor.client && actor.client !== name ? t("people.withClient", { who: name, client: actor.client }) : name;
 }
 
 /**
@@ -143,9 +159,10 @@ export function authorText(author: ActorLike & { agent: boolean }, name: string,
 export function authorsText(
   item: { owner: ActorLike; authors?: readonly (ActorLike & { agent: boolean })[] | null },
   i18n: Pick<I18n, "t" | "list">,
+  adminClient: string | null,
 ): string {
   const authors = item.authors ?? [];
-  if (authors.length === 0) return actorWithClient(item.owner, i18n);
+  if (authors.length === 0) return actorWithClient(item.owner, i18n, adminClient);
   // A service writing to its own changeset is named by its client (a service's id is an opaque `service:…`).
   const name = (a: ActorLike) => (a.id === item.owner.id && !a.name ? actorName({ ...a, client: a.client ?? item.owner.client ?? null }, i18n) : actorName(a, i18n));
   return i18n.list(authors.map((a) => authorText(a, name(a), i18n)));
