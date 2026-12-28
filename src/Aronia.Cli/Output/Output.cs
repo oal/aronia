@@ -154,11 +154,15 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
     /// <summary>Prints the warnings no earlier call printed (a long-running command's log).</summary>
     public void PrintNewWarnings()
     {
-        foreach (var warning in Warnings)
+        // `aronia dev` generates code and refreshes the skill at the same time, on one log.
+        lock (_printedWarnings)
         {
-            if (_printedWarnings.Add(warning.ToJsonString()))
+            foreach (var warning in Warnings.ToArray())
             {
-                PrintWarning(warning);
+                if (_printedWarnings.Add(warning.ToJsonString()))
+                {
+                    PrintWarning(warning);
+                }
             }
         }
     }
