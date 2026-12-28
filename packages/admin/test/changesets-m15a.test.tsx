@@ -468,10 +468,44 @@ describe("a changeset under review", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
-    expect(within(dialog).getByText(/created in this changeset/)).toBeTruthy();
+    expect(within(dialog).getByTestId("edits-discard").textContent).toContain("created in this changeset");
+    expect(within(dialog).getByTestId("edits-keep").querySelector("input")!.checked).toBe(true);
     await waitFor(() => expect((within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map(isDry)).toEqual([true, false]));
+    expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map((c) => c.body)).toMatchObject([{ move: true }, { move: true }]);
+  });
+
+  it("says that more people may read it, and sends the word given to that", async () => {
+    const at = `${BASE}/changesets/${CS}/entries/${E2}/remove`;
+    const fake = host("open", (call) => (pathOf(call) === at ? { status: 200, headers: { "aronia-confirm-token": "wider" }, body: view("open", { warnings: [{ code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["signedIn"]], after: [], restrictedBy: [] } }] }) } : undefined));
+    renderAt(`/admin/changesets/${CS}`, fake);
+    fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
+    const dialog = await screen.findByTestId("remove-entry");
+    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toBe("In the changeset only signed-in visitors can read this. In the shared draft anyone can, once it is published.");
+    fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === at).map((c) => c.confirmToken)).toEqual([null, "wider"]));
+  });
+
+  it("throws an entry's edits away when that is chosen, and says what the shared draft doesn't get", async () => {
+    const at = `${BASE}/changesets/${CS}/entries/${E2}/remove`;
+    const warnings = [{ code: "changeLeftOut", path: "/changes/visibility", message: "Left out." }, { code: "fieldConflict", path: "/fields/heading", message: "Both." }, { code: "leasedBy", path: null, message: "Nora is editing it." }];
+    const fake = host("open", (call) => (pathOf(call) === at ? { status: 200, body: view("open", (call.body as { move?: boolean }).move ? { warnings } : {}) } : undefined));
+    renderAt(`/admin/changesets/${CS}`, fake);
+    fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
+    const dialog = await screen.findByTestId("remove-entry");
+    const notice = await within(dialog).findByTestId("edits-not-as-is");
+    expect(notice.textContent).toContain("Its new visibility isn't kept");
+    expect(notice.textContent).toContain("changes of its own to Heading");
+    expect(within(dialog).getByTestId("remove-entry-leased")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
+    const confirm = () => within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement;
+    expect(confirm().textContent).toBe("Remove and throw away");
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    expect(within(dialog).queryByTestId("edits-not-as-is")).toBeNull();
+    fireEvent.click(confirm());
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === at).map((c) => [isDry(c), (c.body as { move?: boolean }).move ?? false])).toEqual([[true, true], [true, false], [false, false]]));
   });
 
   it("names the pages created under an entry it can't remove, and removes one of them first", async () => {

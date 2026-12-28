@@ -11,6 +11,7 @@ import { PublishEntryDialog } from "./PublishEntry.js";
 
 const BASE = "/api/authoring/v1";
 const CHANGESET = "0195f3b0-1a2b-7c3d-8e4f-00000000c0a1";
+const PICTURE = "0195f3b0-0000-7000-8000-0000000000a3";
 const INGRID = "0195f3b0-0000-7000-8000-0000000000a2";
 
 type Row = { id: string; type: string; title: string; status: string; minutes: number; by: Json; mine: boolean };
@@ -18,6 +19,7 @@ const rows: Row[] = [
   { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", status: "changed", minutes: 5, by: people.ola, mine: true },
   { id: ids.hours, type: "landingPage", title: "Opening hours", status: "changed", minutes: 40, by: people.ola, mine: true },
   { id: INGRID, type: "author", title: "Ingrid Berg", status: "unpublished", minutes: 60 * 20, by: people.ola, mine: true },
+  { id: PICTURE, type: "image", title: "Seed trays on a bench", status: "unpublished", minutes: 4, by: people.ola, mine: true },
   { id: ids.about, type: "landingPage", title: "About us", status: "changed", minutes: 18, by: people.nora, mine: false },
   { id: ids.volunteer, type: "landingPage", title: "Volunteer with us", status: "unpublished", minutes: 60 * 3, by: people.claude, mine: false },
 ];
@@ -30,6 +32,8 @@ const refusal = (reason: string, title: string, detail: string, errors: Json = [
 interface Options {
   /** The opened entry's dry run. */
   opened?: "approval" | "nothing" | "refused" | "needs" | "section";
+  /** What it refers to that isn't on the site: the person's own new picture, or someone else's page too. */
+  lacks?: readonly string[];
   /** It comes off the site again at a time. */
   ends?: boolean;
   /** Someone holds an edit lease on it. */
@@ -39,7 +43,7 @@ interface Options {
 }
 
 /** The library with unpublished edits by Ola and by others, and a changeset that takes what is ticked. */
-function publishHost({ opened, ends, leased, fails }: Options = {}): Handler {
+function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}): Handler {
   const library = libraryHost();
   let title = "";
   const view = (): Json => ({ id: CHANGESET, title, description: null, kind: "named", state: "open", owner: people.ola, publishAt: null, version: 1, contentHash: "sha256:1", createdAt: ago(0), updatedAt: ago(0), publishedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [] });
@@ -72,12 +76,13 @@ function publishHost({ opened, ends, leased, fails }: Options = {}): Handler {
         body: {
           entry: first && ends ? { id: entry, type: "eventPage", locale: "en", sys: { publishUntil: "2027-04-25T16:00:00Z", publishUntilEntry: "2027-05-01T16:00:00Z", publishUntilLocale: "2027-04-25T16:00:00Z" }, fields: {} } : null,
           changes: nothing ? [] : (changed[entry] ?? []).map((at) => ({ path: at, before: null, after: "New" })),
-          warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : [],
+          warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : first ? lacks.map((target): Json => ({ code: "refNotLive", path: target === PICTURE ? "/fields/image" : "/fields/related", message: "It won't be live.", entry, target, locales: ["en"], count: null, entries: null })) : [],
           published: { version: "v2", number: 2, locales: ["en"], parts: [{ locale: "en", version: "v2", number: 2 }], routes: first ? [{ site: "main", locale: "en", path: "/garden-talk-in-april" }] : [] },
         },
       };
     }
     if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }] } };
+    if (path === `/entries/${ids.volunteer}/drafts`) return { status: 200, body: { entry: ids.volunteer, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(180) }] } };
     if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }] } };
     if (path === `/entries/${ids.news}`) return { status: 200, body: { id: ids.news, type: "landingPage", locale: "en", sys: { site: "main", title: "News", status: "published", url: null, locales: ["en"], leases: [] }, fields: { title: "News" } } };
     const read = rows.find((r) => path === `/entries/${r.id}`);
@@ -125,6 +130,10 @@ async function tick(entry: string, state = "ready") {
   await waitFor(() => expect(row.dataset["state"]).toBe(state));
 }
 
+async function pictureTicked(on: boolean) {
+  await waitFor(() => expect(dialog().getByRole<HTMLInputElement>("checkbox", { name: "Seed trays on a bench" }).checked).toBe(on));
+}
+
 /**
  * Publishing from the entry editor: the opened entry ticked, the person's other unpublished edits and others' under it,
  * and for each ticked one what publishing them together does or why it can't go. They are scheduled and sent for approval
@@ -169,6 +178,23 @@ export const NeedsWhatIsInAChangeset: Story = { parameters: { fakeHost: publishH
 
 /** It needs an author who isn't on the site: offered by name. */
 export const NeedsAnother: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) } };
+
+/** The picture the person uploaded for it goes out with it. */
+export const WithItsPicture: Story = { parameters: { fakeHost: publishHost({ lacks: [PICTURE] }) }, play: () => pictureTicked(true) };
+
+/** The picture left out: what will be missing is said before the button. */
+export const WithoutItsPicture: Story = {
+  parameters: { fakeHost: publishHost({ lacks: [PICTURE] }) },
+  play: async () => {
+    await pictureTicked(true);
+    await userEvent.click(dialog().getByRole("checkbox", { name: "Seed trays on a bench" }));
+    await dialog().findByTestId("not-live");
+    await pictureTicked(false);
+  },
+};
+
+/** What isn't media, or is someone else's, is named with what to do. */
+export const RefersToOthers: Story = { parameters: { fakeHost: publishHost({ lacks: [ids.volunteer, ids.about] }) } };
 
 /** Both ticked, they go out together. */
 export const TickedBoth: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) }, play: () => press("publish-tick-with") };

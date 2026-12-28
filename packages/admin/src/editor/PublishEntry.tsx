@@ -14,6 +14,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated, errorText } from "../api.js";
 import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import { NotLiveNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Button, CheckboxField, Notice, RelativeTime, TextAreaField, TextInputField } from "../components/ui.js";
@@ -27,7 +28,7 @@ import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
-import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Need, type Part, type Until } from "./publish/checks.js";
+import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type Need, type Part, type Until, type Way } from "./publish/checks.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
@@ -78,6 +79,7 @@ export function PublishEntryDialog({
   isOpen,
   onOpenChange,
   session,
+  pictures = [],
   target,
   site,
   model,
@@ -90,6 +92,8 @@ export function PublishEntryDialog({
   onOpenChange: (open: boolean) => void;
   /** The open form, whose edits must be saved before publishing (a list, which has none, leaves it out). */
   session?: Pick<EditorSession, "saved">;
+  /** The pictures described in the form, whose edits go along as a new picture does. */
+  pictures?: readonly string[];
   target: Pick<EditorTarget, "entry">;
   /** The entry's site (null for an entry of no site): whose unpublished edits are listed. */
   site: string | null;
@@ -109,7 +113,10 @@ export function PublishEntryDialog({
   const client = useQueryClient();
   const opened = target.entry;
 
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  /** What the person ticked themselves. Media that goes along with one of them is in the answer, and ticked with it. */
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  /** The media that would go along, which they unticked. */
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [view, setView] = useState<View>("pick");
   const [name, setName] = useState<string | null>(null);
   const [comment, setComment] = useState("");
@@ -130,7 +137,8 @@ export function PublishEntryDialog({
   const when = useScheduleTime();
 
   const saved = async () => session === undefined || (await session.saved());
-  const checks = useChecks(api, access, saved);
+  const isMedia = (key: string) => (model.types.get(key)?.assetKind ?? null) !== null;
+  const checks = useChecks(api, access, saved, isMedia, { entry: opened, pictures });
 
   const mayMove = mayRun(access, "changesets.create") && mayRun(access, "changesets.addEntry");
   const mayAsk = mayMove && mayRun(access, "changesets.requestReview");
@@ -150,7 +158,8 @@ export function PublishEntryDialog({
     keys.current = new CallKeys();
     reread.current = new Map();
     working.current = false;
-    setTicked(new Set([opened]));
+    setPicked(new Set([opened]));
+    setLeftOut(new Set());
     setView("pick");
     setName(null);
     setComment("");
@@ -160,7 +169,7 @@ export function PublishEntryDialog({
     setChanged(null);
     setBrought([]);
     when.start();
-    checks.ask([opened]);
+    checks.ask({ entries: [opened], leftOut: new Set() });
     return checks.clear;
     // Checked again each time the dialog opens.
   }, [isOpen, opened]);
@@ -203,11 +212,17 @@ export function PublishEntryDialog({
 
   const { answer } = checks;
   const answered = answer?.kind === "answered" ? answer : null;
+  const ticked = new Set(picked);
+  // Each comes after an entry that needs it.
+  for (const { target, by } of answered?.brought ?? []) if (!leftOut.has(target) && by.some((entry) => ticked.has(entry))) ticked.add(target);
   const partOf = (entry: string): Part | undefined => (ticked.has(entry) ? answered?.parts.get(entry) : undefined);
 
   const listed = [...mine.items, ...others.items].map((e) => e.id);
   const needed = [...ticked].flatMap((e) => partOf(e)?.needs.map((need) => need.target) ?? []);
-  const neededTitles = useEntryTitles(isOpen ? [...brought, ...needed] : [], null);
+  const without = [...ticked].flatMap((e) => partOf(e)?.lacks ?? []).filter((lack) => !ticked.has(lack.target));
+  const lacks = without.filter((lack) => !lack.live);
+  const along = [...(answered?.brought ?? []), ...without.filter((lack) => lack.follows).map((lack) => ({ target: lack.target, by: [lack.entry] }))].filter(({ target }) => target !== opened && !picked.has(target));
+  const neededTitles = useEntryTitles(isOpen ? [...brought, ...needed, ...lacks.map((lack) => lack.target), ...along.map((a) => a.target)] : [], null);
   const known = new Map<string, { title: string; type: string }>([
     ...[...neededTitles].map(([id, e]): [string, { title: string; type: string }] => [id, { title: e.title ?? t("entry.untitled"), type: e.type }]),
     ...[...others.items, ...mine.items].map((e): [string, { title: string; type: string }] => [e.id, { title: e.title ?? t("entry.untitled"), type: e.type }]),
@@ -220,7 +235,15 @@ export function PublishEntryDialog({
   };
   // In the order they are listed.
   const extra = brought.filter((e) => e !== opened && !listed.includes(e));
-  const chosen = [opened, ...extra, ...listed].filter((e) => ticked.has(e));
+  // Media stands under the first entry that needs it, and nowhere else.
+  const under = new Map<string, string>();
+  const withMedia = (entry: string): string[] => {
+    const own = ticked.has(entry) ? [...new Set(along.filter(({ target, by }) => !under.has(target) && by.includes(entry)).map((a) => a.target))] : [];
+    for (const target of own) under.set(target, entry);
+    return [entry, ...own.flatMap(withMedia)];
+  };
+  const inOrder = [opened, ...extra, ...listed.filter((e) => !along.some((a) => a.target === e))].flatMap(withMedia);
+  const chosen = inOrder.filter((e) => ticked.has(e));
   // What has nothing to publish stays ticked, and is no part of what goes out.
   const going = chosen.filter((e) => partOf(e)?.nothing !== true);
   const count = going.length;
@@ -236,24 +259,30 @@ export function PublishEntryDialog({
   const underway = move.current.moved.size > 0;
   const changesetName = made?.title ?? (name ?? defaultName).trim();
 
-  const choose = (next: ReadonlySet<string>) => {
+  const question = { entries: [...picked], leftOut };
+  const choose = (entries: ReadonlySet<string>, without: ReadonlySet<string> = leftOut) => {
     setError(null);
     setFailed(null);
     setChanged(null);
-    setTicked(next);
-    checks.ask([...next]);
+    setPicked(entries);
+    setLeftOut(without);
+    checks.ask({ entries: [...entries], leftOut: without });
   };
-  const tick = (entry: string, on: boolean) => choose(new Set(on ? [...ticked, entry] : [...ticked].filter((e) => e !== entry)));
+  const tick = (entry: string, on: boolean) => {
+    const others = [...leftOut].filter((e) => e !== entry);
+    // Unticked once, it is never ticked for the person again.
+    if (!on) choose(new Set([...picked].filter((e) => e !== entry)), new Set([...others, entry]));
+    else choose(under.has(entry) ? picked : new Set([...picked, entry]), new Set(others));
+  };
   /** Ticks the entries one needs, which may be in no list yet. */
   const bring = (entries: readonly string[]) => {
     setBrought((now) => [...now, ...entries.filter((e) => !now.includes(e))]);
-    choose(new Set([...ticked, ...entries]));
+    choose(new Set([...picked, ...entries]));
   };
 
-  const lookAgain = (before: Answer & { kind: "answered" }) => checks.again([before.input.entry, ...before.input.with]);
   /** Shows what everything ticked is now, and which of them aren't what was shown before. */
   const recheck = async (before: Answer & { kind: "answered" }, edited: string | null = null): Promise<Answer> => {
-    const now = await lookAgain(before);
+    const now = await checks.again(question);
     const changes = changedSince(before, now);
     setChanged(edited === null || changes.some((c) => c.entry === edited) ? changes : [{ entry: edited, addresses: null }, ...changes]);
     setView("pick");
@@ -291,7 +320,7 @@ export function PublishEntryDialog({
   const together = async (shown: Answer & { kind: "answered" }, goal: Goal, moveAnyway: boolean) => {
     // A move into a changeset names the revision that was checked, which says nothing of where the page is: that is asked again.
     if (move.current.moved.size === 0) {
-      const now = await lookAgain(shown);
+      const now = await checks.again(question);
       const changes = changedSince(shown, now);
       if (now.kind !== "answered" || now.refused !== null || changes.length > 0) {
         if (now.kind === "answered") setChanged(changes);
@@ -456,6 +485,7 @@ export function PublishEntryDialog({
     </ul>
   );
 
+  const editOf = (entry: string) => [...mine.items, ...others.items].find((e) => e.id === entry);
   const rowOf = (entry: string, edit: Edit | undefined): ReactNode => (
     <PublishRow
       key={entry}
@@ -472,11 +502,20 @@ export function PublishEntryDialog({
       rest={chosen.length < 2 ? null : needsApproval ? "ask" : "publish"}
       needs={(partOf(entry)?.needs ?? []).map((need) => ({ ...need, title: (need.way.kind === "changeset" ? need.way.entryTitle : null) ?? titleOf(need.target), type: known.get(need.target)?.type ?? null }))}
       showsLanguage={(sites.find((s) => s.id === site)?.locales.length ?? 2) > 1}
+      lacks={(partOf(entry)?.lacks ?? []).filter((lack) => !lack.follows && !ticked.has(lack.target)).map((lack) => ({ ...lack, title: (lack.way.kind === "changeset" ? lack.way.entryTitle : null) ?? titleOf(lack.target) }))}
+      place={under.has(entry) ? placeOf(entry, under.get(entry)!) : null}
       onBring={bring}
-    />
+    >
+      {[...under].filter(([, by]) => by === entry).map(([target]) => rowOf(target, editOf(target)))}
+    </PublishRow>
   );
-  const listOf = (id: "mine" | "others", heading: string, list: EditsList, hint?: string): ReactNode =>
-    list.items.length === 0 && !list.more && list.error === null && !(id === "others" && list.loading) ? null : (
+  const placeOf = (entry: string, by: string) => {
+    const kind = model.types.get(known.get(entry)?.type ?? "")?.assetKind;
+    return t(kind === "image" ? "publish.goesWith.image" : kind === "video" ? "publish.goesWith.video" : "publish.goesWith.file", { title: titleOf(by) });
+  };
+  const listOf = (id: "mine" | "others", heading: string, all: EditsList, hint?: string): ReactNode => {
+    const list = { ...all, items: all.items.filter((edit) => !under.has(edit.id)) };
+    return list.items.length === 0 && !list.more && list.error === null && !(id === "others" && list.loading) ? null : (
       <section className="publish-group" data-testid={`publish-${id}`} aria-label={heading}>
         <h3 className="publish-group-title">{heading}</h3>
         {hint ? <p className="muted">{hint}</p> : null}
@@ -492,6 +531,7 @@ export function PublishEntryDialog({
         ) : null}
       </section>
     );
+  };
 
   return (
     <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(open) => (open ? onOpenChange(true) : close())} isDismissable={busy === null} isKeyboardDismissDisabled={busy !== null}>
@@ -515,7 +555,7 @@ export function PublishEntryDialog({
                   {answer?.kind === "unsaved" || answer?.kind === "failed" ? (
                     <Notice tone="warning" role="alert" testId={answer.kind === "unsaved" ? "publish-unsaved" : "publish-check-failed"}>
                       <p>{t(answer.kind === "unsaved" ? "publish.unsaved" : "publish.checkFailed")}</p>
-                      <Button size="sm" onPress={() => checks.ask([...ticked])} isDisabled={busy !== null || checks.checking} data-testid="publish-again">
+                      <Button size="sm" onPress={() => checks.ask(question)} isDisabled={busy !== null || checks.checking} data-testid="publish-again">
                         {t("publish.request.retry")}
                       </Button>
                     </Notice>
@@ -572,6 +612,11 @@ export function PublishEntryDialog({
               )}
             </div>
             <div className="dialog-actions">
+              {lacks.length > 0 && count > 0 ? (
+                <div className="publish-missing" role="status">
+                  <NotLiveNotice items={lacks} named={(e) => ({ title: titleOf(e), type: known.get(e)?.type ?? null })} model={model} changeset={null} />
+                </div>
+              ) : null}
               {view === "pick" || (underway && typeof view !== "object") ? (
                 <Button onPress={close} isDisabled={busy !== null}>
                   {nothingToTick || underway ? t("common.close") : t("common.cancel")}
@@ -631,8 +676,11 @@ function PublishRow({
   onTick,
   rest,
   needs,
+  lacks,
+  place,
   showsLanguage,
   onBring,
+  children,
 }: {
   entry: string;
   title: string;
@@ -648,9 +696,15 @@ function PublishRow({
   /** What unticking it lets the others do (null: there are none). */
   rest: "publish" | "ask" | null;
   needs: readonly (Need & { title: string; type: string | null })[];
+  /** What it refers to that won't be on the site, but for the media under it. */
+  lacks: readonly (Lack & { title: string })[];
+  /** What it is to the entry it stands under, in words. */
+  place: string | null;
   /** Whether a language says something: the site has several. */
   showsLanguage: boolean;
   onBring: (entries: readonly string[]) => void;
+  /** The media that goes with it. */
+  children: ReactNode[];
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -658,6 +712,7 @@ function PublishRow({
   const why = useId();
   const isStopped = stopped(part);
   const bring = needs.filter((need) => need.way.kind === "tick").map((need) => need.target);
+  const ready = lacks.filter((lack) => lack.way.kind === "tick").map((lack) => lack.target);
   const untick = rest === null ? null : <p data-testid="publish-untick">{t(rest === "ask" ? "publish.untick.ask" : "publish.untick")}</p>;
   // The admin itself is a client too: only another one (an agent, the CLI) is worth naming.
   const adminClient = useAdminClient();
@@ -670,7 +725,7 @@ function PublishRow({
       </CheckboxField>
       <div id={about} className="publish-row-about">
         <p className="muted publish-row-meta">
-          <span>{typeLabel(model, type)}</span>
+          <span>{place ?? typeLabel(model, type)}</span>
           {edit?.status === "unpublished" ? <span>{t("publish.notLive")}</span> : null}
           {by ? (
             <span>
@@ -734,6 +789,21 @@ function PublishRow({
           ) : null}
         </div>
       ) : null}
+      {lacks.length > 0 ? (
+        <Notice tone="info" testId="publish-lacks">
+          {lacks.map((lack) => (
+            <p key={lack.target} data-way={lack.way.kind}>
+              <LackText lack={lack} model={model} showsLanguage={showsLanguage} />
+            </p>
+          ))}
+          {ready.length > 0 ? (
+            <Button size="sm" onPress={() => onBring(ready)} isDisabled={isDisabled || isChecking} data-testid="publish-tick-lacks">
+              {t("publish.lacks.tick", { count: ready.length })}
+            </Button>
+          ) : null}
+        </Notice>
+      ) : null}
+      {children.length > 0 ? <ul className="publish-rows publish-along">{children}</ul> : null}
     </li>
   );
 }
@@ -745,36 +815,65 @@ function stateOf(part: Part | undefined): string {
   return part.approval ? "approval" : part.publishes ? "ready" : "clear";
 }
 
+/** An entry named by its type, linked where its edits are. */
+function useEntryName({ way, target, locales, title, type }: Need & { title: string; type: string | null }, model: FormModel, showsLanguage: boolean) {
+  const i18n = useI18n();
+  const link = (
+    <Link to="/entries/$id" params={{ id: target }} search={{ ...(way.kind === "changeset" ? { changeset: way.id } : {}), ...(showsLanguage && locales.length > 0 ? { locale: locales[0]! } : {}) }}>
+      {title}
+    </Link>
+  );
+  return {
+    entry: type === null ? link : i18n.rich("publish.needsNamed", { type: asNoun(typeLabel(model, type)), title: link }),
+    languages: showsLanguage && locales.length > 0 ? i18n.list(locales.map((l) => i18n.languageName(l, true))) : null,
+  };
+}
+
 /** What an entry needs on the site, by its name, and where that is. */
 function NeedText({ need, model, showsLanguage }: { need: Need & { title: string; type: string | null }; model: FormModel; showsLanguage: boolean }) {
   const i18n = useI18n();
-  const { t } = i18n;
-  const link = (
-    <Link to="/entries/$id" params={{ id: need.target }} search={{ ...(need.way.kind === "changeset" ? { changeset: need.way.id } : {}), ...(showsLanguage && need.locales.length > 0 ? { locale: need.locales[0]! } : {}) }}>
-      {need.title}
-    </Link>
-  );
-  const entry = need.type === null ? link : i18n.rich("publish.needsNamed", { type: asNoun(typeLabel(model, need.type)), title: link });
-  const languages = showsLanguage && need.locales.length > 0 ? i18n.list(need.locales.map((l) => i18n.languageName(l, true))) : null;
-  const { way } = need;
+  const { entry, languages } = useEntryName(need, model, showsLanguage);
   return (
     <>
-      {languages === null ? i18n.rich("publish.needs", { entry }) : i18n.rich("publish.needs.in", { entry, languages })}{" "}
-      {way.kind === "tick"
-        ? t("publish.needs.edits")
-        : way.kind === "changeset"
-          ? i18n.rich("publish.needs.changeset", {
-              changeset: (
-                <Link to="/changesets/$id" params={{ id: way.id }} search={{}}>
-                  {way.title}
-                </Link>
-              ),
-            })
-          : way.kind === "stopped"
-            ? t("publish.needs.stopped", { problem: errorText(way.error, i18n) })
-            : t("publish.needs.nothing")}
+      {languages === null ? i18n.rich("publish.needs", { entry }) : i18n.rich("publish.needs.in", { entry, languages })} {need.way.kind === "tick" ? i18n.t("publish.needs.edits") : <WayText way={need.way} />}
     </>
   );
+}
+
+/** What an entry refers to that won't be on the site, and what to do about it. */
+function LackText({ lack, model, showsLanguage }: { lack: Lack & { title: string }; model: FormModel; showsLanguage: boolean }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const adminClient = useAdminClient();
+  const { entry, languages } = useEntryName(lack, model, showsLanguage);
+  return (
+    <>
+      {languages === null ? i18n.rich("publish.lacks", { entry }) : i18n.rich("publish.lacks.in", { entry, languages })}{" "}
+      {lack.way.kind !== "tick" ? (
+        <WayText way={lack.way} />
+      ) : lack.by !== null ? (
+        t("publish.lacks.theirs", { who: actorWithClient(lack.by, i18n, adminClient) })
+      ) : lack.asks ? (
+        t("publish.lacks.asks")
+      ) : (
+        t("publish.needs.edits")
+      )}
+    </>
+  );
+}
+
+/** Where what would put an entry on the site is, when ticking it won't do. */
+function WayText({ way }: { way: Exclude<Way, { kind: "tick" }> }) {
+  const i18n = useI18n();
+  if (way.kind === "stopped") return i18n.t("publish.needs.stopped", { problem: errorText(way.error, i18n) });
+  if (way.kind === "nothing") return i18n.t("publish.needs.nothing");
+  return i18n.rich("publish.needs.changeset", {
+    changeset: (
+      <Link to="/changesets/$id" params={{ id: way.id }} search={{}}>
+        {way.title}
+      </Link>
+    ),
+  });
 }
 
 /** What a dry run says publishing does: the languages, the fields that change, the address and when it comes off the site again. */

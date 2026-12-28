@@ -33,16 +33,32 @@ public sealed class NoteModel
     {
         public Dictionary<string, string?> Changed { get; } = new(StringComparer.Ordinal);
 
-        public HashSet<string> Conflicts { get; } = new(StringComparer.Ordinal);
+        public IReadOnlySet<string> Conflicts => FromPublish.Union(Theirs.Keys).ToHashSet(StringComparer.Ordinal);
+
+        /// <summary>The fields a publish changed under the draft.</summary>
+        public HashSet<string> FromPublish { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>For a conflict that a move out of a changeset made: the value the changeset had, which taking theirs brings.</summary>
+        public Dictionary<string, string?> Theirs { get; } = new(StringComparer.Ordinal);
+
+        public void Settle(string field)
+        {
+            FromPublish.Remove(field);
+            Theirs.Remove(field);
+        }
 
         public Draft Clone()
         {
             var copy = new Draft();
+            foreach (var (k, v) in Theirs)
+            {
+                copy.Theirs[k] = v;
+            }
             foreach (var (k, v) in Changed)
             {
                 copy.Changed[k] = v;
             }
-            copy.Conflicts.UnionWith(Conflicts);
+            copy.FromPublish.UnionWith(FromPublish);
             return copy;
         }
     }
@@ -589,7 +605,7 @@ public sealed class NoteModel
                 foreach (var field in op is null ? fields.Select(f => f.Field) : [])
                 {
                     fork.Changed.Remove(field);
-                    fork.Conflicts.Remove(field);
+                    fork.Settle(field);
                 }
             }
             var view = View(entry, fields.Key, slot);
@@ -619,10 +635,11 @@ public sealed class NoteModel
             var draft = slot is { } s ? p.Changesets[s] = fork ?? p.Changesets[s] : p.Shared ??= new Draft();
             foreach (var (field, value) in changes)
             {
-                if (baseValues[field] == value)
+                // A changeset's value kept in conflict holds its field in the draft until it is decided.
+                if (baseValues[field] == value && !draft.Theirs.ContainsKey(field))
                 {
                     draft.Changed.Remove(field);
-                    draft.Conflicts.Remove(field);
+                    draft.Settle(field);
                 }
                 else
                 {
@@ -678,10 +695,19 @@ public sealed class NoteModel
         Wrote(entry, part, slot);
         foreach (var field in draft.Conflicts.ToList())
         {
-            draft.Conflicts.Remove(field);
-            if (!mine)
+            // One conflict at a time: the changeset's value first, then what was published meanwhile.
+            var published = BaseOf(p, part)[field];
+            var moved = draft.Theirs.Remove(field, out var theirs);
+            if (!moved)
+            {
+                draft.FromPublish.Remove(field);
+            }
+            var value = mine ? draft.Changed[field] : moved ? theirs : published;
+            draft.Changed[field] = value;
+            if (value == published)
             {
                 draft.Changed.Remove(field);
+                draft.Settle(field);
             }
         }
         if (slot is null && draft.Changed.Count == 0 && p.Published is not null)
@@ -804,6 +830,101 @@ public sealed class NoteModel
         return null;
     }
 
+    /// <summary>
+    /// changesets.removeEntry with move: each part's draft in the changeset goes into the shared draft. A field only one of them changed is
+    /// that one's (with its conflict); one both changed to different values keeps the shared draft's, in conflict with the changeset's, which
+    /// is refused where the shared draft has a conflict on it already, or the changeset's draft has another changeset's value for it. A recorded
+    /// delete or restore is dropped.
+    /// </summary>
+    public string? MoveOut(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (e.Deleted)
+        {
+            return "entryDeleted";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        var parts = Enumerable.Range(0, 3).Where(i => e.Parts[i].Changesets.ContainsKey(slot)).ToList();
+        if (parts.Any(i => e.Parts[i].Changesets[slot].Changed.Any(f =>
+            e.Parts[i].Shared is { } shared && shared.Changed.TryGetValue(f.Key, out var held) && ThreeValues(shared, e.Parts[i].Changesets[slot], f.Key, held == f.Value))))
+        {
+            return "fieldConflict";
+        }
+        foreach (var i in parts)
+        {
+            var p = e.Parts[i];
+            var moved = p.Changesets[slot];
+            p.Changesets.Remove(slot);
+            Wrote(entry, i, slot);
+            var saves = p.Published is null && p.Shared is null;
+            var into = p.Shared ?? new Draft();
+            foreach (var (field, value) in moved.Changed)
+            {
+                if (!into.Changed.TryGetValue(field, out var held))
+                {
+                    into.Changed[field] = value;
+                    CarryPublished(moved, into, field);
+                    if (moved.Theirs.TryGetValue(field, out var theirs))
+                    {
+                        into.Theirs[field] = theirs;
+                    }
+                    saves = true;
+                }
+                else if (held != value)
+                {
+                    into.Theirs[field] = value;
+                    CarryPublished(moved, into, field);
+                    saves = true;
+                }
+                else if (moved.Theirs.TryGetValue(field, out var kept) && !into.Theirs.ContainsKey(field))
+                {
+                    into.Theirs[field] = kept;
+                    CarryPublished(moved, into, field);
+                    saves = true;
+                }
+            }
+            if (saves)
+            {
+                p.Shared = into;
+                Wrote(entry, i, null);
+            }
+        }
+        e.DeletedIn.Remove(slot);
+        e.RestoredIn.Remove(slot);
+        return null;
+    }
+
+    /// <summary>Whether a merge of a field both drafts change would have a value too many: the shared draft has room for one beside its own.</summary>
+    private static bool ThreeValues(Draft shared, Draft moved, string field, bool same) =>
+        same
+            ? moved.Theirs.TryGetValue(field, out var kept) && shared.Conflicts.Contains(field) && !(shared.Theirs.TryGetValue(field, out var other) && other == kept)
+            : shared.Conflicts.Contains(field) || moved.Theirs.ContainsKey(field);
+
+    private static void CarryPublished(Draft from, Draft into, string field)
+    {
+        if (from.FromPublish.Contains(field))
+        {
+            into.FromPublish.Add(field);
+        }
+    }
+
+    /// <summary>The values kept in conflict from changesets, wherever a draft of the part has them.</summary>
+    public IReadOnlySet<(int Entry, int Part, string Field, string? Value)> KeptValues() =>
+        Entries.SelectMany((e, entry) => e.Parts.SelectMany((p, part) => p.Changesets.Values.Append(p.Shared).OfType<Draft>()
+            .SelectMany(d => d.Theirs.Select(t => (entry, part, t.Key, t.Value))))).ToHashSet();
+
+    /// <summary>What a changeset has written of an entry: its drafts' values, and those kept in conflict there.</summary>
+    public IReadOnlySet<(int Part, string Field, string? Value)> Written(int entry, int? slot) =>
+        Entries[entry].Parts.SelectMany((p, part) => (slot is { } c ? p.Changesets.GetValueOrDefault(c) : p.Shared) is { } draft
+            ? draft.Changed.Concat(draft.Theirs).Select(v => (part, v.Key, v.Value)) : []).ToHashSet();
+
     // Changes to published state.
 
     private static bool Pending(Part part, Draft? draft) => draft is not null && (draft.Changed.Count > 0 || part.Published is null);
@@ -870,12 +991,15 @@ public sealed class NoteModel
                 {
                     if (d.Changed[field] == newBase[field])
                     {
-                        d.Changed.Remove(field);
-                        d.Conflicts.Remove(field);
+                        d.FromPublish.Remove(field);
+                        if (!d.Theirs.ContainsKey(field))
+                        {
+                            d.Changed.Remove(field);
+                        }
                     }
                     else if (oldBase[field] != newBase[field])
                     {
-                        d.Conflicts.Add(field);
+                        d.FromPublish.Add(field); // beside a changeset's value kept there
                     }
                 }
                 if (other is null && d.Changed.Count == 0)
@@ -2045,7 +2169,7 @@ public sealed class NoteModel
         var sb = new System.Text.StringBuilder();
         static string Values(Dictionary<string, string?>? values) =>
             values is null ? "-" : string.Join(",", values.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value ?? "~"}"));
-        static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.Conflicts.Order(StringComparer.Ordinal));
+        static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.FromPublish.Order(StringComparer.Ordinal)) + "~" + Values(d.Theirs);
         foreach (var entry in Entries)
         {
             sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()))

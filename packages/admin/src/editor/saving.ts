@@ -1,6 +1,7 @@
 // What an open form saves, as one: its entry, and the pictures described in it (PictureText.tsx), each written by a
 // session of its own. The bar, leaving, trying again and publishing go by all of them (docs/spec/13-admin.md#saving).
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { isReference } from "../model/diff.js";
 import type { TypeDef } from "../model/form.js";
 import { sessionOptions } from "./useFormValue.js";
 import type { OpenForm } from "./leave.js";
@@ -60,6 +61,22 @@ export class FormSaving {
 
   get pictureForms(): readonly PictureForm[] {
     return [...this.pictures.values()];
+  }
+
+  /** The pictures described here that the form still uses. */
+  get usedPictures(): readonly string[] {
+    return [...this.pictures].flatMap(([id, { path }]) => {
+      const value = this.form.session.valueAt(path);
+      return isReference(value) && value.id === id ? [id] : [];
+    });
+  }
+
+  /** Whether a picture the form uses has edits that aren't on the site, which can go out from here. */
+  get picturesChanged(): boolean {
+    return this.usedPictures.some((id) => {
+      const { session } = this.pictures.get(id)!;
+      return session.dirty || session.sys.status !== "published";
+    });
   }
 
   get forms(): readonly OpenForm[] {

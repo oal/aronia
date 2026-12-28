@@ -340,6 +340,12 @@ public enum ValidationReason
     /// </summary>
     DraftedChildren,
 
+    /// <summary>What is moved out of a changeset refers to, or is under, other entries that only the changeset has.</summary>
+    CreatedInChangeset,
+
+    /// <summary>An entry moved out of a changeset would lose the narrower visibility it has there.</summary>
+    VisibilityLeftOut,
+
     /// <summary>Another live entry of the type already has this value (<c>[Unique]</c>).</summary>
     NotUnique,
 

@@ -675,16 +675,34 @@ and descendants, and mount relations.
   explicitly (`parts`: `invariant` and locale codes; `from`: `published` or `shared`), and `discardShared: true` moves
   the shared draft into the changeset. A changeset draft stays in the changeset even when it changes nothing, until
   `changesets.removeEntry` takes it out.
+- **Taking an entry out of a changeset** (`changesets.removeEntry`) throws its drafts there away, or with `move: true` moves
+  them into the shared draft, as `changesets.addEntry` with `move` moves a shared draft in. The parts are merged field by
+  field against what is published: a field only one side changed is taken, and one both changed to different values keeps the
+  shared draft's with a conflict marker that holds the changeset's (`fieldConflict` warning). No fork point is recorded, so a field copied into the changeset
+  and edited there counts as changed on both sides. The drafts keep their authors, and each part leaves a checkpoint.
+  - An entry made in the changeset is then one in the shared draft. It can't go before what it refers to or is under there
+    (`createdInChangeset`, naming them); what refers to it or is under it in the changeset may stay.
+  - An unpublished page's move and an unpublished entry's visibility go along. A published entry's move, wider visibility,
+    unpublish or delete would be on the site at once, and [only what is published has an end time](#publish-until), so those are
+    dropped, with a `changeLeftOut` warning. With `parts`, only those drafts move and every structural change stays in the changeset.
+  - **A narrower visibility is never dropped**: where it can't go along, the move is refused (`visibilityLeftOut`).
+    One that goes along needs `content.visibility` where the entry is in the changeset and in the shared draft, before and after.
+  - **Who may read it is compared**, in the changeset and in the shared draft after the move: its own visibility, its
+    type's and those of every page above it in each. When more may afterwards, or more than before in the shared draft, the
+    `widerReaders` warning says who, and names the pages that restrict it now, of those the caller may read. The move then needs
+    `content.visibility` in the same places, and the dry run's confirm token.
+  - **A value kept under a changeset's marker goes away only when a person chooses.** Moves, publishes and other writes
+    carry it. A move that would need a third value for the field is refused (`fieldConflict`) and says where to choose first.
+  - A [matched list](#components) whose items would differ between languages after the move is a conflict in each language the
+    changeset changed it in, and choosing in one carries the items to the others.
+    A language the shared draft doesn't have yet starts from the shared draft's items there, with the changeset's texts for them.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
-  entry is ever left existing only in a published or abandoned changeset (the property suite checks it). Removing one
-  with `changesets.removeEntry` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
+  entry is ever left existing only in a published or abandoned changeset. Removing one
+  with `changesets.removeEntry` without `move` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
   created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
-  would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
-  the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
-  page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
-  that waited finds its parent gone (`not_found`). Only pages created in the
+  are removed (or moved under another page) first. A page the changeset moved elsewhere doesn't count. Only pages created in the
   changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). A page already under
   it can be put in another order there (`after`, `before`), since its parent stays. In that changeset
   the refusal says the new parent was created there and isn't published yet, and gives the way forward: publish it
@@ -701,16 +719,16 @@ and descendants, and mount relations.
   publishes those drafts in one step, and abandoning it leaves the entry deleted. `entries.move` with a changeset
   records a `move` change (the new parent and sort key), applied when the changeset publishes.
 - **Conflict markers** live on the draft (`conflicts`: `field`, `base` (the version the draft's value was based on),
-  `published` (the version that changed it), `theirs`, `mine`, `at`) and come back in write results as
+  `published` (the version that changed it), `theirs`, `mine`, `at`, and `changeset` when `theirs` came out of one) and come back in write results as
   `draft.conflicts`. What is stored in a marker is the plain field value; `entries.get`, write results' `draft.conflicts`
   and (for a marker's `base` version) `entries.getVersion` expand references in a marker's sides to the same stubs as the
-  entry's own fields, with the lookup the read or write result makes anyway; all of an entry's markers share one allowance
-  of shared components and size. The expanded stubs are never stored, so resolving a marker writes the plain reference.
+  entry's own fields; all of an entry's markers share one allowance of shared components and size.
   Every publish rebases the other drafts of each part it changes, in the same transaction: a field
   set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
+  A changeset's marker stays, and keeps its field in the draft, so a field can have both; the changeset's is resolved first.
   An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
   fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
-  version that changed it), `theirs` (take the published value; the field leaves the draft) or `value` (a new value).
+  version that changed it), `theirs` (take the published value; the field leaves the draft, unless the marker names a changeset, whose value it then takes) or `value` (a new value). A choice for a matched list carries its items to the other languages.
   A patch keeps a field's marker unless the field leaves the draft.
 - **Publishing a changeset** takes the publish lock, locks the changeset, then its entries in id order (advisory
   locks, all before the first write; see [05 Storage](05-storage.md#transactions-and-concurrency)), and runs
@@ -770,12 +788,12 @@ and descendants, and mount relations.
   (`revisionMismatch`). When two scheduled changesets change the same entry, the first to publish changes that entry's
   published base version, so the second fails when due with `approvalStale` instead of publishing under its old
   approval; unschedule it, approve it as it now is and publish it (or schedule it again).
-- **Draft documents** are written by every draft write (preview stacks read them since M4-B): every draft write projects the entry in its layer, a
+- **Draft documents** are written by every draft write, for preview: it projects the entry in its layer, a
   publish reprojects every layer with a draft of the entry, and unpublish or delete changes write tombstones. The shared
   drafts' layer id is the nil UUID. A draft document has the published document's shape, with `sys.status` of the
   layer's view and `sys.version`/`publishedAt` null for a part never published. Draft routes are recomputed for
   subtrees and mounts ([As built (M2-D)](#as-built-m2-d)).
-- **Not built yet:** preview-as-of-time.
+
 
 ### History
 
@@ -784,7 +802,7 @@ and descendants, and mount relations.
   place.
 - Versions written under an older schema are read through the schema's upgrade rules (see
   [04 Schema](04-schema.md#reading-old-versions)). They are never rewritten in place.
-- **As built (the v0 gap phase):**
+- **What is kept:**
   - **Checkpoints** are versions with `kind = checkpoint`: a full snapshot of a draft's view (its changed fields over
     what is published), with the draft's layer in `changeset_id` (null for the shared draft) and a `reason`. An
     explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note` of up to 500
@@ -792,23 +810,17 @@ and descendants, and mount relations.
     changeset by default, like any write), and is refused with `not_found`/`draft` when there is none. The
     **autosave history** is time-bucketed: the first write to a draft in a new bucket of
     `Aronia:History:AutosaveInterval` (default 10 minutes; zero turns it off) first copies the draft as it stood, with
-    the actor and time of its last write, so every bucket a draft was written in keeps its final state (the current
-    state is the draft itself). It copies nothing when the latest checkpoint is at or after the draft's last write and holds the
-    same contents, or when the draft changes nothing. Schema actions don't autosave. On a host on an older model the writer's
-    checkpoint keeps top-level fields only the newer model knows. A review request (`changesets.requestReview`, M8-B2)
-    writes a checkpoint with reason `review` of each of the changeset's drafts through the same function.
+    the actor and time of its last write, so every bucket a draft was written in keeps its final state. It copies nothing that the latest checkpoint has already, or when the draft changes nothing. Schema actions don't autosave. On a host on an older model the writer's
+    checkpoint keeps top-level fields only the newer model knows. A review request (`changesets.requestReview`)
+    writes a checkpoint with reason `review` of each of the changeset's drafts.
   - Checkpoints and published versions share one number sequence per part, so numbers never repeat. A checkpoint's
     parent is the layer's previous checkpoint since that layer last published (and the draft's base too, when the
     draft was rebased onto another layer's publish since), else the draft's base. A publish names the published
     draft's last checkpoint since its layer last published as the new version's second parent (after the previous
-    published version). "Since its layer last published" is measured against the layer's own publishes, not the
-    part's: the shared draft saved as #2, a changeset published #3 (rebasing the shared draft), and the shared draft's
-    publish (#4) still names #2.
+    published version). "Since its layer last published" is measured against the layer's own publishes, not the part's.
   - **Retention:** the destructive job `versions.prune` (daily, 03:15) removes checkpoints older than
     `Aronia:Retention:DraftCheckpoints` (90 days), except one a published version names as its parent, a part's
-    newest version, and each layer's newest checkpoint while that layer still has a draft of the part. It locks its
-    candidates first (skipping any a publish has locked to name as its parent) and deletes them in a second statement
-    that checks again on a fresh snapshot, so a publish that committed in between keeps its parent. Published
+    newest version, and each layer's newest checkpoint while that layer still has a draft of the part. Published
     versions are never pruned. An entry removed with the changeset it was created in goes with its checkpoints.
   - **Reading:** `entries.versions` (`GET /entries/{id}/versions?locale=&kind=&changeset=&limit=&cursor=`) lists an
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
@@ -1083,7 +1095,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   validation refuses an unpublish or delete of an entry that published required references point to, unless the
   same publish also changes those referrers. There is no force flag for required references. Optional references
   to an entry that isn't live, or that the caller isn't allowed to see (its visibility), are returned as `null`, and their
-  generated TS type says `| null`.
+  generated TS type says `| null`. Publishing one gives a warning ([06](06-api.md#references-that-wont-be-live)).
 - **a required reference's target is readable by everyone who can read the referrer.** Publishing
   refuses a required reference to an entry with a narrower effective visibility than the referrer's
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
@@ -1545,24 +1557,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   page above it, moves the row too, and one that moves the published mount away from a path they share doesn't), so
   preview (M4) can resolve draft-only paths and pages below a moved mount; the published pages below the published mount
   that the layer doesn't draft get
-  derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
-  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A draft write whose document or route derives from routes (a tree page, a page routed by a
-  reference prefix or a mount, a reference prefix source, or a mount's settings) holds the shared side of the global draft-routes
-  lock and of its layer's own lock before reading them, and its layer's exclusive lock too when it moves a page, changes a path
-  (a slug or route field, a move, a new locale), drafts a reference prefix or mount settings, or removes its drafts; that is
-  chosen before the lock from the entry's own rows in the layer (its draft route's last segment against its slug, routes derived
-  from it or for it, any unpublished locale with no own route there yet, a first path where the layer has a mount) and its
-  drafts, so ordinary writes never upgrade a shared layer lock. Moving an unpublished page to another parent in the shared
-  draft takes every layer drafting it exclusively, since its path changes there. A plan naming an existing changeset takes
-  its lock exclusively before its entry locks and before its first step, in a run's chunk too. A publish
-  holds the global exclusive lock when its changes can move other entries' drafted documents or routes (a path, place,
-  visibility, anchor, reference prefix or mount), and then projects the late drafts again without their entry locks, so neither
-  misses what the other writes. When publishing drops an entry's own draft in a layer (its drafts were published or spent), it
-  takes that layer's exclusive lock too before writing draft documents, since the pages it derives routes for there follow the
-  nearest page above them the layer drafts again. A heading-only publish holds no global exclusive lock, but takes each layer's
-  shared lock before projecting a drafted page there: it waits for a plan or other operation holding one of those layers
-  exclusively, just as for a first rename there, and one that spends a shared draft takes the shared layer's lock, as a rename
-  there does (ADR 0022). A layer that clears the reference, or
+  derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes. The locks that
+  keep this so are in [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md). A layer that clears the reference, or
   whose mount page has no address there, records a `mount` row without a path where a mount is published (else there is none to hide): the
   pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
   layer moves or clears the mount: once the settings, or the

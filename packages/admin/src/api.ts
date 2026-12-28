@@ -220,6 +220,8 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   conversationTooLong: "reason.conversationTooLong",
   modelChanged: "reason.modelChanged",
   draftedChildren: "reason.draftedChildren",
+  createdInChangeset: "reason.createdInChangeset",
+  visibilityLeftOut: "reason.visibilityLeftOut",
   treeCycle: "reason.treeCycle",
 };
 
@@ -232,6 +234,8 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
   emailUnavailable: { message: "reason.emailUnavailable.text", hint: "reason.emailUnavailable.hint" },
   turnRunning: { message: "reason.turnRunning.text", hint: "reason.turnRunning.hint" },
+  createdInChangeset: { message: "reason.createdInChangeset.text", hint: "reason.createdInChangeset.hint" },
+  visibilityLeftOut: { message: "reason.visibilityLeftOut.text", hint: "reason.visibilityLeftOut.hint" },
   draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
 };
 

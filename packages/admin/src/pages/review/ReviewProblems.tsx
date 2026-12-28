@@ -5,10 +5,13 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { cyclePages, errorText, explainProblem } from "../../api.js";
 import { CyclePages } from "../../components/CyclePages.js";
 import { Icon } from "../../components/icons.js";
+import { NotLiveNotice } from "../../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
+import { notLiveIn } from "../../model/notLive.js";
+import { useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
 import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
@@ -44,6 +47,9 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
     groups.set(entry, [...(groups.get(entry) ?? []), item]);
   }
   const problem = groups.size === 0 && result !== undefined && !result.valid ? (result.problem ?? null) : null;
+  const notLive = notLiveIn(result?.warnings);
+  const model = useFormModel();
+  const titles = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]), changeset);
   return (
     <section className="review-problems" id={PROBLEMS_ID} tabIndex={-1} aria-label={t("review.validation")}>
       {conflicts > 0 ? (
@@ -66,7 +72,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
       ) : error ? (
         <ProblemNotice error={error} />
       ) : result?.valid ? (
-        conflicts > 0 ? null : (
+        conflicts > 0 || notLive.items.length > 0 ? null : (
           <p className="review-valid">
             <Icon name="check" />
             {t("review.valid")}
@@ -101,6 +107,9 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ProblemText problem={problem} changeset={changeset} />
         </Notice>
       ) : null}
+      <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => ({ title: titles.get(entry)?.title ?? t("entry.untitled"), type: titles.get(entry)?.type ?? null })} model={model} changeset={changeset}>
+        <p className="notice-hint">{t("notLive.addToChangeset")}</p>
+      </NotLiveNotice>
     </section>
   );
 }

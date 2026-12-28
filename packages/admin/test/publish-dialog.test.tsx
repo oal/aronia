@@ -17,6 +17,8 @@ const HERE = id(1);
 const MINE = id(2);
 const AUTHOR = id(3);
 const THEIRS = id(4);
+const PICTURE = id(5);
+const SECOND = id(6);
 const urlOf = (call: Call) => new URL(call.path, "https://cms.example.com");
 const pathOf = (call: Call) => urlOf(call).pathname.slice(BASE.length);
 const isDry = (call: Call) => urlOf(call).searchParams.get("dryRun") === "true";
@@ -24,7 +26,8 @@ const isDry = (call: Call) => urlOf(call).searchParams.get("dryRun") === "true";
 const text = (key: string, label: string): Json => ({ key, kind: "text", label, localized: true, nullable: true });
 const manifest: Json = {
   types: [
-    { key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", fields: [{ key: "slug", kind: "slug", builtIn: true, required: true, localized: true, nullable: false }, text("heading", "Heading"), text("summary", "Summary")] },
+    { key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", fields: [{ key: "slug", kind: "slug", builtIn: true, required: true, localized: true, nullable: false }, text("heading", "Heading"), text("summary", "Summary"), { key: "hero", kind: "asset", label: "Picture", nullable: true, targets: ["image"] }] },
+    { key: "image", name: "Image", label: "Image", kind: "asset", assetKind: "image", localized: false, titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alternative text" }] },
     { key: "author", name: "Author", label: "Author", kind: "entry", localized: false, titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
   ],
 };
@@ -66,6 +69,8 @@ interface Options {
   /** The dry run's problems, by entry. */
   refused?: { [entry: string]: Answer };
   same?: string[];
+  /** What entries refer to in `hero` that isn't live. */
+  absent?: { [entry: string]: string[] };
   leased?: string[];
   /** Where an entry goes live, if that is told. */
   address?: (entry: string) => string | undefined;
@@ -78,7 +83,7 @@ interface Options {
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {} }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {} }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
@@ -142,7 +147,8 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     if (rest === "events") return { status: 200, body: { items: [], next: null } };
     if (rest === "leases") return { status: 200, body: { entry, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest === "publish") {
-      if (refused[entry]) return refused[entry];
+      const lost = (absent[entry] ?? []).map((target): Json => ({ code: "refNotLive", path: "/fields/hero", message: "It won't be live.", entry, target, locales: ["en"], count: null, entries: null }));
+      if (refused[entry]) return lost.length === 0 ? refused[entry] : ({ ...refused[entry], body: { ...((refused[entry] as { body: object }).body), warnings: lost } } as Answer);
       const nothing = same.includes(entry);
       const path = address(entry);
       return {
@@ -150,7 +156,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
         body: {
           entry: entryBody(entry), draft: null, unchanged: nothing, dryRun: isDry(call), undo: null, links: { preview: null, admin: null, live: null },
           changes: nothing ? [] : [{ path: "summary", before: "Old", after: "New" }],
-          warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : [],
+          warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : lost,
           published: nothing ? null : { version: "v2", number: 2, routes: path === undefined ? [] : [{ site: "main", locale: "en", path }], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] },
         },
         ...token(call, `publish-${entry}`),
@@ -247,6 +253,134 @@ describe("what the publish dialog lists", () => {
     expect(within(dialog).queryByTestId("publish-ask")).toBeNull();
     await press(dialog, "Publish 2 pages");
     expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+  });
+});
+
+describe("what an entry refers to that isn't on the site", () => {
+  const picture: Row = { id: PICTURE, type: "image", title: "ridge.jpg", status: "unpublished", by: ola, minutes: 2, site: null };
+  const with_ = (...more: Row[]) => [...rows, ...more];
+  const checked = async (dialog: HTMLElement, name: string) => (await box(dialog, name)).checked;
+
+  it("its new picture is ticked with it from the start, stands under it, and goes out with it", async () => {
+    const fake = host({ rows: with_(picture), absent: { [HERE]: [PICTURE] } });
+    const dialog = await open(fake);
+    await ready(dialog, PICTURE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(true);
+    expect(row(dialog, HERE).contains(row(dialog, PICTURE))).toBe(true);
+    expect(row(dialog, PICTURE).textContent).toContain("Picture in Planning a spring garden");
+    expect(within(await within(dialog).findByTestId("publish-mine")).queryByRole("checkbox", { name: "ridge.jpg" })).toBeNull();
+    expect(within(dialog).queryByTestId("not-live")).toBeNull();
+    // The dry run that asked whether the picture would do is the one that is shown.
+    expect(fake.calls.filter((c) => isDry(c)).map((c) => c.body)).toEqual([{ with: [] }, { with: [PICTURE] }]);
+    expect(await axeViolations()).toEqual([]);
+    await press(dialog, "Publish 2 entries");
+    await screen.findByTestId("toast");
+    expect(published(fake, HERE, false)[0]!.body).toEqual({ with: [PICTURE] });
+  });
+
+  it("the picture follows when the entry is unticked and ticked, and stays for another that needs it", async () => {
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE], [MINE]: [PICTURE] } }));
+    await ready(dialog, PICTURE);
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await ready(dialog, MINE);
+    fireEvent.click(await box(dialog, "Planning a spring garden"));
+    await waitFor(() => expect(row(dialog, MINE).contains(row(dialog, PICTURE))).toBe(true));
+    expect(await checked(dialog, "ridge.jpg")).toBe(true);
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(false));
+    fireEvent.click(await box(dialog, "Planning a spring garden"));
+    await ready(dialog, PICTURE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(true);
+  });
+
+  it("the picture is ticked when it is known who the person is, however late that comes", async () => {
+    let known: () => void = () => undefined;
+    const late = new Promise<void>((done) => (known = done));
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, held: (call) => (pathOf(call) === "/access" ? late : undefined) }));
+    await ready(dialog, HERE);
+    await within(dialog).findByRole("checkbox", { name: "ridge.jpg" });
+    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+    known();
+    await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
+    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+  });
+
+  it.each([1, 3])("the picture isn't ticked again by an answer that comes after the person unticked it (pressed %i times)", async (times) => {
+    let known: () => void = () => undefined;
+    const late = new Promise<void>((done) => (known = done));
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE], [MINE]: [PICTURE] }, held: (call) => (pathOf(call) === "/access" ? late : undefined) }));
+    await ready(dialog, HERE);
+    // Ticked and unticked again: the last word is the person's.
+    for (let i = 0; i < times + 1; i++) fireEvent.click(await box(dialog, "ridge.jpg"));
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+    known();
+    await new Promise((done) => setTimeout(done, 300));
+    await ready(dialog, HERE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+    // Nor by another entry that needs it.
+    fireEvent.click(await box(dialog, "Pruning roses"));
+    await ready(dialog, MINE);
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
+  });
+
+  it("without the picture, says what will be missing before the button, when it is scheduled too", async () => {
+    const fake = host({ rows: with_(picture), absent: { [HERE]: [PICTURE] } });
+    const dialog = await open(fake);
+    await ready(dialog, PICTURE);
+    fireEvent.click(await box(dialog, "ridge.jpg"));
+    const missing = await within(dialog).findByTestId("not-live");
+    expect(missing.textContent).toContain("This won't show on the site");
+    expect(missing.textContent).toContain("ridge.jpg in Planning a spring garden, under Picture");
+    expect(missing.compareDocumentPosition(within(dialog).getByTestId("publish-confirm")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row(dialog, HERE).contains(row(dialog, PICTURE))).toBe(true);
+    await ready(dialog, HERE);
+    expect(await axeViolations()).toEqual([]);
+    await press(dialog, "Schedule…");
+    expect(within(dialog).getByTestId("not-live")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("publish-back"));
+    await press(dialog, "Publish this page");
+    await screen.findByTestId("toast");
+    expect(published(fake, HERE, false)[0]!.body).toEqual({ with: [] });
+  });
+
+  it("names someone else's picture and another entry with what to do, and ticks neither", async () => {
+    const theirs = { ...picture, by: kari };
+    const dialog = await open(host({ rows: with_(theirs), absent: { [HERE]: [PICTURE, MINE] } }));
+    const lacks = await within(row(dialog, HERE)).findByTestId("publish-lacks");
+    await waitFor(() => expect(lacks.textContent).toContain("ridge.jpg"));
+    expect(lacks.textContent).toContain("Kari Nordmann edited it last. Ask them before you tick it.");
+    expect(lacks.textContent).toContain("Pruning roses");
+    expect(within(dialog).getByTestId("not-live").textContent).toContain("Pruning roses");
+    expect(await checked(dialog, "Pruning roses")).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(lacks).getByTestId("publish-tick-lacks"));
+    await ready(dialog, PICTURE);
+    await ready(dialog, MINE);
+    expect(within(dialog).queryByTestId("not-live")).toBeNull();
+  });
+
+  it("a picture that itself refers to one brings that too", async () => {
+    const second: Row = { ...picture, id: SECOND, title: "poster.jpg" };
+    const dialog = await open(host({ rows: with_(picture, second), absent: { [HERE]: [PICTURE], [PICTURE]: [SECOND] } }));
+    await ready(dialog, SECOND);
+    expect(row(dialog, PICTURE).contains(row(dialog, SECOND))).toBe(true);
+  });
+
+  it("where an approval is needed, the picture is asked for with the entry", async () => {
+    const approval = problem(403, "refused", "approvalRequired", "Someone has to approve it.", "Ask.", {});
+    const fake = host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, refused: { [HERE]: approval } });
+    const dialog = await open(fake);
+    await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
+    await press(dialog, "Ask for approval");
+    await screen.findByTestId("toast");
+    expect(fake.changeset.entries).toEqual([HERE, PICTURE]);
+  });
+
+  it("a picture that needs an approval the entry doesn't is named, not ticked", async () => {
+    const approval = problem(403, "refused", "approvalRequired", "Someone has to approve it.", "Ask.", {});
+    const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, refused: { [PICTURE]: approval } }));
+    expect((await within(row(dialog, HERE)).findByTestId("publish-lacks")).textContent).toContain("Someone has to approve it first.");
+    expect(await checked(dialog, "ridge.jpg")).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
-import { ago, inHours, people } from "../../testing/fixtures.js";
+import { ago, ids, inHours, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { Check, FoundProblem } from "./check.js";
@@ -36,7 +36,7 @@ type Tab = "fields" | "problems" | "details";
 
 interface Props {
   tab: Tab;
-  check: "idle" | "running" | "none" | "found" | "entry";
+  check: "idle" | "running" | "none" | "found" | "entry" | "notLive";
   others?: boolean;
   /** It comes off the site at a time: it will, or couldn't. */
   ends?: "later" | "failed";
@@ -49,7 +49,7 @@ function Inspector({ tab: initial, check: state, others = false, ends }: Props) 
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
   const found = state === "found" ? problems : state === "entry" ? [entryProblem] : [];
-  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, other: null };
+  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, notLive: state === "notLive" ? [{ entry: ids.gardenTalk, target: ids.volunteer, pointer: "/fields/place", locales: ["en"] }] : [], other: null };
   const tabs: readonly TabItem<Tab>[] = [
     { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
     { id: "problems", label: t("problems.title"), icon: "alert", count: found.length > 0 ? i18n.number(found.length) : null },
@@ -111,6 +111,9 @@ export const ProblemsRunning: Story = { args: { check: "running" } };
 
 /** Nothing to fix. */
 export const NoProblems: Story = { args: { check: "none" } };
+
+/** Nothing stops it, but something it refers to won't be on the site. */
+export const RefersToWhatIsntLive: Story = { args: { check: "notLive" } };
 
 /** A problem about the entry as a whole that names no field: its own reason and wording, with no field link. */
 export const EntryWideProblem: Story = { args: { check: "entry" } };

@@ -174,6 +174,18 @@ export interface ChangesetsAbandonResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -292,6 +304,18 @@ export interface ChangesetsAddEntryResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -405,6 +429,18 @@ export interface ChangesetsApproveResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -577,6 +613,18 @@ export interface ChangesetsCreateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -832,6 +880,18 @@ export interface ChangesetsGetResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -990,6 +1050,18 @@ export interface ChangesetsPublishResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
   };
   entries: ({
@@ -1015,6 +1087,18 @@ export interface ChangesetsPublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1128,6 +1212,18 @@ export interface ChangesetsRejectResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1136,6 +1232,8 @@ export interface ChangesetsRemoveEntryInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
   parts?: string[] | null;
+  move?: boolean | null;
+  baseRevision?: number | null;
 }
 
 export interface ChangesetsRemoveEntryResult {
@@ -1242,6 +1340,18 @@ export interface ChangesetsRemoveEntryResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1355,6 +1465,18 @@ export interface ChangesetsRequestReviewResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1470,6 +1592,18 @@ export interface ChangesetsScheduleResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
   };
   warnings: ({
@@ -1478,6 +1612,18 @@ export interface ChangesetsScheduleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1590,6 +1736,18 @@ export interface ChangesetsUnscheduleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1704,6 +1862,18 @@ export interface ChangesetsUpdateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -1758,6 +1928,25 @@ export interface ChangesetsValidateResult {
     };
   })[];
   problemCount?: number;
+  warnings?: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
+  })[];
 }
 
 export interface ClientsCreateInput {
@@ -1953,6 +2142,18 @@ export interface ComponentsExtractResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
     links: {
       preview: string | null;
@@ -2139,6 +2340,18 @@ export interface ComponentsInlineResult {
       message: string;
       count?: number | null;
       entries?: string[] | null;
+      entry?: string | null;
+      target?: string | null;
+      locales?: string[] | null;
+      readers?: {
+        in: string;
+        before: (string[])[];
+        after: (string[])[];
+        restrictedBy: ({
+          entry: string;
+          title: string | null;
+        })[];
+      } | null;
     })[];
     links: {
       preview: string | null;
@@ -2381,6 +2594,18 @@ export interface DraftsDiscardResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
 }
 
@@ -2572,6 +2797,18 @@ export interface DraftsResolveConflictsResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -2755,6 +2992,18 @@ export interface EntriesAddLocaleResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -2949,6 +3198,18 @@ export interface EntriesCreateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3129,6 +3390,18 @@ export interface EntriesDeleteResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3338,6 +3611,18 @@ export interface EntriesDuplicateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3730,6 +4015,18 @@ export interface EntriesMoveResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -3912,6 +4209,18 @@ export interface EntriesPublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4096,6 +4405,18 @@ export interface EntriesReplacePartResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4276,6 +4597,18 @@ export interface EntriesRestoreResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4461,6 +4794,18 @@ export interface EntriesRestoreVersionResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4731,6 +5076,18 @@ export interface EntriesSetPublishUntilResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -4913,6 +5270,18 @@ export interface EntriesSetVisibilityResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -5152,6 +5521,18 @@ export interface EntriesUnpublishResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -5353,6 +5734,18 @@ export interface EntriesUpdateResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   links: {
     preview: string | null;
@@ -5483,6 +5876,25 @@ export interface EntriesValidateResult {
     };
   })[];
   problemCount?: number;
+  warnings?: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
+  })[];
 }
 
 export interface EntriesVersionsInput {
@@ -6011,6 +6423,18 @@ export interface MigrationsRunResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   skipped?: ({
     entry: string;
@@ -6149,6 +6573,18 @@ export interface PlansApplyResult {
     message: string;
     count?: number | null;
     entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
   })[];
   skipped?: ({
     entry: string;
@@ -8246,7 +8682,7 @@ export interface AuthoringOperations {
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };
   /** Send a changeset under review back to open, with a comment saying why. Its approvals stop counting. */
   "changesets.reject": { input: ChangesetsRejectInput; result: ChangesetsRejectResult };
-  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren). */
+  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren). */
   "changesets.removeEntry": { input: ChangesetsRemoveEntryInput; result: ChangesetsRemoveEntryResult };
   /** Ask for the changeset to be reviewed: it is validated as publishing would, a checkpoint (reason review) is kept of each of its drafts, and it moves to in_review. A person then approves it (changesets.approve, on the approval page) or rejects it. */
   "changesets.requestReview": { input: ChangesetsRequestReviewInput; result: ChangesetsRequestReviewResult };
@@ -8284,7 +8720,7 @@ export interface AuthoringOperations {
   "drafts.list": { input: DraftsListInput; result: DraftsListResult };
   /** Give up an edit lease the caller holds (a form closing). A lease someone else holds is left alone (released: false). */
   "drafts.releaseLease": { input: DraftsReleaseLeaseInput; result: DraftsReleaseLeaseResult };
-  /** Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value. */
+  /** Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language. */
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };

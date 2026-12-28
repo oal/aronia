@@ -6,6 +6,7 @@ import { cyclePages, errorText, explainProblem, type CyclePage } from "../api.js
 import { useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
+import { notLiveIn, type NotLive } from "../model/notLive.js";
 import { pointerToPath } from "../model/problems.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 
@@ -37,7 +38,7 @@ export type FoundProblem =
 export type Check =
   | { state: "idle" }
   | { state: "running" }
-  | { state: "done"; problems: FoundProblem[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
+  | { state: "done"; problems: FoundProblem[]; /** References of this entry that would lead nowhere: nothing stops it, but readers get nothing there. */ notLive?: readonly NotLive[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
 
 export function useEntryCheck({ session, target, model, type, announce }: { session: EditorSession; target: EditorTarget; model: FormModel; type: TypeDef; announce: (message: string) => void }) {
   const i18n = useI18n();
@@ -59,6 +60,7 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
       const result = target.changeset
         ? await api.call("changesets.validate", { changeset: target.changeset })
         : await api.call("entries.validate", { entry: target.entry });
+      const { warnings } = result;
       const all = result.problems ?? [];
       const items = all.length > 0 ? all : result.problem ? [{ entry: target.changeset ? null : target.entry, problem: result.problem }] : [];
       for (const item of items) {
@@ -102,8 +104,9 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
         }),
         ...notices.map((notice): FoundProblem => ({ notice, path: null, field: null, locale: null })),
       ];
-      setCheck({ state: "done", problems, other, elsewhere });
-      announce(problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
+      const notLive = notLiveIn(warnings).items.filter((item) => item.entry === target.entry);
+      setCheck({ state: "done", problems, notLive, other, elsewhere });
+      announce(problems.length === 0 && !other && notLive.length > 0 ? t("notLive.title") : problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
     } catch (error) {
       setCheck({ state: "done", problems: [], other: error });
     }

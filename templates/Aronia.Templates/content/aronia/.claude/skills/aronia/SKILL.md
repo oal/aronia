@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:bff4a798e3cd30cd86f9eb6c6f9a69e6
+aronia-skill-hash: sha256:c5d8a8c49748328abebda08cd804d506
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:9ffbe3c9415456697bfbb6b9f058c673
+aronia-skill-hash: sha256:c9153ffccb5edce25c76e8e0b4307e44
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:2c2b051a22c0225cb938e756b8917231
+aronia-skill-hash: sha256:952b7131a4f5ba9489ac0ec3e207604d
 <!--#else -->
-aronia-skill-hash: sha256:513c7e9940a9d24b2b6144cd96d6f68f
+aronia-skill-hash: sha256:2702f3dc4fd7a1a73add46c8f1763b3a
 <!--#endif -->
 ---
 # Aronia
@@ -211,7 +211,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia move`: Move a tree page (entries.move): to another parent, and/or among its siblings.
 - `aronia op`: Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.
 - `aronia ops`: List the host's operations (GET /operations) with their effect and summary, or describe one.
-- `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it.
+- `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries.
 - `aronia redirects check`: Where an address leads on the published site (redirects.check): each redirect on the way, and whether it ends at a page, another site, a loop, something gone or nothing.
 - `aronia redirects ls`: List a site's redirects (redirects.list): those people made, by address, then those moved pages left, a page at a time (meta.next).
 - `aronia refs`: Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).

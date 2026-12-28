@@ -242,7 +242,7 @@ describe("a picture's description is saved as the form's own text is", () => {
   const image = "0195f3b0-0000-7000-8000-0000000003a1";
 
   /** The editor of a page with a picture whose `alt` is a text of its own in each language. */
-  function host(texts: { [locale: string]: string } = { en: "Apple trees" }) {
+  function host(texts: { [locale: string]: string } = { en: "Apple trees" }, more?: (call: Call, state: { writes: readonly Call[]; revision: number }) => ReturnType<Handler> | undefined) {
     const base = editorHost();
     const localized: Json = {
       ...(manifest as Obj),
@@ -251,7 +251,7 @@ describe("a picture's description is saved as the form's own text is", () => {
     const state = { texts: { ...texts }, revision: 2, down: false, writes: [] as Call[], leases: 0 };
     const picture = (locale: string): Json => ({
       id: image, type: "image", locale,
-      sys: { site: null, version: null, revision: state.revision, status: "published", title: "Apple trees", url: null, locales: Object.keys(state.texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [] },
+      sys: { site: null, version: null, revision: state.revision, status: state.writes.length > 0 ? "changed" : "published", title: "Apple trees", url: null, locales: Object.keys(state.texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [] },
       fields: { alt: state.texts[locale] ?? null },
     });
     const wrote = (locale: string, call: Call): Json => {
@@ -260,6 +260,8 @@ describe("a picture's description is saved as the form's own text is", () => {
       return { entry: picture(locale), draft: null, warnings: [] };
     };
     const fake = fakeHost((call) => {
+      const own = more?.(call, state);
+      if (own) return own;
       const path = pathOf(call);
       const locale = new URL(call.path, "https://cms.example.com").searchParams.get("locale") ?? "en";
       if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: localized } };
@@ -311,6 +313,60 @@ describe("a picture's description is saved as the form's own text is", () => {
     expect(state.texts["en"]).toBe("Apple trees");
     expect(state.leases).toBeGreaterThan(0);
     await waitFor(() => expect(bar()).toBe("saved"));
+  });
+
+  it.each([true, false])("goes out with the page that uses the picture, unless the edit is someone else's (own: %s)", async (own) => {
+    const { fake, state } = host(undefined, (call, state) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) {
+        const mine = bodyOf(editorHost(), call.path);
+        return { status: 200, body: { ...mine, operations: [...(mine["operations"] as string[]), "drafts.list"] } };
+      }
+      if (path === `${BASE}/entries/${image}/drafts`) {
+        const by = own ? people.ola : people.nora;
+        return { status: 200, body: { entry: image, items: state.writes.length > 0 ? [{ changeset: null, locale: "en", revision: state.revision, changedFields: ["alt"], conflicts: 0, updatedBy: by, updatedAt: "2026-11-02T08:00:00Z" }] : [] } };
+      }
+      // Asked of each entry on its own: the fake host puts the answers together (publishTogether).
+      const [, published] = /\/entries\/([^/]+)\/publish$/.exec(path) ?? [];
+      if (published === ids.gardenTalk || published === image) {
+        const changes = [{ path: published === image ? "alt" : "title", before: null, after: "New" }];
+        return { status: 200, headers: { "aronia-confirm-token": "ct" }, body: { entry: null, changes, warnings: [], published: { version: "v2", number: 2, locales: ["en"], parts: [], routes: [] } } };
+      }
+      return undefined;
+    });
+    renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fake);
+    await write("Apple trees in bloom");
+    await waitFor(() => expect(state.texts["en"]).toBe("Apple trees in bloom"));
+    await waitFor(() => expect(bar()).toBe("saved"));
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    const row = () => within(dialog).queryAllByTestId("publish-row").find((r) => r.dataset["entry"] === image);
+    const confirm = () => within(dialog).getByTestId("publish-confirm") as HTMLButtonElement;
+    const published = () => fake.calls.filter((c) => c.path === `${BASE}/entries/${ids.gardenTalk}/publish`).map((c) => (c.body as { with: string[] }).with);
+    if (own) {
+      await waitFor(() => expect(row()?.querySelector("input")?.checked).toBe(true));
+      expect(row()!.textContent).toContain("Picture in");
+    }
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    if (!own) expect(row()).toBeUndefined();
+    // Its page works with the description it has on the site, so nothing is missing.
+    expect(within(dialog).queryByTestId("not-live")).toBeNull();
+    fireEvent.click(confirm());
+    await waitFor(() => expect(published()).toEqual([own ? [image] : []]));
+  });
+
+  it("can be published from a page with no edits of its own", async () => {
+    const { fake, state } = host(undefined, (call) => {
+      if (pathOf(call) !== `${BASE}/entries/${ids.gardenTalk}` || call.method !== "GET") return undefined;
+      const body = bodyOf(editorHost(), call.path);
+      return { status: 200, body: { ...body, sys: { ...(body["sys"] as Obj), status: "published" }, fields: { ...(body["fields"] as Obj), image: { id: image, type: "image", sys: { title: "Apple trees" } } } } };
+    });
+    renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fake);
+    await box();
+    expect(screen.queryByTestId("editor-publish")).toBeNull();
+    await write("Apple trees in bloom");
+    await waitFor(() => expect(state.texts["en"]).toBe("Apple trees in bloom"));
+    await waitFor(() => expect((screen.getByTestId("editor-publish") as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("goes on in a language someone else made first, showing both texts", async () => {

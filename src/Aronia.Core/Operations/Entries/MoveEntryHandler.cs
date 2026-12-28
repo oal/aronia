@@ -499,7 +499,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     /// The move's tree rules and cycle check against what is published now (publishing checks them again), as the layer has
     /// the tree: a changeset's own moves and creates first, then the shared draft's places and the published tree.
     /// </summary>
-    private static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, bool toAnotherParent, CancellationToken ct, Guid? changeset = null)
+    internal static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, bool toAnotherParent, CancellationToken ct, Guid? changeset = null)
     {
         var plan = new EntryPlan(moved) { Move = moved.Placement };
         var outcomes = Publisher.Prepare(ctx, [plan], null);
@@ -512,7 +512,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     /// below the root and deeper than it is there, or is published: a page past the limit that the layer moved up can go back. (Publishing
     /// checks again, the pages the layer put below it meanwhile too.)
     /// </summary>
-    private static async ValueTask CheckDepthAsync(OperationContext ctx, LoadedEntry loaded, Guid? parent, Guid? changeset, CancellationToken ct)
+    internal static async ValueTask CheckDepthAsync(OperationContext ctx, LoadedEntry loaded, Guid? parent, Guid? changeset, CancellationToken ct)
     {
         if (ctx.DepthCheckedByPublish || parent is not { } above || above == loaded.CurrentParent)
         {

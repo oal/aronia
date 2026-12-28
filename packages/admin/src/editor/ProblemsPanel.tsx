@@ -4,16 +4,20 @@ import { errorText } from "../api.js";
 import { CyclePages } from "../components/CyclePages.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon } from "../components/icons.js";
+import { NotLiveNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { topOf } from "../model/patch.js";
+import { useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import type { Check, FoundProblem } from "./check.js";
 
 export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; changeset?: string | null; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
+  const notLive = (check.state === "done" && check.notLive) || [];
+  const titles = useEntryTitles(notLive.flatMap((item) => [item.entry, item.target]), changeset);
   const label = (p: FoundProblem): string | null => {
     const key = p.path ? topOf(p.path) : p.field;
     const def = key ? type.fields.find((f) => f.key === key) : undefined;
@@ -44,7 +48,8 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
             </Link>
           </Notice>
         ) : null}
-        {check.state === "done" && check.problems.length === 0 && !check.other && !check.elsewhere ? (
+        {notLive.length > 0 ? <NotLiveNotice items={notLive} named={(id) => ({ title: titles.get(id)?.title ?? t("entry.untitled"), type: titles.get(id)?.type ?? null })} model={model} changeset={changeset} /> : null}
+        {check.state === "done" && check.problems.length === 0 && notLive.length === 0 && !check.other && !check.elsewhere ? (
           <p className="problems-none">
             <Icon name="check" /> {t("problems.none")}
           </p>

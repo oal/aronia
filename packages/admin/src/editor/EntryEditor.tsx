@@ -155,12 +155,16 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       here.current = null;
     };
   }, [id]);
-  const onReleased = useLatest(async (released: Released) => {
+  const onReleased = useLatest(async (released: Released, pictures: boolean) => {
     toast.say(released);
-    if (!released.entries.includes(entry.data?.id ?? id)) return;
+    const own = released.entries.includes(entry.data?.id ?? id);
+    if (!own && !pictures) return;
     setHanded({ form: last.current?.key ?? null, busy: true });
     try {
-      await handOver(released);
+      // What the form's pictures were read as before: their edits are elsewhere now.
+      queries.removeQueries({ queryKey: ["asset-file"] });
+      // Where only a picture described here went, the entry's own draft is where it was.
+      await (own ? handOver(released) : reload());
     } finally {
       setHanded((h) => ({ ...h, busy: false }));
     }
@@ -174,7 +178,6 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       const now = await readAgain(() => api.call("entries.get", { entry: id, locale, changeset: null }), () => here.current === id);
       if (here.current !== id) return;
       if (now?.sys.publishedAt) {
-        queries.removeQueries({ queryKey: ["asset-file"] });
         queries.setQueryData(["editor", id, locale, null], now);
         setGeneration((g) => g + 1);
       } else await navigate({ to: "/changesets/$id", params: { id: released.changeset.id }, search: {} });
@@ -320,7 +323,7 @@ function Editor({
   handing: boolean;
   onReload: () => Promise<void>;
   /** Told what the publish dialog did. */
-  onReleased: (released: Released) => Promise<void>;
+  onReleased: (released: Released, pictures: boolean) => Promise<void>;
   onChangesetPublished: (result: AuthoringResult<"changesets.publish">) => void;
 }) {
   const i18n = useI18n();
@@ -1037,7 +1040,7 @@ function Editor({
   const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...pictures.flatMap((p) => p.session.heldAt().map(() => p.path))];
   const toFix = waits.length + (checkCurrent ? problems.length : 0);
   const nothing =
-    target.changeset === null && !session.dirty && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
+    target.changeset === null && !session.dirty && !saving.picturesChanged && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
   // With an editor: what the person asked is a step from here, unless they can publish without being approved.
   const approval = useApproval(target.changeset);
   const theirRequest = approval?.mine === true && approval.state !== "returned" && (publishAction === null || (approval.state === "waiting" && !publishesDirectly(access.data, sys.site, type.key)));
@@ -1320,6 +1323,7 @@ function Editor({
           isOpen={publishing}
           onOpenChange={setPublishing}
           session={saving}
+          pictures={saving.usedPictures}
           target={target}
           model={model}
           type={type}
@@ -1327,8 +1331,9 @@ function Editor({
           site={sys.site}
           onReleased={(released) => {
             // At once: the dialog is gone before this form is drawn again.
-            if (released.entries.includes(target.entry)) saving.handOver();
-            return onReleased(released);
+            const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
+            if (pictures || released.entries.includes(target.entry)) saving.handOver();
+            return onReleased(released, pictures);
           }}
           onFollow={onFollow}
         />

@@ -35,6 +35,12 @@ interface World {
   /** The parent of each entry. */
   parents: { [id: string]: string };
   leased: boolean;
+  /** What an entry refers to, of what the changeset created. */
+  refersTo: { [id: string]: string };
+  /** The fields the shared draft changes too. */
+  shared: string[];
+  /** A structural change of the first entry. */
+  change: string | null;
 }
 
 const world = (extra: Partial<World> = {}): World => ({
@@ -50,6 +56,9 @@ const world = (extra: Partial<World> = {}): World => ({
   usedBy: [],
   parents: {},
   leased: false,
+  refersTo: {},
+  shared: [],
+  change: null,
   ...extra,
 });
 
@@ -59,7 +68,7 @@ function viewOf(w: World): { [key: string]: Json } {
     id: CS, title: "Spring campaign", description: null, kind: "named", state: w.state, owner: ola, publishAt: w.publishAt, version: w.version,
     contentHash: `sha256:${w.entries.map((e) => `${e.id.slice(-2)}@${e.revision}`).join("+")}`,
     createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, failure: null,
-    entries: w.entries.map((e) => ({ id: e.id, type: "article", title: e.title, created: e.created, parts: [{ locale: "en", revision: e.revision, changedFields: ["heading"], conflicts: [] }], changes: e.created ? [{ kind: "create", locale: null }] : [] })),
+    entries: w.entries.map((e) => ({ id: e.id, type: "article", title: e.title, created: e.created, parts: [{ locale: "en", revision: e.revision, changedFields: ["heading"], conflicts: [] }], changes: [...(e.created ? [{ kind: "create", locale: null }] : []), ...(w.change !== null && e.id === E1 ? [{ kind: w.change, locale: null }] : [])] })),
     conflicts: 0, sites: [], warnings: [], review,
   };
 }
@@ -95,9 +104,12 @@ function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Ans
       return { status: 200, body: { changeset: CS, contentHash: view["contentHash"]!, state: w.state, review: view["review"]!, total: w.entries.length, next: null, entries: w.entries.map((e) => ({ entry: e.id, type: "article", title: e.title, created: e.created, visibility: null, parts: [{ locale: "en", changes: [{ path: "heading", before: null, after: "New", component: null }], conflicts: [] }], changes: [] })) } };
     }
     if (path === `${cs}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: "h" } };
-    if (path.endsWith("/references")) return { status: 200, body: { items: w.usedBy.map((id) => ({ from: { id, type: "article", sys: { title: null, url: null } }, locale: "en", path: "body", published: false })), next: null } };
+    if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: w.shared.length > 0 ? [{ changeset: null, locale: "en", revision: 9, changedFields: w.shared, conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] : [] } };
+    const target = /\/entries\/([^/]+)\/references$/.exec(path)?.[1];
+    // Bulbs for autumn is what the others may refer to.
+    if (target) return { status: 200, body: { items: (target === E2 ? [...w.usedBy, ...Object.keys(w.refersTo).filter((id) => w.refersTo[id] === target)] : []).map((id) => ({ from: { id, type: "article", sys: { title: null, url: null } }, locale: "en", path: "body", published: false })), next: null } };
     const entry = /\/entries\/([^/]+)$/.exec(path)?.[1];
-    if (entry && call.method === "GET") return { status: 200, body: { id: entry, type: "article", locale: "en", sys: { title: null, url: null, parent: w.parents[entry] ?? null }, fields: {} } };
+    if (entry && call.method === "GET") return { status: 200, body: { id: entry, type: "article", locale: "en", sys: { title: null, url: null, status: "published", parent: w.parents[entry] ?? null }, fields: {} } };
     if (step === "unschedule") {
       if (w.state !== "scheduled") return refused(409, "changesetNotOpen", "Only a scheduled or failed changeset can be unscheduled.");
       if (!dry) Object.assign(w, { state: w.approved ? "approved" : "open", publishAt: null, version: w.version + 1 });
@@ -109,7 +121,7 @@ function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Ans
       const left = { ...w, entries: w.entries.filter((e) => e.id !== id) };
       // The approval goes as the call ends, after its answer was made: one version more than that says.
       if (!dry) Object.assign(w, { entries: left.entries, approved: false, ...(w.state === "approved" ? { state: "in_review", version: w.version + 1 } : {}) });
-      return { status: 200, body: { ...viewOf(left), warnings: w.leased ? [{ code: "leasedBy", path: null, message: "Nora is editing it." }] : [] } };
+      return { status: 200, body: { ...viewOf(left), warnings: [...(w.leased ? [{ code: "leasedBy", path: null, message: "Nora is editing it." }] : []), ...((call.body as { move?: boolean }).move ? w.shared.map((f) => ({ code: "fieldConflict", path: `/fields/${f}`, message: "Both changed it." })) : [])] } };
     }
     if (step === "schedule") {
       const body = call.body as { publishAt: string; contentHash: string };
@@ -137,6 +149,7 @@ function hostOf(w: World, more?: (step: string, dry: boolean, call: Call) => Ans
 }
 
 type Host = ReturnType<typeof hostOf>;
+const removals = (host: Host) => host.calls.filter((c) => /\/remove(\?|$)/.test(c.path)).map((c) => c.body);
 const writes = (host: Host) => host.calls.filter((c) => /\/(unschedule|schedule|remove)(\?|$)/.test(c.path) && !c.path.includes("dryRun=true")).map((c) => /\/(unschedule|schedule|remove)(\?|$)/.exec(c.path)![1]);
 
 async function open(host: Host, title = "Planning a spring garden") {
@@ -159,16 +172,123 @@ describe("taking an entry out of a scheduled changeset", () => {
     const dialog = await open(host);
     const steps = await within(dialog).findByTestId("take-out-steps");
     expect(steps.textContent).toContain("comes off its schedule");
-    expect(steps.textContent).toContain("Planning a spring garden in this changeset are discarded (Heading in English)");
+    expect(steps.textContent).toContain("Planning a spring garden goes back to being a draft, with its changes (Heading in English)");
     expect(within(dialog).getByTestId("take-out-approval").textContent).toContain("must be approved again");
     expect(writes(host)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
     expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+    expect(removals(host)).toEqual([{ move: true, baseRevision: 3 }, { move: true, baseRevision: 3 }]);
     expect(w).toMatchObject({ state: "scheduled", publishAt: IN_A_DAY });
     expect(w.entries.map((e) => e.id)).toEqual([E2, E3]);
-    expect((await screen.findByTestId("compare-done")).textContent).toContain("Planning a spring garden is out.");
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("Planning a spring garden is out, and its edits are in its draft.");
+  });
+
+  it("throws the edits away only when that is chosen, by a button that says so", async () => {
+    const host = hostOf(world());
+    const dialog = await open(host);
+    const keep = (await within(dialog).findByTestId("edits-keep")).querySelector("input")!;
+    expect(keep.checked).toBe(true);
+    expect(within(dialog).getByTestId("edits-keep").textContent).toContain("under Carry on writing");
+    expect(within(dialog).getByTestId("take-out-confirm").textContent).toBe("Take out of the schedule");
+    fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
+    expect(within(dialog).getByTestId("take-out-steps").textContent).toContain("in this changeset are thrown away");
+    const confirm = within(dialog).getByTestId("take-out-confirm");
+    expect(confirm.textContent).toBe("Take out and throw away");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(removals(host)).toEqual([{}, {}]);
+    expect((await screen.findByTestId("compare-done")).textContent).not.toContain("its edits are in its draft");
+  });
+
+  it("says beforehand what isn't kept as it is, and afterwards what is to be decided", async () => {
+    const host = hostOf(world({ shared: ["heading"], change: "move" }));
+    const dialog = await open(host);
+    const notice = await within(dialog).findByTestId("edits-not-as-is");
+    expect(notice.textContent).toContain("Its new place in the page tree isn't kept");
+    expect(notice.textContent).toContain("changes of its own to Heading");
+    fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
+    expect(within(dialog).queryByTestId("edits-not-as-is")).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("edits-keep").querySelector("input")!);
+    fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("changes of its own to Heading");
+  });
+
+  it.each([false, true])("says that an end time isn't kept (made in the changeset: %s)", async (created) => {
+    const w = world({ change: "publishUntil" });
+    const host = hostOf({ ...w, entries: w.entries.map((e, i) => (i === 0 ? { ...e, created } : e)) });
+    const notice = await within(await open(host)).findByTestId("edits-not-as-is");
+    expect(notice.textContent).toContain("Its end time isn't kept. Set it again when it is published.");
+  });
+
+  it("doesn't offer to keep them where a choice between two versions waits already", async () => {
+    const marker: Json = { field: "heading", base: null, published: null, theirs: "Theirs", mine: null, at: null, locale: "en", changeset: CS };
+    const host = hostOf(world({ shared: ["heading"] }), (_, __, call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path.endsWith("/drafts")) return { status: 200, body: { entry: E1, items: [{ changeset: null, locale: "en", revision: 9, changedFields: ["heading"], conflicts: 1, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] } };
+      if (path.endsWith(`/entries/${E1}`)) return { status: 200, body: { id: E1, type: "article", locale: "en", sys: { title: null, url: null, status: "changed", parent: null, conflicts: [marker] }, fields: {} } };
+      return undefined;
+    });
+    const dialog = await open(host);
+    expect((await within(dialog).findByTestId("edits-keep")).textContent).toContain("Heading already has two versions to choose between");
+    expect((within(dialog).getByTestId("take-out-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(writes(host)).toEqual([]);
+  });
+
+  it("asks before more people may read the entry, also after it asked about someone's editing", async () => {
+    const w = world({ leased: true });
+    const host = hostOf(w, (step, dry, call) => {
+      if (step !== "remove") return undefined;
+      if (!dry) return call.confirmToken === "wider" ? undefined : problem(409, "needs_confirmation", "confirmTokenRequired", "Needs confirming.", "Confirm it.");
+      return { status: 200, headers: { "aronia-confirm-token": "wider" }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "leasedBy", path: null, message: "Nora is editing it." }, { code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["signedIn"]], after: [], restrictedBy: [{ entry: E3, title: "Opening hours" }] } }] } };
+    });
+    const dialog = await start(host);
+    fireEvent.click(await within(dialog).findByTestId("take-out-go-on"));
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toBe("In the changeset only signed-in visitors can read this. In the shared draft anyone can, once it is published. The restriction comes from Opening hours.");
+    expect(writes(host)).toEqual(["unschedule"]);
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+  });
+
+  it("asks again when the readers aren't the ones it showed", async () => {
+    const w = world();
+    let after: string[][] = [["signedIn"]];
+    const host = hostOf(w, (step, dry, call) => {
+      if (step !== "remove") return undefined;
+      const token = `readers ${JSON.stringify(after)}`;
+      if (!dry) return call.confirmToken === token ? undefined : problem(409, "needs_confirmation", "confirmTokenRequired", "Needs confirming.", "Confirm it.");
+      return { status: 200, headers: { "aronia-confirm-token": token }, body: { ...viewOf({ ...w, entries: w.entries.slice(1) }), warnings: [{ code: "widerReaders", path: null, message: "More may read it.", readers: { in: "changeset", before: [["members"]], after, restrictedBy: [] } }] } };
+    });
+    const dialog = await start(host);
+    expect((await within(dialog).findByTestId("wider-readers")).textContent).toContain("In the shared draft signed-in visitors can");
+    // Someone makes the page above public while the question stands.
+    after = [];
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(within(dialog).queryByTestId("wider-readers")?.textContent).toContain("In the shared draft anyone can"));
+    expect(writes(host)).toEqual(["unschedule"]);
+    fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(writes(host)).toEqual(["unschedule", "remove", "schedule"]);
+  });
+
+  it("doesn't offer to keep what needs something only the changeset has, nor to throw away what others need", async () => {
+    let dialog = await open(hostOf(world({ refersTo: { [E1]: E2 } })));
+    const keep = await within(dialog).findByTestId("edits-keep");
+    expect(keep.textContent).toContain("it needs Bulbs for autumn");
+    expect((within(dialog).getByTestId("take-out-confirm") as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    const w = world({ usedBy: [E3] });
+    const host = hostOf(w);
+    dialog = await open(host, "Bulbs for autumn");
+    expect((await within(dialog).findByTestId("edits-discard")).textContent).toContain("Opening hours in the changeset refers to it");
+    expect(within(dialog).getByTestId("edits-discard").querySelector("input")!.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
+    expect(w.entries.map((e) => e.id)).toEqual([E1, E3]);
   });
 
   it("offers it only for a scheduled changeset, to a person who may do all three", async () => {
@@ -183,7 +303,6 @@ describe("taking an entry out of a scheduled changeset", () => {
   it.each([
     ["the only entry", world({ entries: world().entries.slice(0, 1) }), undefined, "only entry"],
     ["one about to be published", world({ publishAt: new Date(Date.now() + 60_000).toISOString() }), undefined, "isn't time"],
-    ["a created entry others refer to", world({ usedBy: [E3] }), "Bulbs for autumn", "referred to there by Opening hours"],
     ["a created entry with a page under it", world({ entries: [...world().entries.slice(0, 2), { id: E3, title: "Tulips", created: true, revision: 1 }], parents: { [E3]: E2 } }), "Bulbs for autumn", "with Tulips placed under it"],
   ])("says beforehand that it can't take out %s", async (_, w, title, words) => {
     const host = hostOf(w);
@@ -271,11 +390,12 @@ describe("taking an entry out of a scheduled changeset", () => {
     expect(await screen.findByText("The changeset is not scheduled")).toBeTruthy();
   });
 
-  it("asks before it discards what someone is writing in the entry", async () => {
+  it("asks before it takes along what someone is writing in the entry", async () => {
     const w = world({ leased: true });
     const host = hostOf(w);
     const dialog = await start(host);
     await within(dialog).findByText("Nora is editing it.");
+    expect(dialog.textContent).toContain("goes along to the shared draft");
     expect(writes(host)).toEqual(["unschedule"]);
     fireEvent.click(within(dialog).getByTestId("take-out-go-on"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
@@ -291,7 +411,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     });
     await start(host);
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
-    expect((await screen.findByTestId("compare-done")).textContent).toContain("is out.");
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("is out, and");
   });
 
   it("leads to another time when the time passed meanwhile", async () => {
@@ -356,7 +476,7 @@ describe("taking an entry out of a scheduled changeset", () => {
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
     expect(w).toMatchObject({ state: "scheduled", publishAt: IN_A_DAY });
     expect(w.entries.map((e) => e.id)).toEqual([E2, E3]);
-    expect((await screen.findByTestId("compare-done")).textContent).toContain("Planning a spring garden is out.");
+    expect((await screen.findByTestId("compare-done")).textContent).toContain("Planning a spring garden is out, and");
   });
 
   const between = ([null, ...STEPS] as const).flatMap((after) =>

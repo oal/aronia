@@ -230,6 +230,25 @@ public sealed class WithheldResultTests
     }
 
     [Fact]
+    public async Task A_warning_about_one_of_the_others_of_a_publish_goes_by_its_own_type()
+    {
+        await using var host = await StartAsync();
+        WriteWarning Warning(Guid entry, string field) => new("refNotLive", $"/fields/{field}", $"'{field}' of '{entry}' points to '{Mark}'") { Entry = entry, Target = Guid.NewGuid() };
+        var (author, page) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var warnings = await PublishedAsync(host, [Warning(author, "email"), Warning(page, "email"), Warning(author, "name")]);
+        Assert.Equal([false, true, true], warnings.Select(w => w.Message.Contains(Mark, StringComparison.Ordinal)));
+        Assert.Equal([false, true, true], warnings.Select(w => w.Target is not null));
+
+        async Task<IReadOnlyList<WriteWarning>> PublishedAsync(AroniaTestHost on, IReadOnlyList<WriteWarning> about)
+        {
+            var home = await Entries.CreateAsync(on, Entries.LandingPage("home", site: "main"));
+            var result = await on.Executor.ExecuteAsync(new PublishEntry { Entry = new EntryRef(Guid.Parse(home)) }, new ExecutionOptions(Person) { DryRun = true }, Ct);
+            result = result with { Entry = result.Entry with { Id = page }, With = [new PublishedWith(author, "author", null, [], false)], Warnings = about };
+            return ((EntryWriteResult)EntryLoader.Withhold(Withholding, on.Services.GetRequiredService<SchemaRegistry>().View.Schema, result)!).Warnings;
+        }
+    }
+
+    [Fact]
     public async Task A_replayed_result_is_withheld_as_the_first_one_was()
     {
         await using var host = await StartAsync();

@@ -14,6 +14,7 @@ internal static class SqliteChecks
         JOIN versions v ON v.id = p.published_version_id
         JOIN json_each(d.changed_fields) f
         WHERE d.entry_id IN {Ids} AND canonical(v.data -> f.value) IS canonical(d.data -> f.value)
+          AND NOT EXISTS (SELECT 1 FROM json_each(d.conflicts) m WHERE m.value ->> 'field' = f.value AND m.value ->> 'changeset' IS NOT NULL)
         """;
 
     public const string StrayMarkers = $"""

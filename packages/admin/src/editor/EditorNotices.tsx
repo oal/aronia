@@ -81,7 +81,7 @@ export function StripNotices({
           </p>
         </div>
       ) : null}
-      <MarkersNotice count={session.markers.length} />
+      <MarkersNotice markers={session.markers} />
       <UnsavedNotice session={session} model={model} type={type} />
     </>
   );

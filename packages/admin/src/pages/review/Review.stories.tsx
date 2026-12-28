@@ -28,6 +28,9 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** What a page refers to and won't be on the site is named, where the approval is given. */
+export const RefersToWhatIsntLive: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { notLive: true }) } };
+
 /** Sent back before by the person looking: only what changed since shows, from what they read. */
 export const OnlyWhatChangedSince: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { since: "mine" }) } };
 

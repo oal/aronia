@@ -481,6 +481,43 @@ describe("discard", () => {
 });
 
 describe("conflict markers", () => {
+  it("says that the other value came from a changeset the entry was taken out of", async () => {
+    const marker = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    await open(host(() => undefined, (state) => {
+      state.sys = { conflicts: [marker] };
+    }));
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits to choose between");
+    const box = await screen.findByTestId("field-marker");
+    expect(box.textContent).toContain("also edited in a changeset");
+    expect(box.textContent).not.toContain("ublished");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Take the changeset's" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks about a changeset's edit and a published one to the same field in turn", async () => {
+    const changeset = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    const published = { field: "summary", base: null, published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T09:00:00Z", locale: "en" };
+    const h = host(
+      ((call, state) => {
+        if (pathOf(call) !== `${BASE}/entries/${ID}/conflicts`) return undefined;
+        state.sys = { conflicts: [published] };
+        state.revision++;
+        return { status: 200, body: { entry: entryBody("en", state.fields["en"]!, state.revision), resolved: ["summary"] } };
+      }),
+      (state) => {
+        state.sys = { conflicts: [changeset, published] };
+      },
+    );
+    await open(h);
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits");
+    const box = await screen.findByTestId("field-marker");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).queryByText("Published by Kari")).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(within(screen.getByTestId("field-marker")).getByText("Published by Kari")).toBeTruthy());
+  });
+
   it("shows base, published and this draft on the field, and resolves it with drafts.resolveConflicts", async () => {
     const marker = { field: "summary", base: "v-1", published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en" };
     const h = host(
@@ -1081,6 +1118,25 @@ describe("working in a changeset", () => {
     expect(await within(panel).findByText("Other entries in this changeset have problems.")).toBeTruthy();
     expect(within(panel).queryByText("No problems found.")).toBeNull();
     expect(within(panel).getByTestId("problems-elsewhere-link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
+  });
+
+  it("names what it refers to that won't be on the site, and doesn't say that nothing was found", async () => {
+    const picture = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e67";
+    const lost = (entry: string): Json => ({ code: "refNotLive", path: "/fields/summary", message: "It won't be live.", entry, target: picture, locales: ["en"], count: null, entries: null });
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) return { status: 200, body: { valid: true, contentHash: "h", problem: null, problems: [], problemCount: 0, warnings: [lost(ID), lost(picture)] } };
+      if (path === `${BASE}/entries/${picture}`) return { status: 200, body: { id: picture, type: "image", locale: null, sys: { title: "ridge.jpg" }, fields: {} } };
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const notice = await within(await screen.findByTestId("problems-panel")).findByTestId("not-live");
+    await waitFor(() => expect(notice.textContent).toContain("ridge.jpg"));
+    expect(notice.querySelectorAll("li")).toHaveLength(1);
+    expect(screen.queryByText("No problems found.")).toBeNull();
   });
 
   it("takes this entry's problems from every problem of the changeset, not only the first one", async () => {

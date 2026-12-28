@@ -13,7 +13,7 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
 
-/** Titles and types of entries by id, as a layer has them (read once each). */
+/** Titles and types of entries by id, as a layer has them (read once each). One never published and not in the changeset has a title only in the shared draft. */
 export function useEntryTitles(ids: readonly string[], changeset: string | null): Map<string, { title: string | null; type: string }> {
   const { api } = useApp();
   const sorted = useMemo(() => [...new Set(ids)].sort(), [ids]);
@@ -23,7 +23,8 @@ export function useEntryTitles(ids: readonly string[], changeset: string | null)
       queryFn: async () => {
         try {
           const read = await api.call("entries.get", { entry, ...(changeset ? { changeset } : {}) });
-          return { title: read.sys.title, type: read.type };
+          const title = read.sys.title ?? (changeset ? (await api.call("entries.get", { entry })).sys.title : null);
+          return { title, type: read.type };
         } catch {
           return null;
         }

@@ -59,6 +59,7 @@ export const E2E_FLOWS = {
   writemode: { fns: ["writemodeFlow"], news: true },
   "review-again": { fns: ["reviewAgainFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
+  kept: { fns: ["keptFlow"] },
   week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
@@ -83,7 +84,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode", "review-again", "stage"],
+  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept"],
   fields: ["m18c", "m23", "week", "statistics"],
 };
 
@@ -9691,6 +9692,168 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   }
   await asDev("POST", `changesets/${changeset}/abandon`, {});
   ok("an entry whose changeset waits for approval says who asked and since when, and takes edits");
+  return written;
+}
+
+/**
+ * No work is left behind (`kept`), with a mouse on a desktop and with touch at 390 × 844: a published article gets another picture by
+ * uploading a file, and Publish takes the picture along. Left out, the dialog names what will be missing. Asking for approval takes it
+ * along too, and the review says so when it isn't there. An entry taken out of a schedule keeps its text and is under Carry on
+ * writing. Axe and the CSP on each. Screenshots in artifacts/admin-shots/kept/.
+ */
+export async function keptFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const query = async (path) => (await fetch(`${host}/api/query/v1/${path}`)).json();
+  const article = async (tag, heading = "A long day on the ridge") => {
+    const blob = await upload(host, dev, `before-${tag}.png`, orchard(480, 320, 1));
+    const hero = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: `before-${tag}.png` }, alt: "The ridge before" } })).entry.id;
+    await asDev("POST", `entries/${hero}/publish`, {});
+    const id = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `kept-${tag}`, heading, summary: "Up at five.", publishedOn: "2026-12-14", hero, body: md("We left before the sun was up.") } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    return { id, hero, title: heading };
+  };
+  const heroOf = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields.hero?.id ?? null;
+  const statusOf = async (id) => (await asDev("GET", `entries/${id}`)).sys.status;
+
+  for (const device of ["desktop", "phone"]) {
+    const tag = `${device}-${Date.now().toString(36)}`;
+    const p = await open({ storageState, device });
+    const { page } = p;
+    const press = (locator) => (device === "phone" ? locator.tap() : locator.click());
+    const a = await article(tag);
+    const upload = async (name, seed) => {
+      const before = await heroOf(a.id);
+      await page.goto(`${host}/admin/entries/${a.id}?locale=en&mode=edit`);
+      await formReady(page);
+      await page.locator('form.editor-form [data-path="hero"] input[type=file]').setInputFiles({ name, mimeType: "image/png", buffer: orchard(640, 420, seed) });
+      let hero = before;
+      await until(`${name} didn't become the article's picture (${device})`, async () => (hero = await heroOf(a.id)) !== before);
+      return hero;
+    };
+    const dialog = page.getByTestId("publish-entry");
+    const box = (id) => dialog.locator(`[data-testid="publish-row"][data-entry="${id}"] > .checkbox`);
+    const ticked = (id) => box(id).locator("input").isChecked();
+    const settled = () => dialog.getByTestId("publish-confirm").and(page.locator(":enabled")).waitFor({ timeout: 20_000 });
+
+    // 1. The new picture stands under the article, ticked, and goes live with it.
+    const first = await upload(`ridge-${tag}.png`, 2);
+    await page.reload();
+    await formReady(page);
+    await press(page.getByTestId("editor-publish"));
+    await settled();
+    await box(first).waitFor({ timeout: 10_000 }).catch(() => fail(`the new picture isn't in the publish dialog (${device})`));
+    if (!(await ticked(first))) fail(`the new picture isn't ticked with its article (${device})`);
+    if ((await dialog.locator(`[data-entry="${a.id}"] [data-entry="${first}"]`).count()) !== 1) fail(`the new picture doesn't stand under its article (${device})`);
+    if (!(await dialog.locator(`[data-entry="${first}"]`).textContent()).includes(`Picture in ${a.title}`)) fail(`the picture's row doesn't say whose it is (${device})`);
+    await check(page, p.errors, `the publish dialog with a new picture (${device})`, { strict: true });
+    await shoot(page, `publish-with-picture-${device}`);
+
+    // 2. Left out, the dialog says what will be missing, over the button. Ticked again, it goes.
+    await press(box(first));
+    const missing = dialog.getByTestId("not-live");
+    await missing.waitFor({ timeout: 15_000 }).catch(() => fail(`nothing says that the picture will be missing (${device})`));
+    const [notice, button] = [await dialog.locator(".publish-missing").boundingBox(), await dialog.getByTestId("publish-confirm").boundingBox()];
+    if (notice === null || button === null || notice.y + notice.height > button.y + 1) fail(`what will be missing isn't said before the button (${device}): ${JSON.stringify({ notice, button })}`);
+    await check(page, p.errors, `the publish dialog without the picture (${device})`, { strict: true });
+    await shoot(page, `publish-without-picture-${device}`);
+    await press(box(first));
+    await missing.waitFor({ state: "hidden", timeout: 15_000 });
+    await settled();
+    await press(dialog.getByTestId("publish-confirm"));
+    await until(`the picture isn't live after publishing (${device})`, async () => (await statusOf(first)) === "published" && (await statusOf(a.id)) === "published");
+    const live = await query(`entries/${a.id}?site=main&locale=en&select=heading,hero`);
+    if (!JSON.stringify(live).includes(first)) fail(`the site has the article without its new picture (${device}): ${JSON.stringify(live).slice(0, 400)}`);
+    ok(`a picture uploaded into a published article goes live with it (${device})`);
+
+    // A description written beside the picture, which is on the site by now, goes out with the article too.
+    await page.goto(`${host}/admin/entries/${a.id}?locale=en&mode=edit`);
+    await formReady(page);
+    await page.getByTestId("picture-text").getByRole("textbox").fill("Two people on a ridge at sunrise");
+    await until(`the picture's description wasn't saved (${device})`, async () => (await asDev("GET", `entries/${first}`)).fields.alt === "Two people on a ridge at sunrise");
+    await press(page.getByTestId("editor-publish"));
+    await settled();
+    await box(first).waitFor({ timeout: 10_000 }).catch(() => fail(`the described picture isn't in the publish dialog (${device})`));
+    if (!(await ticked(first))) fail(`the described picture isn't ticked with its article (${device})`);
+    await press(dialog.getByTestId("publish-confirm"));
+    await until(`the picture's description isn't live after publishing (${device})`, async () => (await statusOf(first)) === "published");
+    await page.getByTestId("editor-publish").waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail(`the bar still offers to publish once the description is live (${device})`));
+    ok(`a picture's description goes live with the article it was written in (${device})`);
+
+    // 3. Asking for approval takes the next picture along. A changeset without it says so where it is reviewed.
+    const second = await upload(`cairn-${tag}.png`, 3);
+    const lone = (await asDev("POST", "changesets", { title: "The ridge, with a new picture" })).id;
+    await asDev("POST", `changesets/${lone}/entries`, { entry: a.id, from: "shared" });
+    await page.goto(`${host}/admin/changesets/${lone}`);
+    if (device === "phone") await press(page.getByTestId("panel-toggle"));
+    await page.getByTestId("not-live").waitFor({ timeout: 20_000 }).catch(() => fail(`the review doesn't say that the picture will be missing (${device})`));
+    await page.getByTestId("not-live").getByText(`cairn-${tag}.png`).waitFor({ timeout: 10_000 }).catch(() => fail(`the review doesn't name the picture that will be missing (${device})`));
+    await check(page, p.errors, `the review of an article without its picture (${device})`, { strict: true });
+    await page.getByTestId("not-live").scrollIntoViewIfNeeded();
+    await shoot(page, `review-without-picture-${device}`);
+    await page.goto(`${host}/admin/entries/${a.id}?locale=en&mode=edit`);
+    await formReady(page);
+    await press(page.getByTestId("editor-publish"));
+    await settled();
+    await press(dialog.getByTestId("publish-ask"));
+    await press(dialog.getByTestId("publish-request-confirm").and(page.locator(":enabled")));
+    await until(`asking for approval left the picture behind (${device})`, async () => {
+      for (const { id } of (await asDev("GET", "changesets?state=in_review&limit=50")).items) {
+        const entries = (await asDev("GET", `changesets/${id}`)).entries.map((e) => e.id);
+        if (entries.includes(a.id)) return entries.includes(second);
+      }
+      return false;
+    });
+    ok(`asking for approval takes the picture along, and a review without it says so (${device})`);
+
+    // 4. An entry taken out of a scheduled changeset keeps its text, in the shared draft and under Carry on writing: a correction of
+    // a published article, and one made in the changeset. The rest is scheduled as it was.
+    const asPerson = caller(host, await sessionToken(page));
+    const [kept, rest] = [await article(`corrected-${tag}`), await article(`stays-${tag}`, "Three huts in three days")];
+    const planned = (await asPerson("POST", "changesets", { title: "Next week" })).id;
+    await asPerson("PATCH", `entries/${kept.id}`, { changeset: planned, locale: "en", set: { summary: "Up at four, not five." } });
+    await asPerson("PATCH", `entries/${rest.id}`, { changeset: planned, locale: "en", set: { summary: "Home by dark." } });
+    const night = "A night in the hut";
+    const made = (await asPerson("POST", "entries", { type: "article", site: "main", locale: "en", changeset: planned, fields: { slug: `kept-made-${tag}`, heading: night, publishedOn: "2026-12-14", body: md("The stove was still warm.") } })).entry.id;
+    const publishAt = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+    await asDev("POST", `changesets/${planned}/schedule`, { publishAt });
+    const takeOut = page.getByTestId("take-out-dialog");
+    for (const [entry, title] of [[kept.id, kept.title], [made, night]]) {
+      await page.goto(`${host}/admin/changesets/${planned}`);
+      await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+      if (device === "phone") await press(page.getByTestId("review-open-panel"));
+      await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
+      if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
+      await press(page.getByRole("button", { name: `Take ${title} out of the schedule` }));
+      await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
+      if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
+      if (entry === kept.id) {
+        await check(page, p.errors, `taking an entry out, its edits kept (${device})`, { strict: true });
+        await shoot(page, `take-out-keep-${device}`);
+        await press(takeOut.getByTestId("edits-discard"));
+        await takeOut.getByTestId("take-out-confirm").filter({ hasText: "throw away" }).waitFor({ timeout: 5_000 });
+        await page.waitForTimeout(400);
+        await shoot(page, `take-out-throw-away-${device}`);
+        await press(takeOut.getByTestId("edits-keep"));
+      }
+      await press(takeOut.getByTestId("take-out-confirm"));
+      await takeOut.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`taking the entry out stopped (${device}): ${await takeOut.innerText()}`));
+    }
+    const left = await asDev("GET", `changesets/${planned}`);
+    if (left.state !== "scheduled" || Date.parse(left.publishAt) !== Date.parse(publishAt) || left.entries.length !== 1 || left.entries[0].id !== rest.id) fail(`after taking two out the changeset is ${left.state} for ${left.publishAt} with ${left.entries.length} entries (${device})`);
+    const [corrected, alone] = [await asDev("GET", `entries/${kept.id}?locale=en`), await asDev("GET", `entries/${made}?locale=en`)];
+    if (corrected.fields.summary !== "Up at four, not five.") fail(`the correction is gone from the shared draft (${device}): ${corrected.fields.summary}`);
+    if (alone.sys.status !== "unpublished" || alone.fields.heading !== night || !JSON.stringify(alone.fields.body).includes("The stove was still warm.")) fail(`the article made in the changeset lost its text (${device}): ${JSON.stringify(alone.fields).slice(0, 300)}`);
+    await page.goto(`${host}/admin`);
+    if (device === "phone" && !(await page.getByTestId("panel-tab-today").isVisible())) await press(page.getByTestId("panel-toggle"));
+    await press(page.getByTestId("panel-tab-today"));
+    for (const id of [kept.id, made]) await page.getByTestId("today-section-writing").locator(`.today-link[href*="${id}"]`).waitFor({ timeout: 15_000 }).catch(() => fail(`an entry taken out isn't under Carry on writing (${device})`));
+    await shoot(page, `carry-on-writing-${device}`);
+    ok(`an entry taken out of a schedule keeps its text and is under Carry on writing (${device})`);
+    await p.context.close();
+  }
   return written;
 }
 

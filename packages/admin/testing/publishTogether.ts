@@ -47,9 +47,11 @@ export function publishingTogether(handler: Handler): Handler {
       return errors.filter((e) => !met(e)).map((e) => ({ entry, ...e }));
     };
     const errors = entries.flatMap(errorsOf);
+    // What an entry refers to and won't be live is warned about, unless it goes along and has something to publish.
+    const warnings = entries.flatMap((entry) => ((bodyOf(answers.get(entry))["warnings"] ?? []) as Body[]).filter((w) => w["code"] === "refNotLive" && (!entries.includes(String(w["target"])) || nothing(answers.get(String(w["target"]))))));
     if (errors.length > 0) {
       const refused = answers.get(String(errors[0]!["entry"]))!;
-      return { status: statusOf(refused), body: { ...bodyOf(refused), errors } };
+      return { status: statusOf(refused), body: { ...bodyOf(refused), errors, warnings } };
     }
     if (!dry) for (const entry of entries) if (statusOf(answers.get(entry)) === 200) answers.set(entry, await ask(entry, false));
     const part = (entry: string) => {
@@ -62,11 +64,11 @@ export function publishingTogether(handler: Handler): Handler {
       body: {
         draft: null,
         sideEffects: [],
-        warnings: [],
         links: { preview: null, admin: null, live: null },
         undo: null,
         ...(statusOf(answers.get(first)) === 200 ? bodyOf(answers.get(first)) : {}),
         ...part(first),
+        warnings,
         with: together.map((entry) => ({ entry, type: ((bodyOf(answers.get(entry))["entry"] ?? {}) as Body)["type"] ?? "", ...part(entry) })),
         dryRun: dry,
       },

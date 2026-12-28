@@ -3032,6 +3032,7 @@
               "connection",
               "contentChanged",
               "conversationTooLong",
+              "createdInChangeset",
               "crossSite",
               "databaseUnavailable",
               "delivery",
@@ -3152,6 +3153,7 @@
               "userRequired",
               "variantExists",
               "version",
+              "visibilityLeftOut",
               "webhook",
               "writeBusy",
               null
@@ -3926,6 +3928,18 @@
             "reason": "draftedChildren",
             "description": "Pages created in the changeset are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
+          },
+          {
+            "code": "validation",
+            "reason": "createdInChangeset",
+            "description": "What is moved out of the changeset refers to, or is under, entries that exist only there.",
+            "hint": "Move the entries in 'entries' out first (changesets.removeEntry with move)."
+          },
+          {
+            "code": "validation",
+            "reason": "visibilityLeftOut",
+            "description": "The entry has a narrower visibility in the changeset, which can't go along into the shared draft.",
+            "hint": "Set it outside the changeset first (entries.setVisibility), then move the entry out."
           },
           {
             "code": "validation",
