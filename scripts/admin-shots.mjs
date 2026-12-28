@@ -6614,7 +6614,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await d.page.goto(`${host}/admin/entries/${article}?locale=en&changeset=${rewrite}&mode=browse`);
     await d.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
     const decide = d.page.getByTestId("editor-decide");
-    await decide.getByText("2 to decide").waitFor({ timeout: 15_000 }).catch(() => fail(`the bar doesn't say that two fields wait to be decided (${name})`));
+    await decide.getByText("2 to decide").first().waitFor({ timeout: 15_000 }).catch(() => fail(`the bar doesn't say that two fields wait to be decided (${name})`));
     await decide.click();
     const marker = d.surface.getByTestId("field-marker");
     await marker.waitFor({ timeout: 15_000 }).catch(() => fail(`the first field to decide didn't open over the page (${name})`));
