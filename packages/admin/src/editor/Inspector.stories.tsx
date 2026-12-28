@@ -21,8 +21,8 @@ const scratch: Scratch = {
 };
 
 const problems: FoundProblem[] = [
-  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en" },
-  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb" },
+  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en", label: null, was: undefined },
+  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb", label: null, was: undefined },
 ];
 
 const entryProblem: FoundProblem = {

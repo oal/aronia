@@ -83,6 +83,43 @@ public sealed class EntryAddressTests
     }
 
     [Fact]
+    public async Task A_page_without_an_address_names_the_fields_it_still_needs_for_one()
+    {
+        await using var host = await Routes.StartAsync();
+        var (root, _, _) = await MountedAsync(host);
+        static string? Needs(JsonNode sys) => sys["addressNeeds"] is JsonArray needs ? string.Join(",", needs.Select(n => (string?)n)) : null;
+        async Task<JsonNode> SetAsync(string entry, string field, JsonNode? value) =>
+            (await host.Authoring.PatchJson($"entries/{entry}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { [field] = value } })).Expect(HttpStatusCode.OK).Json["entry"]!["sys"]!;
+
+        var body = Routes.Story("first");
+        body["fields"]!.AsObject().Remove("slug");
+        body["fields"]!.AsObject().Remove("publishedOn");
+        var created = (await host.Authoring.PostJson("entries", body)).Expect(HttpStatusCode.Created).Json["entry"]!;
+        var story = (string)created["id"]!;
+        Assert.Equal("publishedOn,slug", Needs(created["sys"]!));
+        Assert.Equal("publishedOn", Needs(await SetAsync(story, "slug", "first")));
+        var written = await SetAsync(story, "publishedOn", "2027-03-01");
+        Assert.Null(Needs(written));
+        Assert.Equal("/news/2027/first", (string?)written["address"]);
+
+        // A page in the tree needs its slug; the site's root doesn't.
+        var under = Entries.LandingPage("under", site: "main", parent: root);
+        under["fields"]!.AsObject().Remove("slug");
+        Assert.Equal("slug", Needs((await host.Authoring.PostJson("entries", under)).Expect(HttpStatusCode.Created).Json["entry"]!["sys"]!));
+        Assert.Null(Needs((await host.Authoring.GetJson($"entries/{root}")).Expect(HttpStatusCode.OK).Json["sys"]!));
+    }
+
+    [Fact]
+    public async Task A_page_lacking_only_its_mount_names_no_field()
+    {
+        await using var host = await Routes.StartAsync();
+        var story = await Entries.CreateAsync(host, Routes.Story("early"));
+        var sys = (await host.Authoring.GetJson($"entries/{story}")).Expect(HttpStatusCode.OK).Json["sys"]!.AsObject();
+        Assert.Null((string?)sys["address"]);
+        Assert.False(sys.ContainsKey("addressNeeds"));
+    }
+
+    [Fact]
     public async Task A_page_has_an_address_under_a_mount_that_was_never_published_and_none_without_a_mount()
     {
         await using var host = await Routes.StartAsync();

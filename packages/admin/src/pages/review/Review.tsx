@@ -26,7 +26,7 @@ import type { FormModel } from "../../model/form.js";
 import { actorName, changesetOffers, changesetTitle, reviewActions, reviewMain } from "../../model/review.js";
 import { siteAddress, siteLabelOf } from "../../model/site.js";
 import { openLocale, summaryOf, type Held } from "../changeset/ChangesetEntries.js";
-import type { LoadedDiff } from "../changeset/decision.js";
+import type { EntryDiff, LoadedDiff } from "../changeset/decision.js";
 import { EntryChanges } from "../changeset/EntryChanges.js";
 import type { FrameStatus, RevealRequest } from "../compare/CompareFrame.js";
 import { CompareNotes } from "../compare/CompareNotes.js";
@@ -63,6 +63,14 @@ function readWording(): boolean {
   } catch {
     return true;
   }
+}
+
+/** How many changes an entry has. Kept with its diff, which is another object once it is read again. */
+const counted = new WeakMap<EntryDiff, number>();
+function countChanges(diff: EntryDiff, model: FormModel): number {
+  const known = counted.get(diff) ?? listEntryChanges(diff, model).length;
+  counted.set(diff, known);
+  return known;
 }
 
 /** The states whose pages can be shown as they will be: until it is published or abandoned. */
@@ -206,6 +214,11 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     setAsked((n) => n + 1);
     panel.picked();
   };
+  // Every change of the changeset is counted, so none of it is left behind unseen: the last one of an entry isn't the last.
+  // A published one's are read entry by entry, and counted so.
+  const counts = useMemo(() => (published !== null || rows.some((r) => r.diff === null) ? null : rows.map((r) => countChanges(r.diff!, model))), [published, rows, model]);
+  const total = counts === null || changes.length === 0 ? changes.length : counts.reduce((sum, n) => sum + n, 0);
+  const position = (counts === null ? 0 : counts.slice(0, Math.max(0, at)).reduce((sum, n) => sum + n, 0)) + Math.max(0, steps.index);
   const before = steps.index > 0 || at > 0;
   const after = (steps.index >= 0 && steps.index < changes.length - 1) || (at >= 0 && at < rows.length - 1);
   const [side, setSide] = useState<CompareSide>("after");
@@ -389,7 +402,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: rows.length });
   const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(actions.canApprove && !mayApprove ? [t("review.cannotApprove")] : [])];
 
-  const stepsProps: ChangeStepsProps = { index: Math.max(0, steps.index), count: changes.length, before, after, onMove: steps.move, hints };
+  const stepsProps: ChangeStepsProps = { index: position, count: total, before, after, onMove: steps.move, hints };
   const display: DisplayMenuProps = {
     device,
     onDevice: (next) => replace({ ...searchRef.current, device: next }),

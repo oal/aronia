@@ -61,7 +61,7 @@ export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCh
               return (
                 <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
                   {p.error ? (
-                    <p className="problem-message">{errorText(p.error, i18n)}</p>
+                    <p className="problem-message">{errorText(p.error, i18n, p.label)}</p>
                   ) : (
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}

@@ -90,7 +90,7 @@ One box at the top of the Site tab. Ctrl-K, or Cmd-K on a Mac, focuses it from a
 first: rich text, where it is the link picker, and an open dialog.
 
 - **It finds** entries in the current layer by title and full text, drafts included (`entries.search`), changesets, people for those who
-  manage them, and sections. It also offers to create an entry, and to ask the assistant.
+  manage them, and sections, and asks the assistant. When nothing has all the words it shows what has some. Creating comes last.
 - **A path or a URL** offers the page there. The core resolves it ([06](06-api.md#the-operation-catalog)), and its refusal shows.
 - **Enter waits for the answer** to what is typed, and never takes an older result.
 - **Escape** clears the text. Pressed again, it gives back the panel, the tab and the focus as they were.
@@ -105,18 +105,16 @@ first: rich text, where it is the link picker, and an open dialog.
 - **What is fixed at the window's foot stands on the on-screen keyboard**, and the control or the line being typed in stays in view.
 - **The text's tools** come over the bar with the caret, on one row that scrolls sideways.
 - Targets are 44 px, and inputs have text of at least 16 px, since iOS zooms in on smaller ones.
-- **In a low window** (a phone on its side, a zoomed page) what is otherwise kept in place scrolls with the rest, so the content keeps
-  room. While the keyboard is up there, the text's tools take the bar's place. The bar keeps it while something typed isn't saved or waits for a choice, to say so and to act on it.
+- **In a low window** (a phone on its side) what is otherwise kept in place scrolls with the rest. While the keyboard is up there, the text's tools take the bar's place. The bar keeps it while something typed isn't saved or waits for a choice.
 
 ### One person per page
 
 A page is one person's from its first token until it is closed.
 
-- **When they sign out, the browser's other tabs hear it** and go to the sign-in page. A tab that slept through it finds out at its next
-  token: when that is another person's, the call isn't repeated.
+- **When they sign out, the browser's other tabs hear it** and go to the sign-in page. A tab that slept through it finds out at its next token: when that
+  is another person's, the call isn't repeated.
 - **The page is taken down first**, with its open forms, what was typed in them, everything it had read and what the tab keeps for the
-  person (the changeset it works in, what it kept over a step-up, the assistant's conversation). Nothing asks about unsaved text,
-  since nobody here can save it.
+  person (the changeset it works in, what it kept over a step-up, the assistant's conversation). Nothing asks about unsaved text.
 - The address then loads again for whoever is signed in. The same person signing in again goes on where they were.
 
 ### Pages that load when opened
@@ -129,17 +127,17 @@ host no longer has.
 - **In every other case** the page's place says that it couldn't load, with **Reload**, and the rest of the admin stays.
 - **It never reloads by itself when that would take work with it**: while the assistant has a turn on its way or unsent text, or when
   the person has gone on to another page. Leaving a form writes what isn't saved, or asks, before the next page's script is asked for.
-- A part of a page in use never reloads it. A rich-text field shows its text read-only and says to reload.
+- A part of a page in use never reloads it.
 
 ### The admin follows the chosen site
 
 With more than one site the **site switcher** offers **All sites** and each site, named by its label in the UI language, else its
-origin's host, else its id. The choice is per tab. Until the tab has chosen it is All sites for someone whose access reaches more than
-one site, else the first site they read. Someone who reaches one site of several has nothing to switch.
+origin's host, else its id. The choice is per tab, and opening a page moves it to that page's site unless All sites was
+chosen. A new tab begins in the site the person used last on the device, else on All sites for someone who reaches several.
 
-- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. So a site has the same
-  colour everywhere. The mark is decorative, and the name is always beside it.
-- **Follow the choice:** Today, the Changesets list and Find. Each keeps the site's own entries and the shared ones, which belong to every site.
+- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. The name is always beside it.
+- **Follow the choice:** Today, the Changesets list and Find, with the shared entries too. A site the person didn't choose leaves nothing out of them.
+- **New content** shows for anyone who may create something somewhere. Under All sites it asks which site.
 - **Across every site:** the media library, People, System and a changeset's page.
 - **One site always:** the page tree, a site's own types, its settings and its menus. Under All sites, Content is **Choose a site**, with a
   card for each. The Site tab then has only the types whose entries may be shared (`access.mine`'s `unsited`) and the media.
@@ -450,7 +448,7 @@ Draft writes accept incomplete content and return problems as warnings. Publishi
 problems show on their fields as they come back.
 
 - **Check for problems** runs `changesets.validate` or `entries.validate`, reads that a writer who may not publish can run, and lists every problem of
-  this entry with a link to its field, in its language's form.
+  this entry with a link to its field, in its language's form. A problem goes when its field changes, and the core is asked again after the save.
 - **When only other entries have problems it says so** and links to the changeset. It never says there are none while the changeset can't
   publish.
 - A changeset's page lists the problems by entry, and says when the list stops at 100.
@@ -765,7 +763,7 @@ publishing uses the same page. The address keeps the entry, the page and the vie
   On a phone that note and its choice come first, in view without scrolling, so nothing is left out in silence.
 - **What the earlier reviewer isn't known to have read** counts as new, never as unchanged.
 
-**The bar** steps from change to change (`k` and `j`), on into the neighbouring entry, and has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
+**The bar** counts every change of the changeset and steps through them (`k` and `j`), pages before files. A review opens with the writer's message in view. The bar has one control for the view: **Page**, **Side by side**, **Text and page** or **Text**.
 `F` flips between before and after where one page shows. The keys do nothing while the person types or a dialog is open.
 
 - **The first view** follows the entry. One that only changed text opens on its text, beside its page where there is room, a new entry opens on its page, and anything else opens side by side. A

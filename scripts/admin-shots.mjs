@@ -338,9 +338,8 @@ async function shownAt(page) {
 
 /**
  * Watches a page for CSP violations and page errors (init scripts run outside the page's CSP). The sample serves two sites,
- * and a tab that hasn't chosen starts on All sites, where Content shows the sites to choose from rather than a tree: a tab
- * that opens Content without a choice works in `site` (the flows written for one site; null leaves All sites, as the
- * multi-site flow wants).
+ * and All sites shows the sites to choose from in Content rather than a tree: a tab that opens Content without a choice
+ * works in `site` (the flows written for one site; null is a tab with All sites chosen, as the multi-site flow wants).
  */
 async function watch(context, { site = "main" } = {}) {
   // Articles and guides open as a document in Edit ([WriteMode]). Most flows are about the page and the form beside it,
@@ -359,7 +358,9 @@ async function watch(context, { site = "main" } = {}) {
     window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample ?? ""}`.trim()));
     try {
-      if (site && location.pathname.startsWith("/admin/content") && sessionStorage.getItem("aronia:site") === null) sessionStorage.setItem("aronia:site", site);
+      if (sessionStorage.getItem("aronia:site") !== null || !location.pathname.startsWith("/admin")) return;
+      if (site === null) sessionStorage.setItem("aronia:site", "*");
+      else if (location.pathname.startsWith("/admin/content")) sessionStorage.setItem("aronia:site", site);
     } catch {
       // A page without storage (about:blank) has no choice to make.
     }
@@ -7979,6 +7980,20 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await a.page.waitForLoadState("networkidle").catch(() => {});
   await check(a.page, a.errors, "Content under All sites (en, light, desktop)");
   await shoot(a.page, "overview-en-light-desktop");
+  // New content under All sites asks which site, and offers what goes there.
+  await a.page.getByTestId("new-page").first().click();
+  const which = a.page.getByTestId("new-which-site");
+  await which.waitFor({ timeout: 10_000 }).catch(() => fail("under All sites New content doesn't ask for the site"));
+  await check(a.page, a.errors, "New content asking for the site (en, light, desktop)", { strict: true });
+  await shoot(a.page, "new-which-site-en-light-desktop");
+  await which.getByRole("radio", { name: "Docs" }).check({ force: true });
+  await which.getByRole("button", { name: "Next" }).click();
+  await a.page.getByRole("heading", { name: "New content in Docs" }).waitFor({ timeout: 10_000 }).catch(() => fail("New content doesn't go on in Docs"));
+  const forDocs = await a.page.getByTestId("new-entry-types").innerText();
+  if (!/Guide/.test(forDocs) || /Article/.test(forDocs)) fail(`New content in Docs offers ${forDocs}`);
+  await a.page.keyboard.press("Escape");
+  await a.page.getByTestId("new-entry-types").waitFor({ state: "detached", timeout: 5_000 });
+  ok("New content under All sites asks which site, then offers what Docs has");
   // A link to a site's own type under All sites goes to the sites to choose from.
   await a.page.goto(`${host}/admin/content/types/article`);
   await a.page.waitForURL(/\/admin\/content$/, { timeout: 15_000 }).catch(() => fail(`under All sites a link to the article list stays at ${a.page.url()}`));
@@ -8433,7 +8448,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   // The section is about one site: a tab here has chosen Example, as the switcher would.
   const open = async ({ chosen = "main", ...options } = {}) => {
     const opened = await openWith({ storageState, ...options });
-    if (chosen) await opened.context.addInitScript((id) => sessionStorage.getItem("aronia:site") === null && sessionStorage.setItem("aronia:site", id), chosen);
+    await opened.context.addInitScript((id) => sessionStorage.getItem("aronia:site") === null && sessionStorage.setItem("aronia:site", id), chosen ?? "*");
     return opened;
   };
   const site = "main";
@@ -8938,9 +8953,17 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   const news = (await asDev("GET", "entries?type=newsPage&site=main&limit=50")).items.find((e) => e.url?.endsWith("/news")) ?? fail("no News page");
   await i.goto(`${host}/admin/entries/${news.id}?locale=en`);
   await i.getByTestId("panel-tab-site").click();
-  // A person of two sites begins under All sites.
-  await i.getByTestId("site-switcher").locator("button").first().click();
-  await i.getByRole("option", { name: "Example" }).click();
+  // A person of two sites works in the opened page's site, with New content beside it, and so does her next tab.
+  const siteIn = (page) => page.getByTestId("site-switcher").locator(".site-switcher-value");
+  await seen(siteIn(i).filter({ hasText: "Example" }), "the site isn't the opened page's");
+  await seen(i.getByTestId("new-page"), "New content isn't there with a page open");
+  await shoot(i, "site-of-the-page-en-light-desktop");
+  const next = await ingrid.context.newPage();
+  await next.goto(`${host}/admin/changesets`);
+  await next.getByTestId("panel-tab-site").click();
+  await seen(siteIn(next).filter({ hasText: "Example" }), "a new tab doesn't begin in the site used last");
+  await seen(next.getByTestId("new-page"), "New content isn't there in a new tab");
+  await next.close();
   const row = i.locator(`[data-testid="panel"] [role="row"][data-key="${news.id}"]`);
   await seen(row, "News isn't in the panel");
   await i.getByTestId("new-page").click();
@@ -9715,6 +9738,11 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
     await asDev("POST", `entries/${id}/publish`, {});
     return { id, hero, title: heading };
   };
+  /** A picture nothing uses yet. */
+  const newPicture = async (name) => {
+    const blob = await upload(host, dev, name, orchard(640, 420, 4));
+    return (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name }, alt: "A hut under a ridge" } })).entry.id;
+  };
   const heroOf = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields.hero?.id ?? null;
   const statusOf = async (id) => (await asDev("GET", `entries/${id}`)).sys.status;
 
@@ -9807,6 +9835,38 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       return false;
     });
     ok(`asking for approval takes the picture along, and a review without it says so (${device})`);
+
+    // Its review opens on the article, whatever came into the changeset first, with the message in view. The count is of every
+    // change, and the button goes through them all: the changed sentence, then the picture's own fields.
+    const changed = await article(`sentence-${tag}`, "Four huts in four days");
+    const third = await newPicture(`hut-${tag}.png`);
+    const asked = (await asDev("POST", "changesets", { title: "A hut more" })).id;
+    await asDev("POST", `changesets/${asked}/entries`, { entry: third, from: "shared" });
+    await asDev("PATCH", `entries/${changed.id}`, { changeset: asked, locale: "en", set: { summary: "One hut more than planned.", hero: third } });
+    await asDev("POST", `changesets/${asked}/request-review`, { comment: "Please read the summary first." });
+    await page.goto(`${host}/admin/changesets/${asked}`);
+    await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+    const progress = async () => (/(\d+) of (\d+)/.exec((await page.getByTestId("compare-change-progress").first().textContent().catch(() => "")) ?? "") ?? []).slice(1).map(Number);
+    await until(`the review doesn't begin at the first change (${device})`, async () => (await progress())[0] === 1);
+    await page.waitForTimeout(1500);
+    const message = page.getByText("Please read the summary first.").filter({ visible: true }).first();
+    const seenAt = await message.boundingBox();
+    if (seenAt === null || seenAt.y < 0 || seenAt.y + seenAt.height > page.viewportSize().height) fail(`the message isn't in view when the review opens (${device}): ${JSON.stringify(seenAt)}`);
+    await shoot(page, `review-opens-${device}`);
+    const [, total] = await progress();
+    const entriesSeen = [];
+    for (let n = 1; n <= total; n++) {
+      if (n > 1) {
+        await press(page.getByTestId("compare-next-change").filter({ visible: true }).first());
+        await until(`the next change isn't ${n} of ${total} (${device})`, async () => (await progress())[0] === n && (await progress())[1] === total);
+      }
+      const at = new URL(page.url()).searchParams.get("entry") ?? changed.id;
+      if (entriesSeen.at(-1) !== at) entriesSeen.push(at);
+    }
+    if (total < 3 || entriesSeen.join() !== [changed.id, third].join()) fail(`the review went through ${total} changes in ${entriesSeen.join(", ")}, not the article ${changed.id} and then the picture ${third} (${device})`);
+    if (!(await page.getByTestId("compare-next-change").filter({ visible: true }).first().isDisabled())) fail(`there is something after the last change (${device})`);
+    await asDev("POST", `changesets/${asked}/abandon`, {});
+    ok(`a review opens on the article with its message in view, and goes through all ${total} changes (${device})`);
 
     // 4. An entry taken out of a scheduled changeset keeps its text, in the shared draft and under Carry on writing: a correction of
     // a published article, and one made in the changeset. The rest is scheduled as it was.

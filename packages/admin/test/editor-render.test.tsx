@@ -458,7 +458,7 @@ describe("typing in the entry editor renders what it changes", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    await within(panel).findByText("'label' is required to publish");
+    await within(panel).findByText("“Label” is required to publish");
     fireEvent.click(screen.getAllByRole("button", { name: "Collapse all" })[0]!);
     expect(screen.queryAllByRole("textbox", { name: "Label" })).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: /Problems/ }));

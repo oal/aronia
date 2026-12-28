@@ -11,7 +11,7 @@ import { pickLanguage } from "./i18n/language.js";
 import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
 import { isPerson, type ActorRef } from "./model/review.js";
-import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
+import { previewTemplateOf, previewsAnywhere, readLastSite, writeLastSite } from "./model/site.js";
 
 export { throughAgent } from "./model/review.js";
 import type { Session, SessionToken } from "./session.js";
@@ -157,13 +157,14 @@ export interface SiteChoice {
   sites: AuthoringResult<"sites.list">["items"];
   /**
    * The site pages that work in one site use (the Content section, creating, a bare path, an entry without a site's
-   * preview): the one chosen in this tab, else (with "All sites") the last one chosen, else the first the person reads,
-   * else the first. Null until the sites are read (or with none).
+   * preview): the one chosen in this tab, else the open page's, else the last this person used on this device, else (with
+   * "All sites") the last one chosen, else the first the person reads, else the first. Null until the sites are read (or with none).
    */
   site: string | null;
   /**
    * What lists follow (the Today tab, the Changesets list, Find): the chosen site, or null for "All
    * sites" (and with one site, whose lists need no filter, unless the host serves others the person's grants don't reach).
+   * Null too while the site is only followed: what waits on another site isn't left out before the person chose one.
    */
   scope: string | null;
   /** Whether "All sites" is chosen (only for someone who reads more than one site). */
@@ -172,6 +173,8 @@ export interface SiteChoice {
   mayChooseAll: boolean;
   /** Chooses a site, or null for "All sites". */
   setSite: (site: string | null) => void;
+  /** The site of the page that was opened: the tab goes there, unless "All sites" was chosen in it. */
+  follow: (site: string) => void;
   /**
    * Whether the choice is known (the sites read, and the person's access unless the tab chose one site): lists wait for
    * it, and so does Content, which shows a site's tree or the sites to choose from.
@@ -179,12 +182,13 @@ export interface SiteChoice {
   ready: boolean;
 }
 
-const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, ready: true });
+const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, follow: () => {}, ready: true });
 
 /**
- * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, "All sites" for a person whose
- * access reaches more than one site (access.mine's `sites`), else the first site they read. "All sites" is only ever
- * chosen for such a person: a tab that kept it for someone who now reads one site shows that site.
+ * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, the site of the page opened last
+ * in it, else the last one the person used on this device, else "All sites" for a person whose access reaches more than one
+ * (access.mine's `sites`) and the first site they read for others. "All sites" is only ever chosen for someone who reads
+ * several: a tab that kept it for someone who now reads one site shows that site.
  */
 function SiteProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
@@ -193,10 +197,26 @@ function SiteProvider({ children }: { children: ReactNode }) {
   const [stored, setStored] = useState<string | null>(readStoredSite);
   // The last site chosen, kept while "All sites" is (for pages that need one site).
   const [last, setLast] = useState<string | null>(() => (stored !== ALL_SITES ? stored : null));
+  const user = useSessionInfo()?.user.id ?? null;
+  const [followed, setFollowed] = useState<string | null>(null);
+  // As it was when the tab opened: another tab's choice since is that tab's.
+  const used = useMemo(() => readLastSite(user), [user]);
+  const latest = useRef({ stored, user });
+  latest.current = { stored, user };
   const setSite = useCallback((site: string | null) => {
     setStored(site ?? ALL_SITES);
-    if (site !== null) setLast(site);
     storeSite(site ?? ALL_SITES);
+    if (site === null) return;
+    setLast(site);
+    writeLastSite(latest.current.user, site);
+  }, []);
+  const follow = useCallback((site: string) => {
+    writeLastSite(latest.current.user, site);
+    if (latest.current.stored === ALL_SITES) return;
+    setFollowed(site);
+    if (latest.current.stored === null) return;
+    setStored(site);
+    storeSite(site);
   }, []);
   const items = useMemo(() => sites.data?.items ?? [], [sites.data]);
   const readable = useMemo(() => (access.data?.sites ?? []).map((s) => s.site).filter((id) => items.some((s) => s.id === id)), [access.data, items]);
@@ -204,13 +224,14 @@ function SiteProvider({ children }: { children: ReactNode }) {
   // All sites only for someone whose access reaches several sites (decided once access.mine is in): the default when the
   // tab hasn't chosen, and kept when it chose it.
   const mayChooseAll = several && readable.length > 1;
-  const allSites = mayChooseAll && (stored === ALL_SITES || stored === null);
-  const chosen = stored !== ALL_SITES ? stored : last;
+  const guess = [followed, used].find((id) => id !== null && readable.includes(id)) ?? null;
+  const allSites = mayChooseAll && (stored === ALL_SITES || (stored === null && guess === null));
+  const chosen = stored === ALL_SITES ? (last ?? guess) : (stored ?? guess);
   const site = items.find((s) => s.id === chosen)?.id ?? readable[0] ?? items[0]?.id ?? null;
   // Someone whose grants reach only one of several sites has nothing to switch between, but their lists still follow it.
-  const scope = allSites || !(several || sites.data?.limited === true) ? null : site;
+  const scope = allSites || (mayChooseAll && stored === null) || !(several || sites.data?.limited === true) ? null : site;
   const ready = sites.isFetched && (!several || access.isFetched || (stored !== null && stored !== ALL_SITES));
-  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, ready }), [items, site, scope, allSites, mayChooseAll, setSite, ready]);
+  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, follow, ready }), [items, site, scope, allSites, mayChooseAll, setSite, follow, ready]);
   return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;
 }
 

@@ -185,9 +185,9 @@ describe("the changeset review page", () => {
     const firstLink = within(list).getByRole("link", { name: "Hello world" });
     expect(firstLink.getAttribute("href")).toBe(`/admin/entries/${first}?changeset=${ID}`);
     expect(within(list).getByRole("link", { name: second }).getAttribute("href")).toBe(`/admin/entries/${second}?changeset=${ID}`);
-    expect(within(list).getByText("'heading' is required to publish")).toBeTruthy();
-    expect(within(list).getByText("'summary' is too long")).toBeTruthy();
-    expect(within(list).getByText("'slug' is required to publish")).toBeTruthy();
+    expect(within(list).getByText("“Heading” must be filled in before this can be published.")).toBeTruthy();
+    expect(within(list).getByText("“Summary” is too long")).toBeTruthy();
+    expect(within(list).getByText("“Slug” must be filled in before this can be published.")).toBeTruthy();
     expect(screen.getByText("4 problems in all; showing the first 3.")).toBeTruthy();
   });
 

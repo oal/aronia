@@ -68,6 +68,8 @@ export function useSteps({
   const at = state.entry === entry ? state : { entry, key: null, edge: null as Edge };
   const index = changes.length === 0 ? -1 : at.edge === "last" ? changes.length - 1 : at.edge === "first" ? 0 : Math.max(0, changes.findIndex((c) => c.key === at.key));
   const current = index >= 0 ? changes[index]! : null;
+  // Before the person goes to a change, what is at the top stays there: the message that came with the review.
+  const went = at.key !== null || at.edge !== null;
   const key = current?.key ?? null;
   // A programmatic scroll that lands on its target is not the person's.
   const fromScroll = useRef(false);
@@ -98,7 +100,7 @@ export function useSteps({
     const scrolled = fromScroll.current;
     fromScroll.current = false;
     const box = latest.current();
-    if (scrolled || box === null || key === null) return;
+    if (scrolled || !went || box === null || key === null) return;
     const el = [...box.querySelectorAll<HTMLElement>("[data-change-key]")].find((node) => node.dataset["changeKey"] === key);
     if (!el) return;
     // A field's first change keeps the field's label in sight; a later one of it may scroll to the top.
@@ -118,7 +120,7 @@ export function useSteps({
     if (ignoring.current !== null) clearTimeout(ignoring.current);
     ignoring.current = setTimeout(() => (ignoring.current = null), 120);
     box.scrollTop = next;
-  }, [entry, key, shown]);
+  }, [entry, key, shown, went]);
 
   const onDiffScroll = (event: UIEvent<HTMLElement>) => {
     const box = event.currentTarget;

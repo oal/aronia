@@ -20,7 +20,8 @@ import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActio
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
-import { readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { builtInLabel } from "../components/fieldLabels.js";
+import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
@@ -548,7 +549,7 @@ function Editor({
       check.state === "done"
         ? check.problems.flatMap((p) =>
             p.error && p.path !== null && (p.locale === null || p.locale === target.locale)
-              ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n) } }]
+              ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n, p.label) } }]
               : [],
           )
         : [],
@@ -992,6 +993,19 @@ function Editor({
   // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
   const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
   const address = useSettledAddress(sys.address ?? null, !editingOnPage && field === null && session.state === "saved" && !session.unsaved);
+  // The fields the address still needs, by the core's own account of the draft (its keys as text, so the list stays the same one while they do).
+  const lacks = (sys.addressNeeds ?? []).join(",");
+  const needs = useMemo(
+    () =>
+      lacks.split(",").flatMap((key) => {
+        const def = type.fields.find((f) => f.key === key);
+        return def ? [{ path: key, label: fieldLabel(model, { type: type.key }, def, builtInLabel(t)) }] : [];
+      }),
+    [lacks, model, type, t],
+  );
+  const latestGo = useRef(goToField);
+  latestGo.current = goToField;
+  const onNeed = useCallback((path: string) => latestGo.current(path), []);
   // What the frame around the form shows: what has the stage, the modes and the page of this entry.
   const pane = useMemo(
     (): PaneSpec | null =>
@@ -1013,9 +1027,11 @@ function Editor({
             onRegion,
             onShown,
             pointValues,
+            needs,
+            onNeed,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onShown, pointValues, needs, onNeed],
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && !readOnly && !covered;

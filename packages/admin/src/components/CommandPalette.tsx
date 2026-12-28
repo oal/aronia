@@ -55,7 +55,7 @@ export function isAddress(text: string): boolean {
 
 interface Option {
   id: string;
-  group: "address" | "pages" | "results" | "changesets" | "people" | "recent" | "assistant" | "actions" | "sections" | "newPage";
+  group: "address" | "pages" | "results" | "close" | "changesets" | "people" | "recent" | "assistant" | "actions" | "sections" | "newPage";
   label: string;
   icon: IconName;
   detail?: ReactNode;
@@ -64,10 +64,18 @@ interface Option {
   run: () => void | Promise<void>;
 }
 
-/** The groups in the order they are drawn. */
-const GROUPS: readonly Option["group"][] = ["address", "pages", "results", "changesets", "people", "recent", "newPage", "assistant", "actions", "sections"];
+/** The groups in the order they are drawn. What nothing answers may be made, after everything there is. */
+const GROUPS: readonly Option["group"][] = ["address", "pages", "results", "close", "changesets", "people", "recent", "assistant", "actions", "sections", "newPage"];
 /** How many of the latest changesets are matched by name, and how many changesets and people show. */
 const LATEST_CHANGESETS = 200;
+
+/** The words as a search for any of them (the core's `or`), or null for a text of one word, or with the core's own syntax in it. */
+export function anyOfTheWords(text: string): string | null {
+  if (/["“”]|(^|\s)(-\S|or(\s|$))/i.test(text)) return null;
+  const words = [...new Set(text.toLowerCase().match(/[\p{L}\p{N}\p{M}]{3,}/gu) ?? [])];
+  const all = text.split(/\s+/).filter((word) => word.length > 0);
+  return all.length > 1 && words.length > 0 ? words.join(" or ") : null;
+}
 const SHOWN_BESIDE = 4;
 
 /**
@@ -180,7 +188,7 @@ export function Find({ find, finding, onFinding, onPick, onToday, initialText = 
   const { t } = useI18n();
   const [text, setText] = useState(initialText);
   const [creating, setCreating] = useState<{ type: TypeDef; title: string | undefined } | null>(null);
-  const { site, scope } = useSite();
+  const { site, scope, allSites } = useSite();
   const { changeset } = useWorkingIn();
   const { model } = useContentModel();
   const root = useRef<HTMLDivElement>(null);
@@ -308,7 +316,7 @@ export function Find({ find, finding, onFinding, onPick, onToday, initialText = 
           }}
         />
       ) : null}
-      {creating && model ? <QuickCreate type={creating.type} title={creating.title} site={scope} changeset={changeset} onCreated={picked} onClose={() => setCreating(null)} /> : null}
+      {creating && model ? <QuickCreate type={creating.type} title={creating.title} site={allSites ? null : site} changeset={changeset} onCreated={picked} onClose={() => setCreating(null)} /> : null}
     </div>
   );
 }
@@ -389,6 +397,15 @@ function Results({
     enabled: q.length > 0 && ready,
     queryFn: () => api.call("entries.search", { q, ...(changeset ? { changeset } : {}), ...(scope ? { site: scope } : {}), limit: 8 }),
   });
+  // Nothing has every word: what has some of them, before anything new is offered.
+  const none = search.isSuccess && !search.isFetching && search.data.items.length === 0;
+  const some = none ? anyOfTheWords(q) : null;
+  const close = useQuery({
+    queryKey: ["palette", "close", some, changeset, scope],
+    enabled: some !== null && ready,
+    queryFn: () => api.call("entries.search", { q: some!, ...(changeset ? { changeset } : {}), ...(scope ? { site: scope } : {}), limit: 5 }),
+  });
+  const closeKnown = some === null || (!close.isFetching && (close.isSuccess || close.isError));
   // changesets.list has no search of its own: the latest ones are matched by their names here.
   const changesets = useQuery({
     queryKey: ["changesets", "find", scope],
@@ -455,13 +472,13 @@ function Results({
     options.push({ id: "address", group: "address", label: t("palette.openAddress", { address: trimmed }), icon: "link", run: openAddress });
   }
   if (!address && q.length > 0) {
-    for (const hit of search.data?.items ?? []) {
+    for (const hit of none ? (some === null ? [] : (close.data?.items ?? [])) : (search.data?.items ?? [])) {
       const entry = hit.entry;
       const type = model ? typeLabel(model, entry.type) : entry.type;
       const where = whereOf(entry.site);
       options.push({
         id: `e:${entry.id}`,
-        group: model?.types.get(entry.type)?.tree ? "pages" : "results",
+        group: none ? "close" : model?.types.get(entry.type)?.tree ? "pages" : "results",
         label: entry.title ?? t("entry.untitled"),
         icon: "content",
         description: [type, where, t(`status.${entry.status}` as PlainKey), entry.address].filter(Boolean).join(", "),
@@ -547,7 +564,7 @@ function Results({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    const place: CreationPlace = { from: "palette", site: scope, locale: sites.find((s) => s.id === site)?.defaultLocale ?? null };
+    const place: CreationPlace = { from: "palette", site: allSites ? null : site, locale: sites.find((s) => s.id === site)?.defaultLocale ?? null };
     for (const type of quickTypes(model, place, sites)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
@@ -573,10 +590,12 @@ function Results({
   }
 
   // Whether what is typed has its answer: until then nothing is active by itself, and Enter waits.
-  const answered = address || trimmed.length === 0 || (q.length > 0 && !search.isFetching && (search.isSuccess || search.isError));
+  const answered = address || trimmed.length === 0 || (q.length > 0 && !search.isFetching && (search.isSuccess || search.isError) && closeKnown);
   const found = !address && answered && q.length > 0 && search.isSuccess ? search.data.items.length : null;
   const nothing = found === 0;
-  if (nothing) {
+  const near = nothing && some !== null ? (close.data?.items.length ?? 0) : 0;
+  // The changesets and the people have answered too: what is offered never stands first and moves down as they come.
+  if (nothing && !changesets.isLoading && !people.isLoading) {
     const label = t("palette.newPage", { title: trimmed });
     // Under All sites the create step asks which site the page goes in.
     const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
@@ -647,7 +666,9 @@ function Results({
   const status = address
     ? t("palette.status.address")
     : nothing
-      ? t("palette.noMatches", { text: trimmed })
+      ? near > 0
+        ? t("palette.status.close", { count: near })
+        : t("palette.noMatches", { text: trimmed })
       : found !== null
         ? t("palette.status.results", { count: found })
         : "";
@@ -669,7 +690,7 @@ function Results({
         {search.isError ? <p className="palette-failure">{describeProblem(search.error, i18n).message}</p> : null}
         {nothing ? (
           <p className="find-nothing" aria-hidden="true">
-            {t("palette.noMatches", { text: trimmed })}
+            {t(near > 0 ? "palette.noneWithAll" : "palette.noMatches", { text: trimmed })}
           </p>
         ) : null}
         <ul id={listId} role="listbox" aria-label={t("palette.results")} className="palette-list" data-testid="palette-list">

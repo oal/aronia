@@ -88,3 +88,22 @@ export function previewTemplateOf(
 export function previewsAnywhere(site: Parameters<typeof previewTemplateOf>[0]): boolean {
   return previewTemplateOf(site, null) !== null || Object.values(site?.previews ?? {}).some((t) => t.includes("{token}"));
 }
+
+// The site the person used last on this device, for a new tab. Kept per signed-in user in this browser; it names no content, so signing out keeps it.
+const lastSiteKey = (user: string | null) => `aronia:last-site:${user ?? "-"}`;
+
+export function readLastSite(user: string | null): string | null {
+  try {
+    return localStorage.getItem(lastSiteKey(user));
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastSite(user: string | null, site: string): void {
+  try {
+    localStorage.setItem(lastSiteKey(user), site);
+  } catch {
+    // Without storage a new tab begins as if it were the first.
+  }
+}

@@ -291,8 +291,9 @@ describe("a field open over the page (M23)", () => {
   });
 
   it("shows a list item's own problem above its fields, and on its card in the whole list", async () => {
-    const says = "'sections' doesn't allow the component type 'banner'";
-    const { ask } = await open(cms({ warnings: [{ code: "fieldInvalid", path: "/fields/sections/0/type", message: says }] }));
+    const said = "'sections' doesn't allow the component type 'banner'";
+    const says = "“Sections” doesn't allow the component type 'banner'";
+    const { ask } = await open(cms({ warnings: [{ code: "fieldInvalid", path: "/fields/sections/0/type", message: said }] }));
     ask("sections[k:a]");
     const item = screen.getByRole("dialog", { name: "Banner: Spring" });
     const field = headline();

@@ -103,7 +103,7 @@ describe("the review's views", () => {
     // The stage shows the wording already: the panel lists the changes to go to.
     expect(screen.queryByTestId("review-wording")).toBeNull();
     expect(screen.getAllByTestId("review-change").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 1 of 4");
+    expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 1 of 8");
     // One frame shows, with a Before/After toggle.
     expect((await frameOf("after")).closest(".compare-frame")!.getAttribute("data-hidden")).toBeNull();
     expect(screen.getByTestId("compare-frame-before").getAttribute("data-hidden")).toBe("true");
@@ -217,31 +217,31 @@ describe("change by change", () => {
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
     const progress = () => screen.getByTestId("compare-change-progress").textContent;
     const currentKey = () => screen.getByTestId("compare-diff").querySelector<HTMLElement>("[data-change-current]")?.dataset["changeKey"];
-    await waitFor(() => expect(progress()).toBe("Change 1 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 1 of 8"));
     expect(currentKey()).toBe("p0:summary");
     fireEvent.click(screen.getByTestId("compare-next-change"));
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
     expect(currentKey()).toBe("p0:body:b0");
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 3 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 3 of 8"));
     expect(currentKey()).toBe("p0:body:b2");
     fireEvent.keyDown(window, { key: "k" });
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
     // Modifiers and typing don't move it.
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
     fireEvent.keyDown(window, { key: "j", metaKey: true });
-    expect(progress()).toBe("Change 2 of 4");
+    expect(progress()).toBe("Change 2 of 8");
     const input = document.createElement("input");
     document.body.append(input);
     fireEvent.keyDown(input, { key: "j" });
-    expect(progress()).toBe("Change 2 of 4");
+    expect(progress()).toBe("Change 2 of 8");
     input.remove();
-    // Past the last change, the next change is in the neighbouring entry (Garden talk has 4, Spring opening hours 2).
+    // Past the last change, the next change is in the neighbouring entry (Garden talk has 4), and every change of the changeset is counted.
     fireEvent.keyDown(window, { key: "j" });
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 4 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 4 of 8"));
     fireEvent.click(screen.getByTestId("compare-next-change"));
-    await waitFor(() => expect(progress()).toBe("Change 1 of 2"));
+    await waitFor(() => expect(progress()).toBe("Change 5 of 8"));
     expect((router.state.location.search as { entry?: string }).entry).toBe(ids.springHours);
   });
 
@@ -392,7 +392,7 @@ describe("change by change", () => {
     Object.defineProperty(pane, "scrollTop", { configurable: true, get: () => scroll, set: (value: number) => (scroll = value) });
     scroll = 160;
     fireEvent.scroll(pane);
-    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 3 of 4"));
+    await waitFor(() => expect(screen.getByTestId("compare-change-progress").textContent).toBe("Change 3 of 8"));
     await waitFor(() => expect(checks(after, "aronia:scrollTo").at(-1)).toMatchObject({ entry: ids.gardenTalk, block: { text: expect.stringMatching(/^The courtyard/) } }));
   });
 
@@ -516,7 +516,7 @@ describe("the toolbar, keys and display menu", () => {
     open(at(), { textOnly: true });
     await waitFor(() => expect(workspace().dataset["view"]).toBe("both"));
     const progress = () => screen.getByTestId("compare-change-progress").textContent;
-    expect(progress()).toBe("Change 1 of 4");
+    expect(progress()).toBe("Change 1 of 8");
     const approve = screen.getByTestId("compare-approve");
     await waitFor(() => expect(approve.hasAttribute("disabled")).toBe(false));
     fireEvent.click(approve);
@@ -526,13 +526,13 @@ describe("the toolbar, keys and display menu", () => {
     fireEvent.keyDown(document.body, { key: "j" });
     fireEvent.keyDown(document.body, { key: "k" });
     fireEvent.keyDown(document.body, { key: "f" });
-    expect(progress()).toBe("Change 1 of 4");
+    expect(progress()).toBe("Change 1 of 8");
     expect(screen.getByTestId("compare-frame-after").getAttribute("data-hidden")).toBeNull();
     expect(screen.getByTestId("compare-frame-before").getAttribute("data-hidden")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.keyDown(window, { key: "j" });
-    await waitFor(() => expect(progress()).toBe("Change 2 of 4"));
+    await waitFor(() => expect(progress()).toBe("Change 2 of 8"));
   });
 
   it("disables Reviewed, next entry and says every entry is reviewed once all are ticked", async () => {
