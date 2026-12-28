@@ -36,12 +36,13 @@ internal sealed class EditedModel : IContentModel
     }
 
     /// <summary>A host on the model, serving its sites as the edited manifest declares them (a path's locale follows its strategy and locales).</summary>
-    public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null, AroniaPostgres? server = null) =>
+    public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, Action<AroniaBuilder>? configure = null, AroniaPostgres? server = null,
+        bool listen = false) =>
         AroniaTestHost.StartAsync<EditedModel>(cms =>
         {
             cms.AddSite<Main>().AddSite<Docs>();
             configure?.Invoke(cms);
-        }, configuration: configuration, server: server);
+        }, configuration: configuration, server: server, listen: listen);
 
     /// <summary>A site as the model's manifest declares it.</summary>
     public static SiteDefinition Site(string id) => ContentSchema.Parse(Model.ManifestJson).FindSite(id)!;

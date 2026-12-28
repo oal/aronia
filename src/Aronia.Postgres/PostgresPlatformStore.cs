@@ -715,21 +715,23 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             """, ct, Sql.Text(s.Name), Sql.Text(s.Direction), Sql.Uuid(s.SourceId), Sql.Text(s.SourceName), Sql.Text(s.SourceKind), Sql.Text(s.Cursor),
             Sql.Uuid(s.PendingChangeset), Sql.Bool(s.CaughtUp), Sql.Time(s.LastSyncedAt), Sql.Time(s.LastPublishedAt), Sql.Time(s.UpdatedAt)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
-        entries.Count == 0 ? new Dictionary<Guid, string>()
-            : (await ListAsync("SELECT entry_id, hash FROM sync_entries WHERE source = $1 AND entry_id = ANY($2) AND hash <> ''", r => (r.GetGuid(0), r.GetString(1)), ct,
+    public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
+        entries.Count == 0 ? new Dictionary<Guid, SyncBaseRow>()
+            : (await ListAsync("SELECT entry_id, hash, state FROM sync_entries WHERE source = $1 AND entry_id = ANY($2) AND hash <> ''",
+                r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
                 Sql.Text(source), Sql.UuidArray(entries)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
-    public async ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, string Hash)> entries, DateTimeOffset at, CancellationToken ct)
+    public async ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, DateTimeOffset at, CancellationToken ct)
     {
         if (entries.Count == 0)
         {
             return;
         }
         await ExecuteAsync("""
-            INSERT INTO sync_entries (source, entry_id, hash, synced_at) SELECT $1, e, h, $4 FROM unnest($2::uuid[], $3::text[]) AS t(e, h)
-            ON CONFLICT (source, entry_id) DO UPDATE SET hash = excluded.hash, conflict = false, synced_at = excluded.synced_at
-            """, ct, Sql.Text(source), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Hash)), Sql.Time(at)).ConfigureAwait(false);
+            INSERT INTO sync_entries (source, entry_id, hash, state, synced_at) SELECT $1, e, h, s, $5 FROM unnest($2::uuid[], $3::text[], $4::text[]) AS t(e, h, s)
+            ON CONFLICT (source, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state, conflict = false, synced_at = excluded.synced_at
+            """, ct, Sql.Text(source), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Base.Hash)),
+            Sql.NullableTextArray(entries.Select(e => e.Base.State)), Sql.Time(at)).ConfigureAwait(false);
     }
 
     public async ValueTask MarkSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, DateTimeOffset at, CancellationToken ct)
@@ -757,20 +759,22 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ListAsync("SELECT entry_id FROM sync_entries WHERE source = $1 AND conflict ORDER BY entry_id LIMIT $2", r => r.GetGuid(0), ct, Sql.Text(source), Sql.Int(limit))
             .ConfigureAwait(false);
 
-    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct)
+    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct)
     {
         await ExecuteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
         if (entries.Count > 0)
         {
             await ExecuteAsync("""
-                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash) SELECT $1, $2, e, h FROM unnest($3::uuid[], $4::text[]) AS t(e, h)
-                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash
-                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Hash))).ConfigureAwait(false);
+                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash, state) SELECT $1, $2, e, h, s FROM unnest($3::uuid[], $4::text[], $5::text[]) AS t(e, h, s)
+                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state
+                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Base.Hash)),
+                Sql.NullableTextArray(entries.Select(e => e.Base.State))).ConfigureAwait(false);
         }
     }
 
-    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
-        (await ListAsync("SELECT entry_id, hash FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2", r => (r.GetGuid(0), r.GetString(1)), ct,
+    public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
+        (await ListAsync("SELECT entry_id, hash, state FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2",
+            r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
             Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
     public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
