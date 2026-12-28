@@ -20,6 +20,9 @@ internal static class HostFailures
     /// <summary>The path answering with this JSON body, whatever the host would have said.</summary>
     public static Func<HttpMessageHandler, HttpMessageHandler> Answering(string pathEnd, string json) => inner => new AnsweringHandler(inner, pathEnd, json);
 
+    /// <summary>GET /meta with another Aronia version, as a host of that version answers.</summary>
+    public static Func<HttpMessageHandler, HttpMessageHandler> MetaVersion(string version) => inner => new MetaVersionHandler(inner, version);
+
     private sealed class WithoutOperationHandler(HttpMessageHandler inner, string name) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -74,5 +77,23 @@ internal static class HostFailures
                     Content = new StringContent(json, Encoding.UTF8, "application/json"),
                 })
                 : base.SendAsync(request, cancellationToken);
+    }
+
+    private sealed class MetaVersionHandler(HttpMessageHandler inner, string version) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (request.Method != HttpMethod.Get || request.RequestUri?.AbsolutePath.EndsWith("/meta", StringComparison.Ordinal) != true)
+            {
+                return response;
+            }
+            var status = response.StatusCode;
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            response.Dispose();
+            var json = JsonNode.Parse(text)!.AsObject();
+            json["version"] = version;
+            return new HttpResponseMessage(status) { Content = new StringContent(json.ToJsonString(), Encoding.UTF8, "application/json") };
+        }
     }
 }

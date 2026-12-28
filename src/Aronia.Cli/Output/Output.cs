@@ -74,6 +74,8 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
     /// <summary>Warnings for <c>meta.warnings</c>: the CLI's own (strings) and the server's (objects).</summary>
     public List<JsonNode> Warnings { get; } = [];
 
+    private readonly HashSet<string> _printedWarnings = [];
+
     public static string Version { get; } = ReadVersion();
 
     /// <summary>Picks the format: an explicit flag wins, otherwise text on a terminal and JSON when piped.</summary>
@@ -151,10 +153,28 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
     {
         foreach (var warning in Warnings)
         {
-            context.Say("warning: " + (warning is JsonValue value && value.TryGetValue<string>(out var text) ? text
-                : (string?)warning["message"] ?? warning.ToJsonString()));
+            PrintWarning(warning);
         }
     }
+
+    /// <summary>Prints the warnings no earlier call printed (a long-running command's log).</summary>
+    public void PrintNewWarnings()
+    {
+        foreach (var warning in Warnings)
+        {
+            if (_printedWarnings.Add(warning.ToJsonString()))
+            {
+                PrintWarning(warning);
+            }
+        }
+    }
+
+    private void PrintWarning(JsonNode warning) => context.Say("warning: " + WarningText(warning));
+
+    /// <summary>A warning's text, as text output prints it.</summary>
+    public static string WarningText(JsonNode warning) =>
+        warning is JsonValue value && value.TryGetValue<string>(out var text) ? text
+            : (string?)warning["message"] ?? warning.ToJsonString();
 
     public void Problem(CliProblem problem)
     {

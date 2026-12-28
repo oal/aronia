@@ -11,6 +11,7 @@ public sealed class VersionWarningTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("aronia-version-").FullName;
     private readonly Dictionary<string, string> _env = new(StringComparer.Ordinal);
     private string _serverVersion = CliOutput.Version;
+    private bool _metaUnreachable;
     private string? _processPath = "/usr/local/bin/aronia";
 
     public VersionWarningTests()
@@ -217,6 +218,66 @@ public sealed class VersionWarningTests : IDisposable
         Assert.Null(finding["fix"]);
     }
 
+    [Fact]
+    public async Task Mcp_initialize_puts_the_version_warning_in_its_instructions()
+    {
+        _serverVersion = "999.999.999";
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await AroniaCli.RunAsync(["mcp", "--env", "http://localhost:5999"], Context(output, error,
+            input: """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""" + "\n"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        var answer = JsonNode.Parse(output.ToString().Trim())!;
+        Assert.True(answer["result"] is JsonObject, $"stdout: {output}\nstderr: {error}");
+        var instructions = (string?)answer["result"]!["instructions"];
+        Assert.Contains(Connection.VersionWarning("999.999.999")!, instructions, StringComparison.Ordinal);
+        Assert.Equal("", error.ToString());
+    }
+
+    [Fact]
+    public async Task Mcp_initialize_still_answers_when_the_host_cannot_say_its_version()
+    {
+        _metaUnreachable = true;
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await AroniaCli.RunAsync(["mcp", "--env", "http://localhost:5999"], Context(output, error,
+            input: """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""" + "\n"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        var answer = JsonNode.Parse(output.ToString().Trim())!;
+        var instructions = (string?)answer["result"]!["instructions"];
+        Assert.Contains("Not connected yet", instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("The server runs Aronia", instructions, StringComparison.Ordinal);
+        Assert.Equal("", error.ToString());
+    }
+
+    [Fact]
+    public async Task Codegen_from_a_host_warns_on_stderr_when_the_versions_differ()
+    {
+        _serverVersion = "999.999.999";
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(target));
+        Assert.Contains("warning: " + Connection.VersionWarning("999.999.999")!, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Codegen_from_a_host_still_works_when_the_host_does_not_answer_its_version()
+    {
+        _metaUnreachable = true;
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(target));
+        Assert.DoesNotContain("warning:", error.ToString(), StringComparison.Ordinal);
+    }
+
     private Task<JsonNode> DoctorVersionFindingAsync() => DoctorFindingAsync("version");
 
     // A manifest doctor can load but not generate types from has two findings: read, then not supported.
@@ -231,11 +292,11 @@ public sealed class VersionWarningTests : IDisposable
         return json["data"]!["findings"]!.AsArray().Last(f => (string?)f!["check"] == check)!;
     }
 
-    private CliContext Context(TextWriter output, TextWriter error) => new()
+    private CliContext Context(TextWriter output, TextWriter error, string? input = null) => new()
     {
         Out = output,
         Error = error,
-        In = TextReader.Null,
+        In = input is null ? TextReader.Null : new StringReader(input),
         IsTerminal = false,
         WorkingDirectory = _dir,
         GetEnvironmentVariable = name => _env.GetValueOrDefault(name),
@@ -255,6 +316,10 @@ public sealed class VersionWarningTests : IDisposable
             }
             if (path == "/api/authoring/v1/meta")
             {
+                if (owner._metaUnreachable)
+                {
+                    throw new HttpRequestException("The host didn't answer.");
+                }
                 return Task.FromResult(Json(new JsonObject
                 {
                     ["version"] = owner._serverVersion,
@@ -262,11 +327,18 @@ public sealed class VersionWarningTests : IDisposable
                     ["catalogHash"] = "",
                     ["schemaHash"] = "s",
                     ["actor"] = new JsonObject { ["kind"] = "user", ["id"] = "local", ["name"] = "Local developer" },
+                    ["permissions"] = new JsonArray(),
+                    ["scopes"] = new JsonArray(),
+                    ["features"] = new JsonArray(),
                 }));
             }
             if (path == "/api/authoring/v1/operations")
             {
                 return Task.FromResult(Json(new JsonObject { ["items"] = new JsonArray() }));
+            }
+            if (path == "/api/query/v1/schema")
+            {
+                return Task.FromResult(Json((JsonNode)JsonNode.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")))!));
             }
             return Task.FromResult(Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound));
         }

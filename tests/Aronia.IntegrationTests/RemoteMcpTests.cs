@@ -159,6 +159,23 @@ public sealed partial class RemoteMcpTests
         return json;
     }
 
+    /// <summary>One data line of the stream as a message; a line holding two JSON values fails with the line as it arrived.</summary>
+    private static JsonObject? SseMessage(string line)
+    {
+        if (!line.StartsWith("data: ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonNode.Parse(line["data: ".Length..]) as JsonObject;
+        }
+        catch (JsonException e)
+        {
+            throw new Xunit.Sdk.XunitException($"A data line isn't one JSON message: {e.Message}\nraw line: {line}");
+        }
+    }
+
     [Fact]
     public async Task Claude_signs_in_edits_into_its_per_client_changeset_and_the_user_publishes()
     {
@@ -595,11 +612,10 @@ public sealed partial class RemoteMcpTests
             var call = $$$$$"""{"jsonrpc":"2.0","id":{{{{{id}}}}},"method":"tools/call","params":{"name":"{{{{{tool}}}}}","arguments":{{{{{arguments}}}}}}}""";
             using var calling = await http.SendAsync(McpRequest(setup, token, call, session), HttpCompletionOption.ResponseHeadersRead, Ct);
             using var reader = new StreamReader(await calling.Content.ReadAsStreamAsync(Ct));
-            JsonObject? Message(string line) => line.StartsWith("data: ", StringComparison.Ordinal) ? JsonNode.Parse(line["data: ".Length..]) as JsonObject : null;
             JsonObject? question = null;
             for (string? line; (line = await reader.ReadLineAsync(Ct)) is not null;)
             {
-                if (Message(line) is { } message && (string?)message["method"] == "elicitation/create")
+                if (SseMessage(line) is { } message && (string?)message["method"] == "elicitation/create")
                 {
                     question = message;
                     break;
@@ -613,7 +629,7 @@ public sealed partial class RemoteMcpTests
             JsonObject? answer = null;
             for (string? line; (line = await reader.ReadLineAsync(timeout.Token)) is not null;)
             {
-                if (Message(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == id)
+                if (SseMessage(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == id)
                 {
                     answer = message;
                     break;
@@ -672,11 +688,10 @@ public sealed partial class RemoteMcpTests
             $$$$$"""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish_changeset","arguments":{"changeset":"{{{{{changeset}}}}}"}}}""", session),
             HttpCompletionOption.ResponseHeadersRead, Ct);
         using var reader = new StreamReader(await calling.Content.ReadAsStreamAsync(Ct));
-        JsonObject? Message(string line) => line.StartsWith("data: ", StringComparison.Ordinal) ? JsonNode.Parse(line["data: ".Length..]) as JsonObject : null;
         JsonObject? question = null;
         for (string? line; (line = await reader.ReadLineAsync(Ct)) is not null;)
         {
-            if (Message(line) is { } message && (string?)message["method"] == "elicitation/create")
+            if (SseMessage(line) is { } message && (string?)message["method"] == "elicitation/create")
             {
                 question = message;
                 break;
@@ -691,7 +706,7 @@ public sealed partial class RemoteMcpTests
         JsonObject? answer = null;
         for (string? line; (line = await reader.ReadLineAsync(timeout.Token)) is not null;)
         {
-            if (Message(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == 4)
+            if (SseMessage(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == 4)
             {
                 answer = message;
                 break;

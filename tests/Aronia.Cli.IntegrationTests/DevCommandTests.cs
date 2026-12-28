@@ -179,6 +179,40 @@ public sealed class DevCommandTests
     }
 
     [Fact]
+    public async Task Dev_prints_the_warnings_it_collects_while_seeding_and_refreshing_the_skill_once()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        (await cli.RunAsync("skill", "install")).Ok();
+        var folder = Path.Combine(cli.Home, ".claude", "skills", "aronia");
+        var skillPath = Path.Combine(folder, "SKILL.md");
+        var referencePath = Path.Combine(folder, "reference.md");
+        var current = File.ReadAllText(skillPath);
+        var oldReference = File.ReadAllText(referencePath) + "\n## article (removed since)\n";
+        File.WriteAllText(referencePath, oldReference);
+        File.WriteAllText(skillPath, WithHash(current, oldReference));
+        cli.WrapHandler = HostFailures.MetaVersion("999.999.999");
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+        var log = CliOutput.Log(context);
+        var plan = Repo.PathOf("samples", "seed", "plan.yaml");
+        Assert.True(await DevCommand.SeedAsync(context, log, "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            noSeed: false, TestContext.Current.CancellationToken));
+
+        var root = AroniaCli.Build(context, () => log);
+        var connection = Connection.Open(context, log, "http://localhost", agent: false);
+        connection.Client.Token = AroniaTestHost.DevelopmentToken;
+        Assert.Equal("stale", await DevCommand.RefreshSkillAsync(context, log, connection, folder, root, TestContext.Current.CancellationToken));
+
+        var warning = "warning: " + Connection.VersionWarning("999.999.999")!;
+        Assert.Equal(1, stderr.ToString().Split(warning, StringSplitOptions.None).Length - 1);
+        Assert.Equal("", stdout.ToString());
+    }
+
+    [Fact]
     public async Task Dev_rewrites_a_stale_unedited_skill_and_only_warns_about_an_edited_one()
     {
         await using var host = await SampleHost.StartAsync();

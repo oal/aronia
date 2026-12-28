@@ -341,6 +341,11 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             var meta = await connection.MetaAsync(cancellationToken).ConfigureAwait(false);
             instructions = McpTools.Instructions(meta, connection.Name);
+            var warnings = connection.Output.Warnings.Select(CliOutput.WarningText).Distinct(StringComparer.Ordinal).ToList();
+            if (warnings.Count > 0)
+            {
+                instructions += "\n\n" + string.Join("\n", warnings.Select(warning => "warning: " + warning));
+            }
         }
         catch (CliProblemException e)
         {
