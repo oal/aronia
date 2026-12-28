@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
@@ -11,9 +12,9 @@ using Aronia.Storage;
 namespace Aronia.Operations.Changesets;
 
 /// <summary>
-/// <c>changesets.updateScheduled</c>: leaves the schedule, takes the selected entries' newer shared drafts in, validates the
-/// changeset as scheduling does and schedules it for the same time, in one transaction. Where approval is required, stops
-/// before scheduling and asks for a review instead.
+/// <c>changesets.updateScheduled</c>: takes the selected entries' newer shared drafts into the changeset, validates it as
+/// scheduling does and keeps it scheduled for the same time, in one transaction. Where approval is required, stops before
+/// scheduling and asks for a review instead, keeping the time as the wish.
 /// </summary>
 internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<UpdateScheduledChangeset, ChangesetUpdateScheduledResult>
 {
@@ -36,9 +37,13 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 extensions: new JsonObject { ["changeset"] = changeset.Id.ToString() }, fix: fix);
         }
         var publishAt = changeset.PublishAt ?? throw new InvalidOperationException("A scheduled changeset has a publish time.");
-        if (publishAt <= ctx.Now)
+        // A changeset waiting for its retry after an unexpected error can be updated: the worker's next run takes it,
+        // with the fixed content, at its old time. A due changeset that isn't waiting for a retry is refused.
+        var waitingRetry = changeset.RetryAt is { } retry && retry > ctx.Now;
+        if (publishAt <= ctx.Now && !waitingRetry)
         {
-            throw Fail.Usage(UsageReason.BadInput, "'publishAt' must be in the future.", "Publish it now with changesets.publish instead.",
+            throw Fail.Usage(UsageReason.BadInput, "'publishAt' must be in the future.",
+                "Unschedule it first (changesets.unschedule), then publish it (changesets.publish).",
                 [new ProblemError("/publishAt", "badInput", "Not in the future")]);
         }
 
@@ -73,20 +78,41 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             };
         }
 
-        // One transaction: the steps emit their events and nothing reads the changeset while it is unscheduled.
-        changeset = await ChangesetScheduling.UnscheduleAsync(ctx, changeset, ct).ConfigureAwait(false);
+        // Taking content in is an edit: record the author (and drop an approval after the write when it was reopened as
+        // approved). The new content changes the hash, so where approval is required the changeset leaves the schedule.
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
-        await TakeSharedAsync(ctx, changeset, plan, ct).ConfigureAwait(false);
-        // Taking content in is an edit: an approved changeset loses its approval now, as it does after any edit.
-        await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
-        changeset = await ctx.Content.GetChangesetAsync(changeset.Id, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(changeset.Id);
-        var hash = await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false).ConfigureAwait(false);
-
         var subject = await ChangesetReviews.SubjectAsync(ctx, changeset, ctx.Actor, ct).ConfigureAwait(false);
-        var approvalRequired = ctx.Approvals.Requires(subject) is not null && !await ChangesetReviews.IsApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        var approvalRequired = ctx.Approvals.Requires(subject) is not null;
+        FutureState? oldTimeline = null;
         if (approvalRequired)
         {
-            var reviewing = await ChangesetScheduling.RequestReviewAsync(ctx, changeset, null, ct).ConfigureAwait(false);
+            // Leaving the schedule mustn't break a later scheduled changeset that relies on this one.
+            var note = new ChangesetPublishing.GuardNote(
+                "The update needs approval first, and",
+                "Unschedule that changeset first: this update needs approval, so it leaves the schedule.");
+            changeset = await ChangesetScheduling.UnscheduleAsync(ctx, changeset, ct, keepPublishAt: true, guardNote: note).ConfigureAwait(false);
+            // Back to approved when an old approval still counts of the old content, so the write below drops it.
+            changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            // Judge later scheduled changesets against the timeline with the old content, so one that depends on this
+            // changeset is no obstacle unless the new content breaks it.
+            oldTimeline = await OldTimelineAsync(ctx, changeset, publishAt, ct).ConfigureAwait(false);
+        }
+
+        await TakeSharedAsync(ctx, changeset, plan, ct).ConfigureAwait(false);
+
+        if (approvalRequired)
+        {
+            // The edit drops an old approval and moves it to in_review, with the wish kept in publish_at.
+            await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
+            changeset = await ctx.Content.GetChangesetAsync(changeset.Id, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(changeset.Id);
+            // Validate the new content at the time it was scheduled for (even though it leaves the schedule now).
+            await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardLater: false).ConfigureAwait(false);
+            ctx.ChangedPublishedState = true;
+            var reviewing = await ChangesetScheduling.RequestReviewAsync(ctx, changeset, null, ct, validate: false).ConfigureAwait(false);
+            var wanted = publishAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
             return new ChangesetUpdateScheduledResult
             {
                 Changeset = await ChangesetViews.BuildAsync(ctx, reviewing, ct).ConfigureAwait(false),
@@ -94,11 +120,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 Updated = true,
                 ApprovalRequired = true,
                 Warnings = [new WriteWarning("approvalRequired", null,
-                    "The new content needs a person's approval: the changeset is in review for the same time, and isn't scheduled until it is approved and scheduled again.")],
+                    $"The new content needs a person's approval: the changeset is in review for {wanted}, and isn't scheduled until it is approved and scheduled again.")],
             };
         }
 
-        await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        var hash = await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardBaseline: oldTimeline).ConfigureAwait(false);
         var scheduled = await ChangesetScheduling.ApplyScheduleAsync(ctx, changeset, publishAt, hash, ct).ConfigureAwait(false);
         return new ChangesetUpdateScheduledResult
         {
@@ -107,6 +133,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             Updated = true,
             Warnings = scheduled.Warnings,
         };
+    }
+
+    /// <summary>The future state this changeset leaves as it was before the update, for comparing later scheduled changesets.</summary>
+    private static async ValueTask<FutureState> OldTimelineAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, CancellationToken ct)
+    {
+        var (before, _) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
+        var (applied, _) = await ChangesetPublishing.SimulateAsync(ctx, changeset, before, ct).ConfigureAwait(false);
+        return applied ?? before;
     }
 
     private static List<Guid> SelectEntries(UpdateScheduledChangeset op, IReadOnlyList<Guid> ids)
@@ -141,7 +175,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     private sealed record ConflictInfo(Guid Entry, string? Locale, string Field, string Detail, JsonNode? Shared, JsonNode? Changeset);
 
     private sealed record PartTake(PartState Part, DraftRow Shared, DraftRow? ChangesetDraft, JsonObject? MergedView, JsonObject? MergedBases,
-        IReadOnlyList<string> ViewChanged);
+        IReadOnlyList<string> ViewChanged, JsonObject? UnknownChangedValues = null);
 
     private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts);
 
@@ -156,7 +190,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     /// Works out which parts of the selected entries have a shared draft newer than the changeset's content for them, and
     /// their merged content: a shared draft replaces the part where the changeset has no draft, and merges field by field
     /// where it has one, with a conflict marker on a field both changed to different values. Changeset drafts are already
-    /// loaded in the changeset's layer with their shared drafts beside them. Reads nothing.
+    /// loaded in the changeset's layer with their shared drafts beside them. Fields the running schema doesn't know are
+    /// carried with the same rules and reach the changeset. Reads nothing.
     /// </summary>
     private static TakePlan PlanTakes(OperationContext ctx, IReadOnlyDictionary<Guid, LoadedEntry> loaded, IReadOnlyList<Guid> selected, IReadOnlyList<ChangeRow> changes)
     {
@@ -196,8 +231,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         continue;
                     }
                     var baseFields = part.BaseFields;
-                    var sharedView = part.Schema.Upgrade(Drafts.Overlay(baseFields, shared.Data, shared.ChangedFields));
+                    var baseRaw = part.Schema.Carry(baseFields, part.Base?.Data);
+                    var sharedRaw = Drafts.Overlay(baseRaw, shared.Data, shared.ChangedFields);
+                    var sharedView = part.Schema.Upgrade(sharedRaw);
                     var draftFields = part.Schema.Upgrade(draft.Data);
+                    var draftRaw = part.RawCurrent;
                     // A three-way merge of the changeset's draft over the published base with the shared draft's changes over it.
                     var rebase = Conflicts.Rebase(part.Schema, draftFields, draft.ChangedFields, draft.Bases, draft.Conflicts, baseFields, sharedView,
                         part.Published?.Id ?? part.LastPublished?.Id, ctx.Now);
@@ -210,8 +248,70 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     {
                         continue;
                     }
-                    var combined = part.Schema.Upgrade(Drafts.Overlay(sharedView, draft.Data, rebase.ChangedFields));
-                    var viewChanged = part.Schema.ChangedFields(combined, part.CurrentFields);
+                    // Unknown top-level fields are opaque here: merge them by the same three-way rule.
+                    var unknownChanged = new List<string>();
+                    var unknownViewChanged = new List<string>();
+                    var unknownValues = new JsonObject();
+                    var unknownConflict = false;
+                    var unknownKeys = new SortedSet<string>(StringComparer.Ordinal);
+                    foreach (var key in baseRaw.Select(p => p.Key).Concat(sharedRaw.Select(p => p.Key)).Concat(draftRaw.Select(p => p.Key))
+                        .Concat(shared.ChangedFields).Concat(draft.ChangedFields))
+                    {
+                        if (part.Schema.Type.IsUnknownKey(key))
+                        {
+                            unknownKeys.Add(key);
+                        }
+                    }
+                    foreach (var key in unknownKeys)
+                    {
+                        var baseHas = baseRaw.TryGetPropertyValue(key, out var baseValue);
+                        var sharedHas = sharedRaw.TryGetPropertyValue(key, out var sharedValue);
+                        var draftHas = draftRaw.TryGetPropertyValue(key, out var draftValue);
+                        var sharedChanged = shared.ChangedFields.Contains(key, StringComparer.Ordinal);
+                        var draftChanged = draft.ChangedFields.Contains(key, StringComparer.Ordinal);
+                        JsonNode? merged;
+                        if (sharedChanged && draftChanged)
+                        {
+                            if (!JsonNode.DeepEquals(sharedValue, draftValue))
+                            {
+                                plan.Conflicts.Add(new ConflictInfo(id, locale, key, "the shared draft and the changeset changed it to different values",
+                                    sharedValue?.DeepClone(), draftValue?.DeepClone()));
+                                unknownConflict = true;
+                                continue;
+                            }
+                            merged = sharedValue?.DeepClone();
+                        }
+                        else if (sharedChanged)
+                        {
+                            merged = sharedValue?.DeepClone();
+                        }
+                        else if (draftChanged)
+                        {
+                            merged = draftValue?.DeepClone();
+                        }
+                        else
+                        {
+                            merged = baseValue?.DeepClone();
+                        }
+                        var mergedHas = baseHas || sharedHas || draftHas || sharedChanged || draftChanged;
+                        if (mergedHas != baseHas || (mergedHas && !JsonNode.DeepEquals(merged, baseValue)))
+                        {
+                            unknownChanged.Add(key);
+                            unknownValues[key] = merged?.DeepClone();
+                        }
+                        if (mergedHas != draftHas || (mergedHas && !JsonNode.DeepEquals(merged, draftValue)))
+                        {
+                            unknownViewChanged.Add(key);
+                        }
+                    }
+                    if (unknownConflict)
+                    {
+                        continue;
+                    }
+                    var combined = part.Schema.Upgrade(Drafts.Overlay(sharedView, draft.Data,
+                        rebase.ChangedFields.Where(f => part.Schema.FindField(f) is not null)));
+                    var knownViewChanged = part.Schema.ChangedFields(combined, part.CurrentFields);
+                    var viewChanged = knownViewChanged.Concat(unknownViewChanged).Distinct(StringComparer.Ordinal).ToList();
                     if (viewChanged.Count == 0)
                     {
                         continue;
@@ -225,7 +325,13 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         var b = fromChangeset ? rebase.Bases[field] : shared.Bases[field];
                         bases[field] = b?.DeepClone() ?? (JsonNode?)(part.Base?.Id.ToString());
                     }
-                    takes.Add(new PartTake(part, shared, draft, combined, bases, viewChanged));
+                    foreach (var field in unknownChanged)
+                    {
+                        var fromChangesetOnly = draft.ChangedFields.Contains(field, StringComparer.Ordinal) && !shared.ChangedFields.Contains(field, StringComparer.Ordinal);
+                        var b = fromChangesetOnly ? draft.Bases[field] : shared.Bases[field] ?? draft.Bases[field];
+                        bases[field] = b?.DeepClone() ?? (JsonNode?)(part.Base?.Id.ToString());
+                    }
+                    takes.Add(new PartTake(part, shared, draft, combined, bases, viewChanged, unknownValues));
                 }
                 else
                 {
@@ -295,7 +401,28 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 }
                 else
                 {
-                    var working = part with { Draft = take.ChangesetDraft with { Bases = (JsonObject)take.MergedBases!.DeepClone(), Conflicts = [] } };
+                    // The merge path uses SaveDraftAsync's own unknown-key carry: give the working draft the merged unknown
+                    // values so its raw current view carries them, just as a draft forked from the shared draft does.
+                    var data = (JsonObject)take.ChangesetDraft.Data.DeepClone();
+                    var unknownChanged = new List<string>();
+                    if (take.UnknownChangedValues is { } unknownValues)
+                    {
+                        foreach (var (key, value) in unknownValues)
+                        {
+                            data[key] = value?.DeepClone();
+                            unknownChanged.Add(key);
+                        }
+                    }
+                    var working = part with
+                    {
+                        Draft = take.ChangesetDraft with
+                        {
+                            Data = data,
+                            ChangedFields = unknownChanged,
+                            Bases = (JsonObject)take.MergedBases!.DeepClone(),
+                            Conflicts = [],
+                        },
+                    };
                     var draft = await EntryWrites.SaveDraftAsync(ctx, working, take.MergedView!, loaded.CurrentParent, draftRevision, ct, take.ViewChanged, autosave: true)
                         .ConfigureAwait(false) ?? throw new InvalidOperationException("A changeset draft stays after a write.");
                     var updated = part with { Draft = draft };
@@ -310,8 +437,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             {
                 if (shared.ChangedFields.Count > 0)
                 {
-                    await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
+                    var checkpoint = await Checkpoints.WriteAsync(ctx, part with { Layer = null, Draft = shared, SharedInChangeset = null }, CheckpointReasons.Discard,
                         $"Moved into the changeset {changeset.Id}", loaded.SharedParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+                    ctx.Emit(EventTypes.EntryCheckpointSaved, group.EntryId, null,
+                        new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, checkpoint.Id, checkpoint.Number, checkpoint.Reason!, checkpoint.Note),
+                        AroniaJson.Context.CheckpointSavedPayload);
                 }
                 await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discardRevision, ct).ConfigureAwait(false);
             }

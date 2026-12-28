@@ -24,6 +24,10 @@ public sealed class UpdateScheduledTests
 
     private static string At(AroniaTestHost host, TimeSpan after) => host.Clock.GetUtcNow().Add(after).ToString("O");
 
+    private static void AssertSameTime(string? expected, string? actual) =>
+        Assert.Equal(DateTimeOffset.Parse(expected!, System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(actual!, System.Globalization.CultureInfo.InvariantCulture));
+
     private static Task<Reply> UpdateAsync(AroniaTestHost host, string changeset, params string[] entries) =>
         host.Authoring.PostJson($"changesets/{changeset}/update-scheduled",
             entries.Length == 0 ? null : new JsonObject { ["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)e)]) });
@@ -67,7 +71,7 @@ public sealed class UpdateScheduledTests
         // The shared draft left; the shared view is back to what is published.
         Assert.Null((await Cs.EntryAsync(host, page))["fields"]!["summary"]);
         var events = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE changeset_id = $1 AND type = 'changeset.unscheduled'", Guid.Parse(changeset));
-        Assert.Equal(1, events);
+        Assert.Equal(0, events);
         Assert.Equal(2, await Database.CountEventsAsync(host, "changeset.scheduled"));
         Assert.True(await EventsAsync(host) > before);
 
@@ -201,27 +205,89 @@ public sealed class UpdateScheduledTests
         Assert.Equal("Heading a", (string?)(await Cs.EntryAsync(host, page, changeset))["fields"]!["heading"]);
         Assert.Null((await Cs.EntryAsync(host, page))["fields"]!["heading"]);
         Assert.Equal(events, await EventsAsync(host));
+    }
 
-        // Unschedule itself is refused when a later scheduled changeset relies on this one.
-        await using var second = await Hosts.StartAsync();
-        var author = await Entries.CreateAsync(second, Entries.Author("Ola"));
-        var first = await Cs.CreateAsync(second, "Publish the author");
-        (await second.Authoring.PostJson($"changesets/{first}/entries", new JsonObject { ["entry"] = author, ["move"] = true })).Expect(HttpStatusCode.OK);
-        (await second.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(second, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
-        var (_, docsRoot) = await Entries.DocsRootAsync(second);
-        var later = await Cs.CreateAsync(second, "The author's article");
+    private static async Task<(string First, string Later, string Author)> DependentScheduledAsync(AroniaTestHost host)
+    {
+        var author = await Entries.CreateAsync(host, Entries.Author("Ola"));
+        var first = await Cs.CreateAsync(host, "Publish the author");
+        (await host.Authoring.PostJson($"changesets/{first}/entries", new JsonObject { ["entry"] = author, ["move"] = true })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        var (_, docsRoot) = await Entries.DocsRootAsync(host);
+        var later = await Cs.CreateAsync(host, "The author's article");
         var article = Entries.Article("ola-article", "Article", author, parent: docsRoot);
         article["changeset"] = later;
-        (await second.Authoring.PostJson("entries", article)).Expect(HttpStatusCode.Created);
-        (await second.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = At(second, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
-        // The shared draft of the author is newer than what the first changeset holds, but unscheduling first would break later.
-        (await second.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["email"] = "ola@example.com" } })).Expect(HttpStatusCode.OK);
-        var before = await EventsAsync(second);
-        var broken = (await UpdateAsync(second, first)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
+        (await host.Authoring.PostJson("entries", article)).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
+        return (first, later, author);
+    }
+
+    private static Task<Reply> SharedPatchAsync(AroniaTestHost host, string entry, JsonObject set) =>
+        host.Authoring.PatchJson($"entries/{entry}", new JsonObject { ["set"] = set });
+
+    [Fact]
+    public async Task A_later_scheduled_changeset_that_depends_on_this_one_does_not_block_an_update_that_stays_scheduled()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (first, later, author) = await DependentScheduledAsync(host);
+        (await SharedPatchAsync(host, author, new JsonObject { ["email"] = "ola@example.com" })).Expect(HttpStatusCode.OK);
+
+        var result = (await UpdateAsync(host, first)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Equal("scheduled", (string?)result["changeset"]!["state"]);
+        Assert.Equal("ola@example.com", (string?)(await Cs.EntryAsync(host, author, first))["fields"]!["email"]);
+        var scheduled = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE changeset_id = $1 AND type = 'changeset.scheduled'", Guid.Parse(first));
+        Assert.Equal(2, scheduled);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE changeset_id = $1 AND type = 'changeset.unscheduled'", Guid.Parse(first)));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, later))["state"]);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, first))["state"]);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, later))["state"]);
+    }
+
+    [Fact]
+    public async Task Where_approval_is_required_a_later_dependent_changeset_blocks_the_update_with_a_reason_about_approval()
+    {
+        await using var setup = await Hosts.StartAsync();
+        var (first, later, author) = await DependentScheduledAsync(setup);
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        (await SharedPatchAsync(host, author, new JsonObject { ["email"] = "ola@example.com" })).Expect(HttpStatusCode.OK);
+        var events = await EventsAsync(host);
+
+        var broken = (await UpdateAsync(host, first)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
         Assert.Equal(later, (string?)broken["changeset"]!["id"]);
-        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(second, first))["state"]);
-        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(second, later))["state"]);
-        Assert.Equal(before, await EventsAsync(second));
+        Assert.Contains("needs approval first", (string?)broken["detail"], StringComparison.Ordinal);
+        Assert.Contains(later, (string?)broken["detail"], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, first))["state"]);
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, later))["state"]);
+        Assert.Equal(events, await EventsAsync(host));
+    }
+
+    [Fact]
+    public async Task New_content_that_breaks_a_later_scheduled_changeset_is_refused_naming_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        var first = await Cs.CreateAsync(host, "First");
+        (await Cs.PatchAsync(host, page, first, new JsonObject { ["summary"] = "First summary" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        var later = await Cs.CreateAsync(host, "Later");
+        (await Cs.PatchAsync(host, page, later, new JsonObject { ["heading"] = "Later heading" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
+        (await SharedPatchAsync(host, page, new JsonObject { ["heading"] = "Shared heading" })).Expect(HttpStatusCode.OK);
+        var events = await EventsAsync(host);
+
+        var broken = (await UpdateAsync(host, first)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
+        Assert.Equal(later, (string?)broken["changeset"]!["id"]);
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, first))["state"]);
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, later))["state"]);
+        Assert.Equal("First summary", (string?)(await Cs.EntryAsync(host, page, first))["fields"]!["summary"]);
+        Assert.Equal(events, await EventsAsync(host));
     }
 
     [Fact]
@@ -273,7 +339,10 @@ public sealed class UpdateScheduledTests
         host.Clock.Advance(TimeSpan.FromHours(2));
         var passedProblem = (await UpdateAsync(host, passed)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Contains("future", (string?)passedProblem["detail"], StringComparison.Ordinal);
+        Assert.Contains("changesets.unschedule", (string?)passedProblem["hint"], StringComparison.Ordinal);
         Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, passed))["state"]);
+        (await host.Authoring.PostJson($"changesets/{passed}/unschedule")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{passed}/publish")).Expect(HttpStatusCode.OK);
     }
 
     private static string? SchedulingFix(JsonObject problem) => problem["fix"] is JsonObject fix ? (string?)fix["operation"] : null;
@@ -297,11 +366,18 @@ public sealed class UpdateScheduledTests
         var view = result["changeset"]!;
         Assert.Equal("in_review", (string?)view["state"]);
         Assert.Null(view["publishAt"]);
+        AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
         Assert.Equal("Newer", (string?)(await Cs.EntryAsync(target, page, changeset))["fields"]!["summary"]);
         Assert.NotNull(view["review"]!["requested"]);
-        Assert.Equal("approvalRequired", (string?)result["warnings"]!.AsArray().Single()!["code"]);
+        var warning = result["warnings"]!.AsArray().Single()!;
+        Assert.Equal("approvalRequired", (string?)warning["code"]);
+        Assert.Contains(DateTimeOffset.Parse(scheduledAt!, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime.ToString("O"), (string?)warning["message"], StringComparison.Ordinal);
         Assert.Equal(before, await Database.CountEventsAsync(target, "changeset.scheduled"));
         Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.events WHERE changeset_id = $1 AND type = 'changeset.reviewRequested'", Guid.Parse(changeset)));
+        var unscheduledAt = await Database.ScalarTextAsync(target, TestDb.Either(
+            "SELECT payload ->> 'publishAt' FROM aronia.events WHERE changeset_id = $1::uuid AND type = 'changeset.unscheduled'",
+            "SELECT json_extract(payload, '$.publishAt') FROM events WHERE changeset_id = $1 AND type = 'changeset.unscheduled'"), Guid.Parse(changeset));
+        AssertSameTime(scheduledAt, unscheduledAt);
         // The shared draft left, and a person can approve the new content.
         Assert.Null((await Cs.EntryAsync(target, page))["fields"]!["summary"]);
     }
@@ -547,5 +623,232 @@ public sealed class UpdateScheduledTests
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NULL", Guid.Parse(page)));
             Assert.True(handled >= 1);
         }
+    }
+
+    [Fact]
+    public async Task Shared_draft_fields_this_host_does_not_know_reach_the_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(1));
+        (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, TestDb.Either(
+            """UPDATE aronia.drafts SET data = data || '{"futureField":"newer"}'::jsonb, changed_fields = array_append(changed_fields, 'futureField') WHERE entry_id = $1::uuid AND locale = '' AND changeset_id IS NULL""",
+            """UPDATE drafts SET data = json_set(data, '$.futureField', 'newer'), changed_fields = json_insert(changed_fields, '$[#]', 'futureField') WHERE entry_id = $1 AND locale = '' AND changeset_id IS NULL"""),
+            Guid.Parse(page));
+
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        var data = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT data::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid",
+            "SELECT data FROM drafts WHERE entry_id = $1 AND locale = '' AND changeset_id = $2"), Guid.Parse(page), Guid.Parse(changeset));
+        Assert.Equal("newer", (string?)JsonNode.Parse(data!)?["futureField"]);
+        var changed = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT array_to_json(changed_fields)::text FROM aronia.drafts WHERE entry_id = $1::uuid AND locale = '' AND changeset_id = $2::uuid",
+            "SELECT changed_fields FROM drafts WHERE entry_id = $1 AND locale = '' AND changeset_id = $2"), Guid.Parse(page), Guid.Parse(changeset));
+        Assert.Contains("futureField", changed, StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1::uuid AND changeset_id IS NULL",
+            "SELECT count(*) FROM drafts WHERE entry_id = $1 AND changeset_id IS NULL"), Guid.Parse(page)));
+    }
+
+    [Fact]
+    public async Task A_wished_time_is_shown_only_while_the_changeset_is_unsubmitted_and_the_worker_never_publishes_it()
+    {
+        await using var setup = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(setup, "a");
+        var page = pages[0];
+        var changeset = await ScheduledAsync(setup, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(2));
+        var scheduledAt = (string?)(await Cs.GetAsync(setup, changeset))["publishAt"];
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["approvalRequired"]!);
+        var view = await Cs.GetAsync(host, changeset);
+        Assert.Equal("in_review", (string?)view["state"]);
+        Assert.Null(view["publishAt"]);
+        AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
+        var list = (await host.Authoring.GetJson("changesets?state=in_review&limit=200")).Expect(HttpStatusCode.OK).Json;
+        var item = Assert.Single(list["items"]!.AsArray(), i => (string?)i!["id"] == changeset)!;
+        Assert.Null(item["publishAt"]);
+        AssertSameTime(scheduledAt, (string?)item["wantedPublishAt"]);
+        var sorted = (await host.Authoring.GetJson("changesets?sort=publishAt&limit=200")).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(sorted["items"]!.AsArray(), i => (string?)i!["id"] == changeset);
+        var found = (await host.Authoring.GetJson("entries?type=landingPage&status=scheduled&limit=100")).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(found["items"]!.AsArray(), i => (string?)i!["id"] == page);
+
+        // An edit and a review keep the wish.
+        (await host.Authoring.PatchJson($"changesets/{changeset}", new JsonObject { ["description"] = "Still wanted" })).Expect(HttpStatusCode.OK);
+        view = await Cs.GetAsync(host, changeset);
+        AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
+        Assert.Null(view["publishAt"]);
+        view = (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK).Json;
+        AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
+        Assert.Null(view["publishAt"]);
+
+        // The worker never publishes a wished time.
+        host.Clock.Advance(TimeSpan.FromHours(3));
+        Assert.Equal(0, await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct));
+        view = await Cs.GetAsync(host, changeset);
+        Assert.Equal("in_review", (string?)view["state"]);
+        AssertSameTime(scheduledAt, (string?)view["wantedPublishAt"]);
+        Assert.Equal("Heading a", await PublishedFieldAsync(host, "/a", "heading"));
+
+        // Abandoning clears it.
+        var abandoned = (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(abandoned["publishAt"]);
+        Assert.Null(abandoned["wantedPublishAt"]);
+        Assert.Null(await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT publish_at::text FROM aronia.changesets WHERE id = $1::uuid",
+            "SELECT publish_at FROM changesets WHERE id = $1"), Guid.Parse(changeset)));
+    }
+
+    private static async Task CreateApproverAsync(AroniaTestHost host, string reviewer) =>
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = reviewer, ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+
+    private static async Task ApproveAsync(AroniaTestHost host, string changeset, string reviewer)
+    {
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var now = host.Clock.GetUtcNow();
+        var session = Guid.NewGuid();
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
+            VALUES ($1, $2, $3, 'passkey', $4, $4, $5, $4, 'passkey')
+            """, session, reviewer, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
+        var hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
+        await host.Executor.ExecuteAsync(new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash },
+            new ExecutionOptions(Actor.ForUser(reviewer, access, ["admin"]).WithGrants([new GrantedRole("editor", GrantLimits.None)], access) with { SessionId = session }), Ct);
+    }
+
+    [Fact]
+    public async Task Approving_keeps_the_wish_and_scheduling_publishing_and_unscheduling_clear_it()
+    {
+        const string Reviewer = "approver@example.com";
+        await using var setup = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity());
+        var (_, pages) = await Cs.PagesAsync(setup, "a", "b");
+        var first = await ScheduledAsync(setup, pages[0], new JsonObject { ["heading"] = "First" }, TimeSpan.FromHours(2));
+        var second = await ScheduledAsync(setup, pages[1], new JsonObject { ["heading"] = "Second" }, TimeSpan.FromHours(3));
+        var firstWish = (string?)(await Cs.GetAsync(setup, first))["publishAt"];
+        var secondWish = (string?)(await Cs.GetAsync(setup, second))["publishAt"];
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        (await SharedPatchAsync(host, pages[0], new JsonObject { ["summary"] = "First newer" })).Expect(HttpStatusCode.OK);
+        (await SharedPatchAsync(host, pages[1], new JsonObject { ["summary"] = "Second newer" })).Expect(HttpStatusCode.OK);
+        (await UpdateAsync(host, first)).Expect(HttpStatusCode.OK);
+        (await UpdateAsync(host, second)).Expect(HttpStatusCode.OK);
+        await CreateApproverAsync(host, Reviewer);
+
+        // Approval keeps the wish, and publishing clears it.
+        await ApproveAsync(host, first, Reviewer);
+        var approved = await Cs.GetAsync(host, first);
+        Assert.Equal("approved", (string?)approved["state"]);
+        Assert.Null(approved["publishAt"]);
+        AssertSameTime(firstWish, (string?)approved["wantedPublishAt"]);
+        var published = (await host.Authoring.PostJson($"changesets/{first}/publish")).Expect(HttpStatusCode.OK).Json["changeset"]!;
+        Assert.Equal("published", (string?)published["state"]);
+        Assert.Null(published["publishAt"]);
+        Assert.Null(published["wantedPublishAt"]);
+
+        // A rejection to open and review again keep it; scheduling replaces it with a real time, and unscheduling by hand clears that.
+        var rejected = (await host.Authoring.PostJson($"changesets/{second}/reject", new JsonObject { ["comment"] = "Check again" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("open", (string?)rejected["state"]);
+        AssertSameTime(secondWish, (string?)rejected["wantedPublishAt"]);
+        var reviewing = (await host.Authoring.PostJson($"changesets/{second}/request-review")).Expect(HttpStatusCode.OK).Json;
+        AssertSameTime(secondWish, (string?)reviewing["wantedPublishAt"]);
+        await ApproveAsync(host, second, Reviewer);
+        var newAt = At(host, TimeSpan.FromHours(5));
+        var scheduled = (await host.Authoring.PostJson($"changesets/{second}/schedule", new JsonObject { ["publishAt"] = newAt })).Expect(HttpStatusCode.OK).Json["changeset"]!;
+        Assert.Equal("scheduled", (string?)scheduled["state"]);
+        AssertSameTime(newAt, (string?)scheduled["publishAt"]);
+        Assert.Null(scheduled["wantedPublishAt"]);
+        var open = (await host.Authoring.PostJson($"changesets/{second}/unschedule")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("approved", (string?)open["state"]);
+        Assert.Null(open["publishAt"]);
+        Assert.Null(open["wantedPublishAt"]);
+        Assert.Null(await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT publish_at::text FROM aronia.changesets WHERE id = $1::uuid",
+            "SELECT publish_at FROM changesets WHERE id = $1"), Guid.Parse(second)));
+    }
+
+    [Fact]
+    public async Task Where_approval_is_required_the_new_content_is_validated_at_its_scheduled_time()
+    {
+        await using var setup = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(setup);
+        var author = await Entries.CreateAsync(setup, Entries.Author("Ola"));
+        var first = await Cs.CreateAsync(setup, "Publish the author");
+        (await setup.Authoring.PostJson($"changesets/{first}/entries", new JsonObject { ["entry"] = author, ["move"] = true })).Expect(HttpStatusCode.OK);
+        var existing = await Entries.CreateAndPublishAsync(setup, Entries.Author("Existing"));
+        var article = await Entries.CreateAndPublishAsync(setup, Entries.Article("article", "Article", existing, parent: root));
+        var later = await Cs.CreateAsync(setup, "The author's article");
+        (await Cs.PatchAsync(setup, article, later, new JsonObject { ["author"] = author })).Expect(HttpStatusCode.OK);
+        (await setup.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(setup, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await setup.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = At(setup, TimeSpan.FromHours(2)) })).Expect(HttpStatusCode.OK);
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        (await SharedPatchAsync(host, article, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+
+        var result = (await UpdateAsync(host, later)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["approvalRequired"]!);
+        Assert.Equal("in_review", (string?)result["changeset"]!["state"]);
+        Assert.Equal("Newer", (string?)(await Cs.EntryAsync(host, article, later))["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task An_agent_confirms_the_approval_branch_too()
+    {
+        await using var setup = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(setup, "a");
+        var changeset = await ScheduledAsync(setup, pages[0], new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(2));
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        (await SharedPatchAsync(host, pages[0], new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+        using var agent = host.CreateAuthoringClient((await host.ExecuteAsync(new CreateToken { Name = "Claude", Client = "Claude", Agent = true, Scopes = ["admin"] })).Secret);
+        (await agent.PostJson($"changesets/{changeset}/update-scheduled")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        var dry = (await agent.PostJson($"changesets/{changeset}/update-scheduled?dryRun=true")).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(token);
+        var confirmed = (await agent.PostJson($"changesets/{changeset}/update-scheduled", null, r => r.Headers.Add("Aronia-Confirm-Token", token))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)confirmed["approvalRequired"]!);
+        Assert.Equal("in_review", (string?)confirmed["changeset"]!["state"]);
+    }
+
+    [Fact]
+    public async Task A_changeset_waiting_for_its_retry_can_be_updated_and_the_worker_publishes_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(1));
+        var scheduledAt = (string?)(await Cs.GetAsync(host, changeset))["publishAt"];
+        (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Fixed text" })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET attempts = 1, retry_at = $1 WHERE id = $2",
+            host.Clock.GetUtcNow().AddSeconds(30), Guid.Parse(changeset));
+
+        var result = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)result["updated"]!);
+        Assert.Equal("scheduled", (string?)result["changeset"]!["state"]);
+        AssertSameTime(scheduledAt, (string?)result["changeset"]!["publishAt"]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT attempts FROM aronia.changesets WHERE id = $1", Guid.Parse(changeset)));
+        Assert.True(await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct) >= 1);
+        Assert.Equal("published", (string?)(await Cs.GetAsync(host, changeset))["state"]);
+        Assert.Equal("Fixed text", await PublishedFieldAsync(host, "/a", "summary"));
+    }
+
+    [Fact]
+    public async Task The_checkpoint_of_the_discarded_shared_draft_is_saved_as_an_event()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var page = pages[0];
+        var changeset = await ScheduledAsync(host, page, new JsonObject { ["heading"] = "Campaign" }, TimeSpan.FromHours(1));
+        (await SharedPatchAsync(host, page, new JsonObject { ["summary"] = "Newer" })).Expect(HttpStatusCode.OK);
+        (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK);
+        var checkpoint = await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT id::text FROM aronia.versions WHERE entry_id = $1::uuid AND locale = '' AND kind = 'checkpoint' AND reason = 'discard' AND changeset_id IS NULL",
+            "SELECT id FROM versions WHERE entry_id = $1 AND locale = '' AND kind = 'checkpoint' AND reason = 'discard' AND changeset_id IS NULL"), Guid.Parse(page));
+        Assert.NotNull(checkpoint);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'entry.checkpointSaved' AND entry_id = $1 AND payload ->> 'version' = $2",
+            Guid.Parse(page), checkpoint));
     }
 }

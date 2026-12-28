@@ -723,33 +723,33 @@ relations.
   paths. Its drafts are consumed;
   its structural changes stay as its record.
 - **Lifecycle in v0:** `open` → `scheduled` (`changesets.schedule`) → `published` or `failed`; `open` → `published`
-  (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
-  confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
-  `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
-  Its title and description are held to the same (`changesets.update`): they say what was scheduled, published or
-  abandoned.
-  Scheduling or publishing a changeset with no changes warns `nothingToPublish`.
-- **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts of a scheduled changeset's
-  entries (all or named) in, validates as scheduling and schedules it again for the same `publishAt` in one
-  transaction. Newer shared drafts replace or merge field by field; conflicts refuse (`conflict`/`fieldConflict`,
-  naming entry and field); nothing newer changes nothing (`nothingNewer`). Where approval is required it moves to
-  `in_review` with the time as the wish. It has scheduling's rights and confirmation.
-- **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
-  every valid changeset due before it produces, following the timeline above, and refuses with its own problem if that
-  fails. A publishUntil change it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it
-  also refuses (`conflict`/`approvalStale`) a changeset scheduled at or after the end time of an entry it holds, unless
-  it is scheduled at that exact end time and sets or clears the end time that ends the entry. Any publish,
-  unpublish, delete, schedule or unschedule then simulates each scheduled changeset in order, with and without the
-  change; one that fails only with the change refuses it with `breaksScheduled` (naming the changeset, with the cause
-  and a fix to unschedule it). One already failing without the change doesn't block others. A publish that
-  would put a conflict marker on a scheduled changeset's draft counts as breaking it: the editor is told the field is
-  scheduled to change, instead of failing when due. The worker publishes due changesets as the actor who scheduled
-  them, rechecking their rights. Only a typed problem or a database refusal fails it at once; a refusal records a
-  generic problem with no database text. A deadlock or serialization failure retries next tick.
-  Other errors are bugs that may repeat: the worker counts the
-  attempt (`attempts`), waits before trying it again (`retry_at`: 30 s, doubling, at most an hour) and moves on to the
-  next due changeset in the same tick, so one broken changeset never blocks the ones due after it. After five attempts
-  it fails with that error. Scheduling or unscheduling resets the count.
+  (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; confirmed with a
+  dry run's token, [06](06-api.md)). Unscheduling a `scheduled` or `failed` changeset reopens it. A scheduled changeset
+  takes no writes or direct publish; its title and description are held too (`changesets.update`).
+  Scheduling or publishing no changes warns `nothingToPublish`.
+- **Updating what is scheduled.** `changesets.updateScheduled` takes the shared drafts of its entries (all or named)
+  in, validates with the new content instead of the old and schedules it again for the same
+  `publishAt` in one transaction. Newer shared drafts replace or merge field by field, unknown fields too; conflicts
+  refuse (`conflict`/`fieldConflict`, naming entry and field); nothing newer changes nothing (`nothingNewer`). A later
+  scheduled changeset that depends on this one isn't an obstacle unless the new content breaks it (`breaksScheduled`). A
+  retry-waiting changeset can be updated; its old time is kept for the worker. Where approval is required it leaves the
+  schedule (a later dependent changeset blocks that), validates at its time, moves to `in_review` and keeps the time as
+  `wantedPublishAt` (`publishAt` null). Edits, reviews and approvals keep the wish; scheduling,
+  publishing, abandoning or hand-unscheduling clears it; the worker never publishes it. It has scheduling's rights and
+  confirmation.
+- **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates it against the state every valid
+  changeset due before it produces (the timeline above) and refuses with that problem if it fails. A publishUntil change
+  it holds must end after `publishAt` (`usage`/`badInput`). Where approval is required it also refuses
+  (`conflict`/`approvalStale`) a changeset scheduled at or after the end time of an entry it holds, unless it is
+  scheduled at that exact end time and sets or clears the end time that ends the entry. Any publish, unpublish, delete,
+  schedule or unschedule then simulates each scheduled changeset in order with and without the change; one failing only
+  with it refuses with `breaksScheduled` (naming the changeset, cause and a fix to unschedule it). One already failing
+  without it doesn't block others. A publish that would put a conflict marker on a scheduled changeset's draft breaks
+  it: the editor is told the field is scheduled to change. The worker publishes due changesets as their scheduler,
+  rechecking rights. A typed problem or database refusal fails it at once (no database text); deadlocks and
+  serialization failures retry next tick. Other errors count (`attempts`), retry after 30 s doubling to an hour
+  (`retry_at`), and after five fail with it; one broken changeset doesn't block later ones. Scheduling or unscheduling
+  resets the count.
 - **Revisions.** Every write to an entry takes the next number of the entry's sequence, publishes included. The
   shared view's revisions live on the part; a changeset draft carries its own view revisions; a part a changeset
   hasn't forked reads with the published view's revisions (`parts.published_revision`, `published_field_revisions`),

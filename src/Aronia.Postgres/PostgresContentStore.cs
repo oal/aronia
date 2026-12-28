@@ -1105,7 +1105,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     internal static string ListChangesetsSql(ChangesetListFilter? filter, bool byPublishAt) =>
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1::text[] IS NULL OR state = ANY($1)) AND ($2::text IS NULL OR kind = $2) " +
             (byPublishAt
-                ? "AND publish_at IS NOT NULL AND ($4::timestamptz IS NULL OR (publish_at, id) > ($4, $5)) "
+                ? "AND state IN ('scheduled', 'failed') AND publish_at IS NOT NULL AND ($4::timestamptz IS NULL OR (publish_at, id) > ($4, $5)) "
                 : "AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4, $5)) ") +
             "AND ($6::text IS NULL OR owner ->> 'id' = $6) " +
             "AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +

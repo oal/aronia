@@ -348,7 +348,7 @@ public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
 [McpTool("update_scheduled_changeset", Title = "Update what is scheduled",
     Description = "Take the shared drafts of a scheduled changeset's entries in again (all entries, or the named ones) and schedule it for the same time in one transaction, validated as scheduling would. Where approval is required, the changeset goes to in_review with the same time as its wish instead of being scheduled. Confirmed first when scheduling is.")]
 [Operation("changesets.updateScheduled", Effect = Effect.Publish, Scope = Scopes.ContentPublish, Permissions = [Access.Permissions.ContentWrite],
-    Summary = "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be. Where approval is required, the content is taken in, a review is requested and the changeset stays in review with its time as the wish.")]
+    Summary = "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.")]
 [HttpEndpoint("POST", "changesets/{changeset}/update-scheduled")]
 [OperationExample("Update what is scheduled from the shared drafts", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Update one entry of the changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"] }""")]
@@ -442,7 +442,11 @@ public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.I
 
     public required Operations.ActorView Owner { get; init; }
 
+    /// <summary>When the changeset is scheduled to publish; null while it isn't scheduled (a wish is in <see cref="WantedPublishAt"/>).</summary>
     public required DateTimeOffset? PublishAt { get; init; }
+
+    /// <summary>The publish time a changeset that isn't scheduled wishes for, set when an update needs approval first; null otherwise.</summary>
+    public required DateTimeOffset? WantedPublishAt { get; init; }
 
     /// <summary>The row version: send it back as <c>version</c> for optimistic concurrency.</summary>
     public required long Version { get; init; }
@@ -487,7 +491,7 @@ public sealed record ChangesetChange(string Kind, string? Locale);
 public sealed record ChangesetList(IReadOnlyList<ChangesetSummary> Items, string? Next);
 
 /// <summary>A changeset in a list.</summary>
-public sealed record ChangesetSummary(Guid Id, string Title, string Kind, string State, Operations.ActorView Owner, DateTimeOffset? PublishAt, long Version,
+public sealed record ChangesetSummary(Guid Id, string Title, string Kind, string State, Operations.ActorView Owner, DateTimeOffset? PublishAt, DateTimeOffset? WantedPublishAt, long Version,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? PublishedAt)
 {
     /// <summary>When a review was last asked for (null: never).</summary>

@@ -50,6 +50,7 @@ internal static class ChangesetViews
         bool? mayRename = ctx.Actor.Limited && ChangesetStates.Writable.Contains(row.State)
             ? await ChangesetAccess.MayRenameAsync(ctx, row, ct).ConfigureAwait(false)
             : null;
+        var hasWish = ChangesetStates.Writable.Contains(row.State);
         return new ChangesetView
         {
             MayRename = mayRename,
@@ -60,7 +61,8 @@ internal static class ChangesetViews
             Kind = row.Kind,
             State = ChangesetReviews.ShownState(row.State, review),
             Owner = names.View(row.Owner),
-            PublishAt = row.PublishAt,
+            PublishAt = hasWish ? null : row.PublishAt,
+            WantedPublishAt = hasWish ? row.PublishAt : null,
             Version = row.Version,
             ContentHash = hash,
             CreatedAt = row.CreatedAt,
@@ -76,8 +78,12 @@ internal static class ChangesetViews
     private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row) =>
         EntryLoader.TitleIn(ctx, input, row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? null : row.Id);
 
-    public static ChangesetSummary Summary(ChangesetRow row, ActorNames names) =>
-        new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), row.PublishAt, row.Version, row.CreatedAt, row.UpdatedAt, row.PublishedAt);
+    public static ChangesetSummary Summary(ChangesetRow row, ActorNames names)
+    {
+        var hasWish = ChangesetStates.Writable.Contains(row.State);
+        return new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), hasWish ? null : row.PublishAt, hasWish ? row.PublishAt : null, row.Version,
+            row.CreatedAt, row.UpdatedAt, row.PublishedAt);
+    }
 
     /// <summary>Resolves a list of part names (<c>invariant</c> or a locale) for an entry.</summary>
     public static List<PartState> ResolveParts(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string>? names, Func<PartState, bool> byDefault)
@@ -598,6 +604,7 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         var abandoned = ChangesetRules.Touch(ctx, changeset) with
         {
             State = ChangesetStates.Abandoned,
+            PublishAt = null,
             ContentHash = hash,
         };
         await ctx.Content.UpdateChangesetAsync(abandoned, ct).ConfigureAwait(false);

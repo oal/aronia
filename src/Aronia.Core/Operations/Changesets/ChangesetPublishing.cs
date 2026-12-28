@@ -243,22 +243,24 @@ internal static class ChangesetPublishing
     /// gets the usual test: a page of a type the plan doesn't reroute, or in a rerouted site whose route doesn't move (one at
     /// an address reserved since it was scheduled, while only the site's fallback mode changes).
     /// </param>
+    internal sealed record GuardNote(string Detail, string Hint);
+
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
-        Rerouted? rerouted = null, bool endTimesChanged = false)
+        Rerouted? rerouted = null, bool endTimesChanged = false, GuardNote? note = null)
     {
         foreach (var changeset in scheduled)
         {
             if (endTimesChanged && changeset.PublishAt is { } due && ctx.Approvals is not ApprovalPolicy { MayRequire: false })
             {
-                await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct).ConfigureAwait(false);
+                await CheckApprovalAtEndAsync(ctx, changeset, with, without, due, ct, note).ConfigureAwait(false);
             }
             var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
             var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
             if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
                 throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
-                    ? BreaksScheduled(changeset, problem.Problem, rerouted is not null)
-                    : BreaksUnseenScheduled(changeset, problem.Problem, rerouted is not null);
+                    ? BreaksScheduled(changeset, problem.Problem, rerouted is not null, note)
+                    : BreaksUnseenScheduled(changeset, problem.Problem, rerouted is not null, note);
             }
             with = withState ?? with;
             without = withoutState ?? without;
@@ -271,7 +273,7 @@ internal static class ChangesetPublishing
     /// only an end time this change introduced breaks it.
     /// </summary>
     private static async ValueTask CheckApprovalAtEndAsync(OperationContext ctx, ChangesetRow changeset, FutureState with, FutureState without,
-        DateTimeOffset due, CancellationToken ct)
+        DateTimeOffset due, CancellationToken ct, GuardNote? note = null)
     {
         if (ctx.Approvals is ApprovalPolicy { MayRequire: false })
         {
@@ -318,8 +320,8 @@ internal static class ChangesetPublishing
                 Hint = "Change the entry's end time so it is later than the changeset's publish time, or unschedule the changeset.",
             };
             throw await ChangesetAccess.SeesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
-                ? BreaksScheduled(changeset, problem, false)
-                : BreaksUnseenScheduled(changeset, problem, false);
+                ? BreaksScheduled(changeset, problem, false, note)
+                : BreaksUnseenScheduled(changeset, problem, false, note);
         }
     }
 
@@ -488,24 +490,25 @@ internal static class ChangesetPublishing
     /// <see cref="BreaksScheduled"/> for an actor who doesn't see the changeset: that one would fail, when it is due and the
     /// kind of failure, and nothing that names it or what it holds.
     /// </summary>
-    private static ProblemException BreaksUnseenScheduled(ChangesetRow changeset, Problem problem, bool plan) =>
+    private static ProblemException BreaksUnseenScheduled(ChangesetRow changeset, Problem problem, bool plan, GuardNote? note = null) =>
         Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
+            (note is null ? "" : note.Detail + " ") +
             $"A changeset of sites you don't read, scheduled for {ScheduledFor(changeset)}, " +
             (plan ? "couldn't publish with the schema plan's routes when it comes due." : "would fail when it comes due."),
-            "Ask someone who reads those sites to unschedule it, or change something else.",
+            note?.Hint ?? "Ask someone who reads those sites to unschedule it, or change something else.",
             [new ProblemError("/scheduled", problem.Reason ?? problem.Code.WireName(), "A scheduled changeset would fail")],
             extensions: new JsonObject { ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason } });
 
-    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
+    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan, GuardNote? note = null)
     {
         var at = ScheduledFor(changeset);
         var refusal = Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
-            plan
+            (note is null ? "" : note.Detail + " ") + (plan
                 ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
-                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
-            plan
+                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}"),
+            note?.Hint ?? (plan
                 ? "Unschedule that changeset and change its pages to fit the new routes, then apply the plan again."
-                : "Unschedule that changeset, or make this change in it instead.",
+                : "Unschedule that changeset, or make this change in it instead."),
             [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), problem.Detail ?? problem.Title), .. problem.Errors],
             new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
             new JsonObject
@@ -650,7 +653,8 @@ internal static class ChangesetPublishing
         // The environment policy's approval, checked before any entry is locked or anything written (every surface,
         // scheduled publishes and plans included).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true, at: changeset.PublishAt).ConfigureAwait(false);
+        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true,
+            at: changeset.State == ChangesetStates.Scheduled ? changeset.PublishAt : null).ConfigureAwait(false);
         // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
         await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
@@ -658,6 +662,7 @@ internal static class ChangesetPublishing
         var published = ChangesetRules.Touch(ctx, changeset) with
         {
             State = ChangesetStates.Published,
+            PublishAt = null,
             PublishedAt = ctx.Now,
             ContentHash = hash,
             Failure = null,

@@ -15,8 +15,9 @@ namespace Aronia.Operations.Changesets;
 /// </summary>
 internal static class ChangesetScheduling
 {
-    /// <summary>Unschedules a scheduled (or failed) changeset.</summary>
-    public static async ValueTask<ChangesetRow> UnscheduleAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    /// <summary>Unschedules a scheduled (or failed) changeset. With <paramref name="keepPublishAt"/> its time stays as the wish (updateScheduled moving to review).</summary>
+    public static async ValueTask<ChangesetRow> UnscheduleAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct,
+        bool keepPublishAt = false, ChangesetPublishing.GuardNote? guardNote = null)
     {
         // Taking a publish off the schedule decides it as scheduling does: the actor may publish every entry in it (grant
         // limits; M21-B's verification).
@@ -26,12 +27,20 @@ internal static class ChangesetScheduling
             // Taking it out of the future published state mustn't break a later scheduled changeset that relies on it.
             var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (changeset.PublishAt!.Value, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
             var (withChangeset, _) = await ChangesetPublishing.SimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
-            await ChangesetPublishing.GuardScheduledAsync(ctx, later, state, withChangeset ?? state, ct).ConfigureAwait(false);
+            await ChangesetPublishing.GuardScheduledAsync(ctx, later, state, withChangeset ?? state, ct, note: guardNote).ConfigureAwait(false);
         }
         // Back to approved when an approval of its content still counts (scheduling didn't use it up), else open.
         var reopened = await ChangesetReviews.IsApprovedAsync(ctx, changeset, await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
             ? ChangesetStates.Approved : ChangesetStates.Open;
-        var open = ChangesetRules.Touch(ctx, changeset) with { State = reopened, PublishAt = null, ScheduledBy = null, Failure = null, Attempts = 0, RetryAt = null };
+        var open = ChangesetRules.Touch(ctx, changeset) with
+        {
+            State = reopened,
+            PublishAt = keepPublishAt ? changeset.PublishAt : null,
+            ScheduledBy = null,
+            Failure = null,
+            Attempts = 0,
+            RetryAt = null,
+        };
         await ctx.Content.UpdateChangesetAsync(open, ct).ConfigureAwait(false);
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetUnscheduled, open);
         return open;
@@ -43,7 +52,7 @@ internal static class ChangesetScheduling
     /// validation against the future published state at <paramref name="publishAt"/> and of later scheduled changesets.
     /// </summary>
     public static async ValueTask<string> ValidateScheduleAsync(OperationContext ctx, ChangesetRow changeset, DateTimeOffset publishAt, string? expectedHash, CancellationToken ct,
-        bool checkApproval = true)
+        bool checkApproval = true, FutureState? guardBaseline = null, bool guardLater = true)
     {
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
         // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
@@ -61,8 +70,12 @@ internal static class ChangesetScheduling
         {
             throw new ProblemException(problem);
         }
-        // And it mustn't break a changeset scheduled after it.
-        await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, state, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
+        // And it mustn't break a changeset scheduled after it. When updating a scheduled changeset that stays scheduled,
+        // the baseline is the timeline with its old content, so a later changeset that depends on it is no obstacle.
+        if (guardLater)
+        {
+            await ChangesetPublishing.GuardScheduledAsync(ctx, later, withChangeset!, guardBaseline ?? state, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
+        }
         return hash;
     }
 
@@ -129,10 +142,14 @@ internal static class ChangesetScheduling
     /// Asks for a review of an open changeset, as <c>changesets.requestReview</c> does: validates it, checkpoints each draft
     /// (reason review), moves it to <c>in_review</c> and records the request.
     /// </summary>
-    public static async ValueTask<ChangesetRow> RequestReviewAsync(OperationContext ctx, ChangesetRow changeset, string? comment, CancellationToken ct)
+    public static async ValueTask<ChangesetRow> RequestReviewAsync(OperationContext ctx, ChangesetRow changeset, string? comment, CancellationToken ct, bool validate = true)
     {
         // Validation runs before review (docs/spec/03-content-model.md#changeset-lifecycle): a reviewer sees what would publish.
-        await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
+        // updateScheduled has already validated the updated content at its scheduled time.
+        if (validate)
+        {
+            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
+        }
 
         // The review checkpoints: each draft as the reviewer will see it, through the same function as a save.
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);

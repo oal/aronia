@@ -84,6 +84,7 @@ export interface ChangesetsAbandonResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -201,6 +202,7 @@ export interface ChangesetsAddEntryResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -314,6 +316,7 @@ export interface ChangesetsApproveResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -486,6 +489,7 @@ export interface ChangesetsCreateResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -711,6 +715,7 @@ export interface ChangesetsGetResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -831,6 +836,7 @@ export interface ChangesetsListResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     createdAt: string;
     updatedAt: string;
@@ -869,6 +875,7 @@ export interface ChangesetsPublishResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     contentHash: string;
     createdAt: string;
@@ -1006,6 +1013,7 @@ export interface ChangesetsRejectResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1120,6 +1128,7 @@ export interface ChangesetsRemoveEntryResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1233,6 +1242,7 @@ export interface ChangesetsRequestReviewResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1348,6 +1358,7 @@ export interface ChangesetsScheduleResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     contentHash: string;
     createdAt: string;
@@ -1468,6 +1479,7 @@ export interface ChangesetsUnscheduleResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1582,6 +1594,7 @@ export interface ChangesetsUpdateResult {
     name: string | null;
   };
   publishAt: string | null;
+  wantedPublishAt: string | null;
   version: number;
   contentHash: string;
   createdAt: string;
@@ -1695,6 +1708,7 @@ export interface ChangesetsUpdateScheduledResult {
       name: string | null;
     };
     publishAt: string | null;
+    wantedPublishAt: string | null;
     version: number;
     contentHash: string;
     createdAt: string;
@@ -7785,7 +7799,7 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
-  /** Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be. Where approval is required, the content is taken in, a review is requested and the changeset stays in review with its time as the wish. */
+  /** Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
   "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };

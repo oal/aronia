@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:014c2b848777431b1606b1c4eb4b7bc9f86220c68afc1c8e022b3c40d24fd8ac"
+    "x-aronia-catalog-hash": "sha256:afb9e3726522e7e063507bbf6ec8c1cc8416032888dbbe4ed32d15ec1ee76ffc"
   },
   "servers": [
     {
@@ -1833,7 +1833,7 @@
     "/changesets/{changeset}/update-scheduled": {
       "post": {
         "operationId": "changesets.updateScheduled",
-        "summary": "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be. Where approval is required, the content is taken in, a review is requested and the changeset stays in review with its time as the wish.",
+        "summary": "Take the shared drafts of a scheduled changeset's entries in again and schedule it for the same time, in one transaction. Entries and languages without a newer shared draft keep what the changeset has; a conflict between a shared draft and the changeset's own draft refuses it, naming the entry and field. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.",
         "tags": [
           "changesets"
         ],
@@ -14011,6 +14011,13 @@
             ],
             "format": "date-time"
           },
+          "wantedPublishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "version": {
             "type": "integer"
           },
@@ -14473,6 +14480,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -14610,6 +14618,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -15078,6 +15093,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -15222,6 +15238,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -15690,6 +15713,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -16119,6 +16143,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -16587,6 +16618,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -17251,6 +17283,13 @@
             ],
             "format": "date-time"
           },
+          "wantedPublishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "version": {
             "type": "integer"
           },
@@ -17713,6 +17752,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -17859,6 +17899,13 @@
                   ],
                   "format": "date-time"
                 },
+                "wantedPublishAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
                 "version": {
                   "type": "integer"
                 },
@@ -17935,6 +17982,7 @@
                 "state",
                 "owner",
                 "publishAt",
+                "wantedPublishAt",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -18044,6 +18092,13 @@
                 ]
               },
               "publishAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "wantedPublishAt": {
                 "type": [
                   "string",
                   "null"
@@ -18512,6 +18567,7 @@
               "state",
               "owner",
               "publishAt",
+              "wantedPublishAt",
               "version",
               "contentHash",
               "createdAt",
@@ -18718,6 +18774,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -19186,6 +19249,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -19306,6 +19370,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -19774,6 +19845,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -19888,6 +19960,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -20356,6 +20435,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -20481,6 +20561,13 @@
                 ]
               },
               "publishAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "wantedPublishAt": {
                 "type": [
                   "string",
                   "null"
@@ -20949,6 +21036,7 @@
               "state",
               "owner",
               "publishAt",
+              "wantedPublishAt",
               "version",
               "contentHash",
               "createdAt",
@@ -21078,6 +21166,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -21546,6 +21641,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -21664,6 +21760,13 @@
             ]
           },
           "publishAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "wantedPublishAt": {
             "type": [
               "string",
               "null"
@@ -22132,6 +22235,7 @@
           "state",
           "owner",
           "publishAt",
+          "wantedPublishAt",
           "version",
           "contentHash",
           "createdAt",
@@ -22257,6 +22361,13 @@
                 ]
               },
               "publishAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "wantedPublishAt": {
                 "type": [
                   "string",
                   "null"
@@ -22725,6 +22836,7 @@
               "state",
               "owner",
               "publishAt",
+              "wantedPublishAt",
               "version",
               "contentHash",
               "createdAt",

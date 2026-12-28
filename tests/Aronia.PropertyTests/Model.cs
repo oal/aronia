@@ -257,7 +257,7 @@ public sealed class NoteModel
 
     private void Wrote(int entry, int part, int? slot) => _writes?.Add(new LeaseKey(entry, part, slot));
 
-    private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State is SlotState.Open or SlotState.Scheduled;
+    private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State == SlotState.Open;
 
     /// <summary>Whether a write to a part in a layer meets a lease another holds: on that variant, or any on the entry in the layer for the invariant part.</summary>
     private bool LeasedByOther(LeaseKey write) => Leases.Any(l =>
@@ -1235,11 +1235,20 @@ public sealed class NoteModel
             return false;
         }
         var restored = false;
-        if (Entries[target].Parts[0].Published is null && due.Contains((target, 0)))
+        if (due.Contains((target, 0)) && original.Parts[0].Published is not null)
         {
-            Entries[target].Parts[0] = original.Parts[0].Clone();
-            refused[(target, 0)] = "referenced";
-            restored = true;
+            if (Entries[target].Parts[0].Published is null)
+            {
+                Entries[target].Parts[0] = original.Parts[0].Clone();
+                refused[(target, 0)] = "referenced";
+                restored = true;
+            }
+            else
+            {
+                // A changeset published the part at the same moment while content still needs the entry: the old end
+                // time still stands, so the changeset fails publishUntilPassed as the publisher does.
+                KeepEnd(Entries[target].Parts[0], original.Parts[0]);
+            }
         }
         if (!chain.Any(i => Entries[target].Parts[i].Published is not null))
         {
@@ -1254,7 +1263,25 @@ public sealed class NoteModel
                 }
             }
         }
+        else
+        {
+            foreach (var i in chain.Where(i => due.Contains((target, i))))
+            {
+                KeepEnd(Entries[target].Parts[i], original.Parts[i]);
+            }
+        }
         return restored;
+
+        static void KeepEnd(Part current, Part original)
+        {
+            if (current.Published is not null && current.PublishUntil is null && original.PublishUntil is { } until)
+            {
+                current.PublishUntil = until;
+                current.PublishUntilFailure = original.PublishUntilFailure;
+                current.PublishUntilAttempts = original.PublishUntilAttempts;
+                current.PublishUntilRetryAt = original.PublishUntilRetryAt;
+            }
+        }
     }
 
     private static int BackoffSeconds(int attempts) => Math.Min(3600, 30 * (1 << Math.Min(10, Math.Max(0, attempts - 1))));
@@ -1285,9 +1312,9 @@ public sealed class NoteModel
                 {
                     continue;
                 }
-                foreach (var part in Entries[e].Parts)
+                for (var i = 0; i < Entries[e].Parts.Length; i++)
                 {
-                    if (DueMoment(part, now) is { } moment && moment <= now && moment > last)
+                    if (!refusedAt.ContainsKey((e, i)) && DueMoment(Entries[e].Parts[i], now) is { } moment && moment <= now && moment > last)
                     {
                         candidates.Add(moment);
                     }
@@ -1326,8 +1353,12 @@ public sealed class NoteModel
 
     private void ProcessMoment(int moment, int now, Dictionary<(int Entry, int Part), string> refusedAt)
     {
-        var rawRows = DueRowsAt(moment, now);
         var slots = Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled && Slots[s].DueTime == moment).OrderBy(s => s).ToList();
+        // A part refused earlier in this run stays up at later moments with no changeset due, so its past end time is
+        // still seen. A changeset due at the moment considers all due parts again, as the worker's joint moment does.
+        var rawRows = DueRowsAt(moment, now)
+            .Where(row => slots.Count > 0 || !refusedAt.ContainsKey((row.Entry, Array.IndexOf(PartLocales, row.Locale))))
+            .ToList();
         var allDue = ExpandDueRows(rawRows);
         var dueEntries = allDue.Select(k => k.Entry).Distinct().ToList();
         if (dueEntries.Count > 1)
@@ -2117,15 +2148,22 @@ public sealed class NoteModel
             p.Shared = p.Published is null ? new Draft() : null;
         }
         var dueTime = after.Slots[slot].DueTime;
-        var future = after.Clone();
-        foreach (var earlier in after.ScheduledInOrder().TakeWhile(s => s != slot))
+        NoteModel Timeline(NoteModel source)
         {
-            future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
-            if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
+            var future = source.Clone();
+            foreach (var earlier in source.ScheduledInOrder().TakeWhile(s => s != slot))
             {
-                future.ApplyChangeset(earlier);
+                future.EndTimesAt(future.Slots[earlier].DueTime, earlier);
+                if (future.ValidateChangeset(earlier, future.Slots[earlier].DueTime, timeline: true) is null)
+                {
+                    future.ApplyChangeset(earlier);
+                }
             }
+            future.EndTimesAt(dueTime, slot);
+            return future;
         }
+        var oldFuture = Timeline(this);
+        var future = Timeline(after);
         foreach (var e in future.Entries)
         {
             foreach (var part in e.Parts)
@@ -2136,14 +2174,17 @@ public sealed class NoteModel
                 }
             }
         }
-        future.EndTimesAt(dueTime, slot);
-        var without = future.Clone();
         if (future.ValidateChangeset(slot, dueTime, timeline: true) is { } problem)
         {
             return problem;
         }
         var with = future.Clone();
         with.ApplyChangeset(slot);
+        var without = oldFuture.Clone();
+        if (oldFuture.ValidateChangeset(slot, dueTime, timeline: true) is null)
+        {
+            without.ApplyChangeset(slot);
+        }
         var later = after.ScheduledInOrder().SkipWhile(s => s != slot).Skip(1).ToList();
         if (later.Count > 0 && Guard(later, with, without) is { } broken)
         {

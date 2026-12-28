@@ -386,6 +386,28 @@ public static class Programs
             new Set(null, 1, 1, "heading", "Shared"),
             new UpdateScheduled(0, 0),
             new UpdateScheduled(0, -1),
+        ])),
+        // A later scheduled changeset that depends on this one: updating this one stays scheduled, so it isn't refused.
+        (3, Gen.Const((Command[])
+        [
+            new Unpublish(1),
+            new Set(0, 1, 0, "tagline", "Back"),
+            new Set(0, 1, 1, "heading", "Back"),
+            new Schedule(0),
+            new SetTarget(1, 0, 1),
+            new Schedule(1),
+            new Set(null, 1, 1, "summary", "Shared"),
+            new UpdateScheduled(0, -1),
+        ])),
+        // New content that conflicts with a later changeset's draft breaks it: breaksScheduled.
+        (3, Gen.Const((Command[])
+        [
+            new Set(0, 0, 0, "sections", "f1"),
+            new Schedule(0),
+            new Set(1, 0, 0, "tagline", "Later"),
+            new Schedule(1),
+            new Set(null, 0, 0, "tagline", "Shared"),
+            new UpdateScheduled(0, -1),
         ])));
 
     /// <summary>
