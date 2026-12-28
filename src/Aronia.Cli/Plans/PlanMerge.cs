@@ -1394,8 +1394,8 @@ internal static class PlanMerge
         // that remains names it (a set step about it, a nested or plain reference by id or key, an unselected entry
         // included): read it for that step. An image the plan as written already names before it is made stays as it is.
         // The same read lets the merge give the image's last remaining writer the host's value when this export takes
-        // away the writer that was last for one of its fields; an image whose writers the export leaves alone stays
-        // untouched.
+        // away the writer that was last for one of its fields. An image an exported entry refers to is read already, whoever
+        // writes it; any other stays untouched while the export leaves its writers alone.
         async Task ReadImagesTheStepsNeedAsync()
         {
             var order = Projected();

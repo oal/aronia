@@ -746,10 +746,12 @@ publish: true
   `blob: null`; one whose blob the host withholds keeps the plan's value. Its uses become `$key` references and its
   visibility goes on its create step. An asset the plan makes with `$asset` whose last maker or the last writer of one
   of its fields an export takes away, while a remaining step makes or names it, is read: the last remaining writer
-  gets the site's value, or the image gets a `create` step of its own; an image whose last makers and writers the
-  export leaves alone stays untouched. A remaining step names the image by a `set` step about it or any reference
-  that resolves to it (an id in any spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, nested or
-  in an unselected entry); an image no remaining step makes or names goes, with a warning, on its `set` step. An
+  gets the site's value, or the image gets a `create` step of its own. An image that an exported entry refers to, or
+  that the selection names or finds, is read too, and its last writer gets the site's value, also in a step of an
+  entry the export doesn't cover. Any other image stays untouched while the export leaves its last makers and writers
+  alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
+  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, nested or in an unselected entry); an image
+  no remaining step makes or names goes, with a warning, on its `set` step. An
   image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
   has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,
   since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
