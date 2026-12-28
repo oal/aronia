@@ -66,6 +66,10 @@ public sealed partial record Person : IEntry
     [Computed]
     public string NameUpper => Name.ToUpperInvariant();
 
+    /// <summary>Personal data, for authoring only: sync with --scrub replaces it. Renamed from <c>oldEmail</c>.</summary>
+    [PersonalData, Visibility(Visibility.Nobody), RenamedFrom("oldEmail")]
+    public string? Email { get; init; }
+
     /// <summary>For signed-in readers only, read by a computed property too.</summary>
     [Visibility(Visibility.SignedIn), RenamedFrom("oldSecret")]
     public string? Secret { get; init; }
@@ -111,6 +115,37 @@ public sealed partial record ClearableTitle : IEntry
 public sealed partial record UnmarkedTitle : IEntry
 {
     public string? Label { get; init; }
+}
+
+/// <summary>Computed values with the keys that renamed fields had before.</summary>
+[Entry("captioned"), Localized]
+public sealed partial record Captioned : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    [Invariant, RenamedFrom("caption")]
+    public string? Label { get; init; }
+
+    [Computed]
+    public string Caption => $"Computed: {Heading}";
+
+    [Invariant, RenamedFrom("meta")]
+    public CaptionNotes Info { get; init; } = new();
+
+    [Computed]
+    public string Meta => $"Meta: {Heading}";
+
+    [RenamedFrom("localMeta")]
+    public CaptionNotes LocalInfo { get; init; } = new();
+
+    [Computed]
+    public string LocalMeta => $"Local meta: {Heading}";
+}
+
+public sealed record CaptionNotes
+{
+    public string? Line { get; init; }
 }
 
 public sealed class InternalPermission : IPermission;

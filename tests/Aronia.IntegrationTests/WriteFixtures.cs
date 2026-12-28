@@ -156,6 +156,30 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             ["type"] = "starter", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = Next("Starter") },
         }))),
         ("entries.update", async () => ($"entries/{await PageAsync()}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed", ["promos"] = new JsonArray(new JsonObject { ["key"] = "p1", ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = "Hi" } }) } })),
+        // A matched list's change carried to another language: the result names it in otherLocales, on the dry run too.
+        ("entries.update", async () =>
+        {
+            static JsonObject Input(string key, string label) => new()
+            {
+                ["key"] = key, ["type"] = "formInput", ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv" },
+            };
+            var created = (await host.Authoring.PostJson("entries", new JsonObject
+            {
+                ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+                ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+            })).Expect(HttpStatusCode.Created).Json;
+            var id = (string)created["entry"]!["id"]!;
+            (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+                ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+            })).Expect(HttpStatusCode.Created);
+            return ($"entries/{id}", new JsonObject
+            {
+                ["locale"] = "en", ["target"] = "shared",
+                ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }),
+            });
+        }),
         ("entries.replacePart", async () =>
         {
             var id = await PageAsync();

@@ -158,11 +158,17 @@ public sealed class SearchCandidateTests
             var type = SchemaPlanTests.Type(m, "tag");
             type["key"] = "label";
             type.Remove("renamedFrom");
-            foreach (var field in SchemaPlanTests.Type(m, "article")["fields"]!.AsArray().Concat(type["fields"]!.AsArray()))
+            foreach (var field in m["types"]!.AsArray().OfType<JsonObject>().SelectMany(t => t["fields"]!.AsArray().OfType<JsonObject>()))
             {
-                if ((string?)field!["key"] is "tags" or "parent")
+                if (field["targets"] is JsonArray targets)
                 {
-                    field["targets"] = new JsonArray("label");
+                    for (var i = 0; i < targets.Count; i++)
+                    {
+                        if ((string?)targets[i] == "tag")
+                        {
+                            targets[i] = "label";
+                        }
+                    }
                 }
             }
         });

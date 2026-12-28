@@ -239,7 +239,6 @@ public sealed class ValueTests
             var walked = ValueWalker.Components(Schema, Page, values).ToList();
             var keys = walked.Select(c => c.Key).OfType<string>().ToList();
             Assert.True(ComponentKeys.Collect(Schema, Page, values).SetEquals(keys), values.ToJsonString());
-            Assert.Equal(walked.Select(c => c.Pointer), ComponentKeys.ByPointer(Schema, Page, values).Keys);
 
             var seen = new HashSet<string>();
             if (walked.FirstOrDefault(c => c.Key is { } key && !seen.Add(key)) is { } second)

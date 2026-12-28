@@ -1201,6 +1201,112 @@ public sealed class SyncTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A field in a sync feed under its earlier key (<c>RenamedFrom</c>) is written under its current key, and a value
+    /// that can't be written is set aside as for any field.
+    /// </summary>
+    [Fact]
+    public async Task A_field_that_arrives_under_its_earlier_name_is_stored_under_its_current_one()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        values["title"] = values["heading"]?.DeepClone();
+        values.Remove("heading");
+        page = page with { Items = [item with { Invariant = values }] };
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page }) };
+        do
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        while (results[^1].More);
+        Assert.Empty(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("published", results[^1].Step);
+        var read = (await target.Query.GetJson($"entries/{root}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Heading home", Field(read, "heading"));
+        Assert.Equal("Heading home", Field(read, "title"));
+    }
+
+    /// <summary>Runs a push page and its finish steps to the end, and returns every result.</summary>
+    private static async Task<List<SyncResult>> PushPageAsync(AroniaTestHost target, SyncChanges page, bool reset = false)
+    {
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = page, Reset = reset }) };
+        while (results[^1].More)
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [], Since = page.Next }, Finish = true }));
+        }
+        return results;
+    }
+
+    [Fact]
+    public async Task Pushing_the_same_item_again_under_its_earlier_name_is_up_to_date()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        Assert.Equal("published", (await PushPageAsync(target, page))[^1].Step);
+        var versions = await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1", Guid.Parse(root));
+        var events = await Database.CountEventsAsync(target, "sync.applied");
+
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        values["title"] = values["heading"]?.DeepClone();
+        values.Remove("heading");
+        var again = await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [item with { Invariant = values }] }, Reset = true });
+        Assert.Equal("upToDate", again.Step);
+        Assert.False(again.More);
+        Assert.Null(again.Changeset);
+        Assert.Empty(again.Conflicts);
+        Assert.Equal(versions, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1", Guid.Parse(root)));
+        Assert.Equal(events, await Database.CountEventsAsync(target, "sync.applied"));
+    }
+
+    [Fact]
+    public async Task Content_the_target_already_has_is_unchanged_under_its_earlier_name()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        target.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Entries.CreateAndPublishAsync(target, Entries.LandingPage("home", "Heading home", site: "main").With("id", root));
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        values["title"] = values["heading"]?.DeepClone();
+        values.Remove("heading");
+        var result = await target.ExecuteAsync(new SyncPush { Changes = page with { Items = [item with { Invariant = values }] } });
+        Assert.Empty(result.Conflicts);
+        Assert.Equal("upToDate", result.Step);
+        Assert.False(result.More);
+    }
+
+    [Fact]
+    public async Task Both_names_in_a_sync_item_let_the_last_win_even_when_the_losing_value_is_invalid()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        var page = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        var item = page.Items.Single(i => i.Entry == Guid.Parse(root));
+        var values = item.Invariant!.DeepClone().AsObject();
+        var heading = values["heading"]!.DeepClone();
+        values["heading"] = new string('x', 81);
+        values["title"] = heading;
+        var results = await PushPageAsync(target, page with { Items = [item with { Invariant = values }] });
+        Assert.Empty(results.SelectMany(r => r.Conflicts));
+        Assert.Equal("published", results[^1].Step);
+        var read = (await target.Query.GetJson($"entries/{root}?site=main&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Heading home", Field(read, "heading"));
+    }
+
     [Fact]
     public async Task A_push_waits_for_approval_on_a_production_like_target_and_applies_directly_in_development()
     {

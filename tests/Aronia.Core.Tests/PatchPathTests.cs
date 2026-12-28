@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Entries;
@@ -179,6 +180,51 @@ public sealed class PatchPathTests
         Assert.Equal("Inner", (string?)outcome.Snapshot["seo"]!["title"]);
         Assert.True((bool)outcome.Snapshot["seo"]!["noIndex"]!);
         Assert.Equal("seo.title seo.noIndex", Paths(outcome.Changes));
+    }
+
+    [Fact]
+    public void An_insert_op_keys_items_only_in_keyed_lists_and_only_when_the_key_is_missing_or_null()
+    {
+        var before = Parse(Before);
+        static JsonObject Link(string label, JsonNode? key = null, bool hasKey = false)
+        {
+            var item = new JsonObject { ["fields"] = new JsonObject { ["label"] = label, ["url"] = "/new" } };
+            if (hasKey)
+            {
+                item["key"] = key;
+            }
+            return item;
+        }
+
+        // Missing and explicit null keys get a new text key; a non-text key is left for normalisation to refuse.
+        var missing = FieldOps.Apply(Page, before, null, [new FieldOp("insert", "links", Value: Link("Missing"))])!;
+        var missingLinks = missing["links"]!.AsArray();
+        var missingKey = missingLinks[missingLinks.Count - 1]!["key"];
+        Assert.Equal(JsonValueKind.String, missingKey!.GetValueKind());
+
+        var nulled = FieldOps.Apply(Page, before, null, [new FieldOp("insert", "links", Value: Link("Null", null, hasKey: true))])!;
+        var nulledLinks = nulled["links"]!.AsArray();
+        var nullKey = nulledLinks[nulledLinks.Count - 1]!["key"];
+        Assert.Equal(JsonValueKind.String, nullKey!.GetValueKind());
+
+        var numeric = Link("Number", 5, hasKey: true);
+        var kept = FieldOps.Apply(Page, before, null, [new FieldOp("insert", "links", Value: numeric)])!;
+        var keptLinks = kept["links"]!.AsArray();
+        Assert.Equal(5, (int?)keptLinks[keptLinks.Count - 1]!["key"]);
+        var refused = Assert.Throws<ProblemException>(() => Patch(before, null, [new FieldOp("insert", "links", Value: numeric)]));
+        Assert.Equal("fieldInvalid", refused.Problem.Reason);
+
+        // Component lists get a key too, and leave a non-text key on the component.
+        var component = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "New" } };
+        var sections = FieldOps.Apply(Page, before, null, [new FieldOp("insert", "sections", Value: component)])!;
+        var addedSections = sections["sections"]!.AsArray();
+        Assert.Equal(JsonValueKind.String, addedSections[addedSections.Count - 1]!["key"]!.GetValueKind());
+        var numericComponent = new JsonObject { ["key"] = 5, ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Bad" } };
+        var keptComponent = FieldOps.Apply(Page, before, null, [new FieldOp("insert", "sections", Value: numericComponent)])!;
+        var keptSections = keptComponent["sections"]!.AsArray();
+        Assert.Equal(5, (int?)keptSections[keptSections.Count - 1]!["key"]);
+        var componentRefused = Assert.Throws<ProblemException>(() => Patch(before, null, [new FieldOp("insert", "sections", Value: numericComponent)]));
+        Assert.Equal("fieldInvalid", componentRefused.Problem.Reason);
     }
 
     [Fact]

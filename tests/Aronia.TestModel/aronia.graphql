@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:98f929b99944bea3673f4ac92e088a07f95fb33aafcb8b3fb7003a2f785c94da). The model build writes it; don't edit it by hand.
+# manifest (sha256:029ba2fa914102462e1f1ff25de414f097da9443ec46e615d47b242fad4a303c). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -235,6 +235,9 @@ type ImagePresets {
   wide: String
 }
 
+"Components of the interface IFormItem."
+union FormItem = FormInput | FormNote
+
 "Entries of the interface IImage: Image."
 interface IImage implements Entry {
   id: ID!
@@ -283,6 +286,14 @@ input PageStatusFilter {
 
 "The components 'landingPage.promos' allows."
 union LandingPagePromos = BigPromo | Promo
+
+"The plain object FormChoice."
+type FormChoice {
+  "In a list of objects: the item's key."
+  key: String
+  value: String
+  text: String
+}
 
 "The plain object LinkItem."
 type LinkItem {
@@ -594,6 +605,92 @@ type FolderPageConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
+}
+
+"Form: the entry type 'form'."
+type Form implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  title: String
+  summary: String
+  inputs: [FormItem!]!
+  ordinary: [FormInput!]!
+}
+
+input FormWhere {
+  and: [FormWhere!]
+  or: [FormWhere!]
+  not: FormWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum FormSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'form' entries."
+type FormConnection {
+  nodes: [Form!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"FormExtra: the component type 'formExtra'."
+type FormExtra {
+  key: String
+  note: String
+  code: String
+}
+
+"FormInput: the component type 'formInput'."
+type FormInput {
+  key: String
+  label: String
+  name: String
+  options: [FormOption!]!
+  choices: [FormChoice!]!
+  detail: FormChoice
+  extra: FormExtra
+  secret: String
+  legacy: String @deprecated(reason: "Retired: it will be pruned.")
+  tag: Tag
+  fixedTag: Tag
+  fixed: [FormChoice!]!
+  shared: Hero
+}
+
+"FormNote: the component type 'formNote'."
+type FormNote {
+  key: String
+  text: String
+  code: String
+}
+
+"FormOption: the component type 'formOption'."
+type FormOption {
+  key: String
+  value: String
+  text: String
+  options: [FormOption!]!
+  extra: FormExtra
 }
 
 "Hero: the component type 'hero'."
@@ -1180,6 +1277,7 @@ enum EntryType {
   category
   file
   folderPage
+  form
   image
   landingPage
   legalPage
@@ -1341,6 +1439,8 @@ type Query {
   files(site: String, locale: String, where: FileWhere, sort: [FileSort!], first: Int, after: String): FileConnection
   "A listing of 'folderPage' entries, filtered, sorted and paged."
   folderPages(site: String, locale: String, where: FolderPageWhere, sort: [FolderPageSort!], first: Int, after: String): FolderPageConnection
+  "A listing of 'form' entries, filtered, sorted and paged."
+  forms(site: String, locale: String, where: FormWhere, sort: [FormSort!], first: Int, after: String): FormConnection
   "A listing of 'image' entries, filtered, sorted and paged."
   images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."

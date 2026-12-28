@@ -1895,6 +1895,11 @@ export interface ComponentsExtractResult {
       changedFields: string[];
       conflicts: JsonValue[];
     } | null;
+    otherLocales?: ({
+      locale: string;
+      revision: number;
+      changedFields: string[];
+    })[];
     changes: ({
       path: string;
       before: JsonValue;
@@ -2048,6 +2053,11 @@ export interface ComponentsInlineResult {
       changedFields: string[];
       conflicts: JsonValue[];
     } | null;
+    otherLocales?: ({
+      locale: string;
+      revision: number;
+      changedFields: string[];
+    })[];
     changes: ({
       path: string;
       before: JsonValue;
@@ -2428,6 +2438,11 @@ export interface DraftsResolveConflictsResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -2578,6 +2593,11 @@ export interface EntriesAddLocaleResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -2739,6 +2759,11 @@ export interface EntriesCreateResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -2886,6 +2911,11 @@ export interface EntriesDeleteResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -3062,6 +3092,11 @@ export interface EntriesDuplicateResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -3408,6 +3443,11 @@ export interface EntriesMoveResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -3556,6 +3596,11 @@ export interface EntriesPublishResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -3707,6 +3752,11 @@ export interface EntriesReplacePartResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -3854,6 +3904,11 @@ export interface EntriesRestoreResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -4005,6 +4060,11 @@ export interface EntriesRestoreVersionResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -4240,6 +4300,11 @@ export interface EntriesSetPublishUntilResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -4389,6 +4454,11 @@ export interface EntriesSetVisibilityResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -4594,6 +4664,11 @@ export interface EntriesUnpublishResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;
@@ -4762,6 +4837,11 @@ export interface EntriesUpdateResult {
     changedFields: string[];
     conflicts: JsonValue[];
   } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
   changes: ({
     path: string;
     before: JsonValue;

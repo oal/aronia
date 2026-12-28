@@ -355,7 +355,9 @@ As built (M6-B):
 
 One command that says what's wrong and what to run:
 
-- the CLI and server versions, and whether the catalog is compatible;
+- the CLI and server versions, and whether the catalog is compatible. A version difference is a warning that compares the
+  whole semantic version without build metadata and says which side is older; the fix fits how the CLI runs, or says to
+  update the host when the host is older. An unreadable version is `info`;
 - whether each environment is reachable and signed in;
 - the schema status (pending steps, retired fields), and whether the manifest and `aronia.gen.ts` are current;
 - whether the installed skill is current;
@@ -367,22 +369,23 @@ One command that says what's wrong and what to run:
 
 Each finding has a severity and a `fix` command.
 
-As built (M5-B): `aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
-from it, and for each environment (or the one named): reachability (`GET /api/query/v1/health`, which also shows the
-Query API serves public reads), sign-in, the server's version against the CLI's, the schema (pending steps, retired
-fields, and whether a loopback host runs the manifest here), each event consumer's lag (`system.status`: a warning at
-1,000 events or an event older than five minutes), whether the host runs the worker role, the skill (current, stale or
-edited), and where each site is previewed (`sites.list`'s `preview`; `info` for a site without one). Since M10-B the `restored` finding reads `system.status`: `ok` when the
-database is this environment's, a `warning` with the fix `aronia env adopt` when it was restored from another (`info`
-when the host checks no identity). A stored token the host answers `invalidToken` to is named for what it usually is,
-a token from an earlier project on the same URL (tokens are kept per URL, and every project starts on
-`http://localhost:5180`), with the fix `aronia login --env <name>`; on a development host over loopback the CLI has
-already replaced it with the local developer's, and the `signedInAgain` finding (`info`) says so. The `siteOrigin`
-finding reads `sites.list`: a site without an origin (`Aronia:Sites:{site}:Origin`) is a `warning` on a production
-host (front ends can't build absolute URLs for sitemaps and canonical links) and `info` elsewhere, and so is a site
-with a host per locale with a locale missing from its `origins` (the finding names
-`Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
-exit code is 5 when one is an error.
+`aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
+from it, and for each environment (or the one named): reachability (the Query API serves public reads without a token),
+sign-in, the server's version against the CLI's, the schema (pending steps, retired fields, and whether a loopback host
+runs the manifest here), each event consumer's lag (a warning at 1,000 events or an event older than five minutes),
+whether the host runs the worker role, the skill (current, stale or edited), and where each site is previewed (`info`
+for a site without one). The `restored` finding is `ok` when the database is this environment's, a `warning` with the
+fix `aronia env adopt` when it was restored from another, and `info` when the host checks no identity. A stored token
+the host answers `invalidToken` to is named for what it usually is, a token from an earlier project on the same URL
+(tokens are kept per URL, and every project starts on `http://localhost:5180`), with the fix `aronia login --env <name>`;
+on a development host over loopback the CLI has already replaced it with the local developer's, and the `signedInAgain`
+finding (`info`) says so. The `siteOrigin` finding makes a site without an origin (`Aronia:Sites:{site}:Origin`) a
+`warning` on a production host (front ends can't build absolute URLs for sitemaps and canonical links) and `info`
+elsewhere, and does the same for a site with a host per locale with a locale missing from its `origins` (naming
+`Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. The
+`connections` finding is a `warning` when the host's pools and listener could exceed the database's `max_connections`
+less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational.
+Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the exit code is 5 when one is an error.
 
 With [SQLite storage](02-architecture.md#sqlite-storage), `system.status`'s `storage` gives three more: `backup` (a `warning` when backups are off outside
 development, or late), `databaseFile` (the sizes of the file and its log; a `warning` with too little room for a copy, or a log that isn't cut back) and
