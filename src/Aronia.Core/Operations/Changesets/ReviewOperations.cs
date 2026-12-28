@@ -777,7 +777,7 @@ internal sealed class RequestChangesetReviewHandler : IOperationHandler<RequestC
             foreach (var part in loaded.AllParts.Where(p => p.Draft is not null && p.Layer == changeset.Id))
             {
                 var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Review, op.Comment is { } c ? c[..Math.Min(c.Length, 500)] : null, loaded.CurrentParent,
-                    ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+                    ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
                 ctx.Emit(EventTypes.EntryCheckpointSaved, id, changeset.Id,
                     new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);
             }
@@ -806,6 +806,7 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
                 ? "Request a review first (changesets.requestReview)."
                 : "Only a changeset under review can be approved.");
         }
+        await ReviewSeen.LockEntriesAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         if (ctx.Approvals.Options.FourEyes &&
             (await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false)).Any(a => a.Kind == ctx.Actor.Kind && a.Id == ctx.Actor.Id))
@@ -847,6 +848,7 @@ internal sealed class RejectChangesetHandler : IOperationHandler<RejectChangeset
         {
             throw ChangesetRules.NotOpen(changeset, "Only a changeset under review (or approved) can be rejected.");
         }
+        await ReviewSeen.LockEntriesAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         // A rejection voids every approval given before it: only someone who could approve every entry decides it
         // (grant limits, docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
         await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);

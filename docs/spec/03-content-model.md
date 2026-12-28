@@ -752,7 +752,8 @@ comes due.
     publishes now. Checkpoints of a changeset the actor doesn't see are left out before paging, and a published version is
     never left out ([09](09-security.md#changesets-and-sites)). With `together` there is one item for each save or publish of a
     language and the shared fields, with the fields it changed and the versions that together are the entry as it was then
-    (`whole`). With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
+    (`whole`). A version records what the other part was when it was written, so an item names only versions the entry had at one time.
+    Where no version holds that state, the item says so (`wholeKnown`) and names its own part alone. With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
     there is found. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
     read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
     (a conflict marker's base side reads this way), and reads the entry in the layer of the version. Both check the

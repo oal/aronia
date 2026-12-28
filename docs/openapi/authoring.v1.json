@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:fbd4a7574efb6f7ef57bf18b1467019a754bcc668f559702fca586e34125d0d4"
+    "x-aronia-catalog-hash": "sha256:612db3d41aecf0a09475ae5ba2f339c9bc6b5023f861a2cc00ca1f0f6f331ec4"
   },
   "servers": [
     {
@@ -24807,6 +24807,12 @@
                       "changedFields"
                     ]
                   }
+                },
+                "wholeKnown": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -25134,6 +25140,12 @@
                           "changedFields"
                         ]
                       }
+                    },
+                    "wholeKnown": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -31184,6 +31196,12 @@
                     "changedFields"
                   ]
                 }
+              },
+              "wholeKnown": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -39517,6 +39535,12 @@
                       "changedFields"
                     ]
                   }
+                },
+                "wholeKnown": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [

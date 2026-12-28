@@ -2297,6 +2297,7 @@ export interface DraftsCheckpointResult {
       first: boolean;
       changedFields: string[];
     })[] | null;
+    wholeKnown?: boolean | null;
   })[];
 }
 
@@ -2354,6 +2355,7 @@ export interface DraftsDiscardResult {
         first: boolean;
         changedFields: string[];
       })[] | null;
+      wholeKnown?: boolean | null;
     } | null;
   })[];
   warnings?: ({
@@ -3561,6 +3563,7 @@ export interface EntriesGetVersionResult {
       first: boolean;
       changedFields: string[];
     })[] | null;
+    wholeKnown?: boolean | null;
   };
   parent: string | null;
   fields: { [key: string]: JsonValue };
@@ -5236,6 +5239,7 @@ export interface EntriesVersionsResult {
       first: boolean;
       changedFields: string[];
     })[] | null;
+    wholeKnown?: boolean | null;
   })[];
   next: string | null;
 }

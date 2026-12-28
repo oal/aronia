@@ -24,14 +24,21 @@ internal sealed class ReviewSeen
         (_review, _entries, _versions) = (review, entries, versions);
 
     /// <summary>
+    /// Locks every entry of the changeset, in one call and in id order, after the changeset's lock and before the decision writes anything
+    /// (ADR 0022): a publish of one of them holds its lock and waits for the changeset's row, so a decision never waits for an entry with
+    /// the row written. A publish rebases the changeset's drafts under the entries' locks alone, so what is decided about holds still too.
+    /// </summary>
+    public static async ValueTask LockEntriesAsync(OperationContext ctx, Guid changesetId, CancellationToken ct) =>
+        await ctx.Content.LockEntriesAsync((await ctx.Content.ListChangesetEntriesAsync(changesetId, null, int.MaxValue, ct).ConfigureAwait(false)).Ids, ct).ConfigureAwait(false);
+
+    /// <summary>
     /// Records the changeset as it is, for a decision about the content <paramref name="hash"/>: keeps a checkpoint of each draft
     /// whose newest one doesn't hold it. Null when it changed since <paramref name="hash"/> was read. The caller holds the
-    /// changeset's lock exclusively and has written nothing yet: this takes its entries' locks.
+    /// changeset's lock exclusively and its entries' (<see cref="LockEntriesAsync"/>).
     /// </summary>
     public static async ValueTask<JsonArray?> KeepAsync(OperationContext ctx, ChangesetRow changeset, string hash, CancellationToken ct)
     {
-        // No one writes into the changeset under its lock, but a publish rebases its drafts under the entries' alone.
-        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: true, ct).ConfigureAwait(false);
+        var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false);
         var content = await ChangesetRules.ContentAsync(ctx, changeset.Id, null, null, null, ct).ConfigureAwait(false);
         if (content.Hash != hash)
         {
@@ -43,7 +50,7 @@ internal sealed class ReviewSeen
             var parts = new JsonObject();
             foreach (var part in loaded.AllParts.Where(p => p.Draft is not null && p.Layer == changeset.Id))
             {
-                var (version, made) = await Checkpoints.KeepAsync(ctx, part, CheckpointReasons.Review, loaded.CurrentParent, ct).ConfigureAwait(false);
+                var (version, made) = await Checkpoints.KeepAsync(ctx, part, loaded, CheckpointReasons.Review, ct).ConfigureAwait(false);
                 if (made)
                 {
                     ctx.Emit(EventTypes.EntryCheckpointSaved, loaded.Entry.Id, changeset.Id,

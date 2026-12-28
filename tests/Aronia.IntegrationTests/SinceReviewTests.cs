@@ -5,6 +5,7 @@ using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.IntegrationTests;
@@ -168,6 +169,69 @@ public sealed class SinceReviewTests
         Assert.Equal("approved", (string?)diff["since"]!["kind"]);
         Assert.Equal(["name"], Changed(Since(diff, ada)));
         Assert.Empty(Changed(Since(diff, grace)));
+    }
+
+    [Fact]
+    public async Task Deciding_and_publishing_an_entry_of_it_at_once_never_deadlock()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has one writer at a time.");
+        await using var host = await Hosts.StartAsync();
+        var (changeset, ada, grace) = await InReviewAsync(host);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Again" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var person = new ExecutionOptions(await SteppedUpAsync(host));
+        var deadlocks = await Database.ScalarAsync(host, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()");
+        var decided = 0;
+        for (var round = 0; round < 40; round++)
+        {
+            foreach (var entry in new[] { ada, grace })
+            {
+                // The clock stands still: the approver's step-up lasts ten minutes.
+                foreach (var body in new JsonObject[]
+                {
+                    new() { ["changeset"] = changeset, ["set"] = new JsonObject { ["bio"] = $"In the changeset {round}" } },
+                    new() { ["target"] = "shared", ["set"] = new JsonObject { ["name"] = $"{(entry == ada ? "Ada" : "Grace")} {round}" } },
+                })
+                {
+                    body["locale"] = "en";
+                    (await host.Authoring.PatchJson($"entries/{entry}", body)).Expect(HttpStatusCode.OK);
+                }
+            }
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+            var hash = (string)(await DiffAsync(host, changeset))["contentHash"]!;
+            async Task<bool> ApproveAsync()
+            {
+                try
+                {
+                    await host.Executor.ExecuteAsync(new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash }, person, Ct);
+                    return true;
+                }
+                catch (Aronia.Problems.ProblemException ex) when (ex.Problem.Reason is "contentChanged" or "fieldConflict")
+                {
+                    // The publish came first: what they read is no longer what it is.
+                    return false;
+                }
+            }
+            // Approved already in every other round, so the publish drops an approval and takes the changeset's row.
+            if (round % 2 == 1)
+            {
+                Assert.True(await ApproveAsync());
+            }
+            var decision = round % 4 < 2 ? ApproveAsync() : Task.Run(async () =>
+            {
+                await RejectAsync(host, changeset, hash);
+                return true;
+            });
+            var publishes = new[] { ada, grace }.Select(entry => host.Authoring.PostJson($"entries/{entry}/publish")).ToList();
+            decided += await decision ? 1 : 0;
+            foreach (var publish in publishes)
+            {
+                (await publish).Expect(HttpStatusCode.OK);
+            }
+            await host.Authoring.PostJson($"changesets/{changeset}/reject", new JsonObject { ["comment"] = "Next round" });
+        }
+        Assert.InRange(decided, 20, 40);
+        Assert.Equal(deadlocks, await Database.ScalarAsync(host, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()"));
     }
 
     private static async Task<Actor> SteppedUpAsync(AroniaTestHost host)

@@ -121,6 +121,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
         : page?.from === "published"
           ? t("version.page.published")
           : t("version.page");
+  const missing = version.wholeKnown !== false ? null : version.whole?.some((p) => p.locale === null) ? "version.textUnknown" : "version.sharedUnknown";
   return (
     <>
       {createPortal(
@@ -184,6 +185,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
             <VersionMark version={version} />
             <p className="version-note-text">
               <strong>{t("version.which", { kind: versionKind(version, i18n), when, who })}</strong> {walked ? t("version.walked") : about}
+              {!walked && missing !== null ? ` ${t(missing)}` : null}
             </p>
             {walked ? (
               <Button size="sm" onPress={() => setRound((n) => n + 1)}>

@@ -483,6 +483,15 @@ public interface IContentStore
     /// <summary>Inserts or replaces a draft: the shared draft when its changeset is null, otherwise that changeset's.</summary>
     ValueTask SaveDraftAsync(DraftRow draft, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Records what the layer's drafts written at <paramref name="revision"/> stand beside (<see cref="DraftRow.Beside"/>), as the entry's
+    /// parts are now. <see cref="SaveDraftAsync"/> leaves it unknown: a write of several parts is whole only after its last one.
+    /// </summary>
+    ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken cancellationToken);
+
+    /// <summary>The checkpoints that hold an entry's drafts as they were at these revisions, newest first, without their values.</summary>
+    ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken cancellationToken);
+
     /// <summary>Removes a draft (the shared draft when <paramref name="changesetId"/> is null) and its rows in the reference index.</summary>
     ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
 

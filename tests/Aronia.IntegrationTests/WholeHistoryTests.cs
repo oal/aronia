@@ -131,6 +131,45 @@ public sealed class WholeHistoryTests
     }
 
     [Fact]
+    public async Task A_change_taken_back_is_in_no_later_row()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await ArticleAsync(host);
+        await PublishAsync(host, id);
+        foreach (var set in new JsonObject[] { new() { ["publishedOn"] = "2027-09-09" }, new() { ["publishedOn"] = "2027-01-01" }, new() { ["heading"] = "H1" }, new() { ["heading"] = "H2" } })
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(30));
+            await SetAsync(host, id, set);
+        }
+
+        // Setting the date back to the published one leaves no draft of it, so H1 stood beside what is published.
+        var items = await TogetherAsync(host, id);
+        var published = items.Single(i => (string?)i!["kind"] == "published")!;
+        Assert.Equal("autosave", (string?)items[0]!["reason"]);
+        Assert.Equal("en, shared", Locales(items[0]));
+        Assert.True((bool)items[0]!["wholeKnown"]!);
+        Assert.Equal((string?)published["whole"]!.AsArray().Single(w => w!["locale"] is null)!["id"], (string?)items[0]!["whole"]![1]!["id"]);
+    }
+
+    [Fact]
+    public async Task A_row_says_when_no_version_holds_the_other_part()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await ArticleAsync(host);
+        await PublishAsync(host, id);
+        // Two dates within one autosave: the first, which H1 stood beside, is kept in no version.
+        await SetAsync(host, id, new JsonObject { ["publishedOn"] = "2027-02-02" });
+        await SetAsync(host, id, new JsonObject { ["heading"] = "H1" });
+        await SetAsync(host, id, new JsonObject { ["publishedOn"] = "2027-03-03" });
+        host.Clock.Advance(TimeSpan.FromMinutes(30));
+        await SetAsync(host, id, new JsonObject { ["heading"] = "H2" });
+
+        var row = (await TogetherAsync(host, id)).First(i => (string?)i!["kind"] != "published" && i["whole"]!.AsArray().Any(w => (bool)w!["made"]! && (string?)w["locale"] == "en"))!;
+        Assert.Equal("en", Locales(row));
+        Assert.False((bool)row["wholeKnown"]!);
+    }
+
+    [Fact]
     public async Task Both_parts_are_restored_in_one_write_or_neither()
     {
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?>

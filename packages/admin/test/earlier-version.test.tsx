@@ -36,6 +36,8 @@ const WHOLE = [part("v-2", 2, "en", ["heading", "summary"]), part("s-2", 2, null
 class Cms {
   /** Set: what each version is with the entry's shared fields, and the entry has Norwegian too. */
   whole = false;
+  /** No version holds the shared fields of then. */
+  unknown = false;
   /** Restoring the shared fields is refused. */
   sharedRefused = false;
   fields: Fields = { heading: "New heading", summary: "New summary", intro: "An intro" };
@@ -71,7 +73,7 @@ class Cms {
       return { status: 200, body: { entry: this.entry(), warnings: [], draft: { conflicts: this.markers } } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: this.entry() };
-    if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: { items: [version("v-4", 4, { kind: "checkpoint", reason: "autosave" }), version("v-3", 3, { changeset: CS, current: true }), version("v-2", 2, this.whole ? { whole: WHOLE } : {})], next: null } };
+    if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: { items: [version("v-4", 4, { kind: "checkpoint", reason: "autosave" }), version("v-3", 3, { changeset: CS, current: true }), version("v-2", 2, this.whole ? { whole: this.unknown ? WHOLE.slice(0, 1) : WHOLE, wholeKnown: !this.unknown } : {})], next: null } };
     if (path === `${BASE}/entries/${ID}/versions/v-9`) return { status: 200, body: { entry: ID, type: "article", version: version("v-9", 9), parent: null, fields: {} } };
     if (path.endsWith("/restore")) {
       const dry = url(call).searchParams.get("dryRun") === "true";
@@ -275,6 +277,20 @@ describe("an earlier version on the stage", () => {
     expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: null, dry: false, base: 3, versions: ["v-2", "s-2"] }]);
     fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(cms.fields).toMatchObject({ heading: "New heading", summary: "New summary", place: "The new hall" }));
+  });
+
+  it("says when the shared fields of then aren't kept, and brings back the text alone", async () => {
+    const cms = new Cms();
+    cms.whole = cms.unknown = true;
+    cms.fields["place"] = "The new hall";
+    await open(cms);
+    await pick(2);
+    const back = await screen.findByTestId<HTMLButtonElement>("version-bring-back");
+    await waitFor(() => expect(back.disabled).toBe(false));
+    expect(screen.getByTestId("version-note").textContent).toContain("What the shared fields were then isn't kept, so only the text is shown and brought back.");
+    fireEvent.click(back);
+    await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The new hall" }));
+    expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: null, dry: false, base: 3, versions: ["v-2"] }]);
   });
 
   it("brings back only the part chosen, and says so", async () => {

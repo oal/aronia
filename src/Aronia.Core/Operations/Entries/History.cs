@@ -57,7 +57,7 @@ internal static class Checkpoints
     /// publish since), else the draft's base.
     /// </summary>
     public static async ValueTask<VersionRow> WriteAsync(OperationContext ctx, PartState part, string reason, string? note, Guid? parentId, ActorRef actor,
-        DateTimeOffset at, CancellationToken ct, JsonObject? snapshot = null)
+        DateTimeOffset at, CancellationToken ct, JsonObject? snapshot = null, LoadedEntry? now = null)
     {
         var data = snapshot ?? Snapshot(part);
         var previous = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
@@ -71,9 +71,27 @@ internal static class Checkpoints
         {
             Reason = reason,
             Note = note,
+            // A draft rewritten since at the same revision (a rebase, a schema change) isn't what the other part stood beside.
+            DraftRevision = snapshot is null && part.Draft is { Beside: not null } held ? held.Revision : null,
+            Beside = snapshot is not null ? null : now is not null ? Beside(now, part) : (JsonObject?)part.Draft?.Beside?.DeepClone(),
         };
         await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
         return version;
+    }
+
+    /// <summary>What a part's draft stands beside in the entry as it is loaded (<see cref="DraftRow.Beside"/>).</summary>
+    private static JsonObject Beside(LoadedEntry now, PartState part) =>
+        Beside(now, part, other => other.Draft is { } draft && draft.ChangesetId == part.Layer ? draft.Revision : other.Base?.Id);
+
+    /// <summary><see cref="VersionRow.Beside"/>: the entry's other parts, each as <paramref name="state"/> names it.</summary>
+    public static JsonObject Beside(LoadedEntry now, PartState part, Func<PartState, object?> state)
+    {
+        var beside = new JsonObject();
+        foreach (var other in now.AllParts.Where(p => p.Locale != part.Locale && (p.IsInvariant || part.IsInvariant)))
+        {
+            beside[other.Locale] = state(other) switch { long revision => revision, Guid version => version.ToString(), _ => null };
+        }
+        return beside;
     }
 
     /// <summary>
@@ -106,10 +124,10 @@ internal static class Checkpoints
     }
 
     /// <summary>The checkpoint that holds the part's draft as it is: the layer's newest where it does, else one made now.</summary>
-    public static async ValueTask<(VersionRow Version, bool Made)> KeepAsync(OperationContext ctx, PartState part, string reason, Guid? parentId, CancellationToken ct) =>
+    public static async ValueTask<(VersionRow Version, bool Made)> KeepAsync(OperationContext ctx, PartState part, LoadedEntry now, string reason, CancellationToken ct) =>
         await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false) is { } latest && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part))
             ? (latest, false)
-            : (await WriteAsync(ctx, part, reason, null, parentId, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false), true);
+            : (await WriteAsync(ctx, part, reason, null, now.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct, now: now).ConfigureAwait(false), true);
 
     private static JsonObject Snapshot(PartState part) => Snapshot(part.Schema, part.RawCurrent);
 
@@ -136,7 +154,8 @@ internal static class Checkpoints
         {
             return;
         }
-        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct, data).ConfigureAwait(false);
+        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct,
+            before is null ? null : data).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -252,10 +271,15 @@ public sealed record VersionSummary(
 {
     /// <summary>
     /// With <c>together</c>: the versions that together are the entry as it was then, this one first; the other part's is the one
-    /// it had then, unless this save or publish made it too. A part with none is as the draft has it, or wasn't there yet.
+    /// it had then, unless this save or publish made it too. A part with none is as the draft has it, or wasn't there yet, unless
+    /// <see cref="WholeKnown"/> is false.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WholeVersion>? Whole { get; init; }
+
+    /// <summary>With <c>together</c>: false when no version holds what the other part was then, so <see cref="Whole"/> has only the part that is known.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? WholeKnown { get; init; }
 }
 
 /// <summary>
@@ -302,7 +326,7 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
         var names = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
         foreach (var part in parts)
         {
-            var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Save, op.Note, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+            var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Save, op.Note, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct, now: loaded).ConfigureAwait(false);
             versions.Add(Checkpoints.Summary(version, [], names));
             ctx.Emit(EventTypes.EntryCheckpointSaved, loaded.Entry.Id, target.Layer,
                 new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);

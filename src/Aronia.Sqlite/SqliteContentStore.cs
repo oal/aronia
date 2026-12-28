@@ -368,13 +368,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = $1 ORDER BY locale", MapPart, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions, beside";
 
     private static DraftRow MapDraft(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
             r.GetTexts(6), r.GetObject(7), r.GetArray(8), r.GetActor(9), r.GetTime(10))
         {
             FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
+            Beside = r.IsDBNull(12) ? null : r.GetObject(12),
         };
 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
@@ -400,7 +401,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, entry_id, locale", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside";
 
     private static VersionRow MapVersion(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -409,6 +410,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Reason = r.GetText(12),
             Note = r.GetText(13),
             Visibility = r.GetText(14),
+            DraftRevision = r.IsDBNull(15) ? null : r.GetInt64(15),
+            Beside = r.IsDBNull(16) ? null : r.GetObject(16),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -505,12 +508,28 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
                 changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
                 conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                field_revisions = EXCLUDED.field_revisions
+                field_revisions = EXCLUDED.field_revisions, beside = NULL
             """,
             ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
             Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
             Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
     }
+
+    public async ValueTask RecordBesideAsync(Guid entryId, Guid? changesetId, long revision, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            UPDATE drafts AS d SET beside = (SELECT json_group_object(p.locale, coalesce(o.revision, p.published_version_id,
+                    (SELECT v.id FROM versions v WHERE v.entry_id = p.entry_id AND v.locale = p.locale AND v.kind = 'published' ORDER BY v.number DESC LIMIT 1)))
+                FROM parts p LEFT JOIN drafts o ON o.entry_id = p.entry_id AND o.locale = p.locale AND o.changeset_id IS $2
+                WHERE p.entry_id = $1 AND p.locale <> d.locale AND (p.locale = '' OR d.locale = ''))
+            WHERE d.entry_id = $1 AND d.changeset_id IS $2 AND d.revision = $3
+            """,
+            ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Long(revision)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetCheckpointsOfDraftsAsync(Guid entryId, IReadOnlyCollection<long> revisions, CancellationToken ct) =>
+        revisions.Count == 0 ? [] : await ListAsync(
+            $"SELECT {VersionColumns.Replace("data", "'{}'", StringComparison.Ordinal)} FROM versions WHERE entry_id = $1 AND kind = 'checkpoint' AND draft_revision IN (SELECT value FROM json_each($2)) ORDER BY number DESC",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.LongArray(revisions)).ConfigureAwait(false);
 
     public async ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
     {
@@ -527,12 +546,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
             Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
-            Sql.Text(version.Visibility)).ConfigureAwait(false);
+            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside)).ConfigureAwait(false);
 
     public async ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken ct)
     {
