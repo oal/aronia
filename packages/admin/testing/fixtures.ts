@@ -241,7 +241,7 @@ function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
   const step = (by: Json, at: Json, comment: string | null): Json => ({ by, at, contentHash: "h", comment });
   return {
     ...record,
-    entries: [ids.hours, ids.springHours, ids.contact].map((entry) => ({ entry, change: "update" })),
+    entries: [ids.hours, ids.springHours, ids.contact].map((id) => ({ id, type: "landingPage", title: "Opening hours", created: false, parts: [{ locale: "en", revision: 2, changedFields: ["title"], conflicts: [] }], changes: [] })),
     review: {
       requested: step(record["owner"]!, record["reviewRequestedAt"]!, null),
       approvals: [],
@@ -704,6 +704,7 @@ const editorOperations = [
   "drafts.resolveConflicts",
   "preview.createToken",
   "changesets.validate",
+  "entries.validate",
   "changesets.requestReview",
   "changesets.publish",
 ];
@@ -1051,6 +1052,7 @@ const changesetOperations = [
   ...operations,
   "changesets.diff",
   "changesets.validate",
+  "entries.validate",
   "changesets.update",
   "changesets.removeEntry",
   "changesets.requestReview",

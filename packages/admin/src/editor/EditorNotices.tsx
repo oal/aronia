@@ -13,18 +13,21 @@ import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
 import { MarkersNotice } from "./markers.js";
 import type { FocusRequest } from "./preview/link.js";
+import type { FormSaving } from "./saving.js";
 import type { EditorSession } from "./session.js";
 
 export function StripNotices({
   lease,
   onTakeOver,
   session,
+  saving,
   model,
   type,
 }: {
   lease: LeaseState;
   onTakeOver: () => void;
   session: EditorSession;
+  saving: Pick<FormSaving, "offline">;
   model: FormModel;
   type: TypeDef;
 }) {
@@ -68,6 +71,15 @@ export function StripNotices({
             <p key={i}>{w.message}</p>
           ))}
         </Notice>
+      ) : null}
+      {saving.offline ? (
+        <div className="editor-note" role="status" data-testid="editor-offline">
+          <Icon name="alert" />
+          <p className="editor-note-text">
+            <strong className="editor-note-title">{t("editor.save.offline")}</strong>
+            <span>{t("editor.save.offlineText")}</span>
+          </p>
+        </div>
       ) : null}
       <MarkersNotice count={session.markers.length} />
       <UnsavedNotice session={session} model={model} type={type} />

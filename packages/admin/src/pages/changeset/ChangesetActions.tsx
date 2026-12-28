@@ -61,7 +61,7 @@ export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpe
               {t("manage.editTitle")}
             </Heading>
             <div className="dialog-body">
-              <TextInputField label={t("working.newName")} value={title} onChange={setTitle} maxLength={200} />
+              <TextInputField autoFocus label={t("working.newName")} value={title} onChange={setTitle} maxLength={200} />
               <TextAreaField label={t("working.newDescription")} value={description} onChange={setDescription} maxLength={2000} />
               {error ? <ProblemNotice error={error} /> : null}
             </div>
@@ -117,7 +117,7 @@ export function RequestReviewDialog({ view, isOpen, onClose, onDone }: { view: V
             </Heading>
             <div className="dialog-body">
               <p>{t("manage.reviewText")}</p>
-              <TextAreaField label={t("review.comment")} value={comment} onChange={setComment} maxLength={2000} rows={3} />
+              <TextAreaField label={t("review.comment")} autoFocus value={comment} onChange={setComment} maxLength={2000} rows={3} />
               {error ? <PublishProblems error={error} changeset={view.id} /> : null}
             </div>
             <div className="dialog-actions">
@@ -138,6 +138,7 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
   const { t } = i18n;
   const { api } = useApp();
   const client = useQueryClient();
+  const { leave } = useWorkingIn();
   const when = useScheduleTime();
   const { iso, own } = when;
   const [dry, setDry] = useState<{ at: string; token: string | null; rolesLapse: Lapse | null } | null>(null);
@@ -187,6 +188,7 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
     api
       .call("changesets.schedule", { changeset: view.id, publishAt: dry.at, contentHash: view.contentHash }, dry.token ? { confirmToken: dry.token } : {})
       .then(async () => {
+        await leave({ ...view, state: "scheduled", publishAt: dry.at });
         await refreshAfterChange(client, view.id);
         onClose();
         onDone(formatInZone(dry.at, own, i18n.lang));

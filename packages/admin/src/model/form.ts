@@ -75,6 +75,8 @@ export interface TypeDef {
   hasRoute: boolean;
   /** A page placed in the site's tree (its route uses `.Parent()`), which takes a parent. */
   tree: boolean;
+  /** The settings fields that name the page its entries are listed under (its route's `.Mount(…)`), for a type outside the tree. */
+  mounts?: readonly { readonly settings: string; readonly field: string }[];
   /** The manifest's tree rules: the parent types a page may go under (null: any, and it may be a site's root), the child types it takes, and whether it takes none. */
   parentTypes: readonly string[] | null;
   childTypes: readonly string[] | null;
@@ -223,6 +225,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       assetKind: str(t["assetKind"]),
       hasRoute: isObject(t["route"]),
       tree: isObject(t["route"]) && t["route"]["tree"] === true,
+      mounts: isObject(t["route"]) ? strings(t["route"]["tokens"]).flatMap((token) => (/^mount:([^:]+):([^:]+)$/.exec(token) ? [{ settings: token.split(":")[1]!, field: token.split(":")[2]! }] : [])) : [],
       parentTypes: Array.isArray(t["parentTypes"]) ? strings(t["parentTypes"]) : null,
       childTypes: Array.isArray(t["childTypes"]) ? strings(t["childTypes"]) : null,
       leaf: t["leaf"] === true,

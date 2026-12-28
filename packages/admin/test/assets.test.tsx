@@ -419,9 +419,9 @@ describe("an asset's form", () => {
   it("shows the image large and moves its focal point with the keyboard, written through the form's patch", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    const marker = await screen.findByRole("slider", { name: "Focal point" });
+    const marker = await screen.findByRole("slider", { name: "Part to keep in view" });
     expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the center");
-    expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center.");
+    expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center.");
     expect(screen.getByTestId("blob-facts").textContent).toBe("image/jpeg · 1,600 × 1,067 · 240 KB");
     // The file field is labelled File, never by its key.
     expect(screen.getAllByText("File", { exact: true }).length).toBeGreaterThan(0);
@@ -430,27 +430,27 @@ describe("an asset's form", () => {
     expect(h.calls.some((c) => pathOf(c).endsWith("/file") && url(c).searchParams.get("w") === "1080")).toBe(true);
     act(() => marker.focus());
     fireEvent.keyDown(marker, { key: "ArrowRight", shiftKey: true });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 60% from the left, 50% from the top."));
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "ArrowUp" });
-    await waitFor(() => expect(screen.getByRole("slider", { name: "Focal point" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
-    fireEvent.blur(screen.getByRole("slider", { name: "Focal point" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 60% from the left, 50% from the top."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "ArrowUp" });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Part to keep in view" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
+    fireEvent.blur(screen.getByRole("slider", { name: "Part to keep in view" }));
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH")).toBe(true));
     const patches = h.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { set?: { [key: string]: Json } });
     expect(patches.at(-1)!.set!["blob"]).toEqual({ sha256: "aa".repeat(32), name: "lake.jpg", focalPoint: { x: 0.6, y: 0.49 } });
     const frame = screen.getByTestId("focal-frame");
     expect(frame.style.getPropertyValue("--fx")).toBe("60%");
     // Home puts it back in the centre; Clear removes it.
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "Home" });
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 50% from the left, 50% from the top."));
-    fireEvent.click(screen.getByRole("button", { name: "Clear the focal point" }));
-    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the center."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Part to keep in view" }), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Keeps in view: 50% from the left, 50% from the top."));
+    fireEvent.click(screen.getByRole("button", { name: "Keep the center instead" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Nothing chosen: crops keep the center."));
     expect(await axeViolations()).toEqual([]);
   });
 
   it("updates the image's alt text as the title is typed, through the memoised blob row", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);
-    await screen.findByRole("slider", { name: "Focal point" });
+    await screen.findByRole("slider", { name: "Part to keep in view" });
     fireEvent.change(screen.getByRole("textbox", { name: "Alt text" }), { target: { value: "A lake at dusk" } });
     await waitFor(() => expect(document.querySelector(".focal-frame img")?.getAttribute("alt")).toBe("A lake at dusk"));
   });

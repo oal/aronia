@@ -9,6 +9,8 @@ export interface ToastMessage {
   id: number;
   text: string;
   action?: { label: string; run: () => void } | undefined;
+  /** An address of the site's, which opens in a tab of its own. */
+  link?: { label: string; href: string } | undefined;
 }
 
 export function Toast({ message, onClose }: { message: ToastMessage | null; onClose: () => void }) {
@@ -28,6 +30,11 @@ export function Toast({ message, onClose }: { message: ToastMessage | null; onCl
             <Button ref={action} size="sm" onPress={message.action.run}>
               {message.action.label}
             </Button>
+          ) : null}
+          {message.link ? (
+            <a className="button button-secondary button-sm" href={message.link.href} target="_blank" rel="noreferrer" data-testid="toast-link">
+              {message.link.label}
+            </a>
           ) : null}
           <Button size="sm" variant="quiet" icon="close" aria-label={t("common.close")} onPress={onClose} />
         </div>

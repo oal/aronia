@@ -147,6 +147,24 @@ describe("fields opened over the page (M23)", () => {
     expect(scrolled).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the region in view when the drawer took its height before the overlay heard what opened", () => {
+    const { figure } = page();
+    const scrolled = vi.fn();
+    figure.scrollIntoView = scrolled;
+    at(figure, 10, 20);
+    fields("double");
+    const height = vi.spyOn(window, "innerHeight", "get").mockReturnValue(844);
+    doubleClick(figure);
+    height.mockReturnValue(459);
+    window.dispatchEvent(new Event("resize"));
+    expect(scrolled).not.toHaveBeenCalled();
+    send({ type: "aronia:opened", ref: { entry: "e1", locale: "en", path: "image" } });
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    // Said again (after a load, say) at the same height: the page stays.
+    send({ type: "aronia:opened", ref: { entry: "e1", locale: "en", path: "image" } });
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
   it("follows the region the person clicked, of two with one address, and the nearest to it once the page rendered it anew", () => {
     document.body.innerHTML = `<p id="a" data-aronia="e1:en:image">One</p><div><p id="b" data-aronia="e1:en:image">Two</p></div>`;
     const b = document.querySelector("#b")!;

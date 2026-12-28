@@ -210,6 +210,8 @@ public sealed class WithheldResultTests
         Assert.True((bool)field["withheld"]!);
         Assert.Null(field["current"]);
         Assert.Null(field["yours"]);
+        var entry = Assert.IsType<EntryValidation>(EntryLoader.Withhold(Withholding, schema, new EntryValidation(false, first) { Problems = validation.Problems, ProblemCount = 2 }));
+        Assert.DoesNotContain(Mark, Text(entry.Problem!) + Text(entry.Problems[1].Problem), StringComparison.Ordinal);
         // A person still gets the values.
         var own = Assert.IsType<ChangesetValidation>(EntryLoader.Withhold(Person, schema, validation));
         Assert.Contains(Mark, Text(own.Problems[1].Problem), StringComparison.Ordinal);
@@ -282,7 +284,7 @@ public sealed class WithheldResultTests
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
-        "ChangesetValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
+        "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
         "WebhookCreated", "WebhookList", "WebhookView",
     };

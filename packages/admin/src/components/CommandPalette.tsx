@@ -402,7 +402,7 @@ function Results({
     enabled: q.length > 0 && managesPeople,
     queryFn: () => api.call("users.list", { q, limit: SHOWN_BESIDE }),
   });
-  const newPage = useNewPage(model, allSites ? null : site, onCreated);
+  const newPage = useNewPage(model, allSites ? null : site, onCreated, true);
   // Where a hit is, with more than one site: "Shared" for an entry of no site, and under All sites each one's site.
   const whereOf = (entrySite: string | null): string | null =>
     sites.length <= 1 ? null : entrySite === null ? t("site.shared") : scope === null ? siteLabelOf(sites, entrySite, i18n.lang) : null;

@@ -23,7 +23,7 @@ const section = (name: string) => screen.findByRole("region", { name: new RegExp
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".today-title")].map((t) => t.textContent);
 
 const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, title: id, kind: "named", state: "open", owner: { ...people.ola }, publishAt: null, version: 1, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, ...extra });
-const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, entries: 1, ...extra });
+const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, ...extra });
 
 describe("sorting changesets", () => {
   const sort = (reviews: Changeset[], mine: Changeset[], details: { [id: string]: Detail | "unknown" | undefined }) => sortChangesets(reviews, mine, (id) => details[id], (actor) => isPerson(actor, people.ola.id, ADMIN_CLIENT));
@@ -57,9 +57,10 @@ describe("sorting changesets", () => {
         item("agents", { kind: "agent" }),
         item("scheduled", { state: "scheduled" }),
       ],
-      { asked: detail(), back: detail({ returned: back }), askedAgain: detail({ requested: { by: people.ola, at: "2026-12-03T09:00:00Z" }, returned: back }) },
+      { asked: detail(), back: detail({ returned: back }), askedAgain: detail({ requested: { by: people.ola, at: "2026-12-03T09:00:00Z" } }) },
     );
-    expect(Object.fromEntries(sorted.withEditor.map((r) => [r.item.id, r.as]))).toEqual({ asked: "asked", approved: "approved", back: "returned" });
+    expect(Object.fromEntries(sorted.withEditor.map((r) => [r.item.id, r.as]))).toEqual({ asked: "asked", approved: "approved" });
+    expect(sorted.returned.map((r) => [r.item.id, r.detail.returned.comment])).toEqual([["back", "Shorter."]]);
     expect(sorted.writing.map((c) => c.id)).toEqual(["askedAgain", "open"]);
     expect(sorted.placed.has("agents")).toBe(false);
     expect(sorted.placed.has("scheduled")).toBe(false);
@@ -89,10 +90,12 @@ describe("Today", () => {
     expect(waiting.textContent).toContain("Nora Berg asked for a review");
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
-    expect(titles(editor).sort()).toEqual(["Reading hour for families", "The children's corner"]);
+    expect(titles(editor)).toEqual(["Reading hour for families"]);
     expect(editor.textContent).toContain("You asked for a review");
-    expect(editor.textContent).toContain("Nora Berg sent it back");
-    expect(editor.textContent).toContain("Say which days the corner is staffed, then it is ready.");
+    const back = await section("Sent back to you");
+    expect(titles(back)).toEqual(["The children's corner"]);
+    expect(back.textContent).toContain("Nora Berg sent it back");
+    expect(back.textContent).toContain("Say which days the corner is staffed, then it is ready.");
     const writing = await section("Carry on writing");
     await waitFor(() => expect(titles(writing).sort()).toEqual(["April programme", "Board members", "Volunteer with us"]));
     expect(writing.textContent).toContain("Not on the site");

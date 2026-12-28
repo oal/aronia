@@ -29,6 +29,7 @@ import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
 import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
 import { chosenBox, chosenNow, ChosenWordsMark, linkChosen, markChosen, unlinkChosen, wordsToLink, type ChosenWords } from "./chosenWords.js";
 import { LinkPicker, type LinkAttrs } from "./LinkPicker.js";
+import { withPastedLists } from "./pastedLists.js";
 import { takeIn } from "./takeIn.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
 import { Toolbar } from "./Toolbar.js";
@@ -242,7 +243,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
                 view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
                 return true;
               },
-              transformPastedHTML: withStylesRenamed,
+              transformPastedHTML: (html) => withPastedLists(withStylesRenamed(html)),
               transformPasted: (slice, view) => fixPastedComponents(slice, view, latest.current.allowed.components, newItemKey),
             },
           }),

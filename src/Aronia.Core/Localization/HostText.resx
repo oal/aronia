@@ -353,14 +353,20 @@
   <data name="Done.SignedInAs" xml:space="preserve">
     <value>You are signed in as {0}.</value>
   </data>
+  <data name="Done.OpenAdmin" xml:space="preserve">
+    <value>Open the editor</value>
+  </data>
+  <data name="Done.Developers" xml:space="preserve">
+    <value>For developers: connect an AI assistant or the command line</value>
+  </data>
   <data name="Done.Connect" xml:space="preserve">
     <value>Connect what you edit with:</value>
   </data>
   <data name="Done.Assistant" xml:space="preserve">
-    <value>an assistant (Claude, say): add the MCP server {0} and sign in with your passkey;</value>
+    <value>An assistant (Claude, say): add the MCP server {0} and sign in with your passkey.</value>
   </data>
   <data name="Done.Cli" xml:space="preserve">
-    <value>the {0} CLI: {1}.</value>
+    <value>The {0} command line: {1}.</value>
   </data>
   <data name="Done.Close" xml:space="preserve">
     <value>You can close this tab.</value>

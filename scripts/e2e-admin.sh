@@ -186,7 +186,12 @@
 #      undone, four paragraphs pasted, where a link leads, changed and removed, the caret back however the picker closes,
 #      the toolbar's targets; Norwegian and dark; yesterday's page opened from Today with the caret at its end, and approval
 #      asked for with the page still on the stage and in Today; a heading typed on the page whose address follows it. Screenshots in artifacts/admin-shots/stage/. E2E_ONLY=stage.
-#  30. A second review (scripts/admin-shots.mjs reviewAgainFlow): an article made in a changeset on its page, with nothing before;
+#  30. A first week (scripts/admin-shots.mjs weekFlow): a writer who may not publish and her editor, from their invitations. The
+#      button after the passkey opens the admin; + under the page articles are listed at makes an article; Check for problems
+#      names what is missing; approval asked for, sent back on a phone, found in Today, asked for again; published with a link
+#      to the page on the site; a page scheduled, and the next edit saved in the shared draft. Screenshots in
+#      artifacts/admin-shots/week/. E2E_ONLY=week.
+#  31. A second review (scripts/admin-shots.mjs reviewAgainFlow): an article made in a changeset on its page, with nothing before;
 #      the changeset sent back, one sentence changed, and that sentence alone in the next review, then everything with it
 #      marked. Screenshots in artifacts/admin-shots/review-again/. E2E_ONLY=review-again.
 #

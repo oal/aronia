@@ -9,7 +9,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { dryRunOutdated } from "../../api.js";
-import { mayRun, useAccess, useApp } from "../../app.js";
+import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice } from "../../components/ui.js";
@@ -45,6 +45,7 @@ export function PublishChangesetDialog({
   const access = useAccess();
   const client = useQueryClient();
   const model = useFormModel();
+  const { leave } = useWorkingIn();
   const [step, setStep] = useState<Step>({ kind: "checking" });
   const [error, setError] = useState<unknown>(null);
   const [requested, setRequested] = useState(false);
@@ -86,6 +87,8 @@ export function PublishChangesetDialog({
     api
       .call("changesets.publish", { changeset, contentHash: view.contentHash }, token ? { confirmToken: token } : {})
       .then(async (result) => {
+        // Before the changeset is read again as published, or the page would say that what is typed isn't saved.
+        await leave({ ...view, state: "published" });
         await refreshAfterChange(client, changeset);
         onOpenChange(false);
         onPublished?.(result);

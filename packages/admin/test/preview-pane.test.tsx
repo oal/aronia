@@ -698,7 +698,7 @@ describe("the preview pane", () => {
     const shown = async () => new URL((await frame()).src).searchParams.get("path");
     expect(await shown()).toBe("/news/2026/hello");
     expect(fake.calls.some((c) => pathOf(c).endsWith("/tree"))).toBe(false);
-    fireEvent.change(screen.getByRole("textbox", { name: /^Slug/ }), { target: { value: "hello-again" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Address name/ }), { target: { value: "hello-again" } });
     await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-again"), { timeout: 5_000 });
     cleanup();
     await open(host({ draft: { address: null } }));
@@ -1260,7 +1260,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("input", "Too early"));
     expect(heading).toHaveProperty("value", "Hello");
     fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
-    fromSite(iframe, edit("input", "Slug", { path: "slug" }));
+    fromSite(iframe, edit("input", "Address name", { path: "slug" }));
     fromSite(iframe, edit("input", "Mail", { path: "contact" }));
     fromSite(iframe, edit("input", "Author", { entry: AUTHOR, path: "name" }));
     fromSite(iframe, edit("input", "Hei", { locale: "nb" }));

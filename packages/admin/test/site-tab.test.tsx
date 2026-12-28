@@ -69,7 +69,7 @@ describe("the panel's page tree", () => {
     show(libraryHost(), "/");
     await findRow("Volunteer with us");
     expect(row("Home").getAttribute("aria-expanded")).toBe("true");
-    expect(row("Volunteer with us").getAttribute("aria-label")).toBe("Volunteer with us, Edited in the shared draft");
+    expect(row("Volunteer with us").getAttribute("aria-label")).toBe("Volunteer with us, Has unpublished changes");
     expect(row("Board members").getAttribute("aria-label")).toBe("Board members, Not on the site");
     expect(within(row("Board members")).getByTestId("tree-restricted")).toBeTruthy();
     expect(within(row("Opening hours")).getByTestId("lease-avatars").textContent).toContain("Nora Berg");
@@ -213,17 +213,17 @@ describe("the panel's page tree", () => {
     cleanup();
     show((call) => (url(call).pathname.endsWith("/sites/main/tree") ? { status: 200, body: { site: "main", changeset: null, items: [], next: null } } : library(call)), "/");
     expect(await screen.findByText("There are no pages yet.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "New page" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New content" })).toBeTruthy();
     cleanup();
     show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "entries.find"] }) } : library(call)), "/");
     expect(await screen.findByTestId("tree-no-rights")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New content" })).toBeNull();
   });
 
   it("begins a new page under the page on the stage", async () => {
     show(libraryHost(), `/entries/${ids.about}`);
     await waitFor(async () => expect((await findRow("About us")).getAttribute("aria-current")).toBe("page"));
-    fireEvent.click(screen.getByRole("button", { name: "New page" }));
+    fireEvent.click(screen.getByRole("button", { name: "New content" }));
     const dialog = await screen.findByTestId("new-entry-dialog");
     fireEvent.click(await within(dialog).findByRole("radio", { name: /^Landing page/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
