@@ -234,6 +234,9 @@ internal sealed class FieldRights
         changeable(f, localized) ? f is { Kind: FieldKind.Object, Object: { } obj } && fields[f.Key] is JsonObject inner && Holds(obj, inner, localized, changeable)
             : !EntryWrites.Same(f, fields[f.Key], null));
 
+    /// <summary>Whether the actor may change a field in this context (localized: in a variant, else shared): its rules, a field permission, and where the entry is when a limited grant gives the permission only somewhere.</summary>
+    public bool CanWrite(FieldSchema field, bool localized) => Changeable(field, localized);
+
     private bool Changeable(FieldSchema field, bool localized) => !EntryWrites.ReadOnly(field) && MayWrite(field, localized);
 
     private bool MayWrite(FieldSchema field, bool localized) => field.MissingPermission(_ctx.Actor) is null

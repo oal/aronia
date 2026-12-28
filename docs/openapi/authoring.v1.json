@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:2059517bec69a70fed6b6361ba6aa82bf5e066cde202559b9253973f674178e9"
+    "x-aronia-catalog-hash": "sha256:3812a7c3db7139ef73b97516d77f50175ccec0c13a2c470fffe206b728540ac5"
   },
   "servers": [
     {
@@ -22765,6 +22765,31 @@
                   "conflicts"
                 ]
               },
+              "otherLocales": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "changedFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "revision",
+                    "changedFields"
+                  ]
+                }
+              },
               "changes": {
                 "type": "array",
                 "items": {
@@ -23604,6 +23629,31 @@
                   "changedFields",
                   "conflicts"
                 ]
+              },
+              "otherLocales": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "changedFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "revision",
+                    "changedFields"
+                  ]
+                }
               },
               "changes": {
                 "type": "array",
@@ -25690,6 +25740,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -26544,6 +26619,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",
@@ -27448,6 +27548,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -28235,6 +28360,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",
@@ -29175,6 +29325,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",
@@ -31040,6 +31215,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -31915,6 +32115,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -32755,6 +32980,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -33572,6 +33822,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",
@@ -34400,6 +34675,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",
@@ -35686,6 +35986,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -36806,6 +37131,31 @@
               "conflicts"
             ]
           },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -37711,6 +38061,31 @@
               "changedFields",
               "conflicts"
             ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
           },
           "changes": {
             "type": "array",

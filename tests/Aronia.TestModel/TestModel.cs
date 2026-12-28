@@ -304,6 +304,108 @@ public sealed partial record Note : IEntry
     public Components<ISection> Blocks { get; init; } = [];
 }
 
+/// <summary>A shared, localized form whose inputs are a matched list (for matched lists' writes and the property suite).</summary>
+[Entry("form"), Localized]
+public sealed partial record Form : IEntry
+{
+    [Title]
+    public required string Title { get; init; }
+
+    public string? Summary { get; init; }
+
+    [Matched]
+    public Components<IFormItem> Inputs { get; init; } = [];
+
+    /// <summary>The same component type in an ordinary list: its items are matched nowhere, and its invariant item field does nothing there.</summary>
+    public Components<FormInput> Ordinary { get; init; } = [];
+}
+
+/// <summary>The component types a form's matched inputs allow (a key can change its type).</summary>
+public interface IFormItem : IComponent;
+
+/// <summary>One input of a form's matched list: a label per language, an invariant name, nested matched lists, a single component and invariant values.</summary>
+[Component("formInput")]
+public sealed partial record FormInput : IFormItem
+{
+    [Searchable(SearchWeight.B)]
+    public required string Label { get; init; }
+
+    [Invariant]
+    public string? Name { get; init; }
+
+    public Components<FormOption> Options { get; init; } = [];
+
+    public IReadOnlyList<FormChoice> Choices { get; init; } = [];
+
+    /// <summary>A single plain object inside the item: set or cleared in every language, with invariant values and defaults.</summary>
+    public FormChoice? Detail { get; init; }
+
+    public Component<FormExtra>? Extra { get; init; }
+
+    /// <summary>A field that asks for a permission; carried items keep its values per language.</summary>
+    [RequiresPermission<SeoPermission>]
+    public string? Secret { get; init; }
+
+    /// <summary>Retired inside the item: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Legacy { get; init; }
+
+    public Ref<Tag>? Tag { get; init; }
+
+    [Invariant]
+    public Ref<Tag>? FixedTag { get; init; }
+
+    [Invariant]
+    public IReadOnlyList<FormChoice> Fixed { get; init; } = [];
+
+    /// <summary>A shared component inside an item: which entry it refers to is the same in every language.</summary>
+    public Component<Hero>? Shared { get; init; }
+}
+
+/// <summary>One option in a nested matched list inside a form input or another option: it holds options and a component too.</summary>
+[Component("formOption")]
+public sealed partial record FormOption : IComponent
+{
+    [Invariant]
+    public string? Value { get; init; }
+
+    public string? Text { get; init; }
+
+    public Components<FormOption> Options { get; init; } = [];
+
+    public Component<FormExtra>? Extra { get; init; }
+}
+
+/// <summary>One choice in a nested list of plain objects inside a form input, or an invariant value holding a list.</summary>
+public sealed record FormChoice
+{
+    [Invariant]
+    public string? Value { get; init; }
+
+    public string? Text { get; init; }
+}
+
+/// <summary>A single component inside a form input: paired by type, with invariant fields.</summary>
+[Component("formExtra")]
+public sealed partial record FormExtra : IComponent
+{
+    public string? Note { get; init; }
+
+    [Invariant]
+    public string? Code { get; init; }
+}
+
+/// <summary>A note component a matched input under the same key can become: per-language text and an invariant code.</summary>
+[Component("formNote")]
+public sealed partial record FormNote : IFormItem
+{
+    [Searchable(SearchWeight.B)]
+    public string? Text { get; init; }
+
+    [Invariant]
+    public string? Code { get; init; }
+}
+
 /// <summary>Editing SEO fields needs this permission.</summary>
 public sealed class SeoPermission : IPermission;
 

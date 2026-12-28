@@ -249,6 +249,8 @@ interface Violation {
 class Host {
   /** The draft as stored. */
   fields = start();
+  /** The draft of the entry's other language, whose matched lists carry with this language's writes. */
+  other = start();
   revision = 3;
   fieldRevision = new Map<string, number>();
   history: { revision: number; fields: JsonObject }[] = [{ revision: 3, fields: start() }];
@@ -305,6 +307,90 @@ class Host {
     this.history.push({ revision: this.revision, fields: clone(fields) });
   }
 
+  /**
+   * A write carries a matched list's structural change (items added, removed or reordered) to the other language's
+   * draft, keeping that language's own texts, as the core does. Here the fake entry's sections and the facts in its
+   * single component are the matched lists; their keys and order in both languages must stay the same.
+   */
+  private carryToOther(after: JsonObject): void {
+    const next = this.other;
+    const mirrorObject = (written: JsonValue | undefined, previous: JsonValue | undefined): JsonValue => {
+      if (written === null || written === undefined) return null;
+      if (!isObject(written)) return clone(previous ?? written);
+      return isObject(previous) ? clone(previous) : { name: null };
+    };
+    const mirror = (list: JsonValue | undefined, previous: JsonValue | undefined, objects: boolean): JsonValue => {
+      if (!Array.isArray(list)) return clone(previous ?? []);
+      const old = Array.isArray(previous) ? previous : [];
+      return list.map((item, index) => {
+        if (!isObject(item)) return item;
+        const key = typeof item["key"] === "string" ? item["key"] : String(index);
+        const found = old.find((other) => isObject(other) && other["key"] === key);
+        if (objects) {
+          return { key, fields: found && isObject(found) && isObject(found["fields"]) ? clone(found["fields"]) : { text: null } };
+        }
+        if (typeof item["ref"] === "string") return { ...clone(item) };
+        const type = typeof item["type"] === "string" ? item["type"] : null;
+        if (found && isObject(found) && found["type"] === type) return { ...clone(found), key, type };
+        const written = isObject(item["fields"]) ? item["fields"] : {};
+        const fields: JsonObject = type === "factBox"
+          ? {
+              title: null,
+              facts: mirror(written["facts"], [], true),
+              source: mirrorObject(written["source"], null),
+            }
+          : type === "hero" ? { headline: null } : type === "quote" ? { text: null } : {};
+        return { key: item["key"] ?? null, type, fields };
+      });
+    };
+    if (Array.isArray(after["sections"])) next["sections"] = mirror(after["sections"], next["sections"], false);
+    if (isObject(after["box"])) {
+      const type = typeof after["box"]["type"] === "string" ? after["box"]["type"] : null;
+      const afterFields = isObject(after["box"]["fields"]) ? after["box"]["fields"] : {};
+      if (isObject(next["box"]) && next["box"]["type"] === type) {
+        const box = clone(next["box"]) as JsonObject;
+        const fields: JsonObject = isObject(box["fields"])
+          ? (box["fields"] as JsonObject)
+          : type === "factBox"
+            ? { title: null, facts: [], source: null }
+            : type === "hero"
+              ? { headline: null }
+              : type === "quote"
+                ? { text: null }
+                : {};
+        if (Array.isArray(afterFields["facts"])) fields["facts"] = mirror(afterFields["facts"], fields["facts"] ?? [], true);
+        if ("source" in afterFields) fields["source"] = mirrorObject(afterFields["source"], fields["source"]);
+        box["key"] = after["box"]["key"] ?? box["key"] ?? null;
+        box["fields"] = fields;
+        next["box"] = box;
+      } else {
+        const fields: JsonObject = type === "factBox"
+          ? {
+              title: null,
+              facts: mirror(afterFields["facts"], [], true),
+              source: mirrorObject(afterFields["source"], null),
+            }
+          : type === "hero" ? { headline: null } : type === "quote" ? { text: null } : {};
+        next["box"] = { key: after["box"]["key"] ?? null, type, fields };
+      }
+    } else if (after["box"] === null) {
+      next["box"] = null;
+    }
+    this.other = next;
+    // The invariant: every list both languages share has the same item keys in the same order.
+    const lists: [string, string][] = [["sections", "sections"]];
+    if (isObject(this.fields["box"])) lists.push(["box.facts", "box.facts"]);
+    for (const [here, there] of lists) {
+      const [a, b] = [keysAt(this.fields, here), keysAt(this.other, there)];
+      if (a.join() !== b.join()) this.violations.push({ kind: "carriedKeys", detail: `${here}: ${a.join()} ≠ ${b.join()}` });
+    }
+  }
+
+  /** The other languages a write changed, as the result names them. */
+  carried(changed: readonly string[]): { locale: string; revision: number; changedFields: string[] }[] {
+    return changed.length > 0 ? [{ locale: "nb", revision: this.revision, changedFields: [...changed] }] : [];
+  }
+
   /** A write from outside the form's buffer (Kari's, or the form's own other operations): applied, committed, and its places noted. */
   external(patch: Patch): void {
     const before = this.fields;
@@ -314,6 +400,8 @@ class Host {
       const b = hostGet(fields, path);
       if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
     }
+    this.fields = fields;
+    this.carryToOther(fields);
     this.commit(fields, changed);
     if (changed.length > 0) this.othersRevisions.push(this.revision);
   }
@@ -479,6 +567,8 @@ class Host {
         this.violations.push({ kind: "unseenOnPage", detail: `${path}: ${canonical(before ?? null)}, never shown on the page, written over from it` });
       }
     }
+    this.fields = fields;
+    this.carryToOther(fields);
     this.commit(fields, changed);
     this.stored.set(key, { fields: clone(this.fields), revision: this.revision });
     return this.entry(this.fields, this.revision);
@@ -936,7 +1026,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
       for (const [path, value] of Object.entries(set ?? {})) accepted.set(path, (accepted.get(path) ?? new Set()).add(canonical(value)));
       markSaved();
       if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
-      else next.resolve({ entry, warnings: [] });
+      else next.resolve({ entry, warnings: [], otherLocales: host.carried(next.batch.map(pathOf).filter((p): p is string => typeof p === "string")) });
       // Written with nobody else's change in between: the lists are saved in the order the form shows them in.
       const { buffer } = session;
       if (alone && buffer.pending.length === 0 && buffer.held.length === 0 && buffer.conflicts.size === 0) {
@@ -1416,6 +1506,30 @@ describe("saving under concurrent edits (property)", () => {
     },
     Math.max(120_000, iterations * 5),
   );
+
+  it("carries a new item to the other language with defaults, not the writer's texts", () => {
+    const host = new Host();
+    host.external({
+      ops: [
+        {
+          op: "insert",
+          path: "sections",
+          value: {
+            key: "n1",
+            type: "factBox",
+            fields: { title: "Writer title", facts: [{ key: "f9", fields: { text: "Writer fact" } }], source: { name: "Writer source" } },
+          },
+        },
+      ],
+    });
+    const sections = host.other["sections"] as JsonValue[];
+    const fields = (sections.find((item) => isObject(item) && item["key"] === "n1") as JsonObject)["fields"] as JsonObject;
+    expect(fields["title"] ?? null).toBeNull();
+    const facts = fields["facts"] as JsonValue[];
+    expect(facts.length).toBe(1);
+    expect(((facts[0] as JsonObject)["fields"] as JsonObject)["text"] ?? null).toBeNull();
+    expect(((fields["source"] as JsonObject)["name"] ?? null)).toBeNull();
+  });
 
   it("makes what is typed on the page a conflict once the form reads someone else's change there", async () => {
     // The page keeps "Hello" while it is edited; Kari's heading is read by the form in between (nothing typed yet).

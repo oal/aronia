@@ -473,15 +473,10 @@ public static class ComponentKeys
     /// Visits every component or keyed list item in a part's values, outermost first, without building the walker's
     /// field sites or paths: the keys themselves are all most callers need, and a large list is walked on every patch.
     /// </summary>
-    private static void Visit(ContentSchema schema, IFieldSet set, JsonObject values, string pointer, bool pointers, Action<JsonObject, string, bool> visit,
-        IReadOnlySet<string>? onlyFields = null)
+    private static void Visit(ContentSchema schema, IFieldSet set, JsonObject values, string pointer, bool pointers, Action<JsonObject, string, bool> visit)
     {
         foreach (var field in set.Fields)
         {
-            if (onlyFields is not null && !onlyFields.Contains(field.Key))
-            {
-                continue;
-            }
             switch (field.Kind)
             {
                 case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
@@ -698,36 +693,17 @@ public static class ComponentKeys
         return keys;
     }
 
-    /// <summary>
-    /// Gives a component sent without a key the key of the component of the same type at the same place in
-    /// <paramref name="previous"/> (the part's values before the write), unless the write uses that key elsewhere
-    /// (<paramref name="used"/>, which it extends). Sending the same keyless value again then changes nothing.
-    /// </summary>
-    public static void Inherit(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlyDictionary<string, JsonObject> previous, HashSet<string> used)
+    /// <summary>Gives a new key that isn't in <paramref name="taken"/> (which it extends).</summary>
+    internal static string NewKey(HashSet<string> taken)
     {
-        foreach (var component in ValueWalker.Components(schema, set, values))
+        string key;
+        do
         {
-            if (component.Key is null && previous.TryGetValue(component.Pointer, out var before) &&
-                (string?)before["key"] is { } key && TypeOf(before) == TypeOf(component.Item) && used.Add(key))
-            {
-                component.Item["key"] = key;
-            }
+            key = RandomNumberGenerator.GetString(Alphabet, 4);
         }
+        while (!taken.Add(key));
+        return key;
     }
-
-    /// <summary>The components in a part's values by their JSON pointer.</summary>
-    public static Dictionary<string, JsonObject> ByPointer(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlySet<string>? onlyFields = null)
-    {
-        var sites = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        if (onlyFields is { Count: 0 })
-        {
-            return sites;
-        }
-        Visit(schema, set, values, "/fields", pointers: true, (item, pointer, _) => sites[pointer] = item, onlyFields);
-        return sites;
-    }
-
-    private static string? TypeOf(JsonObject item) => (string?)(item["componentType"] ?? item["type"]);
 
     /// <summary>Gives every component without a key a new one that isn't in <paramref name="taken"/> (which it extends).</summary>
     public static void Assign(ContentSchema schema, IFieldSet set, JsonObject values, HashSet<string> taken)
@@ -736,21 +712,32 @@ public static class ComponentKeys
         {
             if (component.Key is null)
             {
-                string key;
-                do
-                {
-                    key = RandomNumberGenerator.GetString(Alphabet, 4);
-                }
-                while (!taken.Add(key));
-                component.Item["key"] = key;
+                component.Item["key"] = NewKey(taken);
             }
         }
     }
 
 
-    /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
-    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
-    public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
+    /// <summary>The key a part uses more than once, with its second holder's pointer and what the two holders are.</summary>
+    internal sealed record DuplicateKey(string Key, string Pointer, bool Item, bool FirstItem)
+    {
+        public string Holder => (FirstItem, Item) switch
+        {
+            (false, false) => "component key",
+            (true, true) => "item key",
+            _ => "key",
+        };
+
+        public string Owner => (FirstItem, Item) switch
+        {
+            (false, false) => "component",
+            (true, true) => "item",
+            _ => "component and item",
+        };
+    }
+
+    /// <summary>The first key used more than once in a part, with its second holder's pointer; null when every key is unique.</summary>
+    internal static DuplicateKey? FindDuplicate(ContentSchema schema, IFieldSet set, JsonObject values)
     {
         // Each key's first holder: whether it is an item of a list of plain objects (else a component). The first pass
         // needs no pointers and allocates no paths; only a duplicate walks again to point at the second holder.
@@ -766,28 +753,35 @@ public static class ComponentKeys
         });
         if (!duplicate)
         {
-            return;
+            return null;
         }
         var pointed = new Dictionary<string, bool>(StringComparer.Ordinal);
+        DuplicateKey? found = null;
         Visit(schema, set, values, "/fields", pointers: true, (item, pointer, isItem) =>
         {
-            if (item["key"] is not JsonValue value || value.GetValueKind() != JsonValueKind.String || !value.TryGetValue<string>(out var key))
+            if (found is not null || item["key"] is not JsonValue value || value.GetValueKind() != JsonValueKind.String ||
+                !value.TryGetValue<string>(out var key))
             {
                 return;
             }
             if (!pointed.TryAdd(key, isItem))
             {
-                var holders = (pointed[key], isItem) switch
-                {
-                    (false, false) => ("component key", "component"),
-                    (true, true) => ("item key", "item"),
-                    _ => ("key", "component and item"),
-                };
-                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
-                    $"The {holders.Item1} '{key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
-                    $"Give each {holders.Item2} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
-                    [new ProblemError(pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
+                found = new DuplicateKey(key, pointer + "/key", isItem, pointed[key]);
             }
         });
+        return found;
+    }
+
+    /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
+    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
+    public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        if (FindDuplicate(schema, set, values) is { } duplicate)
+        {
+            throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                $"The {duplicate.Holder} '{duplicate.Key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
+                $"Give each {duplicate.Owner} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
+                [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used")]);
+        }
     }
 }

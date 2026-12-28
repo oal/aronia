@@ -498,9 +498,18 @@ public sealed class SchemaPlanTests
             var type = Type(m, "tag");
             type["key"] = "label";
             type.Remove("renamedFrom");
-            foreach (var targets in new[] { Field(m, "article", "tags"), (JsonObject)type["fields"]!.AsArray().Single(f => (string?)f!["key"] == "parent")! })
+            foreach (var field in m["types"]!.AsArray().OfType<JsonObject>().SelectMany(t => t["fields"]!.AsArray().OfType<JsonObject>()))
             {
-                targets["targets"] = new JsonArray("label");
+                if (field["targets"] is JsonArray targets)
+                {
+                    for (var i = 0; i < targets.Count; i++)
+                    {
+                        if ((string?)targets[i] == "tag")
+                        {
+                            targets[i] = "label";
+                        }
+                    }
+                }
             }
         });
 

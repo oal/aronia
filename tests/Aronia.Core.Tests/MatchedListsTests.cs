@@ -1,0 +1,546 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Schema;
+
+namespace Aronia.Core.Tests;
+
+/// <summary>
+/// Matched lists: the pure carry function over every shape it walks (items, nested lists, plain objects, single
+/// components, recursive components, invariant values holding lists, shared components, moves and swaps), key settling
+/// for whole lists written without nested keys, and that its steps grow linearly with the list's size.
+/// </summary>
+public sealed class MatchedListsTests
+{
+    private static readonly ContentSchema Schema = ContentSchema.Parse("""
+        {
+          "formatVersion": 1,
+          "hash": "sha256:matched-lists",
+          "sites": [ { "id": "main", "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefix" } ],
+          "types": [
+            {
+              "key": "form", "name": "Form", "kind": "entry", "localized": true, "titleField": "title", "route": null,
+              "fields": [
+                { "key": "title", "kind": "text", "format": null, "required": false, "nullable": true, "localized": true, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "inputs", "kind": "components", "format": null, "required": false, "nullable": false, "localized": true, "matched": true, "default": [], "constraints": {}, "builtIn": false, "components": ["input"] },
+                { "key": "ordinary", "kind": "components", "format": null, "required": false, "nullable": false, "localized": true, "default": [], "constraints": {}, "builtIn": false, "components": ["input"] }
+              ]
+            },
+            {
+              "key": "input", "name": "Input", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false,
+              "fields": [
+                { "key": "label", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "name", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "options", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "components": ["option"] },
+                { "key": "choices", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "detail", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
+                { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] }
+              ]
+            },
+            {
+              "key": "option", "name": "Option", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false,
+              "fields": [
+                { "key": "value", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "text", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+              ]
+            },
+            {
+              "key": "extra", "name": "Extra", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false,
+              "fields": [
+                { "key": "title", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "code", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false }
+              ]
+            },
+            {
+              "key": "treeNode", "name": "TreeNode", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false,
+              "fields": [
+                { "key": "code", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "label", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "children", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "components": ["treeNode"] }
+              ]
+            }
+          ],
+          "objects": [
+            {
+              "name": "choice",
+              "fields": [
+                { "key": "value", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "text", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+              ]
+            }
+          ]
+        }
+        """);
+
+    private static readonly FieldSchema Inputs = Schema.FindType("form")!.FindField("inputs")!;
+
+    private static JsonObject Option(string key, string? value = null, string? text = null) => new()
+    {
+        ["key"] = key,
+        ["type"] = "option",
+        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+    };
+
+    private static JsonObject Choice(string key, string? value = null, string? text = null) => new()
+    {
+        ["key"] = key,
+        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+    };
+
+    private static JsonObject Extra(string key, string? code = null, string? title = null) => new()
+    {
+        ["key"] = key,
+        ["type"] = "extra",
+        ["fields"] = new JsonObject { ["code"] = code, ["title"] = title },
+    };
+
+    private static JsonObject Tree(string key, string? code, string? label, params JsonObject[] children) => new()
+    {
+        ["key"] = key,
+        ["type"] = "treeNode",
+        ["fields"] = new JsonObject { ["code"] = code, ["label"] = label, ["children"] = new JsonArray([.. children]) },
+    };
+
+    private static JsonObject FieldSet(string key, string type, string? label, string? name, JsonArray? options = null, JsonArray? choices = null,
+        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null) => new()
+    {
+        ["key"] = key,
+        ["type"] = type,
+        ["fields"] = new JsonObject
+        {
+            ["label"] = label,
+            ["name"] = name,
+            ["options"] = options ?? new JsonArray(),
+            ["choices"] = choices ?? new JsonArray(),
+            ["detail"] = detail,
+            ["extra"] = extra,
+            ["fixed"] = @fixed ?? new JsonArray(),
+            ["tree"] = tree,
+        },
+    };
+
+    private static JsonArray List(params JsonObject[] items) => new([.. items]);
+
+    private static MatchedListCarry Carry(JsonArray? before, JsonArray? after, JsonArray? other) =>
+        MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other);
+
+    private static JsonObject? Item(JsonArray list, string key) =>
+        list.OfType<JsonObject>().SingleOrDefault(i => (string?)i["key"] == key);
+
+    private static JsonObject FieldsOf(JsonObject item) => (JsonObject)item["fields"]!;
+
+    private static JsonNode? Nested(JsonObject item, string field) => FieldsOf(item)[field];
+
+    [Fact]
+    public void It_applies_only_the_difference_added_removed_reordered_and_invariant_values_changed()
+    {
+        var before = List(
+            FieldSet("a", "input", "Label A en", "code-a"),
+            FieldSet("b", "input", "Label B en", "old-b"),
+            FieldSet("c", "input", "Label C en", "code-c"));
+        var after = List(
+            FieldSet("b", "input", "Label B en, edited only in en", "new-b"),
+            FieldSet("d", "input", "Label D en", "code-d"),
+            FieldSet("a", "input", "Label A en, edited only in en", "code-a"));
+        var other = List(
+            FieldSet("a", "input", "Etikett A nb", "code-a"),
+            FieldSet("b", "input", "Etikett B nb", "old-b"),
+            FieldSet("c", "input", "Etikett C nb", "code-c"));
+
+        var result = Carry(before, after, other);
+
+        Assert.True(result.Changed);
+        Assert.Equal(["b", "d", "a"], result.List.Select(i => (string?)i!["key"]));
+        // The edits of texts in the write language do not cross.
+        Assert.Equal("Etikett B nb", (string?)Nested(Item(result.List, "b")!, "label"));
+        Assert.Equal("Etikett A nb", (string?)Nested(Item(result.List, "a")!, "label"));
+        // Invariant values do.
+        Assert.Equal("new-b", (string?)Nested(Item(result.List, "b")!, "name"));
+        Assert.Equal("old-b", (string?)Nested(Item(other, "b")!, "name"));
+        // A new item has the same key, type and invariant values and defaults for its texts.
+        var added = Item(result.List, "d")!;
+        Assert.Equal("input", (string?)added["type"]);
+        Assert.Equal("code-d", (string?)Nested(added, "name"));
+        Assert.Null((string?)Nested(added, "label"));
+        // A removed item goes, and the other language's text in it is reported as lost.
+        Assert.Null(Item(result.List, "c"));
+        Assert.True(result.OtherLostTexts);
+        Assert.True(result.WriterLostTexts);
+    }
+
+    [Fact]
+    public void Text_edited_only_in_one_language_changes_nothing_in_the_other()
+    {
+        var before = List(FieldSet("a", "input", "old", "code"));
+        var after = List(FieldSet("a", "input", "new in en", "code"));
+        var other = List(FieldSet("a", "input", "nb text", "code"));
+
+        var result = Carry(before, after, other);
+
+        Assert.False(result.Changed);
+        Assert.Equal("nb text", (string?)Nested(Item(result.List, "a")!, "label"));
+        Assert.False(result.OtherLostTexts);
+        Assert.False(result.WriterLostTexts);
+    }
+
+    [Fact]
+    public void A_text_only_change_inside_items_with_nested_lists_changes_nothing_in_the_other()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n"), FieldSet("b", "input", "B en", "n-b", options: List(Option("o1", "v1", "Option en")), choices: List(Choice("c1", "cv1", "Choice en"))));
+        var after = List(FieldSet("b", "input", "B en, edited", "n-b", options: List(Option("o1", "v1", "Option en")), choices: List(Choice("c1", "cv1", "Choice en"))),
+            FieldSet("a", "input", "A en", "n"));
+        var other = List(FieldSet("a", "input", "A nb", "n"), FieldSet("b", "input", "B nb", "n-b", options: List(Option("o1", "v1", "Valg nb")), choices: List(Choice("c1", "cv1", "Valg C nb"))));
+        var moved = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, new JsonArray(before[0]!.DeepClone(), before[1]!.DeepClone()),
+            new JsonArray(after[0]!.DeepClone(), after[1]!.DeepClone()), other);
+        // The move changes the order (and so the other language), and its items' nested lists stay as the other language had them.
+        Assert.True(moved.Changed);
+        Assert.Equal("Valg nb", (string?)Nested(Item(moved.List, "b")!, "options")![0]!["fields"]!["text"]);
+        var carriedOfText = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry,
+            List(FieldSet("b", "input", "B en", "n-b", options: List(Option("o1", "v1", "Option en")), choices: List(Choice("c1", "cv1", "Choice en"))), FieldSet("a", "input", "A en", "n")),
+            List(FieldSet("b", "input", "B en, edited", "n-b", options: List(Option("o1", "v1", "Option en")), choices: List(Choice("c1", "cv1", "Choice en"))), FieldSet("a", "input", "A en", "n")),
+            moved.List);
+        Assert.False(carriedOfText.Changed);
+    }
+
+    [Fact]
+    public void Nested_component_lists_and_lists_of_plain_objects_carry_by_key_with_their_invariant_fields()
+    {
+        var before = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o1", "v1", "Option 1 en"), Option("o2", "v2", "Option 2 en")),
+            choices: List(Choice("c1", "x1", "Choice 1 en"))));
+        var after = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o2", "v2-changed", "Option 2 en"), Option("o3", "v3", "Option 3 en")),
+            choices: List(Choice("c1", "x2-changed", "Choice 1 en"), Choice("c2", "x3", "Choice 2 en"))));
+        var other = List(FieldSet("a", "input", "A nb", "n",
+            options: List(Option("o1", "v1", "Valg 1 nb"), Option("o2", "v2", "Valg 2 nb")),
+            choices: List(Choice("c1", "x1", "Valg C1 nb"))));
+
+        var result = Carry(before, after, other);
+
+        Assert.True(result.Changed);
+        Assert.True(result.OtherLostTexts);
+        var input = Item(result.List, "a")!;
+        var options = Nested(input, "options")!.AsArray();
+        Assert.Equal(["o2", "o3"], options.Select(o => (string?)o!["key"]));
+        Assert.Equal("Valg 2 nb", (string?)options[0]!["fields"]!["text"]);
+        Assert.Equal("v2-changed", (string?)options[0]!["fields"]!["value"]);
+        Assert.Equal("v3", (string?)options[1]!["fields"]!["value"]);
+        Assert.Null((string?)options[1]!["fields"]!["text"]);
+        var choices = Nested(input, "choices")!.AsArray();
+        Assert.Equal(["c1", "c2"], choices.Select(c => (string?)c!["key"]));
+        Assert.Equal("Valg C1 nb", (string?)choices[0]!["fields"]!["text"]);
+        Assert.Equal("x2-changed", (string?)choices[0]!["fields"]!["value"]);
+        Assert.Equal("x3", (string?)choices[1]!["fields"]!["value"]);
+        Assert.Null((string?)choices[1]!["fields"]!["text"]);
+    }
+
+    [Fact]
+    public void An_invariant_value_holding_a_list_carries_whole_including_its_texts()
+    {
+        var before = List(FieldSet("a", "input", "A", "n", @fixed: List(Choice("f1", "v1", "Old one"))));
+        var after = List(FieldSet("a", "input", "A", "n", @fixed: List(Choice("f2", "v2", "New two"), Choice("f1", "v1-changed", "New one"))));
+        var other = List(FieldSet("a", "input", "A nb", "n", @fixed: List(Choice("f1", "v1", "Gammel en"))));
+
+        var result = Carry(before, after, other);
+
+        var fixedList = Nested(Item(result.List, "a")!, "fixed")!.AsArray();
+        Assert.Equal(["f2", "f1"], fixedList.Select(c => (string?)c!["key"]));
+        Assert.Equal("New two", (string?)fixedList[0]!["fields"]!["text"]);
+        Assert.Equal("New one", (string?)fixedList[1]!["fields"]!["text"]);
+        Assert.Equal("v1-changed", (string?)fixedList[1]!["fields"]!["value"]);
+        // Unchanged invariant values leave the other language as it is.
+        Assert.False(Carry(before, before, other).Changed);
+    }
+
+    [Fact]
+    public void A_recursive_component_in_a_matched_item_carries_its_invariant_values_and_single_components()
+    {
+        var before = List(FieldSet("a", "input", "A", "n",
+            tree: Tree("t1", "root-en", "Root en", Tree("t2", "old-code", "Child en"))));
+        var after = List(FieldSet("a", "input", "A", "n",
+            tree: Tree("t1", "root-en", "Root en", Tree("t2", "new-code", "Child en", Tree("t3", "leaf-code", "Leaf en")))));
+        var other = List(FieldSet("a", "input", "A nb", "n",
+            tree: Tree("t1", "root-en", "Rot nb", Tree("t2", "old-code", "Barn nb"))));
+
+        var result = Carry(before, after, other);
+
+        var root = Nested(Item(result.List, "a")!, "tree")!.AsObject();
+        Assert.Equal("Rot nb", (string?)root["fields"]!["label"]);
+        var child = root["fields"]!["children"]![0]!.AsObject();
+        Assert.Equal("Barn nb", (string?)child["fields"]!["label"]);
+        Assert.Equal("new-code", (string?)child["fields"]!["code"]);
+        var leaf = child["fields"]!["children"]!.AsArray().Single()!.AsObject();
+        Assert.Equal("leaf-code", (string?)leaf["fields"]!["code"]);
+        Assert.Null((string?)leaf["fields"]!["label"]);
+        Assert.Equal("t3", (string?)leaf["key"]);
+    }
+
+    [Fact]
+    public void A_single_plain_object_in_an_item_is_set_cleared_and_given_to_new_items_with_invariant_values_and_defaults()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n"));
+        var after = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v1", ["text"] = "Text en" }));
+        var other = List(FieldSet("a", "input", "A nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.True(result.Changed);
+        var detail = Nested(Item(result.List, "a")!, "detail")!.AsObject();
+        Assert.Equal("v1", (string?)detail["value"]);
+        Assert.Null((string?)detail["text"]);
+
+        // A missing counterpart stays missing when the write neither sets nor clears the object, as for a single component.
+        var changed = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v2", ["text"] = "Text en 2" }));
+        var missing = Carry(after, changed, other);
+        Assert.Null(Nested(Item(missing.List, "a")!, "detail"));
+
+        // Clearing follows, and lost texts in either language are reported.
+        var otherWithDetail = List(FieldSet("a", "input", "A nb", "n", detail: new JsonObject { ["value"] = "old", ["text"] = "Text nb" }));
+        var cleared = Carry(after, before, otherWithDetail);
+        Assert.True(cleared.Changed);
+        Assert.Null(Nested(Item(cleared.List, "a")!, "detail"));
+        Assert.True(cleared.OtherLostTexts);
+        Assert.True(cleared.WriterLostTexts);
+
+        // An existing object in both languages keeps each language's text; a new item gets the object with defaults for them.
+        var textEdit = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v1", ["text"] = "Text en edited" }));
+        var kept = Carry(after, textEdit, otherWithDetail);
+        Assert.False(kept.Changed);
+        var addedAfter = List(FieldSet("b", "input", "B en", "n", detail: new JsonObject { ["value"] = "v3", ["text"] = "Text b" }));
+        var added = Carry(before, addedAfter, other);
+        var addedDetail = Nested(Item(added.List, "b")!, "detail")!.AsObject();
+        Assert.Equal("v3", (string?)addedDetail["value"]);
+        Assert.Null((string?)addedDetail["text"]);
+    }
+
+    [Fact]
+    public void A_single_component_in_an_item_pairs_by_type_and_carries_invariant_fields_only_on_the_same_type()
+    {
+        var before = List(FieldSet("a", "input", "A", "n", extra: Extra("e1", "old-code", "Text en")));
+        var after = List(FieldSet("a", "input", "A", "n", extra: Extra("e1", "new-code", "Text en, edited")));
+        var other = List(FieldSet("a", "input", "A nb", "n", extra: Extra("nb-key", "old-code", "Tekst nb")));
+
+        var carried = Carry(before, after, other);
+        var carriedExtra = Nested(Item(carried.List, "a")!, "extra")!.AsObject();
+        Assert.Equal("Tekst nb", (string?)carriedExtra["fields"]!["title"]);
+        Assert.Equal("new-code", (string?)carriedExtra["fields"]!["code"]);
+        // A single component's key follows the writer's; the language keeps its own texts.
+        Assert.Equal("e1", (string?)carriedExtra["key"]);
+        Assert.False(carried.OtherLostTexts);
+
+        // Changing its type gives the other language the new type with invariant values and defaults, and reports the old text.
+        var changedType = List(FieldSet("a", "input", "A", "n", extra: Extra("e1", "new-code", "Text en")));
+        changedType[0]!["fields"]!["extra"] = new JsonObject
+        {
+            ["key"] = "e1",
+            ["type"] = "option",
+            ["fields"] = new JsonObject { ["value"] = "inv", ["text"] = "en text" },
+        };
+        var replaced = Carry(before, changedType, other);
+        var replacedExtra = Nested(Item(replaced.List, "a")!, "extra")!.AsObject();
+        Assert.Equal("option", (string?)replacedExtra["type"]);
+        Assert.Equal("inv", (string?)replacedExtra["fields"]!["value"]);
+        Assert.Null((string?)replacedExtra["fields"]!["text"]);
+        Assert.True(replaced.OtherLostTexts);
+        Assert.True(replaced.WriterLostTexts);
+
+        // Setting it where the other language had none, and clearing it.
+        var none = List(FieldSet("a", "input", "A", "n"));
+        var set = Carry(none, after, none);
+        var setExtra = Nested(Item(set.List, "a")!, "extra")!.AsObject();
+        Assert.Equal("extra", (string?)setExtra["type"]);
+        Assert.Equal("new-code", (string?)setExtra["fields"]!["code"]);
+        Assert.Null((string?)setExtra["fields"]!["title"]);
+        var cleared = Carry(before, none, other);
+        Assert.Null(Nested(Item(cleared.List, "a")!, "extra"));
+        Assert.True(cleared.OtherLostTexts);
+        Assert.True(cleared.WriterLostTexts);
+    }
+
+    [Fact]
+    public void A_component_type_used_in_a_matched_and_an_ordinary_list_is_matched_only_in_the_matched_one()
+    {
+        // The same input component type is allowed in the ordinary field, which is not a matched list.
+        var ordinary = Schema.FindType("form")!.FindField("ordinary")!;
+        Assert.False(ordinary.IsMatchedList(MatchedContext.Entry));
+        Assert.True(Inputs.IsMatchedList(MatchedContext.Entry));
+
+        var before = List(FieldSet("a", "input", "A", "n"));
+        var after = List(FieldSet("a", "input", "A en", "new-n"));
+        var other = List(FieldSet("a", "input", "A nb", "n"));
+        var result = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other);
+        Assert.Equal("new-n", (string?)Nested(Item(result.List, "a")!, "name"));
+        Assert.Equal("A nb", (string?)Nested(Item(result.List, "a")!, "label"));
+        // In the ordinary list, carry isn't applied; the texts and invariant values stay its own.
+        var ordinaryOther = List(FieldSet("a", "input", "A nb", "n"));
+        Assert.Equal("n", (string?)Nested(Item(ordinaryOther, "a")!, "name"));
+    }
+
+    [Fact]
+    public void Which_entry_a_shared_component_refers_to_is_the_same_in_every_language()
+    {
+        static JsonObject SharedItem(string key, string type, string reference) => new() { ["key"] = key, ["type"] = type, ["ref"] = reference };
+        var before = List(SharedItem("s1", "input", "11111111-1111-7111-8111-111111111111"));
+        var after = List(SharedItem("s1", "input", "22222222-2222-7222-8222-222222222222"), SharedItem("s2", "input", "33333333-3333-7333-8333-333333333333"));
+        var other = List(SharedItem("s1", "input", "11111111-1111-7111-8111-111111111111"));
+
+        var result = Carry(before, after, other);
+
+        Assert.Equal(["s1", "s2"], result.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("22222222-2222-7222-8222-222222222222", (string?)Item(result.List, "s1")!["ref"]);
+        Assert.Equal("33333333-3333-7333-8333-333333333333", (string?)Item(result.List, "s2")!["ref"]);
+        Assert.False(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void An_added_item_keeps_the_other_languages_texts_when_same_key_and_type_is_already_there()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n"));
+        var after = List(FieldSet("a", "input", "A en", "n"), FieldSet("b", "input", "B en", "new-b"));
+        var other = List(FieldSet("a", "input", "A nb", "n"), FieldSet("b", "input", "B nb", "old-b"));
+        var result = Carry(before, after, other);
+        var b = Item(result.List, "b")!;
+        Assert.Equal("B nb", (string?)FieldsOf(b)["label"]);
+        Assert.Equal("new-b", (string?)FieldsOf(b)["name"]);
+        Assert.False(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void Moving_a_nested_item_to_another_parent_keeps_its_texts_in_the_other_language()
+    {
+        var before = List(
+            FieldSet("a", "input", "A en", "n", options: new JsonArray(Option("o1", "v1", "Text en"))),
+            FieldSet("b", "input", "B en", "n"));
+        var after = List(
+            FieldSet("a", "input", "A en", "n"),
+            FieldSet("b", "input", "B en", "n", options: new JsonArray(Option("o1", "v2", "Text en moved"))));
+        var other = List(
+            FieldSet("a", "input", "A nb", "n", options: new JsonArray(Option("o1", "v1", "Text nb"))),
+            FieldSet("b", "input", "B nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.Empty(FieldsOf(Item(result.List, "a")!)["options"]!.AsArray());
+        var moved = Assert.Single(FieldsOf(Item(result.List, "b")!)["options"]!.AsArray())!;
+        Assert.Equal(("v2", "Text nb"), ((string?)moved["fields"]!["value"], (string?)moved["fields"]!["text"]));
+        Assert.False(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void A_shared_item_at_the_writer_replacing_an_embedded_one_counts_the_lost_texts()
+    {
+        var before = List(new JsonObject { ["key"] = "a", ["type"] = "input", ["ref"] = "ref-a" });
+        var after = List(new JsonObject { ["key"] = "a", ["type"] = "input", ["ref"] = "ref-a" });
+        var other = List(FieldSet("a", "input", "A nb", "n"));
+        var result = Carry(before, after, other);
+        Assert.True(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void SettleKeys_reuses_positional_keys_or_keeps_explicit_keys_and_warns_only_when_items_are_gone()
+    {
+        var old = new JsonArray(FieldSet("a", "input", "A", "n"), FieldSet("b", "input", "B", "n"));
+        var positional = new JsonArray(
+            new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "A", ["name"] = "n" } },
+            new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
+        var warnings = new List<WriteWarning>();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, positional, "/fields/inputs", warnings, new HashSet<string>());
+        Assert.Equal(["a", "b"], positional.Select(i => (string?)i!["key"]));
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+
+        var addition = new JsonArray(FieldSet("a", "input", "A", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "B", ["name"] = "n" } });
+        warnings.Clear();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, new JsonArray(FieldSet("a", "input", "A", "n")), addition, "/fields/inputs", warnings, new HashSet<string>());
+        Assert.Equal("a", (string?)addition[0]!["key"]);
+        Assert.Null(addition[1]!["key"]);
+        Assert.Empty(warnings);
+
+        var replaced = new JsonArray(FieldSet("x", "input", "X", "n"), new JsonObject { ["type"] = "input", ["fields"] = new JsonObject { ["label"] = "Y", ["name"] = "n" } });
+        warnings.Clear();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, replaced, "/fields/inputs", warnings, new HashSet<string>());
+        Assert.Equal("x", (string?)replaced[0]!["key"]);
+        Assert.Null(replaced[1]!["key"]);
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
+    public void SettleKeys_warns_about_a_gone_key_only_when_it_is_nowhere_in_the_field_after_the_write()
+    {
+        static JsonObject KeylessOption(string value, string text) => new()
+        {
+            ["type"] = "option",
+            ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+        };
+        var old = List(FieldSet("a", "input", "A", "n", options: List(Option("p", "v1", "P"), Option("q", "v2", "Q"))),
+            FieldSet("b", "input", "B", "n"));
+        var moved = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
+            FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"), Option("q", "v2", "Q moved"))));
+        var warnings = new List<WriteWarning>();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, moved, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+            rootField: Inputs, wholePrevious: old, wholeNext: () => moved);
+        Assert.DoesNotContain(warnings, w => w.Code == "matchedListKeys");
+
+        var partly = List(FieldSet("a", "input", "A", "n", options: List(KeylessOption("new", "New"))),
+            FieldSet("b", "input", "B", "n", options: List(Option("p", "v1", "P moved"))));
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, partly, "/fields/inputs", warnings, new HashSet<string> { "p", "q" },
+            rootField: Inputs, wholePrevious: old, wholeNext: () => partly);
+        Assert.Contains(warnings, w => w.Code == "matchedListKeys");
+    }
+
+    [Fact]
+    public void SettleKeys_reuses_nested_matched_keys_by_position_and_a_single_component_key_by_type()
+    {
+        var old = List(FieldSet("a", "input", "A", "n",
+            options: List(Option("o1", "v1", "One"), Option("o2", "v2", "Two")),
+            choices: List(Choice("c1", "cv1", "C1")),
+            extra: Extra("e1", "Note", "code")));
+        var next = List(new JsonObject
+        {
+            ["key"] = "a",
+            ["type"] = "input",
+            ["fields"] = new JsonObject
+            {
+                ["label"] = "A",
+                ["name"] = "n",
+                ["options"] = new JsonArray(
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v1", ["text"] = "One" } },
+                    new JsonObject { ["type"] = "option", ["fields"] = new JsonObject { ["value"] = "v2", ["text"] = "Two" } }),
+                ["choices"] = new JsonArray(new JsonObject { ["fields"] = new JsonObject { ["value"] = "cv1", ["text"] = "C1" } }),
+                ["detail"] = null,
+                ["extra"] = new JsonObject { ["type"] = "extra", ["fields"] = new JsonObject { ["code"] = "code", ["title"] = "Note" } },
+                ["fixed"] = new JsonArray(),
+                ["tree"] = null,
+            },
+        });
+        var warnings = new List<WriteWarning>();
+        MatchedLists.SettleKeys(Schema, Inputs, MatchedContext.Entry, old, next, "/fields/inputs", warnings, new HashSet<string>());
+        var fields = next[0]!["fields"]!;
+        Assert.Equal(["o1", "o2"], fields["options"]!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.Equal("c1", (string?)fields["choices"]![0]!["key"]);
+        Assert.Equal("e1", (string?)fields["extra"]!["key"]);
+        Assert.Equal(2, warnings.Count(w => w.Code == "matchedListKeys"));
+    }
+
+    [Fact]
+    public void The_steps_grow_linearly_with_the_lists_size()
+    {
+        static JsonArray Items(int count, string prefix) => new([.. Enumerable.Range(0, count).Select(i => (JsonNode)FieldSet($"k{i}", "input", $"{prefix} {i}", $"n{i}"))]);
+        long Steps(int count)
+        {
+            var before = Items(count, "en");
+            var after = Items(count, "en"); // same keys, only invariant values of a few change
+            var other = Items(count, "nb");
+            for (var i = 0; i < count; i += 3)
+            {
+                after[i]!["fields"]!["name"] = "changed";
+                after[i]!["fields"]!["label"] = "edited in en";
+            }
+            long steps = 0;
+            var result = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, before, after, other, () => steps++);
+            Assert.True(result.Changed);
+            return steps;
+        }
+
+        var small = Steps(2_000);
+        var large = Steps(4_000);
+        Assert.True(small > 2_000, $"only {small} steps for 2,000 items");
+        Assert.True(large < small * 3, $"{small} steps for 2,000 items and {large} for 4,000: not linear");
+    }
+}

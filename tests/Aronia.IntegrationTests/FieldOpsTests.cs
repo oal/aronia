@@ -70,6 +70,40 @@ public sealed class FieldOpsTests
     }
 
     [Fact]
+    public async Task An_insert_op_into_free_form_json_adds_no_key()
+    {
+        await using var host = await Hosts.StartAsync();
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en",
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "json-ops", ["heading"] = "JSON ops", ["publishedOn"] = "2027-03-01",
+                ["extra"] = new JsonArray(new JsonObject { ["b"] = 1 }),
+            },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        var body = new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "extra", ["value"] = new JsonObject { ["a"] = 2 } }),
+        };
+        foreach (var dry in new[] { true, false })
+        {
+            var path = $"entries/{id}" + (dry ? "?dryRun=true" : "");
+            var result = (await host.Authoring.PatchJson(path, (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+            var extra = result["entry"]!["fields"]!["extra"]!.AsArray();
+            Assert.Equal(2, extra.Count);
+            Assert.Equal(1, (int?)extra[0]!["b"]);
+            var inserted = extra[1]!.AsObject();
+            Assert.Equal(2, (int?)inserted["a"]);
+            Assert.False(inserted.ContainsKey("key"));
+        }
+        var stored = (await host.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.False(stored["fields"]!["extra"]![1]!.AsObject().ContainsKey("key"));
+    }
+
+    [Fact]
     public async Task Ops_and_sets_inside_a_single_component_address_its_fields_by_path()
     {
         // The sample's article has one fact box (a single component) holding a list of facts and a source object.

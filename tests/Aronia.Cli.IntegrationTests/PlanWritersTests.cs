@@ -475,12 +475,15 @@ public sealed class PlanWritersTests
             "  - create: author\n    key: one\n    fields: { name: One, bio: Hei }\n"
             + "  - set: { $key: one }\n    visibility: [members]\n"));
         (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
         (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
         var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
         var set = steps.Single(s => s["set"] is not null);
         Assert.False(set.ContainsKey("fields"), set.ToJsonString());
         var create = steps.Single(s => s["create"] is not null);
-        Assert.Equal("[\"members\"]", create["visibility"]!.ToJsonString());
+        Assert.False(create.ContainsKey("visibility"), create.ToJsonString());
+        Assert.Equal("[\"members\"]", set["visibility"]!.ToJsonString());
         (await cli.RunAsync("apply", plan)).Ok();
         Assert.Equal("[\"members\"]", (await cli.RunAsync("get", Id("one"), "--full")).Ok().Data!["sys"]!["visibility"]!.ToJsonString());
     }
