@@ -179,6 +179,8 @@ internal sealed class PlanWriters
                 continue;
             }
             var last = writes[^1];
+            // A whole key that is a computed value's is no field: writing a field under it would be ignored by the host.
+            var wholeKey = ComputedKeys(_type.Key)?.Contains(last.Key.Head) == true ? field.Key : last.Key.Head;
             if (last.Key.Whole)
             {
                 var mapped = mapper.MapField(hostValue, last.Value, true, field, $"{owner}.{last.Writer.Name}.{last.Key.RawKey}", LocaleOf(last.Writer.StepLocale));
@@ -187,19 +189,19 @@ internal sealed class PlanWriters
                 {
                     RemovePaths(writer, field, fieldLocale);
                 }
-                RemoveWhole(last.Writer, field, fieldLocale, last.Key.RawKey);
-                last.Writer.Target[last.Key.RawKey] = mapped;
+                RemoveWhole(last.Writer, field, fieldLocale, wholeKey);
+                last.Writer.Target[wholeKey] = mapped;
             }
             else
             {
                 var lastWhole = writes.LastOrDefault(w => w.Key.Whole);
-                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{last.Key.Head}", LocaleOf(last.Writer.StepLocale));
+                var mapped = mapper.MapField(hostValue, lastWhole?.Value, lastWhole is not null, field, $"{owner}.{last.Writer.Name}.{wholeKey}", LocaleOf(last.Writer.StepLocale));
                 foreach (var writer in writers)
                 {
                     RemovePaths(writer, field, fieldLocale);
                 }
-                RemoveWhole(last.Writer, field, fieldLocale, last.Key.Head);
-                last.Writer.Target[last.Key.Head] = mapped;
+                RemoveWhole(last.Writer, field, fieldLocale, wholeKey);
+                last.Writer.Target[wholeKey] = mapped;
             }
             changed = true;
         }

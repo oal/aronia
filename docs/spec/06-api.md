@@ -773,7 +773,7 @@ the first one's id and number at the top for single-part entries, the locales th
   run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
   its type and id only.
 - *As built (issue 808)*: `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset`
-  values set a field (the same field after renamed keys, and for a localized field only in the same locale with the
+  values set a field (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same locale with the
   default filled in; compared after `$key` is resolved) and a later value overrides it with a different value, naming
   the fields and the paths of the overridden value and the last one that sets that field and saying that the last one
   counts; a field one value leaves out is no conflict, and the `blob` field and file names never warn. The type is the
