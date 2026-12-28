@@ -405,6 +405,9 @@ internal sealed partial class SqliteContentStore
             RETURNING {ReviewSelect}
             """, MapReview, ct, [Sql.Time(at), .. more]).ConfigureAwait(false);
 
+    public async ValueTask<bool> HasEntriesAsync(CancellationToken ct) =>
+        (await ListAsync("SELECT EXISTS (SELECT 1 FROM entries)", r => r.GetBoolean(0), ct).ConfigureAwait(false))[0];
+
     public async ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken ct)
     {
         if (lockForReset)

@@ -35,7 +35,7 @@ public sealed class DevCommandTests
         var context = cli.CreateContext(stdout, stderr);
 
         var applied = await DevCommand.SeedAsync(context, CliOutput.Log(context), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
-            TestContext.Current.CancellationToken);
+            noSeed: false, TestContext.Current.CancellationToken);
 
         Assert.False(applied);
         Assert.Contains("Seed: plan.yaml failed: ", stderr.ToString(), StringComparison.Ordinal);
@@ -56,7 +56,8 @@ public sealed class DevCommandTests
         var log = CliOutput.Log(context);
         var plan = Repo.PathOf("samples", "seed", "plan.yaml");
 
-        Assert.True(await DevCommand.SeedAsync(context, log, "http://localhost", AroniaTestHost.DevelopmentToken, plan, TestContext.Current.CancellationToken));
+        Assert.True(await DevCommand.SeedAsync(context, log, "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            noSeed: false, TestContext.Current.CancellationToken));
         Assert.Contains("Seed: ", stderr.ToString(), StringComparison.Ordinal);
         Assert.Contains(" applied ", stderr.ToString(), StringComparison.Ordinal);
 
@@ -72,22 +73,109 @@ public sealed class DevCommandTests
         using var secondErr = new StringWriter();
         var secondContext = cli.CreateContext(secondOut, secondErr);
         Assert.False(await DevCommand.SeedAsync(secondContext, CliOutput.Log(secondContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
-            TestContext.Current.CancellationToken));
+            noSeed: false, TestContext.Current.CancellationToken));
         Assert.Contains("Seed: skipped", secondErr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("aronia seed", secondErr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("the database has entries", secondErr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("apply the seed plan with aronia seed", secondErr.ToString(), StringComparison.Ordinal);
         var resolved = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
         Assert.Equal("Edited locally", (string?)resolved["entry"]!["fields"]!["heading"]);
         Assert.Equal("", secondOut.ToString());
+    }
 
-        // After a reset the database is empty again, so the seed applies as on a first start.
+    [Fact]
+    public async Task Dev_no_seed_leaves_an_empty_database_empty()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+
+        var applied = await DevCommand.SeedAsync(context, CliOutput.Log(context), "http://localhost", AroniaTestHost.DevelopmentToken,
+            Repo.PathOf("samples", "seed", "plan.yaml"), noSeed: true, TestContext.Current.CancellationToken);
+
+        Assert.False(applied);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal("", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Dev_seeds_again_after_reset()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var plan = Repo.PathOf("samples", "seed", "plan.yaml");
+        using var firstOut = new StringWriter();
+        using var firstErr = new StringWriter();
+        var firstContext = cli.CreateContext(firstOut, firstErr);
+        Assert.True(await DevCommand.SeedAsync(firstContext, CliOutput.Log(firstContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            noSeed: false, TestContext.Current.CancellationToken));
+
+        // A reset empties the database, so the next start seeds it as on a first start.
         await host.ExecuteAsync(new Operations.ResetContent());
-        using var thirdOut = new StringWriter();
-        using var thirdErr = new StringWriter();
-        var thirdContext = cli.CreateContext(thirdOut, thirdErr);
-        Assert.True(await DevCommand.SeedAsync(thirdContext, CliOutput.Log(thirdContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
-            TestContext.Current.CancellationToken));
+        using var secondOut = new StringWriter();
+        using var secondErr = new StringWriter();
+        var secondContext = cli.CreateContext(secondOut, secondErr);
+        Assert.True(await DevCommand.SeedAsync(secondContext, CliOutput.Log(secondContext), "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            noSeed: false, TestContext.Current.CancellationToken));
         var seeded = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
         Assert.Equal("Halvard Outdoor", (string?)seeded["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Dev_says_nothing_was_seeded_when_the_host_is_older_than_the_cli()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = HostFailures.WithoutOperation("system.hasEntries");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+
+        var applied = await DevCommand.SeedAsync(context, CliOutput.Log(context), "http://localhost", AroniaTestHost.DevelopmentToken,
+            Repo.PathOf("samples", "seed", "plan.yaml"), noSeed: false, TestContext.Current.CancellationToken);
+
+        Assert.False(applied);
+        var error = stderr.ToString();
+        Assert.Contains("nothing was seeded", error, StringComparison.Ordinal);
+        Assert.Contains("host is older than the CLI", error, StringComparison.Ordinal);
+        Assert.Contains("Update the host's packages", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("fix the plan", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("run aronia seed", error, StringComparison.Ordinal);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+        Assert.Equal("", stdout.ToString());
+    }
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("unreachable")]
+    public async Task Dev_says_nothing_was_seeded_when_the_question_fails(string failure)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = failure == "refused"
+            ? HostFailures.Refusing("/system/has-entries", HttpStatusCode.Forbidden, "refused", "missingPermission", "The actor may not ask whether the database has entries.")
+            : HostFailures.Unreachable("/system/has-entries");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+
+        var applied = await DevCommand.SeedAsync(context, CliOutput.Log(context), "http://localhost", AroniaTestHost.DevelopmentToken,
+            Repo.PathOf("samples", "seed", "plan.yaml"), noSeed: false, TestContext.Current.CancellationToken);
+
+        Assert.False(applied);
+        var error = stderr.ToString();
+        Assert.Contains("nothing was seeded", error, StringComparison.Ordinal);
+        Assert.Contains(failure == "refused" ? "may not ask whether the database has entries" : "The host didn't answer.", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("fix the plan", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("aronia seed", error, StringComparison.Ordinal);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+        Assert.Equal("", stdout.ToString());
     }
 
     [Fact]

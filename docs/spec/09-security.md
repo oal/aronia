@@ -695,6 +695,8 @@ limits narrow the role it gives:
   a page out of it.
 - **No escalation.** Giving a grant needs `roles.manage`, every permission the role grants, and a grant of your own
   that covers those permissions with limits no narrower than the new grant's.
+- **Whether the database has any entry** (`system.hasEntries`) is told to whoever has `content:write`, whatever site
+  limits apply, because seeding depends on it.
 - **One check.** The executor's policy decides limits, from one function over the entry's place in the layer; every
   authoring path that writes or decides goes through it (the research's advisories were endpoints that checked the
   section and not the page). `access.mine` reports the limits in the shape it already has. The property suite runs
@@ -763,9 +765,7 @@ As built (M21-A):
   limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
-  sites the actor may read. `system.entryCount` counts every entry whatever the actor may read: deleted, drafted, in a
-  changeset or on any site. Seeding therefore decides from the database; the operation needs `content:write`.
-  `sites.list` lists only those too, with their origins, aliases and preview addresses (`limited: true` says
+  sites the actor may read. `sites.list` lists only those too, with their origins, aliases and preview addresses (`limited: true` says
   the host serves others), and what names the sites one can choose from (a hint, a problem, an MCP tool) names only those. Two things still name every site's
   id: the content model (`schema.get`), whose types say where they are allowed, and a changeset's entries, below. And the admin's page
   lists every site's origin in its Content-Security-Policy, which is made before anyone signs in: an address isn't a secret this limit keeps. A changeset holding entries of several sites names those of a site the actor doesn't read by id and

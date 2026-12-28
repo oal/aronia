@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:18d838317eeb9d38121aa77ac398b8df8e2a1c482d0790112ae4fcd074908001"
+    "x-aronia-catalog-hash": "sha256:b44f427ab4f42094cea227accf4b4b366e60ebf0187e156c640793049dd13aa3"
   },
   "servers": [
     {
@@ -10739,10 +10739,10 @@
         ]
       }
     },
-    "/system/entry-count": {
+    "/system/has-entries": {
       "get": {
-        "operationId": "system.entryCount",
-        "summary": "Whether the database is empty: how many entries it holds, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included), and empty when there are none. aronia dev and aronia seed --if-empty read it to seed only an empty database.",
+        "operationId": "system.hasEntries",
+        "summary": "Whether the database has any entry, whatever the caller's rights (deleted entries, drafts, entries only in a changeset and entries of other sites included). aronia dev and aronia seed --if-empty read it to seed only an empty database.",
         "tags": [
           "system"
         ],
@@ -10753,7 +10753,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SystemEntryCountResult"
+                  "$ref": "#/components/schemas/SystemHasEntriesResult"
                 }
               }
             }
@@ -10782,7 +10782,7 @@
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
-            "summary": "Count the database's entries",
+            "summary": "Whether the database has entries",
             "value": {}
           }
         ]
@@ -46555,23 +46555,19 @@
           "configured"
         ]
       },
-      "SystemEntryCountInput": {
+      "SystemHasEntriesInput": {
         "type": "object",
         "additionalProperties": false
       },
-      "SystemEntryCountResult": {
+      "SystemHasEntriesResult": {
         "type": "object",
         "properties": {
-          "entries": {
-            "type": "integer"
-          },
-          "empty": {
+          "hasEntries": {
             "type": "boolean"
           }
         },
         "required": [
-          "entries",
-          "empty"
+          "hasEntries"
         ]
       },
       "SystemResetInput": {

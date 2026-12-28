@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -82,9 +83,9 @@ public sealed class PlanCommandTests
         await host.PublishAsync(rootId);
 
         var skipped = (await cli.RunAsync("seed", "--if-empty", "--json")).Ok();
-        Assert.True((bool)skipped.Data!["skipped"]!);
-        Assert.Equal("notEmpty", (string?)skipped.Data!["reason"]);
-        Assert.True((long?)skipped.Data!["entries"] > 1);
+        Assert.False((bool)skipped.Data!["seeded"]!);
+        Assert.Equal("hasEntries", (string?)skipped.Data!["reason"]);
+        Assert.Equal(["reason", "seeded"], skipped.Data!.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
         Assert.Equal("Edited locally", await HeadingAsync());
 
         // On a terminal the skip names the command that applies the plan, in this invocation's name.
@@ -113,8 +114,58 @@ public sealed class PlanCommandTests
         await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(author) });
 
         var skipped = (await cli.RunAsync("seed", "--if-empty", "--json")).Ok();
-        Assert.True((bool)skipped.Data!["skipped"]!);
-        Assert.Equal(1L, (long?)skipped.Data!["entries"]);
+        Assert.False((bool)skipped.Data!["seeded"]!);
+        Assert.Equal("hasEntries", (string?)skipped.Data!["reason"]);
+        Assert.Equal(["reason", "seeded"], skipped.Data!.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("older")]
+    [InlineData("unreachable")]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_question_itself_fails(string failure)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = failure == "older"
+            ? HostFailures.WithoutOperation("system.hasEntries")
+            : HostFailures.Unreachable("/system/has-entries");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.NotEqual(0, refused.Exit);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_caller_cannot_ask()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = HostFailures.Refusing("/system/has-entries", HttpStatusCode.Forbidden, "refused", "missingPermission",
+            "The actor may not ask whether the database has entries.");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.Equal(3, refused.Exit);
+        Assert.Contains("may not ask whether the database has entries", (string?)refused.Problem["message"], StringComparison.Ordinal);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_answer_is_malformed()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = HostFailures.Answering("/system/has-entries", """{ "entries": 0, "empty": true }""");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Equal("badResponse", (string?)refused.Problem["reason"]);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
     }
 
     [Fact]

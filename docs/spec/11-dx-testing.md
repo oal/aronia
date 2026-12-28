@@ -240,12 +240,12 @@ Then the loop is:
   manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
 - **The seed is idempotent and applied only to an empty database.** `aronia dev` and the AppHost apply it when the
   database has no entries. Deleted entries, drafts, entries in a changeset and entries of another site count;
-  `system.entryCount` counts them whatever the caller may read. Users, sites and the schema are not entries. A start that
+  `system.hasEntries` answers for them whatever the caller may read. Users, sites and the schema are not entries. A start that
   skips the seed says so and names the command that applies it (`aronia seed`). `aronia seed --if-empty` makes the
-  same check: it skips with `skipped: true` in JSON and exit code 0; `aronia seed` without it applies the plan again
+  same check: it skips with `{ "seeded": false, "reason": "hasEntries" }` in JSON and exit code 0; `aronia seed` without it applies the plan again
   and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later starts
-  skip it, and the failure message says to fix the plan and run `aronia seed`. `aronia reset` drops
-  and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
+  skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it. `aronia reset` drops
+  and reseeds the database, and is refused unless the environment is `development` or `test`. `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
   nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
   tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
@@ -282,8 +282,7 @@ Then the loop is:
   the reset environment gets `conflict`/`syncSourceChanged` from its next `sync pull` (nothing starts over by itself:
   pulling from the start would keep there what the source deleted): reset it too and pull again, or pull with
   `--reset` to keep what it has. A push from the reset environment reads its own feed from the target's cursor, so
-  it is refused (`badCursor`) until it is sent with `--reset`. Aspire and the template apply the seed on a host's
-  first start, when the database is empty; later `aronia seed` applies it again.
+  it is refused (`badCursor`) until it is sent with `--reset`.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):
@@ -295,8 +294,7 @@ As built (M6-B):
   Aspire generates is kept in the AppHost's user secrets, so the volume keeps working), its database
   (`ConnectionStrings:aronia`), the host with a generated development token (`Aronia:Authoring:DevelopmentToken`),
   asset URLs on its own endpoint (`Aronia:Media:BaseUrl`), on the port of `aronia.json`'s local environment, and
-  readiness from `/health/ready`; then `dotnet tool restore`, `aronia seed --if-empty` once the host is ready (only an
-  empty database is seeded; `aronia seed` applies the plan again when asked) and `aronia codegen --watch`. `AroniaResourceOptions.Cli` runs the seed and
+  readiness from `/health/ready`; then `dotnet tool restore`, `aronia seed --if-empty` once the host is ready and `aronia codegen --watch`. `AroniaResourceOptions.Cli` runs the seed and
   codegen with another CLI instead of the local tool (an executable path, relative to the project root: a CLI built
   from source), and `AroniaResources.WebPort` is `aronia.json`'s `dev.webPort`. `WithAronia` gives the front end `ARONIA_URL` and `ARONIA_REVALIDATE_SECRET` (and
   `ARONIA_READ_TOKEN` when a read-token parameter is passed, and `ASTRO_TELEMETRY_DISABLED=1`, as `aronia dev` does), waits for the host, and configures the host's revalidate
@@ -314,8 +312,7 @@ As built (M6-B):
   listen_addresses=127.0.0.1`, because rootless Podman's published ports stall results of about 8 to 32 KB for a
   delayed-ACK interval, about 40 ms a read; `ARONIA_DEV_HOST_NETWORK=0` or `1` decides instead), the host under `dotnet watch` at the `local` environment's URL with a development
   token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of
-  the host's own pages), the seed once it is ready when the database has no entries (else it says it skipped and names
-  `aronia seed`; `--no-seed` leaves an empty database empty), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
+  the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
   address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
   front end) wired as Aspire does.
@@ -351,7 +348,7 @@ As built (M6-B):
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the
-    plan can be fixed and `aronia seed` run; the plan's warnings are printed too.
+    plan can be fixed and applied with `aronia seed`; the plan's warnings are printed too.
   - It keeps the repository's skill (`.claude/skills/aronia` beside `aronia.json`, when there is one) in step with the
     host: at start and whenever the host's catalog or schema hash changes (a model change rebuilds and restarts it), a
     stale, unedited skill is rewritten, and an edited one is kept with doctor's warning and the command that would

@@ -381,10 +381,7 @@ internal static class DevCommand
             StartHost();
             await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
 
-            if (!noSeed && File.Exists(config.SeedPlan))
-            {
-                await SeedAsync(context, log, baseUrl, token, config.SeedPlan, stop.Token).ConfigureAwait(false);
-            }
+            await SeedAsync(context, log, baseUrl, token, config.SeedPlan, noSeed, stop.Token).ConfigureAwait(false);
 
             // Codegen runs only for a project with a front end to generate for (codegen.output in aronia.json).
             var codegen = config.ManifestPath is not null && config.CodegenOutput is not null
@@ -925,22 +922,45 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Applies the seed plan on an empty database and skips a nonempty one, which keeps its content; returns whether
-    /// the plan was applied. A plan that fails is printed and aronia dev goes on (the host and front end keep running),
-    /// so the plan can be fixed and applied with <c>aronia seed</c>.
+    /// Applies the seed plan on an empty database, according to <paramref name="noSeed"/> and whether the database has
+    /// any entry, which it reads through <c>system.hasEntries</c>. Returns whether the plan was applied. A failure of
+    /// that check says nothing was seeded and never suggests running <c>aronia seed</c>, which could overwrite content.
+    /// A plan that fails is printed and aronia dev goes on (the host and front end keep running), so the plan can be
+    /// fixed and applied with <c>aronia seed</c>.
     /// </summary>
-    internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, CancellationToken cancellationToken)
+    internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, bool noSeed, CancellationToken cancellationToken)
     {
+        if (noSeed || !File.Exists(seedPlan))
+        {
+            return false;
+        }
+        var connection = Connection.Open(context, log, baseUrl, agent: false);
+        connection.Client.Token = token;
+        bool hasEntries;
         try
         {
-            var connection = Connection.Open(context, log, baseUrl, agent: false);
-            connection.Client.Token = token;
-            var (entries, empty) = await PlanCommands.EntryCountAsync(connection, cancellationToken).ConfigureAwait(false);
-            if (!empty)
+            hasEntries = await PlanCommands.HasEntriesAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is CliProblemException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
+            var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
+            if (e is CliProblemException { Problem: { Code: "not_found", Reason: "operation" } })
             {
-                log.Note($"Seed: skipped, the database has {entries} {(entries == 1 ? "entry" : "entries")}; apply the seed plan with {Invocation.Prefix} seed.");
-                return false;
+                log.Note($"Seed: nothing was seeded: the host is older than the CLI, so it can't say whether the database is empty. Update the host's packages to {CliOutput.Version}, then start again.");
             }
+            else
+            {
+                log.Note($"Seed: nothing was seeded: couldn't check whether the database is empty: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
+            }
+            return false;
+        }
+        if (hasEntries)
+        {
+            log.Note($"Seed: skipped: the database has entries; apply the seed plan with {Invocation.Prefix} seed.");
+            return false;
+        }
+        try
+        {
             var plan = PlanFile.Read(context, seedPlan);
             await PlanAssets.UploadAsync(connection, plan, cancellationToken).ConfigureAwait(false);
             var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan },
