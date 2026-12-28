@@ -51,6 +51,39 @@ public sealed class ComputedRuleAnalyzerTests
     public async Task Warns_of_a_rule_the_value_doesnt_have(string members, params string[] expected) =>
         Assert.Equal(expected, await RunAsync(members));
 
+    [Fact]
+    public async Task A_fields_rule_is_read_from_the_most_derived_declaration_with_an_overrides_inherited_attributes()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using System;
+            using Aronia;
+            [assembly: VisibilityGroup("members")]
+            namespace Shop;
+            public sealed partial class ShopModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record BasePerson
+            {
+                [Visibility("members")] public virtual string? Phone { get; init; }
+                [Visibility("members")] public string? Secret { get; init; }
+            }
+            [Entry("person")] public sealed partial record Person : BasePerson, IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public override string? Phone { get; init; }
+                public new string? Secret { get; init; }
+                [Computed] public string? PhoneLine => Phone;
+                [Computed] public string? SecretLine => Secret;
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var found = await run.Output.WithAnalyzers([new ComputedRuleAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        var diagnostic = Assert.Single(found);
+        Assert.Equal("ARN0041", diagnostic.Id);
+        Assert.Contains("'PhoneLine'", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("'Phone'", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("[Computed, PersonalData] public string? Line => Email;")]
     [InlineData("[Computed, Visibility(Visibility.Nobody), PersonalData] public partial string? Line { get; } private string? ComputeLine() => Email + Phone;")]

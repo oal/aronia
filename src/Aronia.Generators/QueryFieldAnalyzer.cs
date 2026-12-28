@@ -169,13 +169,13 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         }
         if (sorting)
         {
-            if (!Has(property, "Aronia.SortableAttribute"))
+            if (!ModelParser.HasAttribute(property, "Aronia.SortableAttribute"))
             {
                 return $"it isn't [Sortable] on {type.Name}; mark the field [Sortable]";
             }
             return KindOf(property.Type) == "decimal" ? "a decimal field can't be sorted on" : null;
         }
-        if (!Has(property, "Aronia.FilterableAttribute"))
+        if (!ModelParser.HasAttribute(property, "Aronia.FilterableAttribute"))
         {
             return $"it isn't [Filterable] on {type.Name}; mark the field [Filterable]";
         }
@@ -263,13 +263,11 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             (ModelParser.MapScalar(list.TypeArguments[0]) is not null || list.TypeArguments[0].TypeKind == TypeKind.Enum) ? "list" : "object";
     }
 
-    /// <summary>A field's property by name, as the model reads fields: a base type's declaration first, so its attributes count.</summary>
+    /// <summary>A field's property by name, as the model reads fields: the most derived declaration, with an override's inherited attributes.</summary>
     private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name) =>
         ModelParser.FieldProperties(type).FirstOrDefault(p => p.Name == name);
 
     private static string Key(string name) => ModelParser.CamelCase(name);
-
-    private static bool Has(ISymbol symbol, string attribute) => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
 
     private static bool HasAllowedIn(INamedTypeSymbol type, ISet<INamedTypeSymbol> modelAllowedTypes) =>
         modelAllowedTypes.Contains(type.OriginalDefinition)

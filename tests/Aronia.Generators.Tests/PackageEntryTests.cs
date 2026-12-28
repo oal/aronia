@@ -340,11 +340,14 @@ public sealed class PackageEntryTests
             public abstract record FormBase
             {
                 public virtual bool On { get; init; } = false;
-                [Computed] public virtual bool Flag => false;
+            }
+            public abstract record FormComputedBase : FormBase
+            {
+                [Computed] public virtual bool Owned => false;
                 [Computed] public abstract bool More { get; }
             }
             [Entry("formEntry")]
-            public sealed record FormEntry : FormBase, IEntry
+            public sealed record FormEntry : FormComputedBase, IEntry
             {
                 [Title] public string Name { get; init; } = "";
                 [Computed] public override bool More => false;
@@ -355,26 +358,30 @@ public sealed class PackageEntryTests
             public sealed partial record SiteInterface : FormBase, IComponent, IOtherForm
             {
                 bool IOtherForm.On => true;
-                public override bool More => true;
             }
             [Component("siteToString")]
             public sealed partial record SiteToString : FormBase, IComponent
             {
                 public override string ToString() => "x";
-                public override bool More => true;
             }
             [Component("siteStatic")]
-            public sealed partial record SiteStatic : FormBase, IComponent
+            public sealed partial record SiteStatic : IComponent
             {
                 public static new bool Flag => true;
-                public override bool More => true;
             }
             [Entry("siteComputed")]
-            public sealed record SiteComputed : FormBase, IEntry
+            public sealed record SiteComputed : FormComputedBase, IEntry
             {
                 [Title] public string Name { get; init; } = "";
-                [Computed] public override bool Flag => true;
+                [Computed] public override bool Owned => true;
                 [Computed] public override bool More => true;
+            }
+            [Entry("siteInherits")]
+            public sealed record SiteInherits : FormComputedBase, IEntry
+            {
+                [Title] public string Name { get; init; } = "";
+                public override bool Owned => true;
+                public override bool More => true;
             }
             """);
         foreach (var name in PackageNames)

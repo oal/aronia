@@ -510,7 +510,7 @@ internal static class ModelParser
 
         // Computed properties: get-only, evaluated from the fields when the entry is published.
         var computed = new List<FieldModel>();
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+        foreach (var property in DerivedProperties(type).Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
         {
             if (property.SetMethod is not null || property.DeclaredAccessibility != Accessibility.Public)
             {
@@ -608,7 +608,9 @@ internal static class ModelParser
         // [Title] only names a field: on anything else (a computed or get-only property) it would do nothing.
         // (A field property the parser refused has its own diagnostic already.)
         var fieldNames = new HashSet<string>(FieldProperties(type).Select(p => p.Name), StringComparer.Ordinal);
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fieldNames.Contains(p.Name)))
+        var checkedTitles = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var property in DerivedProperties(type).Concat(type.GetMembers().OfType<IPropertySymbol>())
+            .Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fieldNames.Contains(p.Name) && checkedTitles.Add(p)))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), HasAttribute(property, "Aronia.ComputedAttribute")
                 ? $"[Title] is on '{property.Name}', a computed property: the title is a text field's value (without [Title], the first text field with one)"
@@ -850,7 +852,7 @@ internal static class ModelParser
     /// <summary>Reads <c>Aronia.DisplayAttribute</c> from a symbol (an empty text is reported and left out).</summary>
     private static DisplayInfo? ReadDisplay(ISymbol symbol, string owner, List<DiagnosticInfo> diagnostics)
     {
-        var attribute = symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.DisplayAttribute");
+        var attribute = EffectiveAttributes(symbol).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.DisplayAttribute");
         if (attribute is null)
         {
             return null;
@@ -894,7 +896,7 @@ internal static class ModelParser
 
     /// <summary>The editor attributes on a property that aren't <c>[Display]</c>, by name, for diagnostics.</summary>
     private static IEnumerable<string> EditorHints(IPropertySymbol property) =>
-        property.GetAttributes()
+        EffectiveAttributes(property)
             .Select(a => a.AttributeClass?.ToDisplayString())
             .Where(n => n is "Aronia.HiddenAttribute" or "Aronia.ReadOnlyAttribute" or "Aronia.MultiLineAttribute" or "Aronia.FormatAttribute")
             .Select(n => n!.Substring("Aronia.".Length, n.Length - "Aronia.".Length - "Attribute".Length));
@@ -1449,8 +1451,7 @@ internal static class ModelParser
                         Add(reachable);
                     }
                 }
-                foreach (var property in type.GetMembers().OfType<IPropertySymbol>()
-                    .Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+                foreach (var property in DerivedProperties(type).Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
                 {
                     foreach (var reachable in PackageReachableTypes(property.Type, assembly))
                     {
@@ -1928,6 +1929,7 @@ internal static class ModelParser
 
     private static bool IsFieldProperty(IPropertySymbol property) =>
         !property.IsStatic && !property.IsIndexer && property.Name != "EqualityContract" &&
+        property.ExplicitInterfaceImplementations.Length == 0 &&
         property.DeclaredAccessibility == Accessibility.Public &&
         property.GetMethod is not null && property.SetMethod is not null &&
         property.SetMethod.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal &&
@@ -2248,7 +2250,7 @@ internal static class ModelParser
                 }
                 var listKey = CamelCase(property.Name);
                 var (listLocalized, listMatchedInvariant, listInvariantDeclared) = ReadLocalization(property, context, location, diagnostics);
-                int? listMax = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.MaxItemsAttribute")?.ConstructorArguments[0].Value as int?;
+                int? listMax = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.MaxItemsAttribute")?.ConstructorArguments[0].Value as int?;
                 if (property.IsRequired || type.NullableAnnotation == NullableAnnotation.Annotated)
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
@@ -2264,7 +2266,7 @@ internal static class ModelParser
                     HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false, listDisplay?.Placeholder);
                 CheckStega(property, "objects", null, location, diagnostics);
                 // Expand/contract applies to a list of objects as to any field: [RenamedFrom] and [Retired].
-                var listRenamedFrom = property.GetAttributes()
+                var listRenamedFrom = EffectiveAttributes(property)
                     .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is string)
                     .Select(a => (string)a.ConstructorArguments[0].Value!)
                     .ToEquatableArray();
@@ -2371,7 +2373,7 @@ internal static class ModelParser
             }
             // Rules of its own, as a field's (docs/spec/04-schema.md#computed-values-rules): what it is computed from gives it none.
             var computedVisibility = ReadFieldVisibility(property, nested: false, kind == "list" || clrNullable, location, diagnostics);
-            var personal = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.PersonalDataAttribute");
+            var personal = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.PersonalDataAttribute");
             if (personal?.NamedArguments.Any(a => a.Key == "Placeholder") == true)
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.PersonalDataUnscrubbable, location, property.Name,
@@ -2383,7 +2385,7 @@ internal static class ModelParser
                     "a computed value is a primitive (text, a number, bool, decimal, a date or time, an enum, a Slug) or a list of them"));
                 return null;
             }
-            foreach (var attribute in property.GetAttributes())
+            foreach (var attribute in EffectiveAttributes(property))
             {
                 var attributeClass = attribute.AttributeClass;
                 var attributeName = attributeClass?.ToDisplayString();
@@ -2429,7 +2431,7 @@ internal static class ModelParser
         var required = property.IsRequired;
         var nullable = clrNullable && !required;
         var fieldDefault = FieldDefault.None;
-        var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
         if (defaultAttribute is not null && (required || clrNullable))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
@@ -2493,7 +2495,7 @@ internal static class ModelParser
         }
         else if (kind is "component" or "components" or "richText")
         {
-            var allowed = property.GetAttributes()
+            var allowed = EffectiveAttributes(property)
                 .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowComponentsAttribute<", StringComparison.Ordinal))
                 .SelectMany(a => a.AttributeClass!.TypeArguments)
                 .Select(t => CSharpNames.FullName(t))
@@ -2519,7 +2521,7 @@ internal static class ModelParser
         string? searchable = null;
         var personalData = false;
         string? placeholder = null;
-        foreach (var attribute in property.GetAttributes())
+        foreach (var attribute in EffectiveAttributes(property))
         {
             switch (attribute.AttributeClass?.ToDisplayString())
             {
@@ -2626,7 +2628,7 @@ internal static class ModelParser
 
         // Editor hints: [Format] on text (or each text of a list), [MultiLine] on text.
         string? textFormat = null;
-        if (property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.FormatAttribute") is { } formatAttribute)
+        if (EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.FormatAttribute") is { } formatAttribute)
         {
             var declared = formatAttribute.ConstructorArguments.Length == 1 ? formatAttribute.ConstructorArguments[0].Value as string : null;
             if (valueKind != "text")
@@ -2705,7 +2707,7 @@ internal static class ModelParser
     }
 
     /// <summary>The permission a field's or a computed value's <c>[RequiresPermission&lt;T&gt;]</c> names, or null.</summary>
-    private static string? PermissionOf(IPropertySymbol property) => property.GetAttributes().Select(a => a.AttributeClass)
+    private static string? PermissionOf(IPropertySymbol property) => EffectiveAttributes(property).Select(a => a.AttributeClass)
         .LastOrDefault(a => a is { IsGenericType: true } && a.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
         ?.TypeArguments[0].Name;
 
@@ -2718,7 +2720,7 @@ internal static class ModelParser
     /// </summary>
     private static List<string> ReadFieldVisibility(IPropertySymbol property, bool nested, bool nullable, Location? location, List<DiagnosticInfo> diagnostics)
     {
-        var attribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == VisibilityAttribute);
+        var attribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == VisibilityAttribute);
         if (attribute is null)
         {
             return [];
@@ -2751,7 +2753,7 @@ internal static class ModelParser
     /// </summary>
     private static bool CheckStega(IPropertySymbol property, string kind, string? itemKind, Location? location, List<DiagnosticInfo> diagnostics)
     {
-        var attribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.StegaAttribute");
+        var attribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.StegaAttribute");
         if (attribute is null)
         {
             return false;
@@ -3058,7 +3060,7 @@ internal static class ModelParser
         problem = null;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
         var fromMetadata = UsesPackageMetadata(property, context, syntax);
-        var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
         if (defaultAttribute is not null)
         {
             var fromAttribute = ResolveDefaultAttribute(property, defaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
@@ -3477,6 +3479,15 @@ internal static class ModelParser
         {
             return;
         }
+        // A redeclared field is refused by the package shape check; its initializer isn't checked again.
+        var aronia = AroniaAssemblies(context.Compilation);
+        for (var current = property.ContainingType?.BaseType; current is not null && current.SpecialType != SpecialType.System_Object && (current.ContainingAssembly is not { } assembly || !aronia.Contains(assembly)); current = current.BaseType)
+        {
+            if (current.GetMembers().OfType<IPropertySymbol>().Any(p => p.Name == property.Name && IsRedeclarableProperty(p)))
+            {
+                return;
+            }
+        }
         if (property.IsAbstract)
         {
             return;
@@ -3488,7 +3499,7 @@ internal static class ModelParser
         }
         var initializer = syntax.Initializer?.Value;
         var hasDefault = HasAttribute(property, DefaultAttribute);
-        var owner = $"{property.ContainingType.Name}.{property.Name}";
+        var owner = $"{property.ContainingType?.Name}.{property.Name}";
         void Fail(string reason) => ReportPackage(diagnostics, property.Locations.FirstOrDefault() ?? syntax.GetLocation(), owner, package, reason);
         var listField = field.Kind is "list" or "refs" or "components" or "objects";
 
@@ -3999,7 +4010,12 @@ internal static class ModelParser
         return body is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax } access ? model.GetSymbolInfo(access).Symbol as IPropertySymbol : null;
     }
 
-    internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)
+    /// <summary>
+    /// The properties of <paramref name="type"/> and its bases, one per name, in the order each was first declared as a
+    /// field or computed property. The most derived declaration stands in that place: an override or a new declaration
+    /// replaces the base's without moving it, and is read for its type, nullability, requiredness, default and attributes.
+    /// </summary>
+    internal static List<IPropertySymbol> DerivedProperties(INamedTypeSymbol type)
     {
         var chain = new List<INamedTypeSymbol>();
         for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
@@ -4007,23 +4023,89 @@ internal static class ModelParser
             chain.Insert(0, current);
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var slots = new List<IPropertySymbol>();
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var t in chain)
         {
             foreach (var property in t.GetMembers().OfType<IPropertySymbol>())
             {
-                if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public ||
-                    property.GetMethod is null || property.SetMethod is null ||
-                    property.SetMethod.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) ||
-                    property.Name == "EqualityContract" ||
-                    HasAttribute(property, "Aronia.ComputedAttribute") ||
-                    !seen.Add(property.Name))
+                if (property.IsIndexer || property.Name == "EqualityContract" ||
+                    property.ExplicitInterfaceImplementations.Length > 0)
                 {
                     continue;
                 }
-                yield return property;
+                var tracked = indexByName.TryGetValue(property.Name, out var at);
+                if (property.IsStatic)
+                {
+                    // A static member with a field's name hides it for simple access on this type, so it isn't a field either.
+                    if (tracked)
+                    {
+                        slots[at] = property;
+                    }
+                    continue;
+                }
+                if (tracked)
+                {
+                    slots[at] = property;
+                }
+                else if (IsFieldProperty(property) || HasAttribute(property, "Aronia.ComputedAttribute"))
+                {
+                    indexByName[property.Name] = slots.Count;
+                    slots.Add(property);
+                }
             }
         }
+        return slots;
+    }
+
+    internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type) =>
+        DerivedProperties(type).Where(IsFieldProperty);
+
+    /// <summary>
+    /// A property's attributes as inheritance uses them: an override inherits the attributes the base declares and
+    /// repeats replace them; a new declaration keeps only its own. For every other symbol, its own attributes.
+    /// </summary>
+    internal static IReadOnlyList<AttributeData> EffectiveAttributes(ISymbol symbol)
+    {
+        if (symbol is not IPropertySymbol property)
+        {
+            return symbol.GetAttributes();
+        }
+        var chain = new List<IPropertySymbol>();
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            chain.Add(current);
+        }
+        if (chain.Count == 1)
+        {
+            return property.GetAttributes();
+        }
+        List<AttributeData>? merged = null;
+        for (var i = chain.Count - 1; i >= 0; i--)
+        {
+            var own = chain[i].GetAttributes();
+            if (merged is null)
+            {
+                merged = [.. own];
+                continue;
+            }
+            if (own.Length == 0)
+            {
+                continue;
+            }
+            var repeated = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var attribute in own)
+            {
+                if (attribute.AttributeClass is { } attributeClass)
+                {
+                    repeated.Add(attributeClass.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+                }
+            }
+            merged.RemoveAll(a => a.AttributeClass is { } attributeClass &&
+                repeated.Contains(attributeClass.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+            merged.AddRange(own);
+        }
+        return merged ?? [];
     }
 
     /// <summary>The type itself, its base types and every interface it implements, as fully qualified names.</summary>
@@ -4049,8 +4131,8 @@ internal static class ModelParser
     private static bool Implements(INamedTypeSymbol type, string interfaceName) =>
         type.AllInterfaces.Any(i => i.ToDisplayString() == interfaceName);
 
-    private static bool HasAttribute(ISymbol symbol, string name) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
+    internal static bool HasAttribute(ISymbol symbol, string name) =>
+        EffectiveAttributes(symbol).Any(a => a.AttributeClass?.ToDisplayString() == name);
 
     /// <summary>An attribute's short name, without <c>Attribute</c> or a generic arity suffix, for messages.</summary>
     private static string AttributeName(INamedTypeSymbol type)

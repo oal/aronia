@@ -774,9 +774,12 @@ them is a concept of its own: the manifest lists each content type with all of i
 - **An abstract base record** shares fields. A content type takes every public field property of its base records, at
   any depth, with their attributes (`[Title]`, `[MaxLength]`, `[Localized]`, …), the root of the chain's first and its
   own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
-  attributed abstract type is `ARN0016`, since Aronia can't construct it). Declare a field once in the chain: don't
-  declare a base's field again in a derived record. A `new` property isn't a field of its own (the manifest keeps the
-  base's), and the generated code reads and writes the `new` member, so the base's property keeps its default.
+  attributed abstract type is `ARN0016`, since Aronia can't construct it). A field keeps the place its base chain first
+  declares it, and its most derived declaration supplies its type, nullability, `required` modifier, default and
+  attributes. An `override` inherits the attributes it doesn't repeat, a repeated attribute replaces the base's, and a
+  `new` declaration is another property of the same key that contributes only its own attributes. An override without
+  an initializer records the C# default of a new instance, because an overriding auto-property has a backing field of
+  its own and the base's initializer only sets the base's field.
 
   ```csharp
   public abstract record Content : IEntry
