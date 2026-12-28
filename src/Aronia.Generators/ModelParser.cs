@@ -483,7 +483,10 @@ internal static class ModelParser
         if (package is null && IsInCompilation(type, compilation))
         {
             CheckFieldDeclarations(type, compilation, diagnostics, location);
-            CheckConstructors(type, compilation, fields, diagnostics);
+            if (ConstructorAssignmentChecker.HasConstructors(type, compilation))
+            {
+                ConstructorAssignmentChecker.Check(type, compilation, fields, diagnostics);
+            }
         }
 
         var routeTokens = ImmutableArray<string>.Empty;
@@ -3051,7 +3054,10 @@ internal static class ModelParser
         if (context.Package is null && IsInCompilation(type, context.Compilation))
         {
             CheckFieldDeclarations(type, context.Compilation, context.Diagnostics, usedAt ?? type.Locations.FirstOrDefault());
-            CheckConstructors(type, context.Compilation, fields, context.Diagnostics);
+            if (ConstructorAssignmentChecker.HasConstructors(type, context.Compilation))
+            {
+                ConstructorAssignmentChecker.Check(type, context.Compilation, fields, context.Diagnostics);
+            }
         }
         var packageAssembly = context.Package is { Metadata: true }
             ? context.Package.AssemblyName
@@ -3455,7 +3461,7 @@ internal static class ModelParser
         }
     }
 
-    private static bool TryDecimal(object? value, out decimal result)
+    internal static bool TryDecimal(object? value, out decimal result)
     {
         switch (value)
         {
@@ -4097,286 +4103,6 @@ internal static class ModelParser
                     $"{derived.ContainingType?.Name}.{derived.Name}", baseField.ContainingType?.Name ?? "", baseField.Name, AttributeName(attributeClass)));
             }
         }
-    }
-
-    private static void CheckConstructors(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<DiagnosticInfo> diagnostics)
-    {
-        var fieldMap = new Dictionary<string, FieldModel>(StringComparer.Ordinal);
-        foreach (var field in fields)
-        {
-            if (!field.BuiltIn)
-            {
-                fieldMap[field.PropertyName] = field;
-            }
-        }
-        if (fieldMap.Count == 0)
-        {
-            return;
-        }
-        var storedFields = FieldProperties(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
-        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
-        {
-            if (!IsInCompilation(current, compilation))
-            {
-                continue;
-            }
-            foreach (var reference in current.DeclaringSyntaxReferences)
-            {
-                var syntax = reference.GetSyntax();
-                if (!compilation.SyntaxTrees.Contains(syntax.SyntaxTree) || syntax is not TypeDeclarationSyntax typeSyntax)
-                {
-                    continue;
-                }
-                var model = compilation.GetSemanticModel(syntax.SyntaxTree);
-                CheckTypeConstructors(current, type, typeSyntax, model, fieldMap, storedFields, diagnostics);
-            }
-        }
-    }
-
-    private static void CheckTypeConstructors(INamedTypeSymbol current, INamedTypeSymbol target, TypeDeclarationSyntax syntax, SemanticModel model,
-        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields, List<DiagnosticInfo> diagnostics)
-    {
-        foreach (var constructor in syntax.Members.OfType<ConstructorDeclarationSyntax>())
-        {
-            if (model.GetDeclaredSymbol(constructor) is not IMethodSymbol symbol || IsCopyConstructor(symbol))
-            {
-                continue;
-            }
-            if (constructor.Initializer is { } initializer && initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.BaseKeyword))
-            {
-                CheckBaseArguments(current, initializer.ArgumentList, initializer, model, fieldMap, storedFields, diagnostics, current.Name);
-            }
-            CheckConstructorBody(current, constructor, symbol, model, fieldMap, storedFields, diagnostics);
-        }
-        if (syntax is not RecordDeclarationSyntax record)
-        {
-            return;
-        }
-        if (record.BaseList is { } baseList)
-        {
-            foreach (var primaryBase in baseList.Types.OfType<PrimaryConstructorBaseTypeSyntax>())
-            {
-                CheckBaseArguments(current, primaryBase.ArgumentList, primaryBase, model, fieldMap, storedFields, diagnostics, current.Name);
-            }
-        }
-        if (SymbolEqualityComparer.Default.Equals(current, target) && record.ParameterList is { } parameters)
-        {
-            foreach (var parameter in parameters.Parameters)
-            {
-                var name = parameter.Identifier.ValueText;
-                if (!fieldMap.TryGetValue(name, out var field))
-                {
-                    continue;
-                }
-                var property = current.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
-                if (property is null || !IsStoredFieldSymbol(storedFields, property))
-                {
-                    continue;
-                }
-                if (parameter.Default is { } defaultValue && TryConstant(model, defaultValue.Value, out var constant) &&
-                    MatchesManifestDefault(field, property, constant))
-                {
-                    continue;
-                }
-                ReportConstructorAssignment(current.Name, field, parameter.Identifier.GetLocation(), diagnostics);
-            }
-        }
-    }
-
-    private static void CheckConstructorBody(INamedTypeSymbol current, ConstructorDeclarationSyntax syntax, IMethodSymbol symbol, SemanticModel model,
-        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields, List<DiagnosticInfo> diagnostics)
-    {
-        var body = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody;
-        if (body is null)
-        {
-            return;
-        }
-        foreach (var assignment in body.DescendantNodesAndSelf().OfType<AssignmentExpressionSyntax>())
-        {
-            if (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
-            {
-                continue;
-            }
-            if (InNestedFunction(assignment, body, syntax))
-            {
-                continue;
-            }
-            var left = assignment.Left;
-            while (left is ParenthesizedExpressionSyntax parenthesized)
-            {
-                left = parenthesized.Expression;
-            }
-            var receiver = left switch
-            {
-                IdentifierNameSyntax => true,
-                MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax or BaseExpressionSyntax } => true,
-                _ => false,
-            };
-            if (!receiver || model.GetSymbolInfo(left).Symbol is not IPropertySymbol property)
-            {
-                continue;
-            }
-            if (!fieldMap.TryGetValue(property.Name, out var field))
-            {
-                continue;
-            }
-            if (!IsStoredFieldSymbol(storedFields, property))
-            {
-                continue;
-            }
-            if (TryConstant(model, assignment.Right, out var constant) && MatchesManifestDefault(field, property, constant))
-            {
-                continue;
-            }
-            ReportConstructorAssignment(symbol.ContainingType?.Name ?? current.Name, field, left.GetLocation(), diagnostics);
-        }
-    }
-
-    private static bool InNestedFunction(AssignmentExpressionSyntax assignment, SyntaxNode body, ConstructorDeclarationSyntax syntax)
-    {
-        for (var at = assignment.Parent; at is not null && at != body && at != syntax; at = at.Parent)
-        {
-            if (at is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void CheckBaseArguments(INamedTypeSymbol current, ArgumentListSyntax arguments, SyntaxNode call, SemanticModel model,
-        IReadOnlyDictionary<string, FieldModel> fieldMap, IReadOnlyDictionary<string, IPropertySymbol> storedFields,
-        List<DiagnosticInfo> diagnostics, string owner)
-    {
-        if (current.BaseType is null || arguments.Arguments.Count == 0)
-        {
-            return;
-        }
-        var constructor = model.GetSymbolInfo(call).Symbol as IMethodSymbol
-            ?? model.GetSymbolInfo(call).CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault()
-            ?? current.BaseType.InstanceConstructors
-                .Where(c => !IsCopyConstructor(c) && c.Parameters.Length == arguments.Arguments.Count)
-                .OrderByDescending(c => c.Parameters.Count(p => p.Name is not null && fieldMap.ContainsKey(p.Name)))
-                .FirstOrDefault();
-        if (constructor is null || IsCopyConstructor(constructor))
-        {
-            return;
-        }
-        for (var i = 0; i < arguments.Arguments.Count; i++)
-        {
-            var argument = arguments.Arguments[i];
-            var parameter = argument.NameColon is { } named
-                ? constructor.Parameters.FirstOrDefault(p => p.Name == named.Name.Identifier.ValueText)
-                : i < constructor.Parameters.Length ? constructor.Parameters[i] : null;
-            if (parameter?.Name is not { } name || !IsPositionalStoredParameter(current.BaseType, name))
-            {
-                continue;
-            }
-            var property = current.BaseType.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
-            if (property is null || !fieldMap.TryGetValue(name, out var field) || !IsStoredFieldSymbol(storedFields, property))
-            {
-                continue;
-            }
-            if (TryConstant(model, argument.Expression, out var constant) && MatchesManifestDefault(field, property, constant))
-            {
-                continue;
-            }
-            ReportConstructorAssignment(owner, field, argument.Expression.GetLocation(), diagnostics);
-        }
-    }
-
-    private static bool IsPositionalStoredParameter(INamedTypeSymbol type, string name)
-    {
-        if (type.TypeKind != TypeKind.Class)
-        {
-            return false;
-        }
-        foreach (var reference in type.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is RecordDeclarationSyntax { ParameterList: { } parameters } &&
-                parameters.Parameters.Any(p => p.Identifier.ValueText == name))
-            {
-                return type.GetMembers(name).OfType<IPropertySymbol>().Any();
-            }
-        }
-        return false;
-    }
-
-    private static bool IsCopyConstructor(IMethodSymbol constructor) =>
-        constructor.Parameters.Length == 1 &&
-        SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, constructor.ContainingType);
-
-    private static bool IsStoredFieldSymbol(IReadOnlyDictionary<string, IPropertySymbol> storedFields, IPropertySymbol property)
-    {
-        if (!storedFields.TryGetValue(property.Name, out var stored))
-        {
-            return false;
-        }
-        for (var at = stored; at is not null; at = at.OverriddenProperty)
-        {
-            if (SymbolEqualityComparer.Default.Equals(at, property))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void ReportConstructorAssignment(string owner, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
-        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, owner, field.PropertyName));
-
-    private static bool TryConstant(SemanticModel model, ExpressionSyntax expression, out object? value)
-    {
-        var constant = model.GetConstantValue(expression);
-        if (constant.HasValue)
-        {
-            value = constant.Value;
-            return true;
-        }
-        if (expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.NullLiteralExpression))
-        {
-            value = null;
-            return true;
-        }
-        value = null;
-        return false;
-    }
-
-    private static bool MatchesManifestDefault(FieldModel field, IPropertySymbol property, object? value)
-    {
-        if (value is null)
-        {
-            return field.Nullable && field.Default.Kind == "null";
-        }
-        return field.Default.Kind switch
-        {
-            "bool" => value is bool flag && field.Default.Text == (flag ? "true" : "false"),
-            "string" => value is string text && field.Default.Text == text,
-            "number" or "decimal" => TryDecimal(value, out var number) &&
-                decimal.TryParse(field.Default.Text, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out var expected) && number == expected,
-            "enum" => MatchesEnumDefault(field, property, value),
-            _ => false,
-        };
-    }
-
-    private static bool MatchesEnumDefault(FieldModel field, IPropertySymbol property, object? value)
-    {
-        if (value is null)
-        {
-            return false;
-        }
-        var type = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-            ? nullable.TypeArguments[0]
-            : property.Type;
-        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
-        {
-            return false;
-        }
-        var numeric = EnumValue(value);
-        var member = enumType.GetMembers().OfType<IFieldSymbol>()
-            .FirstOrDefault(m => m.IsConst && m.HasConstantValue && EnumValue(m.ConstantValue) == numeric);
-        return member is not null && field.Default.Text == EnumMemberKey(member);
     }
 
     internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)

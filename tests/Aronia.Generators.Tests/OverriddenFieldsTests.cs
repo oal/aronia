@@ -390,7 +390,7 @@ public sealed class OverriddenFieldsTests
             """);
         var warnings = dropped.GeneratorDiagnostics.Where(d => d.Id == "ARN0050" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
         Assert.Equal(3, warnings.Count);
-        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing.Contact", StringComparison.Ordinal) && w.GetMessage().Contains("BaseThing", StringComparison.Ordinal) && w.GetMessage().Contains("Visibility", StringComparison.Ordinal) && w.GetMessage().Contains("ARN0050", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing.Contact", StringComparison.Ordinal) && w.GetMessage().Contains("BaseThing", StringComparison.Ordinal) && w.GetMessage().Contains("Visibility", StringComparison.Ordinal) && w.GetMessage().Contains("ARN0050", StringComparison.Ordinal) && w.GetMessage().Contains("NoWarn", StringComparison.Ordinal) && !w.GetMessage().Contains("pragma", StringComparison.Ordinal));
         Assert.Contains(warnings, w => w.GetMessage().Contains("PersonalData", StringComparison.Ordinal));
         Assert.Contains(warnings, w => w.GetMessage().Contains("RequiresPermission", StringComparison.Ordinal));
 
@@ -463,7 +463,7 @@ public sealed class OverriddenFieldsTests
             """);
         var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
         Assert.Equal(2, warnings.Count);
-        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing", StringComparison.Ordinal) && w.GetMessage().Contains("Own", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.GetMessage().Contains("Thing", StringComparison.Ordinal) && w.GetMessage().Contains("Own", StringComparison.Ordinal) && w.GetMessage().Contains("NoWarn", StringComparison.Ordinal) && !w.GetMessage().Contains("pragma", StringComparison.Ordinal));
         Assert.Contains(warnings, w => w.GetMessage().Contains("Thing", StringComparison.Ordinal) && w.GetMessage().Contains("Inherited", StringComparison.Ordinal));
     }
 
@@ -549,5 +549,300 @@ public sealed class OverriddenFieldsTests
             }
             """);
         Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void An_object_initializer_or_with_expression_in_a_constructor_does_not_warn()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; init; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Thing()
+                {
+                    var other = new BaseThing { On = true };
+                    var copy = other with { On = true };
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void Compound_coalescing_deconstructing_and_increment_assignments_warn()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; set; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public bool Off { get; set; } = false;
+                public int Incremented { get; set; }
+                public int Decremented { get; set; }
+                public string? Note { get; set; }
+                public Thing()
+                {
+                    Incremented++;
+                    Decremented--;
+                    On |= true;
+                    Note ??= "x";
+                    (Off, Incremented) = (true, 5);
+                }
+            }
+            """);
+        var warnings = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning).ToList();
+        foreach (var field in new[] { "Incremented", "Decremented", "On", "Note", "Off" })
+        {
+            Assert.Contains(warnings, w => w.GetMessage().Contains(field, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Constants_equal_to_the_manifest_default_in_a_constructor_do_not_warn()
+    {
+        var run = Run("""
+            public enum Mood { Calm = 0, Loud = 1 }
+            public record BaseThing
+            {
+                public string Text { get; init; } = "";
+                public string? Nullable { get; init; }
+                public int Count { get; init; }
+                public Mood Tone { get; init; } = Mood.Calm;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public string Empty { get; init; } = string.Empty;
+                public Thing()
+                {
+                    Empty = string.Empty;
+                    Text = string.Empty;
+                    Nullable = null;
+                    Count = default;
+                    Tone = Mood.Calm;
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void A_generic_base_record_constructor_in_the_same_compilation_warns()
+    {
+        var run = Run("""
+            public record BaseThing<T>
+            {
+                public bool On { get; init; } = false;
+                public BaseThing()
+                {
+                    On = true;
+                }
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing<string>, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052" && d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning);
+        Assert.Contains("BaseThing", warning.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_omitted_optional_base_parameter_uses_its_default_and_warns_only_when_it_differs()
+    {
+        var matches = Run("""
+            public record BaseThing(bool On = false, string? Note = null);
+            [Entry("thing")]
+            public sealed record Thing() : BaseThing(), IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        Assert.DoesNotContain(matches.GeneratorDiagnostics, d => d.Id == "ARN0052");
+
+        var differs = Run("""
+            public record BaseThing(bool On = true);
+            [Entry("thing")]
+            public sealed record Thing() : BaseThing(), IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warning = Assert.Single(differs.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Compound_and_deconstruction_assignments_that_keep_the_default_do_not_warn()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; set; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public int Count { get; set; }
+                public string? Note { get; set; }
+                public bool Off { get; set; } = false;
+                public Thing()
+                {
+                    Count += 0;
+                    On |= false;
+                    Note ??= null;
+                    (Off, Count) = (false, 0);
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void A_primary_constructor_positional_field_passed_a_nondefault_value_warns()
+    {
+        var run = Run("""
+            [Entry("thing")]
+            public sealed record Thing(bool On) : IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Thing() : this(true)
+                {
+                }
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("On", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_this_constructor_chain_resolves_a_constant_base_argument_against_the_manifest_default()
+    {
+        var run = Run("""
+            public record BaseThing(bool On);
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Thing() : this(false)
+                {
+                }
+                private Thing(bool on) : base(on)
+                {
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void A_base_constructor_chain_resolves_a_constant_parameter_against_the_manifest_default()
+    {
+        var run = Run("""
+            public record BaseThing(bool On);
+            public record MiddleThing(bool Value) : BaseThing(Value);
+            [Entry("thing")]
+            public sealed record Thing() : MiddleThing(false), IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void Assignments_in_lambdas_local_functions_and_called_methods_do_not_warn()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; set; } = false;
+            }
+            [Entry("thing")]
+            public sealed record Thing : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Thing()
+                {
+                    void Local() { On = true; }
+                    System.Action lambda = () => On = true;
+                    Helper();
+                }
+                private void Helper()
+                {
+                    On = true;
+                }
+            }
+            """);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+    }
+
+    [Fact]
+    public void A_plain_object_used_by_two_content_types_reports_its_constructor_warning_once()
+    {
+        var run = Run("""
+            public sealed record Meta
+            {
+                public bool On { get; init; } = false;
+                public Meta()
+                {
+                    On = true;
+                }
+            }
+            [Entry("one")]
+            public sealed record One : IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Meta Meta { get; init; } = new();
+            }
+            [Entry("two")]
+            public sealed record Two : IEntry
+            {
+                [Title] public string? Name { get; init; }
+                public Meta Meta { get; init; } = new();
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("Meta", warning.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_base_record_constructor_seen_for_two_content_types_reports_once()
+    {
+        var run = Run("""
+            public record BaseThing
+            {
+                public bool On { get; init; } = false;
+                public BaseThing()
+                {
+                    On = true;
+                }
+            }
+            [Entry("one")]
+            public sealed record One : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            [Entry("two")]
+            public sealed record Two : BaseThing, IEntry
+            {
+                [Title] public string? Name { get; init; }
+            }
+            """);
+        var warning = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0052");
+        Assert.Contains("BaseThing", warning.GetMessage(), StringComparison.Ordinal);
     }
 }
