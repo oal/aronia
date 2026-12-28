@@ -358,20 +358,32 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-There are three layers, all in C#. Each runs in the domain core, so every surface enforces them. Layer 1 is built;
-layers 2 and 3 are not built yet ([12](12-roadmap.md#after-v1)).
+There are three layers, all in C#. Each runs in the domain core, so every surface enforces them. Layers 1 and 2
+are built; layer 3 is not built yet ([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
    - `[Unique]` (unique per site, type and locale among live entries);
    - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
    - the nullability rules above.
-2. **Type validators:** `IValidator<Article>`, resolved from DI. They can query the CMS and return field-scoped
-   problems with JSON Pointers.
+2. **Type validators:** `IValidator<Article>`, registered with `cms.AddValidator<TEntry, TValidator>()` and resolved
+   from DI. A check runs synchronously in the publish's transaction, without a database session, once for each
+   language the publish makes live, on the typed values that will be live, after the core's own checks. It returns
+   problems with a JSON Pointer into the entry's fields, a title and an optional detail and hint, each in English
+   and Norwegian; the text for the language being published is used. A pointer that isn't in the entry's fields is
+   reported on the entry itself (`/entry`). Each problem is an ordinary validation problem of the entry, with reason
+   `checkFailed`, and names the entry and the language. A check that throws refuses the publish with an internal
+   problem and is logged without the entry's values or the exception's message. A scheduled changeset whose check
+   throws is retried as an unexpected error, not failed at once, and after five attempts fails with an internal
+   problem that names no content.
+   - The check runs in every way to publish (direct, in a changeset, on schedule, by a plan and by sync) and
+     wherever publishing is validated ahead of time (`changesets.validate`, scheduling, dry runs and simulation
+     of scheduled changesets). It doesn't run on save, and an unpublish calls nothing. A language the publish
+     doesn't make live isn't checked. Checks across entries aren't part of it; they need `IChangesetValidator`.
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
 
-Until then, a site's rules are the attributes of layer 1. A rule they can't express goes into a module operation
+Until layer 3 is built, a rule that spans entries goes into a module operation
 ([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)) that checks it and writes through the
 executor, but nothing stops other writes from skipping that operation.
 

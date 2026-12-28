@@ -1068,8 +1068,8 @@ public sealed class NewsletterModule : IAroniaModule
 | Extension point | Kind | Runs |
 |---|---|---|
 | Content types and field types | Model | Compile time and startup |
-| `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
-| `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
+| `IValidator<T>` | Synchronous, in the publish's transaction, without a database session | On publish and when a publish is validated ahead (validation, scheduling, dry runs, simulations) |
+| `IChangesetValidator`, `IBeforeSave<T>` | Not built yet | – |
 | Operations | Through the executor | Requests |
 | Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
@@ -1102,12 +1102,14 @@ Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and t
 `AddMigrations`, `ConfigureModel`); content types and field types registered by a module at startup (a host has one
 content model, `AddContentModel`, and the field kinds of [04](04-schema.md#field-types); a NuGet package brings entry
 and component types to that one model at compile time by `[ContentModel(Include = …)]`, [04](04-schema.md#content-types-from-packages));
-and the validation and save hooks
-(`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
-M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
+and the changeset and save hooks (`IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event
+consumers come with M18-A's event handlers, and admin extensions later. What a module does today, from the host's
+`AddAronia`:
 
 - operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
   ([08](08-agents.md#module-tools));
+- publish checks for a content type with `cms.AddValidator<TEntry, TValidator>()`
+  ([04](04-schema.md#validation)), which a site registers the same way;
 - event types with `cms.AddEventTypes(…)` ([Event log](#event-log)): each has a name that follows the webhook event rule
   and avoids the core's event areas, a retention class and labels in English and Norwegian; the first version has no
   document or entry flag;

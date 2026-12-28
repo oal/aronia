@@ -150,6 +150,21 @@ public sealed class AroniaBuilder
 
     private readonly List<OperationDescriptor> _operations = [.. CoreOperations.Descriptors];
     private readonly List<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver> _json = [];
+    private readonly List<Operations.Entries.ValidatorRegistration> _validators = [];
+
+    /// <summary>
+    /// Registers a publish check for a content type (docs/spec/04-schema.md#validation): a module or a site adds its
+    /// <see cref="IValidator{T}"/> here, and the core runs it in every publish, once for each language published, after
+    /// the core's own checks. The validator is resolved from DI and gets no database session.
+    /// </summary>
+    public AroniaBuilder AddValidator<TEntry, [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>()
+        where TEntry : class
+        where TValidator : class, IValidator<TEntry>
+    {
+        Services.TryAddTransient<TValidator>();
+        _validators.Add(Operations.Entries.ValidatorRegistration.For<TEntry, TValidator>());
+        return this;
+    }
 
     /// <summary>
     /// Adds a module's operations (docs/spec/10-platform.md#modules): its generated catalog's descriptors, the method
@@ -192,6 +207,11 @@ public sealed class AroniaBuilder
 
         var registry = new SchemaRegistry(_model, [.. _sites]);
         Services.AddSingleton(registry);
+        Operations.Entries.EntryValidators.CheckRegistrations(_validators, registry);
+        Services.AddSingleton(sp => new Operations.Entries.EntryValidators(_validators, sp,
+            sp.GetService(typeof(Microsoft.Extensions.Logging.ILogger<Operations.Entries.EntryValidators>)) as Microsoft.Extensions.Logging.ILogger<Operations.Entries.EntryValidators>
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<Operations.Entries.EntryValidators>.Instance,
+            sp.GetRequiredService<SchemaRegistry>()));
         Services.AddSingleton(new Events.EventCatalog(_eventTypes));
         Services.AddSingleton(new OperationCatalog(_operations, _json));
         CoreOperations.AddHandlers(Services);

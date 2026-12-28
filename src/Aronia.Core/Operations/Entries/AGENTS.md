@@ -16,6 +16,10 @@
   a change moves a page is asked of the state before it (`WasAtAsync`), never of what is stored alone. A new way a
   publish moves URLs must be in both. `ScheduledMoveTests` hold both orders, and `ScheduledMoveProperties` predicts every refusal.
 - Publish until (03): a scheduled changeset due at or before a part's old end time that sets or clears it is the later will, so the part stays up until it publishes or fails (`DuePartsAsync`, for every takedown); an end-time change due after the old end does not bring it back. At a due moment the changeset's own plans are fixed, the largest set of due takedowns that validate with them is kept, and dropped parts are retried once what stays down is known.
+- Publish checks (`IValidator<T>`, registered with `cms.AddValidator<TEntry, TValidator>()`) run only from
+  `Publisher.ValidateAsync` (`EntryValidators.Validate`), after the core's checks and once per language the publish makes
+  live. Don't call them from handlers or draft saves. A check that throws is an internal problem; a scheduled changeset
+  retries it as an unexpected error.
 - Every draft write goes through `EntryWrites.SaveDraftAsync`, which first runs the autosave history
   (`Checkpoints.AutosaveAsync`: the draft as it stood becomes a checkpoint when it was last written in an earlier bucket
   of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints

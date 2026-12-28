@@ -1545,7 +1545,7 @@ internal static class SyncApplier
                 await Publisher.ValidateAsync(ctx, new FutureState(ctx), Publisher.Prepare(ctx, subset, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
                 break;
             }
-            catch (ProblemException ex) when (ex.Entry is { } bad && byId.ContainsKey(bad) && !setAside.Contains(bad))
+            catch (ProblemException ex) when (ex.Problem.Code != ProblemCode.Internal && ex.Entry is { } bad && byId.ContainsKey(bad) && !setAside.Contains(bad))
             {
                 var round = new List<SyncConflict>();
                 rounds.Add(round);

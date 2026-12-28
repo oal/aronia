@@ -1,0 +1,729 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Aronia.Hosting;
+using Aronia.Media.NetVips;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Tokens;
+using Aronia.Problems;
+using Aronia.Sync;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>What the publish checks of a test host saw and how they behave.</summary>
+public sealed class CheckProbe
+{
+    public ConcurrentQueue<(Guid Entry, string Locale)> Calls { get; } = new();
+
+    public ConcurrentQueue<string> Ran { get; } = new();
+
+    /// <summary>When set, the checks throw it.</summary>
+    public Exception? Throw { get; set; }
+
+    /// <summary>When true, the checks reject the entry with a problem at a field.</summary>
+    public bool Reject { get; set; }
+
+    /// <summary>When set, the checks return a problem at this pointer.</summary>
+    public string? Pointer { get; set; }
+
+    public void Reset()
+    {
+        Throw = null;
+        Reject = false;
+        Pointer = null;
+        Calls.Clear();
+        Ran.Clear();
+    }
+}
+
+/// <summary>A package-like module's check for a form: each input's integration name is unique in the form.</summary>
+public sealed class FormInputNameCheck(CheckProbe probe) : IValidator<Form>
+{
+    public IEnumerable<ValidationProblem> Validate(Form value, ValidationContext context)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("form-input-name");
+        if (probe.Throw is { } error)
+        {
+            throw error;
+        }
+        if (probe.Reject)
+        {
+            yield return new ValidationProblem("/fields/title", new LocalizedText("The form check rejected the form", "Skjemakontrollen avviste skjemaet"))
+            {
+                Detail = new LocalizedText("The probe asks the form check to reject the form.", "Prøven ber skjemakontrollen avvise skjemaet."),
+                Hint = new LocalizedText("Turn the probe off, then publish again.", "Slå prøven av og publiser igjen."),
+            };
+            yield break;
+        }
+        if (probe.Pointer is { } pointer)
+        {
+            yield return new ValidationProblem(pointer, new LocalizedText("The pointer check reported a problem", "Pekekontrollen rapporterte et problem"));
+            yield break;
+        }
+        var firstByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < value.Inputs.Count; i++)
+        {
+            if (value.Inputs[i].Value is not FormInput input || string.IsNullOrEmpty(input.Name))
+            {
+                continue;
+            }
+            if (firstByName.TryGetValue(input.Name, out var first))
+            {
+                yield return new ValidationProblem($"/fields/inputs/{i}/fields/name", new LocalizedText("Each input's name must be unique", "Hvert inndatanavn må være unikt"))
+                {
+                    Detail = new LocalizedText($"'{input.Name}' is used more than once (first at input {first}).", $"'{input.Name}' brukes mer enn én gang (først ved inndata {first})."),
+                    Hint = new LocalizedText("Give each input its own name, or leave it empty.", "Gi hvert inndata sitt eget navn, eller la det stå tomt."),
+                };
+            }
+            else
+            {
+                firstByName[input.Name] = i;
+            }
+        }
+    }
+}
+
+/// <summary>A site's own check for an author: a given word is forbidden in each language's bio.</summary>
+public sealed class AuthorBioCheck(CheckProbe probe) : IValidator<Author>
+{
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("author-bio");
+        if (probe.Throw is { } error)
+        {
+            throw error;
+        }
+        if (probe.Reject)
+        {
+            yield return new ValidationProblem("/fields/name", new LocalizedText("The author check rejected the author", "Forfatterkontrollen avviste forfatteren"))
+            {
+                Detail = new LocalizedText("The probe asks the author check to reject the author.", "Prøven ber forfatterkontrollen avvise forfatteren."),
+            };
+            yield break;
+        }
+        if (probe.Pointer is { } pointer)
+        {
+            yield return new ValidationProblem(pointer, new LocalizedText("The pointer check reported a problem", "Pekekontrollen rapporterte et problem"));
+            yield break;
+        }
+        if (value.Bio?.Contains("bad", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            yield return new ValidationProblem("/fields/bio", new LocalizedText("The bio has a forbidden word", "Bioen har et forbudt ord"))
+            {
+                Detail = new LocalizedText("Remove 'bad' from the bio.", "Fjern 'bad' fra bioen."),
+                Hint = new LocalizedText("Rewrite the bio.", "Skriv bioen om."),
+            };
+        }
+    }
+}
+
+/// <summary>A second check for the same type, to prove every registered check of a type runs.</summary>
+public sealed class AuthorNameCheck(CheckProbe probe) : IValidator<Author>
+{
+    public IEnumerable<ValidationProblem> Validate(Author value, ValidationContext context)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("author-name");
+        if (probe.Throw is { } error)
+        {
+            throw error;
+        }
+        if (value.Name.StartsWith("Bad", StringComparison.Ordinal))
+        {
+            yield return new ValidationProblem("/fields/name", new LocalizedText("The author name is not allowed", "Forfatternavnet er ikke tillatt"))
+            {
+                Detail = new LocalizedText("Names starting with 'Bad' aren't allowed.", "Navn som starter med 'Bad' er ikke tillatt."),
+            };
+        }
+    }
+}
+
+/// <summary>A site's check on a page's English-only fields: the heading may not repeat the summary.</summary>
+public sealed class LandingPageCheck(CheckProbe probe) : IValidator<LandingPage>
+{
+    public IEnumerable<ValidationProblem> Validate(LandingPage value, ValidationContext context)
+    {
+        probe.Calls.Enqueue((context.EntryId, context.Locale));
+        probe.Ran.Enqueue("landing-page");
+        if (probe.Throw is { } error)
+        {
+            throw error;
+        }
+        if (probe.Pointer is { } pointer)
+        {
+            yield return new ValidationProblem(pointer, new LocalizedText("The pointer check reported a problem", "Pekekontrollen rapporterte et problem"));
+            yield break;
+        }
+        if (value.Summary is not null && value.Heading == value.Summary)
+        {
+            yield return new ValidationProblem("/fields/heading", new LocalizedText("The heading repeats the summary", "Overskriften gjentar sammendraget"))
+            {
+                Detail = new LocalizedText("The heading is the same as the summary.", "Overskriften er den samme som sammendraget."),
+                Hint = new LocalizedText("Make the heading and the summary different.", "Gjør overskriften og sammendraget forskjellige."),
+            };
+        }
+    }
+}
+
+internal static class TestPublishCheckModule
+{
+    /// <summary>Registers the module's form check on the host's builder, as a package's Add method does.</summary>
+    public static AroniaBuilder AddFormChecks(this AroniaBuilder cms) => cms.AddValidator<Form, FormInputNameCheck>();
+}
+
+/// <summary>
+/// Publish checks (issue 829 part 1): a module's or a site's <c>IValidator&lt;T&gt;</c> runs in the publish's transaction,
+/// once for each language the publish makes live, on the values that will be live, in every way to publish and every way
+/// to validate ahead of publishing.
+/// </summary>
+public sealed class PublishCheckTests
+{
+    private static readonly Guid PlanNamespace = new("9c0e5b3a-2d1f-4a6b-8c7d-3e2f1a0b9c8d");
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class Logs : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                Messages.Enqueue(formatter(state, exception));
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private static Task<AroniaTestHost> StartAsync(Action<AroniaBuilder>? checks = null, ILoggerProvider? logs = null,
+        IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<CheckProbe>();
+            if (logs is not null)
+            {
+                cms.Services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+                cms.Services.AddSingleton(logs);
+            }
+            checks?.Invoke(cms);
+        }, configuration: configuration, listen: listen);
+
+    private static CheckProbe Probe(AroniaTestHost host) => host.Services.GetRequiredService<CheckProbe>();
+
+    private static Task<int> RunDueAsync(AroniaTestHost host) => host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
+
+    private static JsonObject Input(string key, string? label, string? name = null) => new()
+    {
+        ["key"] = key,
+        ["type"] = "formInput",
+        ["fields"] = new JsonObject { ["label"] = label, ["name"] = name },
+    };
+
+    private static JsonObject FormBody(params JsonObject[] inputs) => new()
+    {
+        ["type"] = "form",
+        ["locale"] = "en",
+        ["target"] = "shared",
+        ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray([.. inputs.Select(i => (JsonNode)i.DeepClone())]) },
+    };
+
+    private static async Task<string> CreateFormAsync(AroniaTestHost host, params JsonObject[] inputs)
+    {
+        var created = (await host.Authoring.PostJson("entries", FormBody(inputs))).Expect(HttpStatusCode.Created);
+        return (string)created.Json["entry"]!["id"]!;
+    }
+
+    private static Task<Reply> PublishFormAsync(AroniaTestHost host, string id, bool dryRun = false) =>
+        host.Authoring.PostJson($"entries/{id}/publish" + (dryRun ? "?dryRun=true" : ""), new JsonObject());
+
+    private static Task<Reply> PublishAuthorAsync(AroniaTestHost host, string id, params string[] locales)
+    {
+        var body = new JsonObject();
+        if (locales.Length > 0)
+        {
+            body["locales"] = new JsonArray([.. locales.Select(l => (JsonNode)l)]);
+        }
+        return host.Authoring.PostJson($"entries/{id}/publish", body);
+    }
+
+    private static async Task<string> CreateAuthorAsync(AroniaTestHost host, string name = "Kari", string? bio = "Writes about bikes.")
+    {
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author",
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["fields"] = new JsonObject { ["name"] = name, ["bio"] = bio },
+        })).Expect(HttpStatusCode.Created);
+        return (string)created.Json["entry"]!["id"]!;
+    }
+
+    private static Task<Reply> AddLocaleAsync(AroniaTestHost host, string id, string locale, JsonObject fields) =>
+        host.Authoring.PostJson($"entries/{id}/locales", new JsonObject { ["locale"] = locale, ["target"] = "shared", ["fields"] = fields });
+
+    private static async Task<long> LivePartsAsync(AroniaTestHost host, string entry) =>
+        await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(entry));
+
+    private static async Task<string?> ChangesetStateAsync(AroniaTestHost host, string changeset) =>
+        await Database.ScalarTextAsync(host, "SELECT state FROM aronia.changesets WHERE id = $1", Guid.Parse(changeset));
+
+    private static async Task<long> ChangesetValueAsync(AroniaTestHost host, string changeset, string column) =>
+        await Database.ScalarAsync(host, $"SELECT {column} FROM aronia.changesets WHERE id = $1", Guid.Parse(changeset));
+
+    private static async Task<long> ChangesetDraftsAsync(AroniaTestHost host, string changeset) =>
+        await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1", Guid.Parse(changeset));
+
+    private static void AssertCheckFailed(JsonObject problem, string pointer, string? locale, string message)
+    {
+        Assert.Equal("validation", (string?)problem["code"]);
+        Assert.Equal("checkFailed", (string?)problem["reason"]);
+        var error = Assert.Single(problem["errors"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal(pointer, (string?)error["pointer"]);
+        Assert.Equal("checkFailed", (string?)error["code"]);
+        Assert.Equal(locale, (string?)error["locale"]);
+        Assert.Equal(message, (string?)error["message"]);
+    }
+
+    [Fact]
+    public async Task A_check_from_a_module_refuses_a_duplicate_input_name_at_its_nested_pointer_in_each_publish_way()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        // A form whose third input reuses the second's name: a nested pointer in a matched list.
+        var form = await CreateFormAsync(host, Input("a", "A", "email"), Input("b", "B", "phone"), Input("c", "C", "email"));
+
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/inputs/2/fields/name", "en", "Each input's name must be unique");
+        Assert.Contains("'email' is used more than once (first at input 0).", (string?)refused["detail"]);
+        Assert.Contains("Give each input its own name", (string?)refused["hint"]);
+        var error = refused["errors"]!.AsArray()[0]!;
+        Assert.Equal(Guid.Parse(form), (Guid)error["entry"]!);
+        Assert.Equal("en", (string?)error["locale"]);
+        Assert.Equal(0L, await LivePartsAsync(host, form));
+        Assert.Equal([(Guid.Parse(form), "en")], probe.Calls.ToArray());
+
+        // Dry run refuses the same, through the same validation.
+        var dry = (await PublishFormAsync(host, form, dryRun: true)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        Assert.Equal(refused["detail"]!.ToJsonString(), dry["detail"]!.ToJsonString());
+
+        // Fix the third input's name; the check passes and the form publishes.
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["set"] = new JsonObject { ["inputs[k:c].name"] = "mobile" },
+        })).Expect(HttpStatusCode.OK);
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        Assert.Equal(2L, await LivePartsAsync(host, form));
+
+        // A changeset adding a duplicate is refused by changesets.validate and changesets.publish (and its dry run).
+        var changeset = await Cs.CreateAsync(host, "Duplicate input");
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["changeset"] = changeset,
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("d", "D", "phone") }),
+        })).Expect(HttpStatusCode.OK);
+
+        var validation = (await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal((Guid.Parse(form), "checkFailed"), ((Guid)validation["problem"]!["errors"]![0]!["entry"]!, (string?)validation["problem"]!["reason"]!));
+        var listed = Assert.Single(validation["problems"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal(Guid.Parse(form), (Guid)listed["entry"]!);
+        AssertCheckFailed(listed["problem"]!.AsObject(), "/fields/inputs/3/fields/name", "en", "Each input's name must be unique");
+
+        var publishDry = (await host.Authoring.PostJson($"changesets/{changeset}/publish?dryRun=true", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(publishDry, "/fields/inputs/3/fields/name", "en", "Each input's name must be unique");
+        var publish = (await host.Authoring.PostJson($"changesets/{changeset}/publish", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        Assert.Equal(publishDry["detail"]!.ToJsonString(), publish["detail"]!.ToJsonString());
+
+        // Scheduling validates ahead the same way and refuses.
+        var schedule = (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(schedule, "/fields/inputs/3/fields/name", "en", "Each input's name must be unique");
+        Assert.Equal("open", await ChangesetStateAsync(host, changeset));
+
+        // Removing the duplicate lets the changeset publish.
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["changeset"] = changeset,
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "d" }),
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal("published", await ChangesetStateAsync(host, changeset));
+    }
+
+    [Fact]
+    public async Task A_check_from_a_site_runs_per_language_only_for_languages_the_publish_makes_live()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, AuthorBioCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Kari", "Writes about bikes.");
+        (await AddLocaleAsync(host, author, "nb", new JsonObject { ["bio"] = "Skriver om en bad sykkel." })).Expect(HttpStatusCode.Created);
+
+        // Publishing only en checks only en: the bad nb draft is not published yet.
+        (await PublishAuthorAsync(host, author, "en")).Expect(HttpStatusCode.OK);
+        Assert.Equal([(Guid.Parse(author), "en")], probe.Calls.ToArray());
+        Assert.Equal(2L, await LivePartsAsync(host, author));
+
+        // Publishing nb checks it, in Norwegian, and refuses with the language on the error.
+        probe.Calls.Clear();
+        var refused = (await PublishAuthorAsync(host, author, "nb")).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/bio", "nb", "Bioen har et forbudt ord");
+        Assert.Contains("Fjern 'bad' fra bioen.", (string?)refused["detail"]);
+        Assert.Contains("Skriv bioen om.", (string?)refused["hint"]);
+        Assert.Equal([(Guid.Parse(author), "nb")], probe.Calls.ToArray());
+        Assert.Equal(2L, await LivePartsAsync(host, author));
+
+        // An unpublish calls nothing.
+        probe.Calls.Clear();
+        (await host.Authoring.PostJson($"entries/{author}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Empty(probe.Calls);
+        Assert.Equal(0L, await LivePartsAsync(host, author));
+
+        // Fix nb and publish it: the check runs for nb alone and passes.
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["target"] = "shared",
+            ["set"] = new JsonObject { ["bio"] = "Skriver om sykler." },
+        })).Expect(HttpStatusCode.OK);
+        probe.Calls.Clear();
+        (await PublishAuthorAsync(host, author, "nb")).Expect(HttpStatusCode.OK);
+        Assert.Equal([(Guid.Parse(author), "nb")], probe.Calls.ToArray());
+        Assert.Equal(2L, await LivePartsAsync(host, author));
+    }
+
+    [Fact]
+    public async Task Two_checks_for_one_type_both_run_and_report_their_problems_together()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, AuthorBioCheck>().AddValidator<Author, AuthorNameCheck>());
+        var probe = Probe(host);
+        var author = await CreateAuthorAsync(host, "Bad name", "bad bio");
+
+        var refused = (await PublishAuthorAsync(host, author)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        var errors = refused["errors"]!.AsArray().OfType<JsonObject>().Select(e => ((string?)e["pointer"], (string?)e["message"])).ToList();
+        Assert.Equal([("/fields/bio", "The bio has a forbidden word"), ("/fields/name", "The author name is not allowed")], errors);
+        Assert.Equal(["author-bio", "author-name"], probe.Ran);
+        Assert.All(refused["errors"]!.AsArray(), e => Assert.Equal(Guid.Parse(author), (Guid)e!["entry"]!));
+        Assert.Contains("Remove 'bad' from the bio.", (string?)refused["detail"]);
+        Assert.Contains("Names starting with 'Bad' aren't allowed.", (string?)refused["detail"]);
+        Assert.Equal(0L, await LivePartsAsync(host, author));
+    }
+
+    [Fact]
+    public async Task A_pointer_that_is_not_in_the_entry_is_reported_on_the_entry_itself()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        probe.Pointer = "/fields/inputs/7/fields/name";
+        var outside = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(outside, "/entry", "en", "The pointer check reported a problem");
+
+        probe.Pointer = "/fields/missing";
+        var missing = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(missing, "/entry", "en", "The pointer check reported a problem");
+
+        probe.Pointer = "fields/title";
+        var relative = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(relative, "/entry", "en", "The pointer check reported a problem");
+
+        probe.Pointer = "/fields/inputs/0/fields/name";
+        var inside = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(inside, "/fields/inputs/0/fields/name", "en", "The pointer check reported a problem");
+    }
+
+    [Fact]
+    public async Task A_check_does_not_run_when_a_core_check_of_the_entry_fails()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        // The input label is required; the draft accepts it empty, publishing refuses it before the check.
+        var form = await CreateFormAsync(host, Input("a", null, "email"));
+        var refused = (await PublishFormAsync(host, form)).Problem(HttpStatusCode.UnprocessableContent, "validation", "requiredMissing");
+        Assert.Contains("/fields/inputs/0/fields/label", refused["errors"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Empty(probe.Calls);
+    }
+
+    [Fact]
+    public async Task Planned_publishing_runs_the_check_and_refuses_with_its_problem()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<Author, AuthorNameCheck>());
+        var plan = new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = PlanNamespace.ToString(),
+            ["changeset"] = new JsonObject { ["title"] = "Checked plan" },
+            ["steps"] = new JsonArray(new JsonObject
+            {
+                ["create"] = "author",
+                ["key"] = "author",
+                ["fields"] = new JsonObject { ["name"] = "Bad author" },
+            }),
+            ["publish"] = true,
+        };
+        var refused = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan }))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/name", "en", "The author name is not allowed");
+        Assert.Equal(0L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
+
+        plan["steps"]![0]!["fields"]!["name"] = "Good author";
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+    }
+
+    [Fact]
+    public async Task Simulation_of_a_scheduled_changeset_runs_the_check_and_a_shared_publish_that_breaks_it_is_refused()
+    {
+        await using var host = await StartAsync(cms => cms.AddValidator<LandingPage, LandingPageCheck>());
+        var probe = Probe(host);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = await Cs.CreateAsync(host, "Repeat the heading");
+        (await Cs.PatchAsync(host, page, changeset, new JsonObject { ["summary"] = "Same" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+
+        // The shared publish makes the scheduled draft's heading and summary equal when the scheduled changeset is simulated.
+        (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Same" })).Expect(HttpStatusCode.OK);
+        probe.Ran.Clear();
+        var refused = (await host.Authoring.PostJson($"entries/{page}/publish", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "breaksScheduled");
+        Assert.Equal("checkFailed", (string?)refused["cause"]!["reason"]);
+        Assert.Contains("The heading is the same as the summary.", (string?)refused["detail"]);
+        Assert.Contains(refused["errors"]!.AsArray().OfType<JsonObject>(), e => (string?)e["code"] == "checkFailed" && (string?)e["pointer"] == "/fields/heading" && (string?)e["message"] == "The heading repeats the summary");
+        Assert.Contains("landing-page", probe.Ran);
+        Assert.Equal("Home", (string?)(await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task A_scheduled_changeset_that_fails_the_check_marks_itself_failed_with_the_check_problem()
+    {
+        await using var host = await StartAsync(cms => cms.AddFormChecks());
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Scheduled check");
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["changeset"] = changeset,
+            ["set"] = new JsonObject { ["title"] = "Scheduled form" },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+
+        probe.Reject = true;
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await RunDueAsync(host);
+
+        Assert.Equal("failed", await ChangesetStateAsync(host, changeset));
+        var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
+        var failure = view["failure"]!.AsObject();
+        AssertCheckFailed(failure, "/fields/title", "en", "The form check rejected the form");
+        Assert.Equal(1L, await ChangesetDraftsAsync(host, changeset));
+        // The published form keeps its old title; the failed changeset keeps its drafts.
+        var read = (await host.Authoring.GetJson($"entries/{form}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Form", (string?)read["fields"]!["title"]);
+    }
+
+    [Fact]
+    public async Task A_throwing_check_refuses_with_an_internal_problem_logged_without_content()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(cms => cms.AddFormChecks(), logs);
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        probe.Throw = new InvalidOperationException("secret-content-value-not-in-logs-or-problems");
+
+        foreach (var dryRun in new[] { true, false })
+        {
+            var refused = (await PublishFormAsync(host, form, dryRun)).Problem(HttpStatusCode.InternalServerError, "internal", null!);
+            Assert.Equal("The entry couldn't be checked", (string?)refused["title"]);
+            Assert.Equal("A publish check threw an error, so nothing was published.", (string?)refused["detail"]);
+            Assert.DoesNotContain("secret-content-value", refused.ToJsonString(), StringComparison.Ordinal);
+            Assert.Null(refused["reason"]);
+        }
+        Assert.Equal(0L, await LivePartsAsync(host, form));
+
+        probe.Throw = null;
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        probe.Throw = new InvalidOperationException("secret-content-value-not-in-logs-or-problems");
+        var changeset = await Cs.CreateAsync(host, "Throw on validate");
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["changeset"] = changeset,
+            ["set"] = new JsonObject { ["title"] = "Changed" },
+        })).Expect(HttpStatusCode.OK);
+        var validation = (await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal("internal", (string?)validation["problem"]!["code"]);
+        Assert.DoesNotContain("secret-content-value", validation.ToJsonString(), StringComparison.Ordinal);
+        var listed = Assert.Single(validation["problems"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal(Guid.Parse(form), (Guid)listed["entry"]!);
+        Assert.Equal("internal", (string?)listed["problem"]!["code"]);
+
+        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-content-value", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_throwing_check_in_a_scheduled_changeset_is_retried_and_fails_as_an_internal_error()
+    {
+        var logs = new Logs();
+        await using var host = await StartAsync(cms => cms.AddFormChecks(), logs);
+        var probe = Probe(host);
+        var form = await CreateFormAsync(host, Input("a", "A", "email"));
+        (await PublishFormAsync(host, form)).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Throwing scheduled check");
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["changeset"] = changeset,
+            ["set"] = new JsonObject { ["title"] = "Scheduled form" },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+
+        probe.Throw = new InvalidOperationException("secret-content-value-not-in-logs-or-problems");
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        for (var attempt = 1; attempt <= ScheduledPublisher.MaxAttempts; attempt++)
+        {
+            if (attempt > 1)
+            {
+                host.Clock.Advance(ScheduledPublisher.Backoff(attempt - 1) + TimeSpan.FromSeconds(1));
+            }
+            await RunDueAsync(host);
+            if (attempt < ScheduledPublisher.MaxAttempts)
+            {
+                Assert.Equal("scheduled", await ChangesetStateAsync(host, changeset));
+                Assert.Equal(attempt, await ChangesetValueAsync(host, changeset, "attempts"));
+            }
+        }
+
+        Assert.Equal("failed", await ChangesetStateAsync(host, changeset));
+        var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
+        var failure = view["failure"]!.AsObject();
+        Assert.Equal("internal", (string?)failure["code"]);
+        Assert.Null(failure["reason"]);
+        Assert.Equal("The changeset couldn't be published", (string?)failure["title"]);
+        Assert.Contains($"Publishing failed {ScheduledPublisher.MaxAttempts} times with an unexpected error.", (string?)failure["detail"]);
+        Assert.Equal(1L, await ChangesetDraftsAsync(host, changeset));
+        Assert.DoesNotContain("secret-content-value", view.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains(logs.Messages, m => m.Contains("FormInputNameCheck", StringComparison.Ordinal) && m.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("secret-content-value", StringComparison.Ordinal));
+        // Nothing of the failed changeset was published.
+        var read = (await host.Authoring.GetJson($"entries/{form}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Form", (string?)read["fields"]!["title"]);
+    }
+
+    [Fact]
+    public async Task A_type_from_a_package_runs_its_packages_check_on_the_typed_values()
+    {
+        await using var host = await AroniaTestHost.StartAsync<Aronia.PackageModel.PackageSiteModel>(cms => cms
+            .AddSite<Aronia.PackageModel.MainSite>().AddSite<Aronia.PackageModel.DocsSite>()
+            .AddValidator<Aronia.TestPackage.SurveyForm, Aronia.TestPackage.SurveyFormCheck>());
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["name"] = "Long survey", ["rounds"] = 10 },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+
+        var refused = (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableContent, "validation", "checkFailed");
+        AssertCheckFailed(refused, "/fields/rounds", null, "Too many rounds");
+        Assert.Contains("A survey takes at most 5 rounds, not 10.", (string?)refused["detail"]);
+        Assert.Contains("Set rounds to 5 or fewer.", (string?)refused["hint"]);
+
+        var fine = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "surveyForm",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["name"] = "Short survey" },
+        })).Expect(HttpStatusCode.Created);
+        var fineId = (string)fine.Json["entry"]!["id"]!;
+        // The typed default of rounds (3) passes the package's own check.
+        (await host.Authoring.PostJson($"entries/{fineId}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Environment_sync_runs_the_check_and_sets_aside_an_entry_it_refuses()
+    {
+        var blobs = Directory.CreateTempSubdirectory("aronia-publish-check-sync-").FullName;
+        try
+        {
+            await using var source = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+                cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(blobs).UseNetVips(),
+                configuration: new Dictionary<string, string?> { ["Aronia:EnvironmentName"] = "prod" }, listen: true);
+            var good = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari", "Writes about bikes."));
+            var bad = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola", "Writes a bad bio."));
+            await source.WaitForEventsAsync(Ct);
+            var token = (await source.ExecuteAsync(new CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret!;
+            await using var target = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+            {
+                cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(blobs).UseNetVips()
+                    .AddValidator<Author, AuthorBioCheck>();
+                cms.Services.AddSingleton<CheckProbe>();
+            }, configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
+                ["Aronia:Sync:Sources:prod:Token"] = token,
+            });
+            var probe = Probe(target);
+            var steps = new List<JsonObject>();
+            for (var i = 0; i < 50; i++)
+            {
+                var step = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+                steps.Add(step);
+                if ((bool?)step["more"] != true)
+                {
+                    break;
+                }
+            }
+            Assert.Equal("published", (string?)steps[^1]["step"]);
+            var conflicts = steps.SelectMany(s => s["conflicts"]!.AsArray().OfType<JsonObject>()).ToList();
+            var conflict = Assert.Single(conflicts);
+            Assert.Equal(Guid.Parse(bad), (Guid)conflict["entry"]!);
+            Assert.Equal("invalid", (string?)conflict["reason"]);
+            Assert.Contains("Remove 'bad' from the bio.", (string?)conflict["detail"]);
+            Assert.Contains("author-bio", probe.Ran);
+            Assert.Contains((Guid.Parse(good), "en"), probe.Calls);
+            (await target.Query.GetJson($"entries/{good}?site=docs&locale=en")).Expect(HttpStatusCode.OK);
+            (await target.Query.GetJson($"entries/{bad}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(blobs, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+}

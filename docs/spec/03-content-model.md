@@ -442,6 +442,8 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
     ([04](04-schema.md#schema-migrations));
   - required references pointing to entries that will be live;
   - computed values, of every document an entry will have ([Computed values](#computed-values));
+  - publish checks registered for the entry's type (`IValidator<T>`, [04](04-schema.md#validation)), once for each
+    language the publish makes live, on the typed values that will be live;
   - publishing order (`invariantNotPublished`);
   - route uniqueness;
   - unpublishes and deletes of referenced entries (`referenced`);

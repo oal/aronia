@@ -615,7 +615,7 @@ internal static class ChangesetPublishing
     private static ProblemException Hinted(ProblemException ex, int entries, bool publishing)
     {
         const string sentence = "changesets.validate lists every problem.";
-        if (!publishing || entries <= 1 || ex.Problem.Hint?.Contains(sentence, StringComparison.Ordinal) == true)
+        if (!publishing || entries <= 1 || ex.Problem.Code == ProblemCode.Internal || ex.Problem.Hint?.Contains(sentence, StringComparison.Ordinal) == true)
         {
             return ex;
         }

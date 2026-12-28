@@ -391,6 +391,8 @@ internal static class Publisher
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
+        // And after every core check: the host's own publish checks, once for each language this publish makes live.
+        ctx.Validators.Validate(state, outcome);
     }
 
     /// <summary>

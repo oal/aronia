@@ -1189,7 +1189,7 @@ public sealed partial class DueWorkPublisher(
                     return new ScheduledOutcome(1, false, true);
                 }
             }
-            catch (ProblemException ex) when (!storage.IsBusy(ex))
+            catch (ProblemException ex) when (!storage.IsBusy(ex) && ex.Problem.Code != ProblemCode.Internal)
             {
                 failure = acting?.Explain(ex.Problem) ?? ex.Problem;
             }

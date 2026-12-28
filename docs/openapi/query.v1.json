@@ -3023,6 +3023,7 @@
               "changesetBusy",
               "changesetNotOpen",
               "changesetNotPublished",
+              "checkFailed",
               "client",
               "component",
               "concurrentChange",
@@ -4011,6 +4012,12 @@
             "reason": "singleton",
             "description": "Singletons can't be deleted.",
             "hint": "Change its fields instead."
+          },
+          {
+            "code": "validation",
+            "reason": "checkFailed",
+            "description": "A publish check registered for the entry's content type reported a problem.",
+            "hint": "Fix what the check reports, then publish again."
           },
           {
             "code": "needs_confirmation",
