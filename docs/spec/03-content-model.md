@@ -846,26 +846,23 @@ them is a concept of its own: the manifest lists each content type with all of i
   own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
   attributed abstract type is `ARN0016`, since Aronia can't construct it). A field keeps the place its base chain first
   declares it, and its most derived declaration supplies its type, nullability, `required` modifier, default and
-  attributes. A field declared with `override` inherits the attributes it doesn't repeat; a repeated attribute replaces
-  the base's, except `[RenamedFrom]`, which adds earlier keys. A `new` field is another property of the same key that
-  contributes only its own attributes, and warns when it drops `[Visibility]`, `[RequiresPermission<…>]` or
-  `[PersonalData]`. A derived declaration that isn't a field can't hide or override a base field. A redeclared field's
-  default follows its getter. A getter that returns its own backing field (`get;`, `get => field;`, `get { return field; }`)
-  records its initializer, else the C# default; its own or an inherited `[Default(…)]` must agree, and a difference is
-  `ARN0045`. A getter that returns only `base.X` records the base declaration's default by the same rules through every
-  level, ignores this property's initializer, and compares only its own `[Default(…)]` with that default (`ARN0045` on a
-  difference), accepted unchecked when the base's default can't be read. Any other getter ignores its initializer and an
-  inherited `[Default(…)]`, records its own `[Default(…)]` unchecked, and is `ARN0045` without one; a plain object, `Refs`,
-  `Components` or rich text keeps the base's default without a message, and a required or nullable field records no default
-  without one. A redeclared field whose declaration has no source (a library or another project) keeps its effective
-  `[Default(…)]`, else what a non-redeclared field records, without a new message. A positional record parameter that
-  redeclares a field returns its own backing field, and a partial property is read from its implementation part. A base's
-  default is read only when its `[Default(…)]`, backing-field initializer or C# default is visible: a source-less
-  declaration without `[Default(…)]`, a non-backing getter or an initializer that can't be evaluated leaves it unread,
-  so an own `[Default(…)]` stands unchecked and without one the result is the non-redeclared field's. A constructor's
-  assignment to a stored field isn't recorded in the manifest, and a site type's constructor
-  that assigns one warns, including a base record's constructor in the same compilation and base arguments passed to
-  positional primary-constructor fields.
+  attributes. An `override` inherits the attributes it doesn't repeat; a repeated attribute replaces the base's, except
+  `[RenamedFrom]`, which adds earlier keys. A `new` field is another property of the same key that contributes only its
+  own attributes, and warns when it drops `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]`. A derived
+  declaration that isn't a field can't hide or override a base field. A redeclared field's default follows its getter:
+  one returning its own backing field (`get;`, `get => field;`, `get { return field; }`, a positional record parameter)
+  records its initializer, else the C# default, and its own or an inherited `[Default(…)]` must agree (`ARN0045`); one
+  returning only `base.X` records the base declaration's default by these rules through every level, ignores its
+  initializer, and compares its own `[Default(…)]` with that default (`ARN0045` on a difference), accepted unchecked
+  when the base's default wasn't read; any other getter ignores its initializer and an inherited `[Default(…)]`, records
+  its own `[Default(…)]` unchecked, and is `ARN0045` without one. A plain object, `Refs`, `Components` or rich text keeps
+  the base's default, and a required or nullable field records none, without a message. A declaration without source (a
+  library or another project) keeps its effective `[Default(…)]`, else what a non-redeclared field records, with no new
+  message; a partial property is read from its implementation part. A base's default is read only from its
+  `[Default(…)]`, backing-field initializer or C# default: a source-less declaration without `[Default(…)]`, a non-backing
+  getter or an unevaluable initializer leaves it unread. A constructor's assignment to a stored field isn't recorded in
+  the manifest, and a site type's constructor that assigns one warns, including a base record's constructor in the same
+  compilation and base arguments passed to positional primary-constructor fields.
 
   ```csharp
   public abstract record Content : IEntry
