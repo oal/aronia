@@ -27,6 +27,20 @@ public sealed record RebaseOutcome(
 /// </summary>
 public static class Conflicts
 {
+    /// <summary>
+    /// The key of a marker that names a changeset: its <c>theirs</c> is that changeset's value, not the published one, from an entry's
+    /// drafts moved out of it (<see cref="DraftMerge"/>).
+    /// </summary>
+    public const string FromChangeset = "changeset";
+
+    /// <summary>The changeset's value a field's marker holds, when its other side is a changeset's; false for one a publish made.</summary>
+    public static bool TryGetChangesetValue(JsonArray markers, string field, out JsonNode? value)
+    {
+        var marker = markers.OfType<JsonObject>().LastOrDefault(m => (string?)m["field"] == field && m[FromChangeset] is not null);
+        value = marker?["theirs"];
+        return marker is not null;
+    }
+
     /// <summary>The fields that have a conflict marker.</summary>
     public static IReadOnlyList<string> Fields(JsonArray markers) =>
         [.. markers.OfType<JsonObject>().Select(m => (string?)m["field"]).OfType<string>().Distinct(StringComparer.Ordinal)];

@@ -110,6 +110,10 @@ public sealed record ChangesetEntryPayload(Guid Entry, IReadOnlyList<string?> Pa
 {
     /// <summary>The entry's revision the added parts' drafts were written at, in the changeset.</summary>
     public long? Revision { get; init; }
+
+    /// <summary>Whether a removed entry's drafts were moved into the shared draft (<c>changesets.removeEntry</c> with <c>move</c>); null when they were thrown away, and for an entry added.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MovedToShared { get; init; }
 }
 
 /// <summary><c>changeset.changeAdded</c>: a structural change recorded in the changeset.</summary>

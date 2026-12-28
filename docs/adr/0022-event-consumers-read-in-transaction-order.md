@@ -104,7 +104,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    it can't land between its check and its purge. A create with a parent takes that lock before it reads the parent, so
    one that waited finds it gone (not found); a recorded move under a page a changeset created is refused anyway
    (`notAllowedChild`, from its own check after the lock). Sync's set-aside, which removes several in one transaction, takes them all up
-   front after its entry locks.
+   front after its entry locks. With `move` it also writes the shared draft, so it takes the publish lock before the changeset's,
+   then the entry's lock with those of the pages drafted under it in one call, then the placement lock of its new place there.
    Then the draft-routes locks (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. There is a global lock (`draftRoutes`) and one per layer (`draftRoutes:{layer}`); every holder takes the

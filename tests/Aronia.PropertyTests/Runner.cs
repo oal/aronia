@@ -405,6 +405,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         RestoreIn r => r.Slot,
         Discard d => d.Slot,
         MoveIn m => m.Slot,
+        MoveOut m => m.Slot,
         Checkpoint c => c.Slot,
         RenameChangeset r => r.Slot,
         CreateIn c => c.Slot,
@@ -467,6 +468,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
             Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
             MoveIn m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true }),
+            MoveOut m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries/{entries[m.Entry]}/remove", new JsonObject { ["move"] = true }),
             Checkpoint c => (HttpMethod.Post, $"entries/{entries[c.Entry]}/checkpoints", Target(c.Slot, CheckpointBody(c))),
             RenameChangeset r => (HttpMethod.Patch, $"changesets/{changesets[r.Slot]}", RenameBody()),
             CreateIn c => (HttpMethod.Post, "entries", Scratch(changesets[c.Slot])),
@@ -517,6 +519,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Discard(d.Slot, d.Entry, d.Part);
             case MoveIn m:
                 return model.MoveIn(m.Slot, m.Entry);
+            case MoveOut m:
+                return model.MoveOut(m.Slot, m.Entry);
             case Checkpoint c:
                 return model.Checkpoint(c.Slot, c.Entry, c.Part);
             case RenameChangeset r:
@@ -644,6 +648,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 var reason = model.Write(x => x.MoveIn(m.Slot, m.Entry), out var leased);
                 await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true },
                     reason, leased);
+                break;
+            }
+            case MoveOut m:
+            {
+                var reason = model.Write(x => x.MoveOut(m.Slot, m.Entry), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries/{entries[m.Entry]}/remove", new JsonObject { ["move"] = true }, reason, leased);
                 break;
             }
             case Checkpoint c:

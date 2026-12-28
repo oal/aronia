@@ -9255,7 +9255,8 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
 /**
  * No work is left behind (`kept`), with a mouse on a desktop and with touch at 390 × 844: a published article gets another picture by
  * uploading a file, and Publish takes the picture along. Left out, the dialog names what will be missing. Asking for approval takes it
- * along too, and the review says so when it isn't there. Axe and the CSP on each. Screenshots in artifacts/admin-shots/kept/.
+ * along too, and the review says so when it isn't there. An entry taken out of a schedule keeps its text and is under Carry on
+ * writing. Axe and the CSP on each. Screenshots in artifacts/admin-shots/kept/.
  */
 export async function keptFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -9263,13 +9264,13 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
   const asDev = caller(host, dev);
   const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
   const query = async (path) => (await fetch(`${host}/api/query/v1/${path}`)).json();
-  const article = async (tag) => {
+  const article = async (tag, heading = "A long day on the ridge") => {
     const blob = await upload(host, dev, `before-${tag}.png`, orchard(480, 320, 1));
     const hero = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: `before-${tag}.png` }, alt: "The ridge before" } })).entry.id;
     await asDev("POST", `entries/${hero}/publish`, {});
-    const id = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `kept-${tag}`, heading: `A long day on the ridge ${tag}`, summary: "Up at five.", publishedOn: "2026-12-14", hero, body: md("We left before the sun was up.") } })).entry.id;
+    const id = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `kept-${tag}`, heading, summary: "Up at five.", publishedOn: "2026-12-14", hero, body: md("We left before the sun was up.") } })).entry.id;
     await asDev("POST", `entries/${id}/publish`, {});
-    return { id, hero, title: `A long day on the ridge ${tag}` };
+    return { id, hero, title: heading };
   };
   const heroOf = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields.hero?.id ?? null;
   const statusOf = async (id) => (await asDev("GET", `entries/${id}`)).sys.status;
@@ -9326,11 +9327,12 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
 
     // 3. Asking for approval takes the next picture along. A changeset without it says so where it is reviewed.
     const second = await upload(`cairn-${tag}.png`, 3);
-    const lone = (await asDev("POST", "changesets", { title: `Only the article ${tag}` })).id;
+    const lone = (await asDev("POST", "changesets", { title: "The ridge, with a new picture" })).id;
     await asDev("POST", `changesets/${lone}/entries`, { entry: a.id, from: "shared" });
     await page.goto(`${host}/admin/changesets/${lone}`);
     if (device === "phone") await press(page.getByTestId("panel-toggle"));
     await page.getByTestId("not-live").waitFor({ timeout: 20_000 }).catch(() => fail(`the review doesn't say that the picture will be missing (${device})`));
+    await page.getByTestId("not-live").getByText(`cairn-${tag}.png`).waitFor({ timeout: 10_000 }).catch(() => fail(`the review doesn't name the picture that will be missing (${device})`));
     await check(page, p.errors, `the review of an article without its picture (${device})`, { strict: true });
     await page.getByTestId("not-live").scrollIntoViewIfNeeded();
     await shoot(page, `review-without-picture-${device}`);
@@ -9348,6 +9350,51 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       return false;
     });
     ok(`asking for approval takes the picture along, and a review without it says so (${device})`);
+
+    // 4. An entry taken out of a scheduled changeset keeps its text, in the shared draft and under Carry on writing: a correction of
+    // a published article, and one made in the changeset. The rest is scheduled as it was.
+    const asPerson = caller(host, await sessionToken(page));
+    const [kept, rest] = [await article(`corrected-${tag}`), await article(`stays-${tag}`, "Three huts in three days")];
+    const planned = (await asPerson("POST", "changesets", { title: "Next week" })).id;
+    await asPerson("PATCH", `entries/${kept.id}`, { changeset: planned, locale: "en", set: { summary: "Up at four, not five." } });
+    await asPerson("PATCH", `entries/${rest.id}`, { changeset: planned, locale: "en", set: { summary: "Home by dark." } });
+    const night = "A night in the hut";
+    const made = (await asPerson("POST", "entries", { type: "article", site: "main", locale: "en", changeset: planned, fields: { slug: `kept-made-${tag}`, heading: night, publishedOn: "2026-12-14", body: md("The stove was still warm.") } })).entry.id;
+    const publishAt = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+    await asDev("POST", `changesets/${planned}/schedule`, { publishAt });
+    const takeOut = page.getByTestId("take-out-dialog");
+    for (const [entry, title] of [[kept.id, kept.title], [made, night]]) {
+      await page.goto(`${host}/admin/changesets/${planned}`);
+      await page.getByTestId("compare").waitFor({ timeout: 20_000 });
+      if (device === "phone") await press(page.getByTestId("review-open-panel"));
+      await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
+      if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
+      await press(page.getByRole("button", { name: `Take ${title} out of the schedule` }));
+      await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
+      if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
+      if (entry === kept.id) {
+        await check(page, p.errors, `taking an entry out, its edits kept (${device})`, { strict: true });
+        await shoot(page, `take-out-keep-${device}`);
+        await press(takeOut.getByTestId("edits-discard"));
+        await takeOut.getByTestId("take-out-confirm").filter({ hasText: "throw away" }).waitFor({ timeout: 5_000 });
+        await page.waitForTimeout(400);
+        await shoot(page, `take-out-throw-away-${device}`);
+        await press(takeOut.getByTestId("edits-keep"));
+      }
+      await press(takeOut.getByTestId("take-out-confirm"));
+      await takeOut.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`taking the entry out stopped (${device}): ${await takeOut.innerText()}`));
+    }
+    const left = await asDev("GET", `changesets/${planned}`);
+    if (left.state !== "scheduled" || Date.parse(left.publishAt) !== Date.parse(publishAt) || left.entries.length !== 1 || left.entries[0].id !== rest.id) fail(`after taking two out the changeset is ${left.state} for ${left.publishAt} with ${left.entries.length} entries (${device})`);
+    const [corrected, alone] = [await asDev("GET", `entries/${kept.id}?locale=en`), await asDev("GET", `entries/${made}?locale=en`)];
+    if (corrected.fields.summary !== "Up at four, not five.") fail(`the correction is gone from the shared draft (${device}): ${corrected.fields.summary}`);
+    if (alone.sys.status !== "unpublished" || alone.fields.heading !== night || !JSON.stringify(alone.fields.body).includes("The stove was still warm.")) fail(`the article made in the changeset lost its text (${device}): ${JSON.stringify(alone.fields).slice(0, 300)}`);
+    await page.goto(`${host}/admin`);
+    if (device === "phone" && !(await page.getByTestId("panel-tab-today").isVisible())) await press(page.getByTestId("panel-toggle"));
+    await press(page.getByTestId("panel-tab-today"));
+    for (const id of [kept.id, made]) await page.getByTestId("today-section-writing").locator(`.today-link[href*="${id}"]`).waitFor({ timeout: 15_000 }).catch(() => fail(`an entry taken out isn't under Carry on writing (${device})`));
+    await shoot(page, `carry-on-writing-${device}`);
+    ok(`an entry taken out of a schedule keeps its text and is under Carry on writing (${device})`);
     await p.context.close();
   }
   return written;

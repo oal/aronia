@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:91d81ccf8b56e28b848d5660d7a8d52333fa4fb8dfe490c302b5b3d472971875"
+    "x-aronia-catalog-hash": "sha256:1f3a39ef4489e67f15ccc63aab6f6f22eea96c2da5db9780100832c098c15043"
   },
   "servers": [
     {
@@ -1114,7 +1114,7 @@
     "/changesets/{changeset}/entries/{entry}/remove": {
       "post": {
         "operationId": "changesets.removeEntry",
-        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).",
+        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).",
         "tags": [
           "changesets"
         ],
@@ -1143,6 +1143,15 @@
               ],
               "x-aronia-reason": "badRef"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
           },
           {
             "name": "dryRun",
@@ -1181,7 +1190,13 @@
               },
               "examples": {
                 "example1": {
-                  "summary": "Take an entry out of a changeset",
+                  "summary": "Move an entry's work back into the shared draft",
+                  "value": {
+                    "move": true
+                  }
+                },
+                "example2": {
+                  "summary": "Throw away what a changeset has of an entry",
                   "value": {}
                 }
               }
@@ -1224,9 +1239,14 @@
           "not_found/changeset",
           "not_found/entry",
           "conflict/changesetNotOpen",
+          "conflict/revisionMismatch",
+          "conflict/fieldConflict",
+          "usage/badInput",
           "refused/draftLeased",
           "validation/referenced",
-          "validation/draftedChildren"
+          "validation/draftedChildren",
+          "validation/createdInChangeset",
+          "validation/entryDeleted"
         ]
       }
     },
@@ -18934,6 +18954,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "move": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -19517,6 +19549,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "move": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -52761,6 +52805,7 @@
               "connection",
               "contentChanged",
               "conversationTooLong",
+              "createdInChangeset",
               "crossSite",
               "databaseUnavailable",
               "delivery",
@@ -53653,6 +53698,12 @@
             "reason": "draftedChildren",
             "description": "Pages created in the changeset are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
+          },
+          {
+            "code": "validation",
+            "reason": "createdInChangeset",
+            "description": "What is moved out of the changeset refers to, or is under, entries that exist only there.",
+            "hint": "Move the entries in 'entries' out first (changesets.removeEntry with move)."
           },
           {
             "code": "validation",

@@ -1,5 +1,5 @@
 // Conflict markers on a field (docs/spec/13-admin.md#saving): a publish changed a field this draft changes too, to
-// something else. The field shows the value both started from (the base version's), what is published now (theirs)
+// something else, or a changeset did whose edits of the entry were moved into the shared draft. The field shows the value both started from (the base version's), what is published now (theirs)
 // and this draft's (yours), and is resolved per field with drafts.resolveConflicts: keep yours, or take the published
 // value. Editing the field first and then keeping yours is how a third value is chosen.
 import { useQuery } from "@tanstack/react-query";
@@ -26,10 +26,11 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
     queryFn: () => api.call("entries.getVersion", { entry: ctx.session.target.entry, version: marker.base! }),
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const fromChangeset = marker.changeset !== null;
   // Who published the other text.
   const other = useQuery({
     queryKey: ["version", ctx.session.target.entry, marker.published],
-    enabled: marker.published !== null,
+    enabled: marker.published !== null && !fromChangeset,
     retry: false,
     queryFn: () => api.call("entries.getVersion", { entry: ctx.session.target.entry, version: marker.published! }),
     staleTime: Number.POSITIVE_INFINITY,
@@ -39,7 +40,7 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
     setError(null);
     ctx
       .resolveMarker(marker.field, take)
-      .then(() => ctx.announce(take === "mine" ? t("marker.keptAnnounce", { label }) : t("marker.tookAnnounce", { label })))
+      .then(() => ctx.announce(take === "mine" ? t("marker.keptAnnounce", { label }) : t(fromChangeset ? "marker.changesetTookAnnounce" : "marker.tookAnnounce", { label })))
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
   };
@@ -50,13 +51,13 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
   );
   const take = ctx.readOnly ? null : (
     <Button size="sm" isDisabled={busy} onPress={() => resolve("theirs")}>
-      {t("marker.takeTheirs")}
+      {t(fromChangeset ? "marker.changesetTake" : "marker.takeTheirs")}
     </Button>
   );
   return (
-    <div className="conflict marker" role="group" aria-label={t("marker.label", { label })} data-testid="field-marker" data-field={marker.field}>
+    <div className="conflict marker" role="group" aria-label={t(fromChangeset ? "marker.changesetLabel" : "marker.label", { label })} data-testid="field-marker" data-field={marker.field}>
       <p className="conflict-q">
-        <strong className="conflict-title">{other.data ? t("marker.publishedBy", { name: actorName(other.data.version.actor, { t }) }) : t("marker.title")}</strong>
+        <strong className="conflict-title">{other.data ? t("marker.publishedBy", { name: actorName(other.data.version.actor, { t }) }) : t(fromChangeset ? "marker.changesetTitle" : "marker.title")}</strong>
         {marker.at ? (
           <>
             {" "}
@@ -77,7 +78,7 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
             {keep}
           </div>
           <div className="conflict-side">
-            <span className="conflict-label">{t("marker.theirs")}</span>
+            <span className="conflict-label">{t(fromChangeset ? "marker.changesetTheirs" : "marker.theirs")}</span>
             <div className="conflict-value">
               <ValuePreview field={field} value={marker.theirs} />
             </div>
@@ -99,11 +100,12 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
 }
 
 /** Above the form while the draft has markers: how many, and that publishing waits for them. */
-export function MarkersNotice({ count }: { count: number }) {
+export function MarkersNotice({ markers }: { markers: readonly Marker[] }) {
   const { t } = useI18n();
+  const count = markers.length;
   if (count === 0) return null;
   return (
-    <Notice tone="warning" testId="markers-notice" title={t("marker.summary", { count })}>
+    <Notice tone="warning" testId="markers-notice" title={t(markers.some((m) => m.changeset !== null) ? "marker.summaryBoth" : "marker.summary", { count })}>
       <p>{t("marker.summaryText")}</p>
     </Notice>
   );

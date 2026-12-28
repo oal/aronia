@@ -1,4 +1,4 @@
-// Take an entry out of a scheduled changeset: what will happen, read from the changeset as it is, the three steps as they run
+// Take an entry out of a scheduled changeset: where its edits go (EditsGo.tsx), what will happen, read from the changeset as it is, the three steps as they run
 // (takeOut.ts), and where they stopped when one fails: what the changeset is now, as it was just read, and nothing about it while it
 // can't be read. While it is off its schedule, or may be, the dialog closes only by a button that says so or a link in what it says,
 // and the browser asks before the tab closes. Holds no rule.
@@ -16,7 +16,8 @@ import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
 import { changesetTitle } from "../../model/review.js";
-import { summaryOf } from "./ChangesetEntries.js";
+import { EditsGoChoice, NotAsItIsNotice, type EditsGo } from "./EditsGo.js";
+import { labelOf, summaryOf } from "./ChangesetEntries.js";
 import { PublishProblems, useFormModel } from "./PublishProblems.js";
 import { LapseNotice } from "./ScheduleFields.js";
 import { holds, isOffSchedule, TakeOut, type Checked, type Named, type Outcome, type TakeOutStep } from "./takeOut.js";
@@ -66,6 +67,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
   const client = useQueryClient();
   const model = useFormModel();
   const [stage, setStage] = useState<Stage>({ kind: "checking" });
+  const [edits, setEdits] = useState<EditsGo | null>("keep");
   const [work] = useState(() => new TakeOut(api, view.id, entry.id));
   const live = useRef(true);
   const names = (list: readonly Named[]) => i18n.list(list.map((n) => n.title ?? t("entry.untitled")));
@@ -79,6 +81,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
       async (checked) => {
         if (!live.current) return;
         setStage(checked);
+        if (checked.kind === "ready" && checked.needs.length > 0) setEdits(null);
         // The page showed something older.
         if (checked.kind === "blocked" && checked.view.version !== view.version) await refreshAfterChange(client, view.id);
       },
@@ -95,19 +98,27 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
     };
   }, []);
 
+  const labels = (ready: Ready, fields: readonly string[]) => fields.map((key) => labelOf(model, ready.entry.type, key, builtInLabel(t)));
   const settle = async (ready: Ready, outcome: Outcome) => {
     if (outcome.kind === "done") setStage({ kind: "checking" });
     else if (outcome.kind === "unknown") setStage({ kind: "unknown", ready, at: outcome });
     else setStage({ kind: "stopped", ready, at: outcome });
     await refreshAfterChange(client, view.id);
     if (outcome.kind !== "done" || !live.current) return;
-    onDone(holds(outcome.view, entry.id) ? t("takeOut.scheduledAgain", { when: inZone(ready.at) }) : t("takeOut.done", { title: name, when: inZone(ready.at) }), outcome.view.contentHash);
+    const when = inZone(ready.at);
+    const both = edits === "keep" ? labels(ready, outcome.notAsItIs.fields) : [];
+    onDone(
+      holds(outcome.view, entry.id)
+        ? t("takeOut.scheduledAgain", { when })
+        : [t(edits === "keep" ? "takeOut.kept" : "takeOut.done", { title: name, when }), ...(both.length > 0 ? [t("editsGo.both", { fields: i18n.list(both) })] : [])].join(" "),
+      outcome.view.contentHash,
+    );
     onClose();
   };
   const run = async (ready: Ready, options: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean } = {}) => {
     const removing = options.removing ?? true;
     setStage({ kind: "running", ready, step: null, removing });
-    await settle(ready, await work.run({ ...options, onStep: (step) => setStage({ kind: "running", ready, step, removing }) }));
+    await settle(ready, await work.run({ ...options, edits: edits ?? "keep", onStep: (step) => setStage({ kind: "running", ready, step, removing }) }));
   };
   const readAgain = async (ready: Ready) => {
     setStage({ kind: "running", ready, step: null, removing: true });
@@ -166,11 +177,9 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
                   ? t("takeOut.blocked.only")
                   : stage.why === "due"
                     ? t("takeOut.blocked.due", { when: inZone(stage.view.publishAt ?? "") })
-                    : stage.why === "referenced"
-                      ? t("takeOut.blocked.referenced", { names: names(stage.entries) })
-                      : stage.why === "children"
-                        ? t("takeOut.blocked.children", { names: names(stage.entries) })
-                        : t("takeOut.blocked.refused")}
+                    : stage.why === "children"
+                      ? t("takeOut.blocked.children", { names: names(stage.entries) })
+                      : t("takeOut.blocked.refused")}
           </p>
         </Notice>
         {stage.why === "refused" ? <PublishProblems error={stage.error} changeset={view.id} /> : null}
@@ -198,18 +207,29 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
     );
   } else {
     const ready = stage.kind === "ready" ? stage : stage.ready;
+    const changes = summaryOf(ready.entry, model, builtInLabel(t), i18n);
     const words: Record<TakeOutStep, string> = {
       unschedule: t("takeOut.step.unschedule"),
-      remove: ready.entry.created ? t("takeOut.step.removeCreated", { title: name }) : t("takeOut.step.remove", { title: name, changes: summaryOf(ready.entry, model, builtInLabel(t), i18n) }),
+      remove: edits !== "discard" ? t("takeOut.step.keep", { title: name, changes }) : ready.entry.created ? t("takeOut.step.removeCreated", { title: name }) : t("takeOut.step.remove", { title: name, changes }),
       schedule: t("takeOut.step.schedule", { when: inZone(ready.at) }),
     };
     if (stage.kind === "stopped") {
-      body = <WhereItStopped at={stage.at} entry={entry.id} name={name} changeset={view.id} inZone={inZone} />;
+      body = <WhereItStopped at={stage.at} entry={entry.id} kept={edits !== "discard"} name={name} changeset={view.id} inZone={inZone} />;
       actions = <WaysOn at={stage.at} entry={entry.id} loose={loose} dueAt={ready.at} mayRequestReview={mayRequestReview} onClose={close} onNext={next} onRun={(options) => void run(ready, options)} />;
     } else {
       const running = stage.kind === "running" ? stage : null;
       body = (
         <>
+          {running === null ? (
+            <EditsGoChoice
+              entry={ready.entry}
+              value={edits}
+              onChange={setEdits}
+              keepStopped={ready.needs.length > 0 ? t("takeOut.blocked.needs", { names: names(ready.needs) }) : null}
+              discardStopped={ready.entry.created && ready.usedBy.length > 0 ? t("takeOut.blocked.referenced", { names: names(ready.usedBy) }) : null}
+            />
+          ) : null}
+          {running === null && edits === "keep" ? <NotAsItIsNotice leftOut={ready.notAsItIs.leftOut} fields={labels(ready, ready.notAsItIs.fields)} /> : null}
           <ol className="take-out-steps" data-testid="take-out-steps">
             {STEPS.filter((step) => running?.removing !== false || step !== "remove").map((step) => (
               <li key={step} {...(running?.step === step ? { "aria-current": "step" as const } : {})}>
@@ -223,7 +243,6 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
                 <p>{t(needsApproval(access.data, ready) ? "takeOut.approvalNeeded" : ready.view.review.approved ? "takeOut.approvalGoes" : "takeOut.approval")}</p>
               </Notice>
               {ready.usedBy.length > 0 ? <p data-testid="take-out-used">{t("takeOut.usedBy", { names: names(ready.usedBy), title: name })}</p> : null}
-              <p>{t("takeOut.noUndo")}</p>
             </>
           ) : (
             <Loading label={t(running.step === null ? "content.action.checking" : `takeOut.running.${running.step}`)} />
@@ -235,8 +254,8 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
           <Button onPress={close} isDisabled={running !== null}>
             {t("common.cancel")}
           </Button>
-          <Button variant="danger" onPress={() => void run(ready)} isDisabled={running !== null} data-testid="take-out-confirm">
-            {t("takeOut.action")}
+          <Button variant={edits === "discard" ? "danger" : "primary"} onPress={() => void run(ready)} isDisabled={running !== null || edits === null} data-testid="take-out-confirm">
+            {t(edits === "discard" ? "takeOut.discard" : "takeOut.action")}
           </Button>
         </>
       );
@@ -272,7 +291,7 @@ function needsApproval(access: Access | undefined, { view, entry }: Ready): bool
 }
 
 /** What the changeset is now, and why nothing more was done. */
-function WhereItStopped({ at, entry, name, changeset, inZone }: { at: Stopped; entry: string; name: string; changeset: string; inZone: (at: string) => string }) {
+function WhereItStopped({ at, entry, kept, name, changeset, inZone }: { at: Stopped; entry: string; kept: boolean; name: string; changeset: string; inZone: (at: string) => string }) {
   const { t } = useI18n();
   const still = holds(at.view, entry);
   const when = at.view.state === "scheduled" ? at.view.publishAt : null;
@@ -290,7 +309,7 @@ function WhereItStopped({ at, entry, name, changeset, inZone }: { at: Stopped; e
       {at.why === "changed" ? <p>{t(isOffSchedule(at.view) ? "takeOut.changed" : "takeOut.changedScheduled")}</p> : null}
       {at.why === "leased" ? (
         <>
-          <p>{t("takeOut.leased", { title: name })}</p>
+          <p>{t(kept ? "takeOut.leasedKept" : "takeOut.leased", { title: name })}</p>
           <ul>
             {at.messages.map((message) => (
               <li key={message}>{message}</li>

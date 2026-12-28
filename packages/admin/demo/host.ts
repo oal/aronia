@@ -486,6 +486,17 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     notify();
   };
 
+  /** Moves the article's drafts from a changeset into the shared draft (changesets.removeEntry with move). */
+  const moveOut = (changeset: string) => {
+    for (const l of LOCALES) {
+      const draft = drafts.get(`${changeset}|${l}`);
+      if (!draft) continue;
+      drafts.set(`${SHARED}|${l}`, draft);
+      revisions.set(`${SHARED}|${l}`, revisionOf(changeset, l));
+      drafts.delete(`${changeset}|${l}`);
+    }
+  };
+
   // ---- Answers ----
 
   const operations = [
@@ -505,6 +516,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "entries.events",
     "entries.whereUsed",
     "entries.restoreVersion",
+    "drafts.list",
     "drafts.lease",
     "drafts.releaseLease",
     "drafts.discard",
@@ -766,6 +778,10 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const view = entryView(layer, locale)!;
       return ok({ entry: dryRun ? { ...view, fields: next } : view, draft: { revision: view.sys.revision, changedFields: changesBetween(published[locale] ?? null, next).map((c) => c.path), conflicts: [] }, warnings: [] });
     }
+    if (rest === "drafts") {
+      const items = LOCALES.filter((l) => drafts.has(`${SHARED}|${l}`)).map((l) => ({ changeset: null, locale: l, revision: revisionOf(SHARED, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${SHARED}|${l}`)!).map((c) => c.path), conflicts: 0, updatedBy: ingrid, updatedAt: now() }));
+      return ok({ entry: ids.article, items } as unknown as Json);
+    }
     if (rest === "leases") return ok({ entry: ids.article, locale, changeset: layer === SHARED ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
     if (rest === "leases/release") return ok({ released: true });
     if (rest === "references") return ok({ items: [], next: null });
@@ -890,8 +906,9 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const entry = segments[3] ?? "";
       const entries = changesetView(cs).entries.filter((e) => e.id !== entry);
       if (!dryRun) {
-        if (entry === ids.article) for (const l of LOCALES) drafts.delete(`${cs.id}|${l}`);
-        else extra.removeFrom(entry, cs.id);
+        if (entry === ids.article && body["move"] === true) moveOut(cs.id);
+        else if (entry === ids.article) for (const l of LOCALES) drafts.delete(`${cs.id}|${l}`);
+        else extra.removeFrom(entry, cs.id, body["move"] === true);
         cs.version++;
         cs.updatedAt = now();
         notify();

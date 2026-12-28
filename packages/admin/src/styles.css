@@ -2280,6 +2280,7 @@ a.row-title:hover {
   color: var(--text);
   font-weight: var(--weight-bold);
 }
+.dialog-body > .radio-group ~ .take-out-steps,
 .take-out-steps ~ :is(p, .notice) {
   margin-top: var(--space-3);
 }

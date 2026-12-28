@@ -1,5 +1,5 @@
 // One entry out of a scheduled changeset (docs/spec/13-admin.md#changesets): the changeset comes off its schedule
-// (changesets.unschedule), the entry's changes go out of it (changesets.removeEntry) and it is scheduled again for the same time
+// (changesets.unschedule), the entry's changes go out of it into the shared draft, or away (changesets.removeEntry), and it is scheduled again for the same time
 // (changesets.schedule). `check` says beforehand what can be known. What comes next, and what the person is told, is read from the
 // changeset before the first step and after each one, answered, refused or lost: never from which call was sent last. A changeset
 // that isn't as the last step left it was changed by someone else, and nothing more is done to it. Every write carries an
@@ -7,6 +7,7 @@
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
 import { dryRunOutdated } from "../../api.js";
+import { notAsItIs, type EditsGo, type NotAsItIs } from "./EditsGo.js";
 import { CallKeys, dryRun, fewAtATime, lapseOf, mayPass, type Lapse } from "../../editor/publish/sharedMove.js";
 
 type View = AuthoringResult<"changesets.get">;
@@ -29,10 +30,22 @@ export type Blocked =
   | { why: "gone"; view: View }
   | { why: "only"; view: View }
   | { why: "due"; view: View }
-  | { why: "referenced" | "children"; view: View; entries: Named[] }
+  | { why: "children"; view: View; entries: Named[] }
   | { why: "refused"; view: View; error: unknown };
 
-export type Checked = { kind: "ready"; view: View; at: string; entry: Held; usedBy: Named[] } | ({ kind: "blocked" } & Blocked);
+export interface CanGo {
+  kind: "ready";
+  view: View;
+  at: string;
+  entry: Held;
+  usedBy: Named[];
+  /** The entries only the changeset has that this one refers to or is under: its edits can't be kept without them. */
+  needs: Named[];
+  /** What won't be in the shared draft as it is, as far as it can be read. The step's own dry run decides. */
+  notAsItIs: NotAsItIs;
+}
+
+export type Checked = CanGo | ({ kind: "blocked" } & Blocked);
 
 /** What there is to say about where it stopped, besides what the changeset is. */
 export type Why =
@@ -46,7 +59,7 @@ export type Why =
   | { why: "lapse"; lapse: Lapse };
 
 export type Outcome =
-  | { kind: "done"; view: View }
+  | { kind: "done"; view: View; notAsItIs: NotAsItIs }
   /** The changeset couldn't be read, so nothing is known of it. `sent`: a step was, which may have changed it. */
   | { kind: "unknown"; error: unknown; sent: boolean }
   /** `view`: the changeset as it is now. */
@@ -69,6 +82,8 @@ const restOf = (view: View, entry: string): string =>
     .sort()
     .join("|");
 
+const NOTHING: NotAsItIs = { leftOut: [], fields: [] };
+
 export class TakeOut {
   readonly #api: AuthoringClient;
   readonly #changeset: string;
@@ -83,6 +98,9 @@ export class TakeOut {
   #unsure = false;
   #sent = false;
   #removing = true;
+  #edits: EditsGo = "keep";
+  /** What the core said of the move. */
+  #notAsItIs: NotAsItIs = NOTHING;
   /** What the last step failed with, for when the changeset can be read again. */
   #error: unknown = null;
   #print = "";
@@ -110,20 +128,22 @@ export class TakeOut {
     }
     const usedBy = await this.#usedBy(view);
     if (entry.created) {
-      if (usedBy.length > 0) return { kind: "blocked", why: "referenced", view, entries: usedBy };
+      // Kept or not, it wouldn't be live, and the rest couldn't be scheduled.
       const children = await this.#children(view);
       if (children.length > 0) return { kind: "blocked", why: "children", view, entries: children };
     }
+    const [needs, notAsItIs] = await Promise.all([this.#needs(view), this.#notKept(entry)]);
     this.#at = view.publishAt;
     this.#version = view.version;
     this.#print = printOf(entry);
     this.#rest = restOf(view, this.#entry);
-    return { kind: "ready", view, at: view.publishAt, entry, usedBy };
+    return { kind: "ready", view, at: view.publishAt, entry, usedBy, needs, notAsItIs };
   }
 
   /** The three steps, from where the changeset is. `removing` false: only schedules it again, with the entry still in it. */
-  async run({ removing = true, despiteLease = false, despiteLapse = false, onStep }: { removing?: boolean; despiteLease?: boolean; despiteLapse?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
+  async run({ removing = true, edits = "keep", despiteLease = false, despiteLapse = false, onStep }: { removing?: boolean; edits?: EditsGo; despiteLease?: boolean; despiteLapse?: boolean; onStep?: (step: TakeOutStep) => void } = {}): Promise<Outcome> {
     this.#removing = removing;
+    this.#edits = edits;
     this.#error = null;
     let last: TakeOutStep | null = null;
     for (;;) {
@@ -161,7 +181,7 @@ export class TakeOut {
     } catch (error) {
       return { kind: "unknown", error, sent: this.#sent };
     }
-    if (this.#reached(view)) return { kind: "done", view };
+    if (this.#reached(view)) return { kind: "done", view, notAsItIs: this.#notAsItIs };
     try {
       return { kind: "stopped", view, why: (await this.#own(view)) ? "paused" : "changed" };
     } catch (error) {
@@ -211,11 +231,14 @@ export class TakeOut {
       return null;
     }
     if (step === "remove") {
-      const input = { changeset: this.#changeset, entry: this.#entry };
+      // The revision is the one the person was shown: what was written since stays where it is.
+      const read = view.entries.find((e) => e.id === this.#entry)?.parts.map((p) => p.revision) ?? [];
+      const input = { changeset: this.#changeset, entry: this.#entry, ...(this.#edits === "keep" ? { move: true, ...(read.length > 0 ? { baseRevision: Math.max(...read) } : {}) } : {}) };
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.removeEntry", input, options);
       const { result, token } = await dryRun(send);
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
       if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
+      this.#notAsItIs = notAsItIs(result.warnings);
       await this.#write("changesets.removeEntry", input, token, send);
       return null;
     }
@@ -247,14 +270,39 @@ export class TakeOut {
 
   /** The changeset's other entries whose drafts in it refer to the entry. */
   async #usedBy(view: View): Promise<Named[]> {
+    const found = await this.#referring(this.#entry);
+    return view.entries.filter((e) => e.id !== this.#entry && found.has(e.id)).map(({ id, title }) => ({ id, title }));
+  }
+
+  /** What the changeset created that the entry refers to or is under. */
+  async #needs(view: View): Promise<Named[]> {
+    const created = view.entries.filter((e) => e.id !== this.#entry && e.created);
+    if (created.length === 0) return [];
+    const parent = (await this.#api.call("entries.get", { entry: this.#entry, changeset: this.#changeset })).sys.parent;
+    const needed = await fewAtATime(created, async (e) => e.id === parent || (await this.#referring(e.id)).has(this.#entry));
+    return created.filter((_, i) => needed[i]).map(({ id, title }) => ({ id, title }));
+  }
+
+  /** A published entry's structural changes, and the fields that the shared draft changes too. */
+  async #notKept(entry: Held): Promise<NotAsItIs> {
+    if (entry.created) return NOTHING;
+    const { items } = await this.#api.call("drafts.list", { entry: this.#entry });
+    const fields = entry.parts.flatMap((p) => items.filter((d) => d.changeset === null && d.locale === p.locale).flatMap((d) => p.changedFields.filter((f) => d.changedFields.includes(f))));
+    const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create");
+    const live = kinds.length > 0 && (await this.#api.call("entries.get", { entry: this.#entry })).sys.status !== "unpublished";
+    return { leftOut: live ? kinds : [], fields: [...new Set(fields)] };
+  }
+
+  /** The entries whose drafts in the changeset refer to one. */
+  async #referring(entry: string): Promise<Set<string>> {
     const found = new Set<string>();
     let cursor: string | null = null;
     do {
-      const page: AuthoringResult<"entries.whereUsed"> = await this.#api.call("entries.whereUsed", { entry: this.#entry, changeset: this.#changeset, limit: 200, ...(cursor !== null ? { cursor } : {}) });
-      for (const item of page.items) if (item.from.id !== this.#entry) found.add(item.from.id);
+      const page: AuthoringResult<"entries.whereUsed"> = await this.#api.call("entries.whereUsed", { entry, changeset: this.#changeset, limit: 200, ...(cursor !== null ? { cursor } : {}) });
+      for (const item of page.items) found.add(item.from.id);
       cursor = page.next ?? null;
     } while (cursor !== null);
-    return view.entries.filter((e) => found.has(e.id)).map(({ id, title }) => ({ id, title }));
+    return found;
   }
 
   /** The pages the changeset creates or moves under the entry. */

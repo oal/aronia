@@ -1,7 +1,8 @@
 // A changeset's entries: an entry's changes in a line, Add an entry (a picker over the shared view, then changesets.addEntry
-// from the shared draft, or a move, or from what is published) and Remove one (changesets.removeEntry, after a dry run). The
-// core decides: when it refuses because pages created in the changeset sit under the entry (draftedChildren), the dialog
-// names them and offers to remove one of them first.
+// from the shared draft, or a move, or from what is published) and Remove one (changesets.removeEntry, after a dry run):
+// its edits go to the shared draft, or away when the person chooses that (EditsGo.tsx). The core decides: when it refuses because
+// of pages created in the changeset, under the entry (draftedChildren) or that it needs (createdInChangeset), the dialog names
+// them and offers to remove one of them first.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
@@ -9,11 +10,13 @@ import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } 
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
+import { builtInLabel } from "../../components/fieldLabels.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
-import { Button, EntryStatusBadge } from "../../components/ui.js";
+import { Button, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
+import { EditsGoChoice, NotAsItIsNotice, notAsItIs, type EditsGo } from "./EditsGo.js";
 import { useFormModel } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
@@ -21,7 +24,7 @@ export type Held = View["entries"][number];
 type Found = AuthoringResult<"entries.find">["items"][number];
 
 /** A field key's label for a type (the key itself when the model doesn't know it). */
-function labelOf(model: FormModel, type: string, key: string, builtIn: (key: string) => string | null): string {
+export function labelOf(model: FormModel, type: string, key: string, builtIn: (key: string) => string | null): string {
   const def = model.types.get(type)?.fields.find((f) => f.key === key);
   return def ? fieldLabel(model, { type }, def, builtIn) : key;
 }
@@ -44,7 +47,7 @@ export function summaryOf(entry: { type: string; parts: readonly { locale: strin
   return languages.length > 0 ? i18n.t("csEntries.summary", { fields: fieldText, languages: i18n.list(languages) }) : fieldText;
 }
 
-/** A page the core named as under an entry it won't remove: its title and where the changeset lists it, if it does. */
+/** An entry the core named as why it won't remove another: its title and where the changeset lists it, if it does. */
 export interface NamedChild {
   id: string;
   title: string | null;
@@ -52,12 +55,12 @@ export interface NamedChild {
 }
 
 /**
- * The pages the core named as drafted under an entry it won't remove (`draftedChildren`), as the changeset holds them:
- * each is created in it, so it is in its list (an id it doesn't list stays an untitled page that can't be removed here).
+ * The entries the core named as why it won't remove one, as the changeset holds them: the pages drafted under it
+ * (`draftedChildren`), or what it needs (`createdInChangeset`). Each is created in the changeset, so it is in its list (an id it doesn't list stays an untitled page that can't be removed here).
  */
-export function draftedChildren(error: unknown, view: View): NamedChild[] {
-  if (!isAroniaError(error) || error.reason !== "draftedChildren") return [];
-  const ids = error.extensions["children"];
+export function namedInRefusal(error: unknown, view: View): NamedChild[] {
+  if (!isAroniaError(error)) return [];
+  const ids = error.reason === "draftedChildren" ? error.extensions["children"] : error.reason === "createdInChangeset" ? error.extensions["entries"] : null;
   if (!Array.isArray(ids)) return [];
   return ids.flatMap((id): NamedChild[] => {
     if (typeof id !== "string") return [];
@@ -67,19 +70,27 @@ export function draftedChildren(error: unknown, view: View): NamedChild[] {
 }
 
 /**
- * Remove an entry from the changeset, after its dry run: what removing it does, the core's refusal if any (for
- * `draftedChildren`, the pages under it, each with Remove … first, which turns the dialog to that page and moves focus
+ * Remove an entry from the changeset, after its dry run: what removing it does, the core's refusal if any (with
+ * the entries it names, each with Remove … first, which turns the dialog to that page and moves focus
  * to its title, since the button pressed goes with the old content).
  */
 export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: View; entry: Held | null; onClose: () => void; onRemoveInstead: (entry: Held) => void }) {
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
-  const [checked, setChecked] = useState(false);
+  const model = useFormModel();
+  const [edits, setEdits] = useState<EditsGo>("keep");
+  const [checked, setChecked] = useState<AuthoringResult<"changesets.removeEntry"> | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const turned = useRef(false);
+  const input = (held: Held) => {
+    const read = held.parts.map((p) => p.revision);
+    return { changeset: view.id, entry: held.id, ...(edits === "keep" ? { move: true, ...(read.length > 0 ? { baseRevision: Math.max(...read) } : {}) } : {}) };
+  };
+  // Another entry starts with its edits kept.
+  useEffect(() => setEdits("keep"), [entry?.id]);
   useEffect(() => {
     if (entry === null) return;
     if (turned.current) {
@@ -87,12 +98,12 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
       title.current?.focus();
     }
     let live = true;
-    setChecked(false);
+    setChecked(null);
     setError(null);
     api
-      .call("changesets.removeEntry", { changeset: view.id, entry: entry.id }, { dryRun: true })
-      .then(() => {
-        if (live) setChecked(true);
+      .call("changesets.removeEntry", input(entry), { dryRun: true })
+      .then((result) => {
+        if (live) setChecked(result);
       })
       .catch((err: unknown) => {
         if (live) setError(err);
@@ -100,13 +111,13 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
     return () => {
       live = false;
     };
-  }, [entry?.id]);
+  }, [entry?.id, edits]);
   const remove = () => {
     if (entry === null) return;
     setBusy(true);
     setError(null);
     api
-      .call("changesets.removeEntry", { changeset: view.id, entry: entry.id })
+      .call("changesets.removeEntry", input(entry))
       .then(async () => {
         await refreshAfterChange(client, view.id);
         onClose();
@@ -114,7 +125,9 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
   };
-  const children = draftedChildren(error, view);
+  const children = namedInRefusal(error, view);
+  const said = notAsItIs(checked?.warnings);
+  const leased = (checked?.warnings ?? []).filter((w) => w.code === "leasedBy");
   const removeFirst = (held: Held) => {
     turned.current = true;
     onRemoveInstead(held);
@@ -129,8 +142,14 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
                 {t("csEntries.removeTitle", { title: entry.title ?? t("entry.untitled") })}
               </Heading>
               <div className="dialog-body">
-                <p>{entry.created ? t("csEntries.removeCreated") : t("csEntries.removeText")}</p>
-                {!checked && !error ? <Loading label={t("content.action.checking")} /> : null}
+                <EditsGoChoice entry={entry} value={edits} onChange={setEdits} isDisabled={busy} />
+                <NotAsItIsNotice leftOut={said.leftOut} fields={said.fields.map((key) => labelOf(model, entry.type, key, builtInLabel(t)))} />
+                {leased.length > 0 ? (
+                  <Notice tone="warning" testId="remove-entry-leased">
+                    <p>{t("csEntries.removeLeased")}</p>
+                  </Notice>
+                ) : null}
+                {checked === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {error ? (
                   <ProblemNotice error={error}>
                     {children.length > 0 ? (
@@ -158,8 +177,8 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
               </div>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>
-                <Button variant="danger" onPress={remove} isDisabled={busy || !checked} data-testid="remove-entry-confirm">
-                  {t("csEntries.remove")}
+                <Button variant={edits === "discard" ? "danger" : "primary"} onPress={remove} isDisabled={busy || checked === null} data-testid="remove-entry-confirm">
+                  {t(edits === "discard" ? "csEntries.removeDiscard" : "csEntries.remove")}
                 </Button>
               </div>
             </>

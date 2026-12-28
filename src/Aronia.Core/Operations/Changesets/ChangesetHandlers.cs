@@ -313,6 +313,10 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
 {
     public async ValueTask<ChangesetView> Handle(RemoveChangesetEntry op, OperationContext ctx, CancellationToken ct)
     {
+        if (op.Move == true)
+        {
+            return await ViewAsync(ctx, await MoveOut.RunAsync(ctx, op, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
         var changeset = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: false, ct).ConfigureAwait(false);
         ChangesetRules.EnsureWritable(changeset);
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);

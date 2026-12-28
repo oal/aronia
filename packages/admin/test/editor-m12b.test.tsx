@@ -481,6 +481,20 @@ describe("discard", () => {
 });
 
 describe("conflict markers", () => {
+  it("says that the other value came from a changeset the entry was taken out of", async () => {
+    const marker = { field: "summary", base: null, published: null, theirs: "From the campaign", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en", changeset: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51" };
+    await open(host(() => undefined, (state) => {
+      state.sys = { conflicts: [marker] };
+    }));
+    expect((await screen.findByTestId("markers-notice")).textContent).toContain("1 field has two edits to choose between");
+    const box = await screen.findByTestId("field-marker");
+    expect(box.textContent).toContain("also edited in a changeset");
+    expect(box.textContent).not.toContain("ublished");
+    expect(within(box).getByText("From the campaign")).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Take the changeset's" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("shows base, published and this draft on the field, and resolves it with drafts.resolveConflicts", async () => {
     const marker = { field: "summary", base: "v-1", published: "v-3", theirs: "Published by Kari", mine: "In English", at: "2026-11-29T08:00:00Z", locale: "en" };
     const h = host(

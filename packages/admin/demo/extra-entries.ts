@@ -115,8 +115,8 @@ export interface ExtraEntries {
   /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
   moveInto: (id: string, changeset: string) => void;
   publishIn: (changeset: string) => void;
-  /** Drops what a changeset has of an entry (changesets.removeEntry). */
-  removeFrom: (id: string, changeset: string) => void;
+  /** Takes what a changeset has of an entry out of it, into the shared draft when `keep` (changesets.removeEntry). */
+  removeFrom: (id: string, changeset: string, keep: boolean) => void;
 }
 
 /** One of the store's entries as a changeset holds it. */
@@ -449,6 +449,13 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     }
     if (rest === "/leases/release") return ok({ released: true });
     if (rest === "/references") return ok({ items: [], next: null });
+    if (rest === "/drafts") {
+      const items = localesOf(entry).flatMap((locale) => {
+        const draft = entry.fields.get(keyOf("shared", locale));
+        return draft === undefined ? [] : [{ changeset: null, locale, revision: entry.revision.get(keyOf("shared", locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), draft).map((c) => c.path), conflicts: 0 }];
+      });
+      return ok({ entry: entry.id, items } as unknown as Json);
+    }
     if (rest === "/events") return ok({ items: [], next: null });
     if (rest === "/versions" && call.method === "GET") {
       return ok({ items: entry.versions.filter((v) => entry.localized ? v["locale"] === locale : true).map(versionItem), next: null });
@@ -519,10 +526,18 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       }
       options.notify();
     },
-    removeFrom: (id, changeset) => {
+    removeFrom: (id, changeset, keep) => {
       const entry = entries.get(id);
       if (!entry) return;
-      for (const locale of localesOf(entry)) entry.fields.delete(keyOf(changeset, locale));
+      for (const locale of localesOf(entry)) {
+        const from = keyOf(changeset, locale);
+        const draft = entry.fields.get(from);
+        if (keep && draft !== undefined) {
+          entry.fields.set(keyOf("shared", locale), draft);
+          entry.revision.set(keyOf("shared", locale), entry.revision.get(from) ?? 2);
+        }
+        entry.fields.delete(from);
+      }
       if (entry.fields.size === 0 && entry.published.size === 0) entry.deleted = true;
     },
     publishIn: (changeset) => {

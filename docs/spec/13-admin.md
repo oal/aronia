@@ -722,16 +722,16 @@ a schema plan.
 - **Publishing** runs `changesets.publish` as a dry run with the content hash, lists what each entry publishes, and confirms with the dry run's token and the same hash.
 - **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says beforehand what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
-- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** that was made in the changeset removes it
-  altogether. When pages made there are under it, the dialog lists them and offers to remove them first.
+- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
+  to the shared draft. Throwing them away is a choice of its own, never the first. The dialog says what isn't kept as it is, and when the core refuses, it lists the entries that must go first.
 - **Abandon** shows its dry run first.
 - **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too, so an
   approval that a later edit dropped shows without a reload.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
-- **The dialog says first what is lost**: the entry's changes in the changeset go for good, and an approval is needed again where there was one.
-- It doesn't start when the entry is the only one, when the others need it, or when it is less than two minutes to the time.
+- **The edits are kept** as when removing one, and whoever wrote them finds the entry under Carry on writing. The dialog says first where they go, and that an approval is needed again where there was one.
+- It doesn't start when the entry is the only one, when pages made in the changeset are under it, or when it is less than two minutes to the time.
 - **The changeset is read again after each step and each lost answer**, and what comes next follows from what it is, never from which call was sent.
 - **If anyone else has changed it, nothing more is done.** The dialog says what the changeset is now.
 - While the changeset is off its schedule, the dialog closes only by a button that says so, and the review goes on saying it afterwards.

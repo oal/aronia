@@ -35,11 +35,13 @@ function review(state: string, hash: string, approved = false, extra: { [key: st
   };
 }
 
-function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json; author?: (call: Call) => { status: number; body: Json } | undefined; missing?: boolean; mayRename?: boolean | null } = {}, signedIn: SignedIn = {}) {
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json; author?: (call: Call) => { status: number; body: Json } | undefined; missing?: boolean; mayRename?: boolean | null; entry?: (call: Call) => { status: number; body: Json } | undefined } = {}, signedIn: SignedIn = {}) {
   let state = options.state ?? "in_review";
   let hash = options.hash ?? "sha256:one";
   const fake = fakeHost((call) => {
     const path = call.path.split("?")[0];
+    const entry = options.entry?.(call);
+    if (entry) return entry;
     if (path === "/api/authoring/v1/access" && options.access) return { status: 200, body: accessOf(options.access) };
     if (path === `/api/authoring/v1/changesets/${ID}`) {
       if (options.missing) return problem(404, "not_found", "changeset", "There is no changeset.", "");
@@ -192,8 +194,14 @@ describe("the changeset review page", () => {
   it("names what won't show on the site beside what can publish as it is", async () => {
     const picture = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
     const validation: Json = { valid: true, contentHash: "sha256:one", problem: null, problems: [], problemCount: 0, warnings: [{ code: "refNotLive", path: "/fields/hero", message: "It won't be live.", entry: picture, target: picture, locales: ["en"], count: null, entries: null }] };
-    renderAt(`/admin/changesets/${ID}`, host({ validate: validation }));
+    // Not in the changeset, so it has a title only in the shared draft.
+    const entry = (call: Call) =>
+      call.path.includes(`/entries/${picture}`) ? { status: 200, body: { id: picture, type: "image", locale: "en", sys: { title: call.path.includes("changeset=") ? null : "cairn.png", url: null, parent: null }, fields: {} } } : undefined;
+    const fake = host({ validate: validation, entry });
+    renderAt(`/admin/changesets/${ID}`, fake);
     const notice = await screen.findByTestId("not-live");
+    await waitFor(() => expect(notice.textContent).toContain("cairn.png"));
+    expect(screen.queryByText("No problems found.")).toBeNull();
     expect(notice.textContent).toContain("This won't show on the site");
     expect(notice.textContent).toContain("Add it to this changeset, or publish it first.");
   });

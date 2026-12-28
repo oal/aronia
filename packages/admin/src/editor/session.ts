@@ -50,7 +50,8 @@ export interface ConflictView extends FieldConflict {
 /**
  * A conflict marker a publish left on the draft (docs/spec/03-content-model.md#changesets): the field changed on both
  * sides, the published version the draft's value was based on (`base`) and the one that changed it (`published`), the
- * published value now (`theirs`) and the draft's (`mine`). Resolved per field with drafts.resolveConflicts.
+ * published value now (`theirs`) and the draft's (`mine`). One that names a `changeset` has that changeset's value as
+ * `theirs`: the entry's edits were moved out of it. Resolved per field with drafts.resolveConflicts.
  */
 export interface Marker {
   field: string;
@@ -60,6 +61,7 @@ export interface Marker {
   mine: JsonValue;
   at: string | null;
   locale: string | null;
+  changeset: string | null;
 }
 
 /** Markers as entries.get (`sys.conflicts`) and write results (`draft.conflicts`) carry them. */
@@ -68,7 +70,7 @@ export function readMarkers(value: readonly JsonValue[] | null | undefined): Mar
   for (const m of value ?? []) {
     if (!isObject(m) || typeof m["field"] !== "string") continue;
     const text = (v: JsonValue | undefined) => (typeof v === "string" ? v : null);
-    out.push({ field: m["field"], base: text(m["base"]), published: text(m["published"]), theirs: m["theirs"] ?? null, mine: m["mine"] ?? null, at: text(m["at"]), locale: text(m["locale"]) });
+    out.push({ field: m["field"], base: text(m["base"]), published: text(m["published"]), theirs: m["theirs"] ?? null, mine: m["mine"] ?? null, at: text(m["at"]), locale: text(m["locale"]), changeset: text(m["changeset"]) });
   }
   return out;
 }

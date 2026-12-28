@@ -89,6 +89,9 @@ public sealed record RenameChangeset(int Slot) : Command;
 /// <summary>changesets.addEntry with move: the shared draft's parts fork into the changeset and the shared draft is discarded.</summary>
 public sealed record MoveIn(int Slot, int Entry) : Command;
 
+/// <summary>changesets.removeEntry with move: what the changeset has of the entry goes into the shared draft, merged with it.</summary>
+public sealed record MoveOut(int Slot, int Entry) : Command;
+
 /// <summary>
 /// entries.create of a throwaway note in a changeset (outside the model's entries: it only rides along), so abandoning
 /// the changeset or publishing it removes or publishes an entry the changeset made.
@@ -154,6 +157,8 @@ public static class Programs
 
     private static readonly Gen<Command> MoveCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveIn(c, e));
 
+    private static readonly Gen<Command> MoveOutCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveOut(c, e));
+
     private static readonly Gen<Command> RenameCommand = Slot.Select(c => (Command)new RenameChangeset(c));
 
     /// <summary>Mostly the other editor, so the writer's writes meet their leases; sometimes the writer's user through another client.</summary>
@@ -209,6 +214,7 @@ public static class Programs
         (2, Gen.Select(Layer, Entry, Part, Gen.Int[0, 7], (c, e, p, i) => (Command)new RestoreVersion(c, e, p, i))),
         (2, DiscardCommand),
         (2, MoveCommand),
+        (2, MoveOutCommand),
         (2, CheckpointCommand),
         (1, RenameCommand),
         (2, Slot.Select(c => (Command)new CreateIn(c))),
@@ -273,6 +279,7 @@ public static class Programs
         (1, Slot.Select(c => (Command)new Unschedule(c))),
         (1, DiscardCommand),
         (1, MoveCommand),
+        (1, MoveOutCommand),
         (1, CheckpointCommand),
         (1, RenameCommand),
         (1, Slot.Select(c => (Command)new CreateIn(c))));

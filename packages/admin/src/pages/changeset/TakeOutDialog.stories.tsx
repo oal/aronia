@@ -1,3 +1,4 @@
+// Covers: EditsGo.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -15,7 +16,7 @@ const record = (state: string, out = false): { [key: string]: Json } => {
 };
 
 /** A host on which the three steps run, until one is refused. */
-function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?: boolean; lost?: boolean } = {}): Handler {
+function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?: boolean; lost?: boolean; both?: boolean } = {}): Handler {
   const base = changesetHost(changesets.summer);
   let now = record("scheduled");
   if (options.due) now = { ...now, publishAt: inHours(0.01) };
@@ -23,6 +24,7 @@ function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?:
     const url = new URL(call.path, "https://cms.example.com");
     const dry = url.searchParams.get("dryRun") === "true";
     const at = url.pathname.split(`/changesets/${changesets.summer}`)[1];
+    if (options.both && url.pathname.endsWith("/drafts")) return { status: 200, body: { entry: ids.gardenTalk, items: [{ changeset: null, locale: "en", revision: 12, changedFields: (now["entries"] as { parts: { changedFields: string[] }[] }[]).flatMap((e) => e.parts.flatMap((p) => p.changedFields)).slice(0, 1), conflicts: 0 }] } };
     const refused = (reason: string, detail: string) => ({ status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "refused", reason, detail, hint: null } });
     if (url.pathname.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     const failed = { status: 503, body: { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable", reason: "unavailable", detail: "The host is restarting.", hint: null } };
@@ -43,7 +45,7 @@ function steps(options: { refuse?: "remove" | "schedule"; hangs?: boolean; due?:
   };
 }
 
-function TakingOut({ start }: { start: boolean }) {
+function TakingOut({ start, discard }: { start: boolean; discard: boolean }) {
   const [open, setOpen] = useState(true);
   // As if the person had pressed it.
   useEffect(() => {
@@ -56,6 +58,16 @@ function TakingOut({ start }: { start: boolean }) {
     }, 20);
     return () => clearInterval(timer);
   }, [start]);
+  useEffect(() => {
+    if (!discard) return;
+    const timer = setInterval(() => {
+      const radio = document.querySelector<HTMLInputElement>('[data-testid="edits-discard"] input');
+      if (radio === null) return;
+      clearInterval(timer);
+      radio.click();
+    }, 20);
+    return () => clearInterval(timer);
+  }, [discard]);
   return (
     <StoryRouter path={`/changesets/${changesets.summer}`}>
       <TakeOutDialog
@@ -78,7 +90,7 @@ function TakingOut({ start }: { start: boolean }) {
 const meta = {
   title: "Changesets/Take out of the schedule",
   component: TakingOut,
-  args: { start: false },
+  args: { start: false, discard: false },
   parameters: { fakeHost: steps() },
 } satisfies Meta<typeof TakingOut>;
 
@@ -86,6 +98,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WhatWillHappen: Story = {};
+
+/** The shared draft changed one of the same fields: both edits are kept, to choose between. */
+export const BothChanged: Story = { parameters: { fakeHost: steps({ both: true }) } };
+
+/** The person chose to throw the edits away. */
+export const ThrowAway: Story = { args: { discard: true } };
 
 /** It is due in less than the three steps may take. */
 export const TooLate: Story = { parameters: { fakeHost: steps({ due: true }) } };

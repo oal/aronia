@@ -33,9 +33,22 @@ public sealed class NoteModel
 
         public HashSet<string> Conflicts { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>For a conflict that a move out of a changeset made: the value the changeset had, which taking theirs brings.</summary>
+        public Dictionary<string, string?> Theirs { get; } = new(StringComparer.Ordinal);
+
+        public void Settle(string field)
+        {
+            Conflicts.Remove(field);
+            Theirs.Remove(field);
+        }
+
         public Draft Clone()
         {
             var copy = new Draft();
+            foreach (var (k, v) in Theirs)
+            {
+                copy.Theirs[k] = v;
+            }
             foreach (var (k, v) in Changed)
             {
                 copy.Changed[k] = v;
@@ -401,7 +414,7 @@ public sealed class NoteModel
                 foreach (var field in op is null ? fields.Select(f => f.Field) : [])
                 {
                     fork.Changed.Remove(field);
-                    fork.Conflicts.Remove(field);
+                    fork.Settle(field);
                 }
             }
             var view = View(entry, fields.Key, slot);
@@ -434,7 +447,7 @@ public sealed class NoteModel
                 if (baseValues[field] == value)
                 {
                     draft.Changed.Remove(field);
-                    draft.Conflicts.Remove(field);
+                    draft.Settle(field);
                 }
                 else
                 {
@@ -490,8 +503,13 @@ public sealed class NoteModel
         Wrote(entry, part, slot);
         foreach (var field in draft.Conflicts.ToList())
         {
-            draft.Conflicts.Remove(field);
-            if (!mine)
+            var moved = draft.Theirs.TryGetValue(field, out var theirs);
+            draft.Settle(field);
+            if (!mine && moved && theirs != BaseOf(p, part)[field])
+            {
+                draft.Changed[field] = theirs;
+            }
+            else if (!mine)
             {
                 draft.Changed.Remove(field);
             }
@@ -616,6 +634,73 @@ public sealed class NoteModel
         return null;
     }
 
+    /// <summary>
+    /// changesets.removeEntry with move: each part's draft in the changeset goes into the shared draft. A field only one of them changed is
+    /// that one's (with its conflict); one both changed to different values keeps the shared draft's, in conflict with the changeset's, which
+    /// is refused where the shared draft has a conflict on it already. A recorded delete or restore is dropped.
+    /// </summary>
+    public string? MoveOut(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (e.Deleted)
+        {
+            return "entryDeleted";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        var parts = Enumerable.Range(0, 3).Where(i => e.Parts[i].Changesets.ContainsKey(slot)).ToList();
+        if (parts.Any(i => e.Parts[i].Changesets[slot].Changed.Any(f =>
+            e.Parts[i].Shared is { } shared && shared.Conflicts.Contains(f.Key) && shared.Changed[f.Key] != f.Value)))
+        {
+            return "fieldConflict";
+        }
+        foreach (var i in parts)
+        {
+            var p = e.Parts[i];
+            var moved = p.Changesets[slot];
+            p.Changesets.Remove(slot);
+            Wrote(entry, i, slot);
+            var saves = p.Published is null && p.Shared is null;
+            var into = p.Shared ?? new Draft();
+            foreach (var (field, value) in moved.Changed)
+            {
+                if (!into.Changed.TryGetValue(field, out var held))
+                {
+                    into.Changed[field] = value;
+                    if (moved.Conflicts.Contains(field))
+                    {
+                        into.Conflicts.Add(field);
+                        if (moved.Theirs.TryGetValue(field, out var theirs))
+                        {
+                            into.Theirs[field] = theirs;
+                        }
+                    }
+                    saves = true;
+                }
+                else if (held != value)
+                {
+                    into.Conflicts.Add(field);
+                    into.Theirs[field] = value;
+                    saves = true;
+                }
+            }
+            if (saves)
+            {
+                p.Shared = into;
+                Wrote(entry, i, null);
+            }
+        }
+        e.DeletedIn.Remove(slot);
+        e.RestoredIn.Remove(slot);
+        return null;
+    }
+
     // Changes to published state.
 
     private static bool Pending(Part part, Draft? draft) => draft is not null && (draft.Changed.Count > 0 || part.Published is null);
@@ -683,10 +768,11 @@ public sealed class NoteModel
                     if (d.Changed[field] == newBase[field])
                     {
                         d.Changed.Remove(field);
-                        d.Conflicts.Remove(field);
+                        d.Settle(field);
                     }
                     else if (oldBase[field] != newBase[field])
                     {
+                        d.Settle(field); // the publish's marker takes the place of one that is there
                         d.Conflicts.Add(field);
                     }
                 }
@@ -1061,7 +1147,7 @@ public sealed class NoteModel
         var sb = new System.Text.StringBuilder();
         static string Values(Dictionary<string, string?>? values) =>
             values is null ? "-" : string.Join(",", values.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value ?? "~"}"));
-        static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.Conflicts.Order(StringComparer.Ordinal));
+        static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.Conflicts.Order(StringComparer.Ordinal)) + "~" + Values(d.Theirs);
         foreach (var entry in Entries)
         {
             sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()));

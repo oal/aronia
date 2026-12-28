@@ -2,6 +2,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, changesetView } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { AddEntryDialog, RemoveEntryDialog } from "./ChangesetEntries.js";
@@ -35,6 +36,21 @@ export const Remove: Story = {};
  * linked to the editor, with Remove … first.
  */
 export const RemoveRefused: Story = { parameters: { fakeHost: changesetHost(changesets.april, { removeRefused: true }) } };
+
+/** The page is published, so its move isn't kept; the shared draft changed a field too, and someone is editing it. */
+export const RemoveNotAsItIs: Story = {
+  parameters: {
+    fakeHost: ((call) => {
+      if (!/\/remove\?/.test(call.path)) return changesetHost(changesets.april)(call);
+      const warnings = [
+        { code: "changeLeftOut", path: "/changes/move", message: "The move was left out." },
+        { code: "fieldConflict", path: "/fields/title", message: "Both changed it." },
+        { code: "leasedBy", path: null, message: "Kari Nilsen is editing it." },
+      ];
+      return { status: 200, body: { ...(changesetView(changesets.april) as { [key: string]: Json }), warnings } };
+    }) satisfies Handler,
+  },
+};
 
 /** What can come into the changeset: the entries edited last, or what a search finds. */
 export const Add: Story = {

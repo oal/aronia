@@ -611,11 +611,21 @@ comes due.
   explicitly (`parts`: `invariant` and locale codes; `from`: `published` or `shared`), and `discardShared: true` moves
   the shared draft into the changeset. A changeset draft stays in the changeset even when it changes nothing, until
   `changesets.removeEntry` takes it out.
+- **Taking an entry out of a changeset** (`changesets.removeEntry`) throws its drafts there away, or with `move: true` moves
+  them into the shared draft, as `changesets.addEntry` with `move` moves a shared draft in. The parts are merged field by
+  field against what is published: a field only one side changed is taken, and one both changed to different values keeps the
+  shared draft's with a conflict marker that holds the changeset's (`fieldConflict` warning). A field whose marker in the
+  shared draft isn't resolved refuses the move. No fork point is recorded, so a field copied into the changeset
+  and edited there counts as changed on both sides. The drafts keep their authors, and each part leaves a checkpoint.
+  - An entry made in the changeset is then one in the shared draft. It can't go before what it refers to or is under there
+    (`createdInChangeset`, naming them); what refers to it or is under it in the changeset may stay.
+  - An unpublished page's move and visibility go along. A published entry's move, visibility change, unpublish or delete
+    would be on the site at once, so it is dropped, with a `changeLeftOut` warning.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
   entry is ever left existing only in a published or abandoned changeset (the property suite checks it). Removing one
-  with `changesets.removeEntry` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
+  with `changesets.removeEntry` without `move` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
   created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
   would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
   the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
@@ -637,7 +647,7 @@ comes due.
   publishes those drafts in one step, and abandoning it leaves the entry deleted. `entries.move` with a changeset
   records a `move` change (the new parent and sort key), applied when the changeset publishes.
 - **Conflict markers** live on the draft (`conflicts`: `field`, `base` (the version the draft's value was based on),
-  `published` (the version that changed it), `theirs`, `mine`, `at`) and come back in write results as
+  `published` (the version that changed it), `theirs`, `mine`, `at`, and `changeset` when `theirs` came out of one) and come back in write results as
   `draft.conflicts`. What is stored in a marker is the plain field value; `entries.get`, write results' `draft.conflicts`
   and (for a marker's `base` version) `entries.getVersion` expand references in a marker's sides to the same stubs as the
   entry's own fields, with the lookup the read or write result makes anyway; all of an entry's markers share one allowance
@@ -646,7 +656,7 @@ comes due.
   set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
   An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
   fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
-  version that changed it), `theirs` (take the published value; the field leaves the draft) or `value` (a new value).
+  version that changed it), `theirs` (take the published value; the field leaves the draft, unless the marker names a changeset, whose value it then takes) or `value` (a new value).
   A patch keeps a field's marker unless the field leaves the draft.
 - **Publishing a changeset** takes the publish lock, locks the changeset, then its entries in id order (advisory
   locks, all before the first write; see [05 Storage](05-storage.md#transactions-and-concurrency)), and runs

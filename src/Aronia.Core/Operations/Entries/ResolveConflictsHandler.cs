@@ -9,7 +9,7 @@ namespace Aronia.Operations.Entries;
 /// <summary>
 /// Resolves conflict markers on a draft (docs/spec/03-content-model.md#three-kinds-of-state-per-part): keep the draft's
 /// value (<c>mine</c>, now based on the published version that changed it), take the published value (<c>theirs</c>,
-/// so the field leaves the draft), or set a new value.
+/// so the field leaves the draft; for an entry moved out of a changeset, the value it had there), or set a new value.
 /// </summary>
 internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflicts, EntryWriteResult>
 {
@@ -39,11 +39,13 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
                     "Read the entry's draft.conflicts for the fields in conflict.", [new ProblemError("/resolutions", "badInput", $"No conflict on '{field.Key}'")]);
             }
             (resolved.TryGetValue(part.Locale, out var list) ? list : resolved[part.Locale] = []).Add(resolution);
-            published[field.Key] = part.BaseFields[field.Key]?.DeepClone();
+            // The other side is what is published, or the value a changeset had when the entry was moved out of it.
+            var theirs = Conflicts.TryGetChangesetValue(part.Draft.Conflicts, field.Key, out var moved) ? moved : part.BaseFields[field.Key];
+            published[field.Key] = theirs?.DeepClone();
             switch (resolution.Take)
             {
                 case "theirs":
-                    set[field.Key] = part.BaseFields[field.Key]?.DeepClone();
+                    set[field.Key] = theirs?.DeepClone();
                     break;
                 case "value":
                     set[field.Key] = resolution.Value?.DeepClone();

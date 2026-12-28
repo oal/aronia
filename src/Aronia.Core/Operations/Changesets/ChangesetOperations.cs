@@ -274,12 +274,14 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 }
 
 [Operation("changesets.removeEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
+    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
-[OperationExample("Take an entry out of a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased, ValidationReason.Referenced, ValidationReason.DraftedChildren)]
+[OperationExample("Move an entry's work back into the shared draft", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
+[OperationExample("Throw away what a changeset has of an entry", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, UsageReason.BadInput, RefusedReason.DraftLeased,
+    ValidationReason.Referenced, ValidationReason.DraftedChildren, ValidationReason.CreatedInChangeset, ValidationReason.EntryDeleted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
+public sealed record RemoveChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
 {
     public required Guid Changeset { get; init; }
 
@@ -287,6 +289,29 @@ public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
 
     /// <summary>The parts whose drafts to remove (<c>invariant</c>, locale codes). Null removes everything the changeset has for the entry.</summary>
     public IReadOnlyList<string>? Parts { get; init; }
+
+    /// <summary>
+    /// Move the drafts into the shared draft, as <c>changesets.addEntry</c>'s <c>move</c> moves a shared draft in, with a checkpoint of each
+    /// (reason <c>discard</c>). A field only one of them changed is merged. One that both changed keeps the shared draft's value, with a
+    /// conflict marker that holds the changeset's (a <c>fieldConflict</c> warning). An entry created in the changeset is then one in the shared
+    /// draft, and an unpublished page's move and visibility go with it. A published entry's move, visibility change, unpublish or delete would
+    /// be on the site at once, so it is dropped with a <c>changeLeftOut</c> warning.
+    /// </summary>
+    public bool? Move { get; init; }
+
+    /// <summary>
+    /// With <c>move</c>: the newest <c>revision</c> of the changeset's drafts of the entry as the caller last read them (<c>drafts.list</c>).
+    /// When they were written since, nothing is moved and the call is refused (<c>revisionMismatch</c>).
+    /// </summary>
+    public long? BaseRevision { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (BaseRevision is not null && Move != true)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' needs move");
+        }
+    }
 }
 
 [Operation("changesets.diff", Effect = Effect.Read, Scope = Scopes.ContentRead,

@@ -450,11 +450,13 @@ internal static class EntryWrites
     /// <remarks>
     /// The draft as it stood first goes to the autosave history when it was last written in an earlier bucket
     /// (<see cref="Checkpoints.AutosaveAsync"/>), and the part's edit leases are checked (<see cref="EditLeases.CheckWriteAsync"/>);
-    /// schema actions, which aren't edits, pass <paramref name="autosave"/> false and do neither.
+    /// schema actions, which aren't edits, pass <paramref name="autosave"/> false and do neither. <paramref name="merged"/> is the part's
+    /// draft with another layer's merged into it: its bases, markers and author are the ones saved, while the history and the leases go by
+    /// the draft as it stands.
     /// </remarks>
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
-        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null)
+        IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null, DraftRow? merged = null)
     {
         if (autosave)
         {
@@ -470,6 +472,10 @@ internal static class EntryWrites
             {
                 await Checkpoints.AutosaveAsync(ctx, part, parentId, ct).ConfigureAwait(false);
             }
+        }
+        if (merged is not null)
+        {
+            part = part with { Draft = merged };
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
@@ -500,7 +506,7 @@ internal static class EntryWrites
             }
         }
         var conflicts = Conflicts.OnlyChanged(part.Draft?.Conflicts ?? [], changed);
-        var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, bases, conflicts, ctx.Actor.ToRef(), ctx.Now)
+        var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, bases, conflicts, merged?.UpdatedBy ?? ctx.Actor.ToRef(), ctx.Now)
         {
             FieldRevisions = fieldRevisions,
         };

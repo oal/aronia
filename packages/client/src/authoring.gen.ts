@@ -1122,6 +1122,8 @@ export interface ChangesetsRemoveEntryInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
   parts?: string[] | null;
+  move?: boolean | null;
+  baseRevision?: number | null;
 }
 
 export interface ChangesetsRemoveEntryResult {
@@ -7893,7 +7895,7 @@ export interface AuthoringOperations {
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };
   /** Send a changeset under review back to open, with a comment saying why. Its approvals stop counting. */
   "changesets.reject": { input: ChangesetsRejectInput; result: ChangesetsRejectResult };
-  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren). */
+  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren). */
   "changesets.removeEntry": { input: ChangesetsRemoveEntryInput; result: ChangesetsRemoveEntryResult };
   /** Ask for the changeset to be reviewed: it is validated as publishing would, a checkpoint (reason review) is kept of each of its drafts, and it moves to in_review. A person then approves it (changesets.approve, on the approval page) or rejects it. */
   "changesets.requestReview": { input: ChangesetsRequestReviewInput; result: ChangesetsRequestReviewResult };

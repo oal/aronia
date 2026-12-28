@@ -72,7 +72,7 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
       ) : error ? (
         <ProblemNotice error={error} />
       ) : result?.valid ? (
-        conflicts > 0 ? null : (
+        conflicts > 0 || notLive.items.length > 0 ? null : (
           <p className="review-valid">
             <Icon name="check" />
             {t("review.valid")}
