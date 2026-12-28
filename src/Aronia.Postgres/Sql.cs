@@ -7,6 +7,7 @@ using Aronia.Content;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Problems;
+using Aronia.Storage;
 
 namespace Aronia.Postgres;
 
@@ -117,7 +118,9 @@ internal static class Referenced
                d.visibility, d.site_id, e.site_id, CASE WHEN f.path IS NOT NULL THEN $4::text ELSE d.locale END,
                f.path IS NOT NULL,
                CASE WHEN f.path IS NOT NULL THEN d.visibility END,
-               $6::uuid[] IS NULL OR e.id = ANY($6::uuid[])
+               $6::uuid[] IS NULL OR e.id = ANY($6::uuid[]),
+               (SELECT jsonb_agg(jsonb_build_array(p.locale, p.publish_until::text))::text FROM parts p
+                WHERE p.entry_id = e.id AND p.publish_until IS NOT NULL)
         FROM unnest($1::uuid[]) AS ids(id)
         JOIN entries e ON e.id = ids.id
         LEFT JOIN LATERAL (
@@ -149,6 +152,7 @@ internal static class Referenced
         {
             Url = r.GetText(4), AnchorRouteId = r.GetUuid(5), Visibility = r.GetText(6) ?? "public", SiteId = r.GetText(7), EntrySiteId = r.GetText(8),
             UrlLocale = r.GetText(9), UrlInReadLocale = !r.IsDBNull(10) && r.GetBoolean(10), UrlVisibility = r.GetText(11), Whole = r.GetBoolean(12),
+            PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(13)),
         };
 }
 

@@ -856,6 +856,8 @@ export interface ChangesetOptions {
    * hours was added, Board members is as it was, and one entry was taken out. `same`: nothing changed since.
    */
   since?: "mine" | "other" | "same";
+  /** It changes when Garden talk comes off the site: the whole entry, and sooner in Norwegian. */
+  endTimes?: boolean;
   /** Validation finds problems. */
   invalid?: boolean;
   /** Garden talk in April refers to a page that isn't on the site, or in the changeset. */
@@ -902,7 +904,7 @@ const longCode = {
 /** What publishing a changeset changes, by entry and locale (changesets.diff). */
 export function changesetDiff(id: string, options: ChangesetOptions = {}): Json {
   const view = changesetView(id, options);
-  const items: Json[] =
+  let items: Json[] =
     id === changesets.claude
       ? [{ entry: ids.about, type: "landingPage", title: "About us", created: false, parts: [{ locale: "nb", changes: [{ path: "title", before: "Om oss", after: "Om biblioteket" }], conflicts: [] }], changes: [] }]
       : [
@@ -948,6 +950,17 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
             visibility: { before: ["members"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 3 },
           },
         ];
+  if (options.endTimes) {
+    items = items.map((e) =>
+      (e as { entry: string }).entry === ids.gardenTalk
+        ? {
+            ...(e as { [key: string]: Json }),
+            changes: [{ kind: "publishUntil", locale: null }, { kind: "publishUntil", locale: "nb" }],
+            publishUntil: { parts: [{ locale: null, before: "2027-04-20T16:00:00Z", after: "2027-05-01T16:00:00Z" }, { locale: "nb", before: null, after: "2027-04-25T16:00:00Z" }] },
+          }
+        : e,
+    );
+  }
   const { since } = options;
   const sinceOf: { [entry: string]: Json } = {
     [ids.gardenTalk]: {

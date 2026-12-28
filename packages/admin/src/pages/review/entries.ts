@@ -32,18 +32,19 @@ export interface ReviewRow {
   name: string;
   /** Its type's label. */
   typeName: string;
-  /** Only what stands out: new, taken down, moved, read by others, changed again since. */
+  /** Only what stands out: new, taken down, moved, read by others, given another end time, changed again since. */
   badges: readonly { tone: Tone; label: string }[];
   /** What it is in the changeset now: its tick holds only while this stays the same. Null: it can't be ticked yet. */
   fingerprint: string | null;
 }
 
-function badgesOf(row: { created: boolean; down: boolean; moved: boolean; visibility: boolean; again: boolean }, t: I18n["t"]): ReviewRow["badges"] {
+function badgesOf(row: { created: boolean; down: boolean; moved: boolean; visibility: boolean; until: boolean; again: boolean }, t: I18n["t"]): ReviewRow["badges"] {
   const badges: { tone: Tone; label: string }[] = [];
   if (row.created) badges.push({ tone: "success", label: t("review.newEntry") });
   if (row.down) badges.push({ tone: "danger", label: t("compare.takenDown") });
   if (row.moved) badges.push({ tone: "neutral", label: t("compare.badge.moved") });
   if (row.visibility) badges.push({ tone: "neutral", label: t("change.visibility") });
+  if (row.until) badges.push({ tone: "neutral", label: t("change.publishUntil") });
   if (row.again) badges.push({ tone: "warning", label: t("compare.badge.again") });
   return badges;
 }
@@ -57,12 +58,12 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
       return published.map((e) => {
         const created = e.kind === "created";
         const down = isTakenDown(e);
-        return { id: e.entry, ...named(e.title, e.type), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
+        return { id: e.entry, ...named(e.title, e.type), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, until: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
       });
     }
     const has = (changes: readonly { kind: string }[], ...kinds: string[]) => changes.some((c) => kinds.includes(c.kind));
     const badges = (created: boolean, changes: readonly { kind: string }[]) =>
-      badgesOf({ created, down: has(changes, "delete", "unpublish"), moved: has(changes, "move"), visibility: has(changes, "visibility"), again: false }, t);
+      badgesOf({ created, down: has(changes, "delete", "unpublish"), moved: has(changes, "move"), visibility: has(changes, "visibility"), until: has(changes, "publishUntil"), again: false }, t);
     const held = new Map(changeset.entries.map((e) => [e.id, e]));
     const read = (diff?.entries ?? []).map(
       (e): ReviewRow => ({ id: e.entry, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: e, held: held.get(e.entry) ?? null, compared: null, badges: badges(e.created, e.changes), fingerprint: entryFingerprint(e) }),

@@ -34,6 +34,8 @@ interface Options {
   opened?: "approval" | "nothing" | "refused" | "needs" | "section";
   /** What it refers to that isn't on the site: the person's own new picture, or someone else's page too. */
   lacks?: readonly string[];
+  /** It comes off the site again at a time. */
+  ends?: boolean;
   /** Someone holds an edit lease on it. */
   leased?: boolean;
   /** Moving the second entry fails. */
@@ -41,7 +43,7 @@ interface Options {
 }
 
 /** The library with unpublished edits by Ola and by others, and a changeset that takes what is ticked. */
-function publishHost({ opened, lacks = [], leased, fails }: Options = {}): Handler {
+function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}): Handler {
   const library = libraryHost();
   let title = "";
   const view = (): Json => ({ id: CHANGESET, title, description: null, kind: "named", state: "open", owner: people.ola, publishAt: null, version: 1, contentHash: "sha256:1", createdAt: ago(0), updatedAt: ago(0), publishedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [] });
@@ -72,7 +74,7 @@ function publishHost({ opened, lacks = [], leased, fails }: Options = {}): Handl
         status: 200,
         headers: { "aronia-confirm-token": "ct_1" },
         body: {
-          entry: null,
+          entry: first && ends ? { id: entry, type: "eventPage", locale: "en", sys: { publishUntil: "2027-04-25T16:00:00Z", publishUntilEntry: "2027-05-01T16:00:00Z", publishUntilLocale: "2027-04-25T16:00:00Z" }, fields: {} } : null,
           changes: nothing ? [] : (changed[entry] ?? []).map((at) => ({ path: at, before: null, after: "New" })),
           warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : first ? lacks.map((target): Json => ({ code: "refNotLive", path: target === PICTURE ? "/fields/image" : "/fields/related", message: "It won't be live.", entry, target, locales: ["en"], count: null, entries: null })) : [],
           published: { version: "v2", number: 2, locales: ["en"], parts: [{ locale: "en", version: "v2", number: 2 }], routes: first ? [{ site: "main", locale: "en", path: "/garden-talk-in-april" }] : [] },
@@ -154,6 +156,9 @@ export const Several: Story = {
     await tick(INGRID);
   },
 };
+
+/** It has end times, which the publish keeps. */
+export const EndTime: Story = { parameters: { fakeHost: publishHost({ ends: true }) } };
 
 export const NothingToPublish: Story = { parameters: { fakeHost: publishHost({ opened: "nothing" }) } };
 

@@ -56,11 +56,22 @@ public sealed class OperationContext
     /// descriptor and input), not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's
     /// result names the entry it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
     /// </summary>
-    internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
+    internal ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
         where TInput : IOperation<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var operation = CoreByInput.Value[typeof(TInput)];
+        return StepAsync(handler, CoreByInput.Value[typeof(TInput)], input, ct);
+    }
+
+    /// <summary>
+    /// Runs a handler as a step under <paramref name="operation"/>'s descriptor: for a sync's internal carried input that no
+    /// client can call, which asks the policy what the public operation with that state asks.
+    /// </summary>
+    internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, OperationDescriptor operation, TInput input, CancellationToken ct)
+        where TInput : IOperation<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        ArgumentNullException.ThrowIfNull(operation);
         if (OperationExecutor.AgentRefusal(Actor, operation) is { } denied)
         {
             throw new Problems.ProblemException(denied);
@@ -132,6 +143,9 @@ public sealed class OperationContext
     /// ends with the page's steps: anyone else's write into the same changeset is checked.
     /// </summary>
     internal bool DepthCheckedByPublish { get; set; }
+
+    /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
+    internal bool AllowsPastPublishUntil { get; set; }
 
     /// <summary>
     /// Whether another operation's handler is running as a step of this one (<see cref="StepAsync"/>): whoever runs it reads
@@ -408,13 +422,17 @@ public sealed class OperationContext
 
     /// <summary>Records an event with a typed payload; the executor appends it in the operation's transaction.</summary>
     public void Emit<TPayload>(EventType type, Guid? entryId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
-        Emit(type, entryId, null, payload, payloadInfo, cacheTags);
+        EmitAs(Actor, type, entryId, null, payload, payloadInfo, cacheTags);
 
     /// <summary>Records an event that belongs to a changeset (its <c>changesetId</c>).</summary>
-    public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null)
+    public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
+        EmitAs(Actor, type, entryId, changesetId, payload, payloadInfo, cacheTags);
+
+    /// <summary>Records an event for an actor other than the operation's, as a takedown at an end time is Aronia's own act.</summary>
+    internal void EmitAs<TPayload>(Actor actor, EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null)
     {
         var description = EventCatalog.Require(type);
-        _events.Add(new EventRecord(NewId(), description.Name, description.Retention, entryId, changesetId, Actor.ToRef(),
+        _events.Add(new EventRecord(NewId(), description.Name, description.Retention, entryId, changesetId, actor.ToRef(),
             global::Aronia.Events.EventCatalog.PreparePayload(type, payload, payloadInfo), cacheTags ?? [], Now));
     }
 

@@ -130,18 +130,19 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; M14-A2: in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (*M12-B*: `sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries). M11-A: `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
 | `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, without publishing or needing to; what only publishing has (approval, locks) isn't in it |
-| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
+| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `publishUntil` sets the entry's end time with the publish, [03](03-content-model.md#publish-until): later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
 | `entries.delete` | Publish | `POST /entries/{entry}/delete` |
 | `entries.restore` | Write | `POST /entries/{entry}/restore` |
 | `entries.whereUsed` | Read | `GET /entries/{entry}/references` (*M14-B*: `changeset`, `limit`, `cursor`, and each item's `summary`; [Where used](#where-used)) |
 | `entries.move` | Publish | `POST /entries/{entry}/move` (`parent`, `root`, `after`, `before`, `changeset`, `target`). *M14-A2*: `after`/`before` may name an unpublished sibling (its draft sort key); moving a published page in the shared draft needs the dry run's confirm token (`needs_confirmation`/`confirmTokenRequired`), and the result's `moved` (`routes`: `entry`, `site`, `locale`, `from`, `to`, the first 100; `total`) lists the addresses that change, each old one redirecting; an unplaced page (a new drafted parent and draft key) or a move recorded in a changeset needs none. *M14-A3*: the token binds to the pages that move with it, their routes and the target parent's routes, and the key it lands at, so a child published under the page or the target parent renamed and published after the dry run makes it stale (`conflict`/`approvalStale`); a neighbour that shares its sort key with other siblings has them re-keyed instead of a `noRoomBetween` ([03](03-content-model.md#entries)) |
+| `entries.setPublishUntil` | Publish | `POST /entries/{entry}/publish-until` (`publishUntil`, a time or null to cancel; `locales`, null or absent for the whole entry; `changeset`, `target`). Recorded in a changeset as a `publishUntil` change (applied when it publishes, visible in `changesets.diff`), or applied now through publishing; makes no version, needs `content.publish` and the approval a publish needs ([03](03-content-model.md#publish-until)) |
 | `entries.setVisibility` | Write | *As built (M20-A)*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20)). `entries.create` takes `visibility` too (needing `content.visibility` unless it is `["public"]`). The result's `visibility` has `before`, `after`, `widens`, the first 100 `pages` (each `entry`, `before`, `after`, `widens`) and `count`; the MCP tool is `set_entry_visibility` |
 | `entries.singleton` | Read | `GET /singletons/{type}` (`site`, `key`, `locale`, `changeset`) |
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
@@ -200,6 +201,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time; an agent or the assistant is refused `refused`/`agentNotAllowed` for a run of an operation marked `NoAgents` or one the catalog no longer knows) |
 | `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site; an agent's or the assistant's list leaves out `NoAgents` operations and operations the catalog no longer knows in SQL before `limit`; people see every run as before) |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits, and an agent or the assistant is refused as for `runs.get`) |
+| `system.hasEntries` | Read (`content:write`) | `GET /system/has-entries` (whether the database has any entry, whatever the caller's rights: deleted entries, drafts, entries created in a changeset and entries of other sites included; what `aronia dev` and `aronia seed --if-empty` read to seed only an empty database) |
 | `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B; `addresses`, M19-C: `shared`, the sites that share a host name with the CMS, and `reserved`, up to 50 pages published at an address that is the CMS's there, only for sites the actor may read; `redirects`: up to 50 published manual redirects of sites the actor may read whose `from` has a query or fragment, each an `entry`, `site` and `from`, and `redirectsTruncated`: true when there are more) |
 | `environment.adopt` | Write | `POST /environment/adopt` (M10-B, `settings.manage`, admin scope, idempotent): makes a restored database this environment's, [11](11-dx-testing.md#environment-sync); M10-B2: outside production it needs the confirm token from a dry run showing what it quiets (`quieted`), on a production host it only stamps the database again; before v1, outside production it revokes the copy's credentials but the caller's own (`quieted.tokens`, `connections`, `sessions`, `clientSecrets`, `keptToken`) and expires unused invitation and recovery links (`quieted.links`) unless `keepCredentials` is true |
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
@@ -252,7 +254,7 @@ one problem, but its hint points a changeset of more than one entry at `changese
 visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
-`entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
+`entries.setVisibility`'s dry run is. An entry with recorded `publishUntil` changes carries `publishUntil.parts` (`locale`, null for the whole entry; `before`, `after`). `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -408,7 +410,12 @@ two can never collide:
 - Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
-  Responses that return an entry carry the revision as their `ETag`.
+  Responses that return an entry carry the revision as their `ETag`. `entries.get`'s `sys` carries `publishUntil`
+  (the effective end time for the locale read: the earlier of the entry's and its variant's), `publishUntilEntry`
+  (the entry's own time) and `publishUntilLocale` (the locale's variant's own time), beside `publishUntilFailed` (the
+  problem recorded when the worker was refused at its time, while the time stands) and `publishUntilChanged` (true when
+  the layer's changeset records an end-time change). `entries.find` summaries carry `publishUntil`, `publishUntilEntry`,
+  `publishUntilLocale` and `publishUntilFailed`, and filter with `publishUntilFailed=true|false`.
 
 ### Refs (identifiers in input)
 
@@ -777,18 +784,19 @@ the first one's id and number at the top for single-part entries, the locales th
   that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
   run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
   its type and id only.
-- *As built (issue 808)*: `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset`
-  values set a field (the same field after renamed keys, and for a localized field only in the same locale with the
-  default filled in; compared after `$key` is resolved) and a later value overrides it with a different value, naming
-  the fields and the paths of the overridden value and the last one that sets that field and saying that the last one
-  counts; a field one value leaves out is no conflict, and the `blob` field and file names never warn. The type is the
-  asset entry's own when it exists in the plan's changeset or published (renamed type keys resolved), else the first
-  value's named type, else the uploaded blob's kind; a file whose type can't be known gives no warning. When an
-  `$asset` value updates an asset entry that already exists, it uses the entry's own type, leaves out each field a later
-  `$asset` value of the plan for the same file sets too, and uses the last value's file name, so applying the plan again
-  leaves no draft or changeset for it; a value that creates the entry writes all its own fields. A wrong value a later
-  value overrides is no longer refused once the asset entry exists; `plans.check` still reports it. `plans.check`, a
-  dry run and a real apply, whole or in chunks, give each warning once ([08](08-agents.md#plans)).
+- `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset` values set a field
+  (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same
+  locale with the default filled in; compared after `$key` is resolved) and a later value overrides it with a
+  different value, naming the fields and the paths of the overridden value and the last one that sets that field and
+  saying that the last one counts; a field one value leaves out is no conflict, and the `blob` field and file names
+  never warn. The type is the asset entry's own when it exists in the plan's changeset or published (renamed type keys
+  resolved), else the first value's named type, else the uploaded blob's kind; a file whose type can't be known gives
+  no warning. When an `$asset` value updates an asset entry that already exists, it uses the entry's own type, leaves
+  out each field a later `$asset` value of the plan for the same file sets too, and uses the last value's file name, so
+  applying the plan again leaves no draft or changeset for it; a value that creates the entry writes all its own
+  fields. A wrong value a later value overrides is not refused once the asset entry exists; `plans.check` still
+  reports it. `plans.check`, a dry run and a real apply, whole or in chunks, give each warning once
+  ([08](08-agents.md#plans)).
 
 ### Long-running operations
 
@@ -1126,7 +1134,8 @@ An optional reference to an entry that isn't live is `null` on the site, so a pu
 - **`refNotLive`** is a warning on `entries.publish`, `entries.validate`, `changesets.publish`, `changesets.schedule`, `changesets.validate`, `plans.apply` and a
   schema run, in dry runs and in real ones, and on a refusal too. Each has the published `entry`, the `path` of the reference in it (in rich
   text and components too), the `locales` it is in, and the `target`.
-- **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning.
+- **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
+  has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
 - **Only what this publish puts live is asked**, never what was live before.
 - When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
 

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text;
 using System.Text.Json.Serialization;
 using Aronia.Content;
@@ -55,6 +56,9 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 
     /// <summary>Only assets whose file has this media type: <c>image/png</c>, or <c>image/*</c> for any image.</summary>
     public string? MediaType { get; init; }
+
+    /// <summary>Only entries whose end-time takedown failed (<c>true</c>), or only those whose takedown hasn't failed (<c>false</c>).</summary>
+    public bool? PublishUntilFailed { get; init; }
 
     /// <summary>
     /// The order: <c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c> (in the summary's locale, in the
@@ -181,6 +185,18 @@ public sealed record EntrySummary(
 
     /// <summary>True when the layer's changeset records a change of the entry's visibility (null otherwise).</summary>
     public bool? VisibilityChanged { get; init; }
+
+    /// <summary>When the entry, as summarised in its locale, stops being published: the earlier of the entry's and the locale's time; null when none.</summary>
+    public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>The entry's own end time (its invariant part's), as the layer has it.</summary>
+    public DateTimeOffset? PublishUntilEntry { get; init; }
+
+    /// <summary>The summary locale's own end time (its variant part's), as the layer has it.</summary>
+    public DateTimeOffset? PublishUntilLocale { get; init; }
+
+    /// <summary>The problem that stopped the worker taking it down at its time, while the time stands; null when none.</summary>
+    public JsonObject? PublishUntilFailed { get; init; }
 }
 
 /// <summary>An asset's file: the blob's hash and name, and what the host read from it (media type, size, dimensions), and its focal point.</summary>
@@ -234,6 +250,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             EditedBy = op.EditedBy?.Trim() is { } by ? by == "me" ? ctx.Actor.Id : by : null,
             BlobFields = op.MediaType is null ? [] : [.. ctx.Schema.Types.SelectMany(t => t.Fields).Where(f => f.Kind == Aronia.Schema.FieldKind.Blob).Select(f => f.Key).Distinct()],
             MediaTypePattern = op.MediaType is { } media ? MediaTypePattern(media) : null,
+            PublishUntilFailed = op.PublishUntilFailed,
             Sort = sort,
             Descending = descending,
             TitleLocale = op.Locale,
@@ -369,6 +386,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         IReadOnlyList<EntryLocaleStatus> statuses = type.HasVariants
             ? [.. locales.Select(l => new EntryLocaleStatus(l, StatusIn(loaded, l)))]
             : [new EntryLocaleStatus(null, StatusIn(loaded, readLocale))];
+        var (untilEntry, untilLocale) = PublishUntilRules.OwnTimes(loaded, type.HasVariants ? readLocale : null);
         return new EntrySummary(entry.Id, entry.Type, locale, EntryLoader.Title(type, loaded.CurrentFields(locale)), StatusIn(loaded, readLocale), entry.SiteId, url,
             locales, type.IsPage ? loaded.CurrentParent : null, loaded.PartsFor(readLocale).Max(p => p.Part.UpdatedAt))
         {
@@ -377,6 +395,10 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)),
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.ToNames() : null,
             VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility ? true : null,
+            PublishUntil = PublishUntilRules.Effective(loaded, type.HasVariants ? readLocale : null),
+            PublishUntilEntry = untilEntry,
+            PublishUntilLocale = untilLocale,
+            PublishUntilFailed = TreeCycles.Shown(ctx.Actor, loaded.PartsFor(readLocale).Select(p => p.Part.PublishUntilFailure).FirstOrDefault(f => f is not null)),
         };
     }
 

@@ -10,6 +10,7 @@ import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/clien
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
 import { notLiveIn, type NotLive } from "../../model/notLive.js";
+import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
 import { dryRun, fewAtATime, mayPass } from "./sharedMove.js";
 
@@ -58,10 +59,13 @@ export interface Brought {
   by: readonly string[];
 }
 
+/** An entry's end times, and the language they were read in. */
+export type Until = EndTimed & { locale: string | null };
+
 /** One entry's part of the answer. */
 export interface Part {
   /** What it publishes; null when it wouldn't, or when a problem of any of them kept the dry run from saying. */
-  publishes: { changes: PublishResult["changes"]; published: NonNullable<PublishResult["published"]> } | null;
+  publishes: { changes: PublishResult["changes"]; published: NonNullable<PublishResult["published"]>; /** Its end times after it; null where the answer doesn't have them, for an entry `with` the first. */ until: Until | null } | null;
   /** It is the same as on the site. */
   nothing: boolean;
   /** Someone has to approve it first. */
@@ -107,7 +111,7 @@ export function wentLive(result: PublishResult, entry: string): string[] {
 
 /** What a part shows, to say which entries changed since. */
 const shown = (part: Part | undefined) =>
-  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.lacks, part.away, part.gone, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes]]);
+  JSON.stringify(part && [part.nothing, part.approval, part.problems, part.needs, part.lacks, part.away, part.gone, part.publishes && [part.publishes.changes, part.publishes.published.parts?.map((p) => p.locale), part.publishes.published.routes, part.publishes.until && endTimes(part.publishes.until, part.publishes.until.locale)]]);
 
 /** A problem of another entry kept the dry run from saying anything of this one. */
 const silent = (part: Part | undefined) => part !== undefined && !part.nothing && !part.approval && part.publishes === null && !stopped(part);
@@ -388,8 +392,8 @@ function revisionOf(items: Drafts | null): number | null {
 }
 
 function partsOf(input: PublishInput, result: PublishResult): Map<string, Part> {
-  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined): Part => ({ publishes: published ? { changes, published } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false });
-  return new Map([[input.entry, part(result.changes, result.published)], ...(result.with ?? []).map((w): [string, Part] => [w.entry, part(w.changes, w.published)])]);
+  const part = (changes: PublishResult["changes"], published: PublishResult["published"] | undefined, until: Until | null = null): Part => ({ publishes: published ? { changes, published, until } : null, nothing: !published, approval: false, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false });
+  return new Map([[input.entry, part(result.changes, result.published, result.entry ? { ...result.entry.sys, locale: result.entry.locale } : null)], ...(result.with ?? []).map((w): [string, Part] => [w.entry, part(w.changes, w.published)])]);
 }
 
 /** Reads an entry's newest shared-draft revision again (null: not known). */

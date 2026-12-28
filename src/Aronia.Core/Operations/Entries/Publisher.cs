@@ -51,7 +51,13 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>The structural changes a changeset holds for the entry (a changeset's plans; empty otherwise).</summary>
     public IReadOnlyList<ChangeRow> Changes { get; init; } = [];
 
-    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null;
+    /// <summary>End-time changes by part (<see cref="Storage.PartRow.Invariant"/> for the whole entry), null clearing the time.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset?> PublishUntilChanges { get; init; } = new Dictionary<string, DateTimeOffset?>();
+
+    /// <summary>Parts taken down by an end time coming due in this same publish: Aronia's own act, which its events and history say so.</summary>
+    public IReadOnlyList<PartState> Takedown { get; init; } = [];
+
+    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Takedown.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null && PublishUntilChanges.Count == 0;
 }
 
 /// <summary>An entry's plan with its state after the publish, computed before anything is written.</summary>
@@ -106,6 +112,12 @@ internal sealed record EntryPublication(Guid EntryId, LoadedEntry After, IReadOn
     public IReadOnlyList<RouteHistoryRow> History { get; init; } = [];
 }
 
+/// <summary>Who writes one entry of a publish, and the changeset it belongs to: an end-time takedown is Aronia's own act, not the changeset's.</summary>
+internal sealed record PublishParty(Actor Actor, Guid? ChangesetId, bool Takedown)
+{
+    public static PublishParty For(OperationContext ctx, Guid? changesetId) => new(ctx.Actor, changesetId, false);
+}
+
 /// <summary>
 /// The one publishing pipeline every change to published state goes through: an entry publish, unpublish and delete
 /// (one entry, the shared drafts) and a changeset publish (many entries, the changeset's drafts and structural
@@ -152,6 +164,15 @@ internal static class Publisher
                     FirstPublishedAt = part.Part.FirstPublishedAt ?? publishedAt,
                     UpdatedAt = ctx.Now,
                 };
+                if (plan.PublishUntilChanges.TryGetValue(part.Locale, out var until))
+                {
+                    row = row with { PublishUntil = until, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0 };
+                }
+                else if (plan.Takedown.Any(p => p.Locale == part.Locale))
+                {
+                    // The end time came due before the changeset at the same moment; the new version has none.
+                    row = row with { PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0 };
+                }
                 var state = part with { Part = row, Draft = null, Published = version, LastPublished = null };
                 published.Add((part, state));
                 after = after.WithPart(state);
@@ -160,9 +181,29 @@ internal static class Publisher
             {
                 after = after.WithPart(part with
                 {
-                    Part = part.Part with { PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now },
+                    Part = part.Part with
+                    {
+                        PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now,
+                        PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0,
+                    },
                     Published = null,
                     LastPublished = part.Published,
+                });
+            }
+            foreach (var (locale, until) in plan.PublishUntilChanges)
+            {
+                var part = after.AllParts.FirstOrDefault(p => p.Locale == locale)
+                    ?? throw new InvalidOperationException($"The entry '{entry.Id}' has no part '{locale}' to set an end time on.");
+                if (plan.Publish.Any(p => p.Locale == locale) || plan.Unpublish.Any(p => p.Locale == locale))
+                {
+                    continue; // already written its new time, or cleared it
+                }
+                after = after.WithPart(part with
+                {
+                    Part = part.Part with
+                    {
+                        PublishUntil = until, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0, UpdatedAt = ctx.Now,
+                    },
                 });
             }
             outcomes.Add(new EntryOutcome(plan, after, published));
@@ -179,7 +220,7 @@ internal static class Publisher
     /// checked after this by <see cref="ChangesetPublishing.ValidateNowAsync"/>, which collects only the first one broken.
     /// </summary>
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
-        ICollection<ChangesetProblem>? problems = null)
+        ICollection<ChangesetProblem>? problems = null, DateTimeOffset? publishMoment = null)
     {
         foreach (var outcome in outcomes)
         {
@@ -191,11 +232,27 @@ internal static class Publisher
         {
             await state.PrefetchTreeAsync([.. outcomes.Where(o => o.After.Type.IsTreePage).Select(o => o.After)], ct).ConfigureAwait(false);
         }
+        // Pages losing a language ask for their routed children once each in CheckChildrenAsync; read them together.
+        var routed = new List<(Guid Entry, string SiteId, string Locale)>();
+        foreach (var outcome in outcomes.Where(o => o.Before.Type.IsPage && o.Before.Entry.SiteId is not null))
+        {
+            var before = state.LiveKeys(outcome.Before);
+            var after = state.LiveKeys(outcome.After);
+            if (before.Any(k => !after.Contains(k)))
+            {
+                routed.AddRange(before.Select(k => (outcome.Before.Entry.Id, outcome.Before.Entry.SiteId!, k.Locale)));
+            }
+        }
+        if (routed.Count > 0)
+        {
+            await state.PrefetchRoutedChildrenAsync(routed, ct).ConfigureAwait(false);
+        }
 
         await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
             .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
 
         await Publishing.PrefetchReferrersAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
+        await PublishUntilRules.PrefetchAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
 
         var holdingThemselves = await Publishing.FindHoldingThemselvesAsync(state, outcomes, ct).ConfigureAwait(false);
 
@@ -205,7 +262,7 @@ internal static class Publisher
         {
             try
             {
-                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, ct).ConfigureAwait(false);
+                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, publishMoment ?? ctx.Now, ct).ConfigureAwait(false);
             }
             catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
@@ -235,7 +292,7 @@ internal static class Publisher
     }
 
     private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves, int count,
-        Guid? changesetId, CancellationToken ct)
+        Guid? changesetId, DateTimeOffset publishMoment, CancellationToken ct)
     {
         var before = outcome.Before;
         var after = outcome.After;
@@ -332,6 +389,8 @@ internal static class Publisher
             await Publishing.CheckReferrersAsync(ctx, state, after, ct).ConfigureAwait(false);
             await Publishing.CheckChildrenAsync(ctx, state, before, after, ct).ConfigureAwait(false);
         }
+
+        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, publishMoment, ct).ConfigureAwait(false);
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
@@ -639,7 +698,9 @@ internal static class Publisher
         {
             return [];
         }
-        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
+        var endTimesChanged = plans.Any(p => p.PublishUntilChanges.Any(c => c.Value is not null));
+        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted,
+            endTimesChanged).ConfigureAwait(false);
         await ObservePlacesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct, earlier).ConfigureAwait(false);
@@ -901,7 +962,7 @@ internal static class Publisher
     /// off the mounts), then the anchors again. Returns what was written per entry, in the outcomes' order.
     /// </summary>
     public static async ValueTask<List<EntryPublication>> WriteAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId,
-        PublishDrafts lockedDrafts, CancellationToken ct, IReadOnlyList<RouteRow>? earlier = null)
+        PublishDrafts lockedDrafts, CancellationToken ct, IReadOnlyList<RouteRow>? earlier = null, IReadOnlyDictionary<Guid, PublishParty>? parties = null)
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
@@ -958,14 +1019,16 @@ internal static class Publisher
             var first = ParentsFirst(AppendOrder([.. outcomes.Where(o => o.After.Type.IsTreePage)])).Concat(outcomes.Where(o => !o.After.Type.IsPage)).ToList();
             foreach (var outcome in first)
             {
-                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
+                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id],
+                    parties?.GetValueOrDefault(outcome.After.Entry.Id) ?? PublishParty.For(ctx, changesetId), writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
                 history.AddRange(written[outcome.After.Entry.Id].History);
             }
             var sites = outcomes.Select(o => o.After.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             var mounts = await Routing.SyncAnchorsAsync(ctx, sites, [], [], earlierPaths, ct).ConfigureAwait(false);
             foreach (var outcome in outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage))
             {
-                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
+                written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id],
+                    parties?.GetValueOrDefault(outcome.After.Entry.Id) ?? PublishParty.For(ctx, changesetId), writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
                 history.AddRange(written[outcome.After.Entry.Id].History);
             }
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
@@ -1242,9 +1305,10 @@ internal static class Publisher
         }
     }
 
-    private static async ValueTask<EntryPublication> WriteEntryAsync(OperationContext ctx, EntryOutcome outcome, IReadOnlyList<RouteRow> existingRoutes, Guid? changesetId,
+    private static async ValueTask<EntryPublication> WriteEntryAsync(OperationContext ctx, EntryOutcome outcome, IReadOnlyList<RouteRow> existingRoutes, PublishParty party,
         PublishWrites writes, IReadOnlyDictionary<Guid, SortedSet<Guid>> movedDescendants, IReadOnlyDictionary<Guid, SortedSet<Guid>> movedFallbacks, ILookup<Guid, (Guid Entry, string? Site)> movedReferrers, CancellationToken ct)
     {
+        var changesetId = party.ChangesetId;
         var plan = outcome.Plan;
         var before = outcome.Before;
         var after = outcome.After;
@@ -1324,8 +1388,17 @@ internal static class Publisher
 
         foreach (var part in plan.Unpublish)
         {
-            var row = await UnpublishPartAsync(ctx, before, part, drafts, ct).ConfigureAwait(false);
+            var row = await UnpublishPartAsync(ctx, before, part, drafts, party.Actor, ct).ConfigureAwait(false);
             after = after.WithPart(after.AllParts.First(p => p.Locale == part.Locale) with { Part = row, Published = null, LastPublished = part.Published });
+        }
+        foreach (var locale in plan.PublishUntilChanges.Keys)
+        {
+            if (plan.Publish.Any(p => p.Locale == locale) || plan.Unpublish.Any(p => p.Locale == locale))
+            {
+                continue; // written with the publish or cleared with the unpublish
+            }
+            var part = after.AllParts.First(p => p.Locale == locale);
+            await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
         }
 
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? Publishing.LiveKeys(ctx.Schema, after) : [];
@@ -1439,36 +1512,59 @@ internal static class Publisher
         var tags = Publishing.WithBudgetTag(ctx.Schema, cacheTags, entry.SiteId is null ? null : [entry.SiteId], allSites: entry.SiteId is null || sharedStubReferrer || sharedReferrer);
         var liveLocales = live.Select(k => k.Locale).ToList();
         var unpublished = plan.Unpublish.Select(p => p.IsInvariant ? null : p.Locale).ToList();
+        var takedownUnpublished = plan.Takedown.Select(p => p.IsInvariant ? null : p.Locale).ToList();
+        var otherUnpublished = plan.Unpublish.Where(p => !plan.Takedown.Any(t => t.Locale == p.Locale))
+            .Select(p => p.IsInvariant ? null : p.Locale).ToList();
 
         if (plan.Lifecycle == "deleted" && before.Entry.Lifecycle != "deleted")
         {
-            ctx.Emit(EventTypes.EntryDeleted, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload, tags);
+            ctx.EmitAs(party.Actor, EventTypes.EntryDeleted, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload, tags);
         }
         else
         {
             if (plan.Lifecycle == "active" && before.Entry.Lifecycle == "deleted")
             {
-                ctx.Emit(EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload,
+                ctx.EmitAs(party.Actor, EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload,
                     type.IsRedirect ? tags : null);
             }
-            if (unpublished.Count > 0)
+            if (takedownUnpublished.Count > 0)
             {
-                ctx.Emit(EventTypes.EntryUnpublished, entry.Id, changesetId, new EntryUnpublishedPayload(entry.Type, entry.SiteId, unpublished, liveLocales),
+                // Aronia's own act, with no changeset of its own, even when a changeset republishes the entry at the same moment.
+                ctx.EmitAs(Actor.System, EventTypes.EntryUnpublished, entry.Id, null, new EntryUnpublishedPayload(entry.Type, entry.SiteId, takedownUnpublished, liveLocales),
+                    AroniaJson.Context.EntryUnpublishedPayload, tags);
+            }
+            if (otherUnpublished.Count > 0)
+            {
+                ctx.EmitAs(party.Actor, EventTypes.EntryUnpublished, entry.Id, changesetId, new EntryUnpublishedPayload(entry.Type, entry.SiteId, otherUnpublished, liveLocales),
                     AroniaJson.Context.EntryUnpublishedPayload, tags);
             }
             if (publishedParts.Count > 0)
             {
-                ctx.Emit(EventTypes.EntryPublished, entry.Id, changesetId, new EntryPublishedPayload(
+                ctx.EmitAs(party.Actor, EventTypes.EntryPublished, entry.Id, changesetId, new EntryPublishedPayload(
                     entry.Type, entry.SiteId, publishedParts, liveLocales,
                     [.. outcome.CanonicalRoutes.Select(r => new PublishedRoute(r.SiteId, r.Locale, r.Path))],
                     routeChanges.Moved), AroniaJson.Context.EntryPublishedPayload, tags);
             }
             else if (plan.Move is not null || (plan.Reroute && routeChanges.CacheTags.Count > 0))
             {
-                ctx.Emit(EventTypes.EntryMoved, entry.Id, changesetId, new EntryMovedPayload(entry.Type, entry.SiteId, plan.Move?.ParentId ?? after.CurrentParent,
+                ctx.EmitAs(party.Actor, EventTypes.EntryMoved, entry.Id, changesetId, new EntryMovedPayload(entry.Type, entry.SiteId, plan.Move?.ParentId ?? after.CurrentParent,
                     [.. outcome.CanonicalRoutes.Select(r => new PublishedRoute(r.SiteId, r.Locale, r.Path))], routeChanges.Moved),
                     AroniaJson.Context.EntryMovedPayload, tags);
             }
+        }
+        // An unpublish clears the end time without an entry.publishUntilChanged: entry.unpublished says so, and no
+        // other event follows it (a changeset may record both an unpublish and a time change on the same part).
+        var changedUntil = plan.PublishUntilChanges.Where(c => !plan.Unpublish.Any(p => p.Locale == c.Key)).ToList();
+        if (changedUntil.Count > 0)
+        {
+            var changed = new List<PublishedPartUntil>();
+            foreach (var (locale, _) in changedUntil)
+            {
+                var part = after.AllParts.First(p => p.Locale == locale);
+                changed.Add(new PublishedPartUntil(part.IsInvariant ? null : part.Locale, part.Part.PublishUntil));
+            }
+            ctx.EmitAs(party.Actor, EventTypes.EntryPublishUntilChanged, entry.Id, changesetId,
+                new EntryPublishUntilChangedPayload(entry.Type, entry.SiteId, changed), AroniaJson.Context.EntryPublishUntilChangedPayload, tags);
         }
         var publicationTags = tags;
         if ((ownChanged || effectiveChanged) && plan.Lifecycle != "deleted")
@@ -1589,16 +1685,20 @@ internal static class Publisher
     /// as, so their views, changed fields and bases don't change, and a part without a shared draft gets an empty one,
     /// so publishing again brings it back.
     /// </summary>
-    private static async ValueTask<PartRow> UnpublishPartAsync(OperationContext ctx, LoadedEntry loaded, PartState part, IReadOnlyList<DraftRow> drafts, CancellationToken ct)
+    private static async ValueTask<PartRow> UnpublishPartAsync(OperationContext ctx, LoadedEntry loaded, PartState part, IReadOnlyList<DraftRow> drafts, Actor actor, CancellationToken ct)
     {
         var entryId = loaded.Entry.Id;
-        var row = part.Part with { PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now };
+        var row = part.Part with
+        {
+            PublishedVersionId = null, PublishedAt = null, UpdatedAt = ctx.Now,
+            PublishUntil = null, PublishUntilFailure = null, PublishUntilRetryAt = null, PublishUntilAttempts = 0,
+        };
         await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
         await ctx.Content.SetPublishedReferencesAsync(entryId, part.Locale, null, ct).ConfigureAwait(false);
         if (!drafts.Any(d => d.Locale == part.Locale && d.ChangesetId is null))
         {
             await ctx.Content.SaveDraftAsync(new DraftRow(entryId, part.Locale, null, row.Revision, (JsonObject)part.Published!.Data.DeepClone(),
-                part.IsInvariant ? loaded.CurrentParent : null, [], [], [], ctx.Actor.ToRef(), ctx.Now), ct).ConfigureAwait(false);
+                part.IsInvariant ? loaded.CurrentParent : null, [], [], [], actor.ToRef(), ctx.Now), ct).ConfigureAwait(false);
         }
         return row;
     }

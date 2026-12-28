@@ -213,6 +213,7 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             var child = await PageAsync();
             return ($"entries/{child}/move", new JsonObject { ["parent"] = parent });
         }),
+        ("entries.setPublishUntil", async () => ($"entries/{await PageAsync()}/publish-until", new JsonObject { ["publishUntil"] = host.Clock.GetUtcNow().AddDays(1).ToString("O"), ["target"] = "shared" })),
         ("entries.setVisibility", async () => ($"entries/{await PageAsync()}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })),
         ("drafts.checkpoint", async () =>
         {

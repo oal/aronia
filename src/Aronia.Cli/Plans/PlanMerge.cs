@@ -160,10 +160,44 @@ internal static class PlanMerge
         }
         await images.ScanAsync(steps).ConfigureAwait(false);
 
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
+            .ConfigureAwait(false);
+
+        // Markdown is parsed once per text and a text file is read once per path. A step's references are cached until
+        // the merge changes a step or pending text writes change a file's content.
+        var markdownTextRefs = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var markdownFileTexts = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var pendingTexts = new Dictionary<string, string>(StringComparer.Ordinal);
+        var stepReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
+        var fieldsReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
+        PlanValueMapper mapper = null!;
+        var pendingTextCount = -1;
+        void InvalidateStepReferences()
+        {
+            stepReferenceCache.Clear();
+            fieldsReferenceCache.Clear();
+        }
+        void SyncPendingTextWrites()
+        {
+            var count = mapper.TextWrites.Count;
+            if (count == pendingTextCount)
+            {
+                return;
+            }
+            pendingTextCount = count;
+            InvalidateStepReferences();
+            markdownFileTexts.Clear();
+            pendingTexts.Clear();
+            foreach (var write in mapper.TextWrites)
+            {
+                pendingTexts[Path.GetFullPath(write.Path)] = write.Text;
+            }
+        }
+
         // Every entry or asset a node's references resolve to: a plain id in any spelling, { id }, { $key }
         // (including an asset's key, "asset:<hash>"), or a $asset value.
         // The text of a $key, and a step's own key, are names: they never count as an id, even when they look like one.
-        async Task<HashSet<string>> ReferencesInAsync(JsonNode? node)
+        async Task<HashSet<string>> GenericReferencesInAsync(JsonNode? node)
         {
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<JsonNode?>([node]);
@@ -204,8 +238,272 @@ internal static class PlanMerge
             static bool IsText(JsonNode? value) => value is JsonValue v && v.GetValueKind() == JsonValueKind.String;
         }
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
-            .ConfigureAwait(false);
+        async Task<string?> ReadMarkdownFileAsync(string path)
+        {
+            try
+            {
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: false);
+                var buffer = new char[Math.Min(Markdown.MaxLength + 1, 8192)];
+                var text = new StringBuilder();
+                while (text.Length <= Markdown.MaxLength)
+                {
+                    var want = Math.Min(buffer.Length, Markdown.MaxLength + 1 - text.Length);
+                    var read = await reader.ReadAsync(buffer.AsMemory(0, want), ct).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+                    text.Append(buffer, 0, read);
+                }
+                return text.Length > Markdown.MaxLength ? null : text.ToString();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        async Task<string?> MarkdownSourceAsync(string source)
+        {
+            SyncPendingTextWrites();
+            if (!PlanFile.IsFileReference(source))
+            {
+                return source;
+            }
+            string path;
+            try
+            {
+                path = Path.GetFullPath(PlanFile.ResolveReference(source, folder, display));
+            }
+            catch (Exception ex) when (ex is CliProblemException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+            if (pendingTexts.TryGetValue(path, out var pending))
+            {
+                return pending;
+            }
+            if (markdownFileTexts.TryGetValue(path, out var known))
+            {
+                return known;
+            }
+            return markdownFileTexts[path] = await ReadMarkdownFileAsync(path).ConfigureAwait(false);
+        }
+
+        async Task<string[]> MarkdownRefsAsync(string source)
+        {
+            if (!PlanFile.IsFileReference(source) && source.Length > Markdown.MaxLength)
+            {
+                return [];
+            }
+            var text = await MarkdownSourceAsync(source).ConfigureAwait(false);
+            if (text is null || text.Length > Markdown.MaxLength)
+            {
+                return [];
+            }
+            if (markdownTextRefs.TryGetValue(text, out var known))
+            {
+                return known;
+            }
+            string[] found = [];
+            try
+            {
+                var parsed = Markdown.ToRichText(text, int.MaxValue, key => Guid.Parse(IdOfKey(key)));
+                found = [.. StoredLinkIds(parsed.Document)];
+            }
+            catch (MarkdownTooLargeException)
+            {
+            }
+            markdownTextRefs[text] = found;
+            return found;
+
+            static IEnumerable<string> StoredLinkIds(JsonNode? document)
+            {
+                var pending = new Stack<JsonNode?>([document]);
+                while (pending.TryPop(out var current))
+                {
+                    switch (current)
+                    {
+                        case JsonObject o:
+                            if (o["marks"] is JsonArray marks)
+                            {
+                                foreach (var mark in marks.OfType<JsonObject>())
+                                {
+                                    if (Text(mark["type"]) == "link" && mark["attrs"] is JsonObject attrs && Text(attrs["kind"]) == "internal"
+                                        && attrs["ref"] is { } reference
+                                        && (Text(reference) ?? (reference is JsonObject idObject ? Text(idObject["id"]) : null)) is { } id)
+                                    {
+                                        yield return id;
+                                    }
+                                }
+                            }
+                            foreach (var (_, child) in o)
+                            {
+                                pending.Push(child);
+                            }
+                            break;
+                        case JsonArray array:
+                            foreach (var child in array)
+                            {
+                                pending.Push(child);
+                            }
+                            break;
+                    }
+                }
+            }
+        }
+
+        ManifestType? SchemaType(string? key) => key is null ? null : export.Schema.Types.FirstOrDefault(t => t.Key == key);
+
+        ManifestType? AssetTypeOf(JsonObject assetValue) =>
+            Text(assetValue["type"]) is { } typeKey ? SchemaType(typeKey)
+                : export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+
+        ManifestType? TypeOfStep(JsonObject step)
+        {
+            if (Text(step["create"]) is { } create)
+            {
+                return SchemaType(create);
+            }
+            if (step["set"] is not null && Target(step["set"]) is { } target)
+            {
+                if (originals.TryGetValue(target, out var createStep) && Text(createStep["create"]) is { } created)
+                {
+                    return SchemaType(created);
+                }
+                if (export.Entries.TryGetValue(target, out var exportedEntry))
+                {
+                    return exportedEntry.Type;
+                }
+                if (images.Values.TryGetValue(target, out var values))
+                {
+                    foreach (var value in values)
+                    {
+                        if (Text(value["type"]) is { } typeKey)
+                        {
+                            return SchemaType(typeKey);
+                        }
+                    }
+                    return export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+                }
+            }
+            return null;
+        }
+
+        IReadOnlyList<ManifestField>? ObjectFields(string? name) =>
+            name is null ? null : export.Schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
+
+        IEnumerable<ManifestField> InnerFields(ManifestField field) => field.Kind switch
+        {
+            "object" or "objects" => ObjectFields(field.Object) ?? [],
+            "component" or "components" => (field.Components is { Count: > 0 } allowed
+                ? allowed.Select(SchemaType).OfType<ManifestType>()
+                : export.Schema.Types.Where(t => t.Kind == "component")).SelectMany(t => t.Fields),
+            _ => [],
+        };
+
+        static List<ManifestField> Named(IEnumerable<ManifestField> fields, string name) =>
+            [.. fields.Where(f => f.Key == name || f.RenamedFrom?.Contains(name) == true)];
+
+        List<ManifestField> At(IEnumerable<ManifestField> fields, string key)
+        {
+            var end = key.IndexOfAny(['.', '[']);
+            var found = Named(fields, end < 0 ? key : key[..end]);
+            foreach (var segment in end < 0 ? [] : PlanWriters.ParsePath(key[end..]) ?? [])
+            {
+                if (segment.Field is { } name)
+                {
+                    found = Named(found.SelectMany(InnerFields), name);
+                }
+            }
+            return found;
+        }
+
+        async Task FieldsAsync(JsonObject values, IEnumerable<ManifestField> definitions, IReadOnlyList<ManifestField>? computed, HashSet<string> ids)
+        {
+            foreach (var (key, value) in values)
+            {
+                if (computed?.Any(c => c.Key == key) != true)
+                {
+                    await WalkAsync(value, At(definitions, key), ids).ConfigureAwait(false);
+                }
+            }
+        }
+
+        async Task WalkAsync(JsonNode? node, List<ManifestField> definitions, HashSet<string> ids)
+        {
+            if (definitions.Count > 0 && definitions.All(f => f.Kind == "json"))
+            {
+                return;
+            }
+            if (node is JsonArray array)
+            {
+                foreach (var item in array)
+                {
+                    await WalkAsync(item, definitions, ids).ConfigureAwait(false);
+                }
+            }
+            else if (node is JsonObject o)
+            {
+                if (o.Count == 1 && Text(o["$markdown"]) is { } source)
+                {
+                    ids.UnionWith(await MarkdownRefsAsync(source).ConfigureAwait(false));
+                }
+                else if (o.ContainsKey("$asset"))
+                {
+                    var type = AssetTypeOf(o);
+                    await FieldsAsync(o, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
+                }
+                else if (o["fields"] is JsonObject values)
+                {
+                    var type = SchemaType(Text(o["type"]) ?? Text(o["componentType"]));
+                    await FieldsAsync(values, type?.Fields ?? definitions.SelectMany(InnerFields), type?.Computed, ids).ConfigureAwait(false);
+                }
+                else
+                {
+                    await FieldsAsync(o, definitions.SelectMany(InnerFields), null, ids).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // An unknown type or field is walked by value, so `$markdown` in a JSON field counts as a link when its type can't be known.
+        async Task AddMarkdownReferencesAsync(JsonObject step, JsonObject fields, HashSet<string> ids)
+        {
+            var type = TypeOfStep(step);
+            await FieldsAsync(fields, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
+        }
+
+        async Task<HashSet<string>> ReferencesInStepAsync(JsonObject step)
+        {
+            SyncPendingTextWrites();
+            if (stepReferenceCache.TryGetValue(step, out var known))
+            {
+                return known;
+            }
+            var ids = await GenericReferencesInAsync(step).ConfigureAwait(false);
+            if (step["fields"] is JsonObject fields)
+            {
+                await AddMarkdownReferencesAsync(step, fields, ids).ConfigureAwait(false);
+            }
+            return stepReferenceCache[step] = ids;
+        }
+
+        async Task<HashSet<string>> ReferencesInStepFieldsAsync(JsonObject step)
+        {
+            SyncPendingTextWrites();
+            if (fieldsReferenceCache.TryGetValue(step, out var known))
+            {
+                return known;
+            }
+            var ids = await GenericReferencesInAsync(step["fields"]).ConfigureAwait(false);
+            if (step["fields"] is JsonObject fields)
+            {
+                await AddMarkdownReferencesAsync(step, fields, ids).ConfigureAwait(false);
+            }
+            return fieldsReferenceCache[step] = ids;
+        }
+
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sharedTextFiles = new HashSet<string>(StringComparer.Ordinal);
@@ -302,7 +600,7 @@ internal static class PlanMerge
         var creates = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var setForOriginal = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var originalOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
-        var mapper = new PlanValueMapper(
+        mapper = new PlanValueMapper(
             export.Schema, folder, display, links, images.Values, images.ValueLocales, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles, files);
         images.Attach(export, mapper);
 
@@ -1032,7 +1330,7 @@ internal static class PlanMerge
                     named.Add(id);
                     if (creates.TryGetValue(id, out var create))
                     {
-                        named.UnionWith(await ReferencesInAsync(create).ConfigureAwait(false));
+                        named.UnionWith(await ReferencesInStepAsync(create).ConfigureAwait(false));
                     }
                     continue;
                 }
@@ -1051,7 +1349,9 @@ internal static class PlanMerge
                     {
                         continue;
                     }
-                    named.UnionWith(await ReferencesInAsync(value).ConfigureAwait(false));
+                    named.UnionWith(name == "fields"
+                        ? await ReferencesInStepFieldsAsync(step).ConfigureAwait(false)
+                        : await GenericReferencesInAsync(value).ConfigureAwait(false));
                 }
             }
             return named;
@@ -1095,7 +1395,7 @@ internal static class PlanMerge
         // an empty host.
         var converted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         async Task<bool> NamesAssetAsync(JsonObject step, string asset) =>
-            (await ReferencesInAsync(step["fields"]).ConfigureAwait(false)).Contains(asset);
+            (await ReferencesInStepFieldsAsync(step).ConfigureAwait(false)).Contains(asset);
         async Task<bool> NamedBeforeMadeAsync(IReadOnlyList<JsonObject> order, string asset)
         {
             var namedEarlier = false;
@@ -1359,6 +1659,7 @@ internal static class PlanMerge
                 keyOf[asset] = key;
                 idOf[key] = asset;
                 added.Add(key);
+                markdownTextRefs.Clear();
             }
             for (var i = sequence.Count - 1; i >= 0; i--)
             {
@@ -1388,6 +1689,7 @@ internal static class PlanMerge
                 images.InvalidateWriters();
             }
             images.InvalidateWriters();
+            InvalidateStepReferences();
         }
 
         // An image outside this export gets a create step when the export takes away the step that made it before a step
@@ -1402,7 +1704,7 @@ internal static class PlanMerge
             var remainingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var step in order)
             {
-                remainingNames.UnionWith(await ReferencesInAsync(step).ConfigureAwait(false));
+                remainingNames.UnionWith(await ReferencesInStepAsync(step).ConfigureAwait(false));
             }
             var madeNow = await MadeAsync(sequence, export.Order).ConfigureAwait(false);
             var lost = await LostWriterCandidatesAsync().ConfigureAwait(false);
@@ -1431,6 +1733,7 @@ internal static class PlanMerge
             if (needed.Count > 0)
             {
                 await images.LoadReadsAsync(needed, export).ConfigureAwait(false);
+                InvalidateStepReferences();
             }
         }
         await ReadImagesTheStepsNeedAsync().ConfigureAwait(false);

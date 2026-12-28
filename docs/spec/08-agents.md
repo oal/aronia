@@ -185,13 +185,13 @@ Aronia enforces every rule in the domain core.
 | Plans | `apply <plan> [--dry-run] [--no-publish] [--title <text>] [--description <text>]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
-| Dev | `dev`, `doctor`, `seed [--no-publish] [--title <text>] [--description <text>]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
+| Dev | `dev`, `doctor`, `seed [--no-publish] [--if-empty] [--title <text>] [--description <text>]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
 | Access | `login`, `logout`, `token create`, `users`, `roles`, `connections`, `clients` |
 
 - **Built (M5-B):** `codegen` ([07 Frontend](07-frontend.md#codegen)); `get` (with `--select`, `--path`, `--full`),
   `find` (over `entries.find`), `refs`, `types`, `type`, `whoami`; `create`, `set`, `move`, `locale add`, `delete`,
   `restore`, `publish`, `unpublish`; `cs new|ls|show|diff|use|add|validate|schedule|unschedule|publish|abandon|preview`;
-  `apply`, `export`; `schema status|plan|apply`; `doctor`, `seed`, `reset`, `skill install|print`, `mcp`, `op`, `ops`;
+  `apply`, `export`; `schema status|plan|apply`; `doctor`, `seed [--if-empty]`, `reset`, `skill install|print`, `mcp`, `op`, `ops`;
   `login`, `logout`, `token create|ls|revoke`; M6-A added `upload <file>` (streams a file to `uploads.create` unless
   the host has its bytes: `uploads.get`), `jobs ls|show|run` and `webhooks ls|test|deliveries`; the v0 gap phase added
   `history <ref> [<version>]` (`entries.versions`, or `entries.getVersion` for one), `checkpoint <ref> [--note]`
@@ -598,7 +598,7 @@ publish: true
   the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
   last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
   because publishing refuses them. A plan whose `$asset` values for one file set a field (the same field after renamed
-  keys; for a localized field only in the same locale, with the default filled in; compared after `$key` is resolved)
+  keys, except a computed value's whole key; for a localized field only in the same locale, with the default filled in; compared after `$key` is resolved)
   and a later value overrides it with a different value warns `assetValueConflict` once per file, naming the fields and
   the paths of the overridden value and the last that sets that field and saying the last one counts; a field one value
   leaves out is no conflict, and the `blob` field and file names never warn. The type is the asset entry's own when it
@@ -702,8 +702,9 @@ publish: true
   an exported entry stays while its `parent` (by `$key`, id or path) and `after` and `before` (by `$key` or id only)
   all hold; otherwise it goes with a warning naming its step (`/steps/3`), since the create step says where the page
   is. A move step of an entry the export doesn't cover stays. A field a step writes is named by its key's first
-  segment, through an earlier key the model declares (`RenamedFrom`), and a dotted or keyed key is a path inside that
-  field. A localized field is written in the step's locale, or the site's default locale when the step names none (the
+  segment, through an earlier key (`RenamedFrom`) unless the whole key is a computed value's, and a dotted or keyed
+  key is a path inside that field. A localized field is written in the step's locale, or the site's default locale
+  when the step names none (the
   first site's for a shared entry); any other field is the entry's invariant part. Export counts an entry's steps in
   step order, and an image's `$asset` values and `set` steps about it alike: a later whole value replaces an earlier
   one and a path changes its part, as applying the plan does.
@@ -751,7 +752,8 @@ publish: true
   that the selection names or finds, is read too, and its last writer gets the site's value, also in a step of an
   entry the export doesn't cover. Any other image stays untouched while the export leaves its last makers and writers
   alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
-  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, nested or in an unselected entry); an image
+  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, or a Markdown link to it in a rich-text
+  `$markdown` value, inline or from a file, nested or in an unselected entry); an image
   no remaining step makes or names goes, with a warning, on its `set` step. An
   image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
   has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,
@@ -781,10 +783,11 @@ publish: true
   has and the stored value hasn't stays only if the plan's own value was `null` and the object is the same shape (the
   same component type, the same link kind); otherwise it is left out, since a nested object is written whole and
   leaving a key out says it is empty. Only a top-level field may keep an explicit `null` to clear what a step wrote.
-  A field the model declares renamed from an earlier key (`RenamedFrom`) keeps the plan's earlier key only on an
-  entry's own top-level fields, and on the top-level fields of a `$asset` value or a `set` step about an image, where
-  the core takes an earlier key as a key's first segment: an unchanged field keeps that key, a changed field is written
-  under it, and a step or value written again never carries both keys. Inside an object, a list of objects, a component
+  A field renamed from an earlier key (`RenamedFrom`) keeps the plan's earlier key only on an entry's own top-level
+  fields, and on the top-level fields of a `$asset` value or a `set` step about an image, where the core takes an
+  earlier key as a key's first segment: an unchanged field keeps that key, a changed field is written under it unless
+  the whole key is a computed value's (then under its current key), and a step or value written again never carries
+  both keys. Inside an object, a list of objects, a component
   or a component list, fields are written under their current keys, even when the value didn't change, and a dotted
   path with an earlier nested key is written under the current key (through a component, as the whole field), since the
   core refuses an earlier key inside a value and it would leave a plan that can't be applied. An unchanged value therefore keeps its form, and a step whose
@@ -836,7 +839,9 @@ publish: true
   host's to judge when the plan is applied. The result names the keys `added` and `removed` and the `texts` rewritten. The YAML writer puts a
   short mapping or list of scalars or short mappings on one line (`{ $key: front }`, `[{ $key: a }, { $key: b }]`),
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
-  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's (Halvard Outdoor's site, in en
+  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`). `aronia seed --if-empty` applies it only when
+  the database has no entries (`system.hasEntries`). It skips a database that has entries with
+  `{ "seeded": false, "reason": "hasEntries" }` in JSON and names `aronia seed` for applying it later. The sample's (Halvard Outdoor's site, in en
   and nb) seeds its pages, the journal's articles with their fact boxes, sections and lead images (`$asset`), authors,
   tags, settings, the `main` and `footer` menus and redirects, with bodies as the document format, as Markdown from
   `@texts` (its internal links as key links) and with directives for components, and the E2E script seeds through it. `--no-publish` on

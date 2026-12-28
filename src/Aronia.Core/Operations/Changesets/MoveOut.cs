@@ -120,7 +120,7 @@ internal static class MoveOut
         }
         foreach (var kind in leftOut.Order(StringComparer.Ordinal))
         {
-            ctx.Warn(new WriteWarning(ChangeLeftOut, $"/changes/{kind}", LeftOutMessage(entry.Id, kind)) { Entry = entry.Id });
+            ctx.Warn(new WriteWarning(ChangeLeftOut, $"/changes/{kind}", kind == ChangeKinds.PublishUntil ? EndLeftOutMessage(entry.Id, changes) : LeftOutMessage(entry.Id, kind)) { Entry = entry.Id });
         }
         await DraftProjection.RefreshAsync(ctx, [entry.Id, .. below], ct, moving: place).ConfigureAwait(false);
         ctx.Emit(EventTypes.ChangesetEntryRemoved, entry.Id, changeset.Id,
@@ -418,6 +418,14 @@ internal static class MoveOut
         await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
         var saved = await EntryWrites.SaveDraftAsync(ctx, part, (part with { Draft = draft }).RawCurrent, parent, revision, ct, written, merged: draft).ConfigureAwait(false);
         EntryWrites.EmitDraftSaved(ctx, into.Part.EntryId, part with { Draft = saved }, revision, saved?.ChangedFields ?? [], merged.Taken.Concat(merged.Conflicted));
+    }
+
+    /// <summary>The end times the changeset would have set. Only what is published has one, so the shared draft can't hold them.</summary>
+    private static string EndLeftOutMessage(Guid entry, IEnumerable<ChangeRow> changes)
+    {
+        var times = changes.Where(c => c.Kind == ChangeKinds.PublishUntil).OrderBy(c => c.Locale, StringComparer.Ordinal)
+            .Select(c => (EntryLoader.ParsePublishUntil(c.Payload) is { } until ? $"to {until.UtcDateTime:O}" : "to none") + (c.Locale is { } locale ? $" in '{locale}'" : ""));
+        return $"The changeset would have set the end time of '{entry}' {string.Join(" and ", times)}. That can't wait in the shared draft, so it was dropped: give it with publishUntil when the entry is published, or set it on a published entry (entries.setPublishUntil).";
     }
 
     private static string LeftOutMessage(Guid entry, string kind) => kind switch

@@ -13,12 +13,12 @@ function keyOf(user: string, changeset: string): string {
 }
 
 /**
- * What the changeset does to an entry, as its diff says it: every changed value before and after, the structural changes and
- * who can read it. It comes from the diff and nothing else, the reading the person is shown and whose hash Approve sends, so
+ * What the changeset does to an entry, as its diff says it: every changed value before and after, the structural changes,
+ * who can read it and when it comes off the site. It comes from the diff and nothing else, the reading the person is shown and whose hash Approve sends, so
  * a tick holds only for changes that are in what gets approved. Conflicts don't count, as they don't in the content hash.
  */
-export function entryFingerprint(entry: Pick<EntryDiff, "created" | "parts" | "changes" | "visibility">): string {
-  const text = JSON.stringify([entry.created, entry.parts.map((p) => [p.locale, p.changes]), entry.changes, entry.visibility ?? null]);
+export function entryFingerprint(entry: Pick<EntryDiff, "created" | "parts" | "changes" | "visibility" | "publishUntil">): string {
+  const text = JSON.stringify([entry.created, entry.parts.map((p) => [p.locale, p.changes]), entry.changes, entry.visibility ?? null, ...(entry.publishUntil ? [entry.publishUntil] : [])]);
   return `${text.length.toString(36)}-${digest(text)}`;
 }
 

@@ -14,7 +14,7 @@ namespace Aronia.Plans;
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. Starting content declared on a type is not applied by plan steps: only entries.create applies it. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, ValidationReason.FieldInvalid, ValidationReason.TreeTooDeep, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {
@@ -101,7 +101,7 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
     Summary = "Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing.")]
 [HttpEndpoint("POST", "migrations/{migration}/run")]
 [OperationExample("Run a content migration into its changeset", """{ "migration": "2027-03-split-author-name" }""")]
-[OperationReasons(NotFoundReason.Migration, ConflictReason.TooManyRuns, ValidationReason.FieldInvalid, RefusedReason.MissingPermission, UsageReason.NotSupported)]
+[OperationReasons(NotFoundReason.Migration, UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, UsageReason.BadRef, UsageReason.UnknownField, UsageReason.ReadOnlyField, UsageReason.BadPath, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, ConflictReason.SingletonExists, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.MountNotLive, ValidationReason.Singleton, ValidationReason.ReferenceRestricted, ValidationReason.PublishUntilConflict, ValidationReason.PublishUntilPassed, NotFoundReason.Entry, NotFoundReason.Blob, NotFoundReason.Route, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RunContentMigration : IOperation<PlanApplyResult>, IRequiresPermissions
 {
@@ -1515,16 +1515,18 @@ internal static class PlanExecutor
         return types;
     }
 
-    /// <summary>A field key with a renamed field's earlier key replaced by its current key, as <c>Drafts.CanonicalPath</c> does.</summary>
+    /// <summary>
+    /// A field key with a renamed field's earlier key replaced by its current key, as <c>Drafts.Prepare</c> resolves a
+    /// path: a computed value's whole key is no field's, while a path further in by an earlier key is the renamed field's.
+    /// </summary>
     internal static string CanonicalAssetField(ContentTypeSchema type, string key)
     {
-        var end = key.IndexOfAny(['.', '[']);
-        var head = end < 0 ? key : key[..end];
-        if (type.FindField(head) is not null)
+        if (UpdateEntryHandler.FieldOf(type, key) is not { } field)
         {
             return key;
         }
-        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + key[head.Length..] : key;
+        var head = EntryWrites.TopField(key);
+        return field.Key + key[head.Length..];
     }
 
     /// <summary>One <c>$asset</c> value in a plan, with the step, path, locale and ordinal it appears at.</summary>

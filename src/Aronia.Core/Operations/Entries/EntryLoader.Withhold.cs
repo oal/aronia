@@ -77,6 +77,14 @@ internal static partial class EntryLoader
         return result switch
         {
             EntryView view => View(view),
+            EntryList list => list with { Items = [.. list.Items.Select(Summary)] },
+            EntrySearchResult search => search with { Items = [.. search.Items.Select(hit => hit with { Entry = Summary(hit.Entry) })] },
+            RedirectList redirects => redirects with { Items = [.. redirects.Items.Select(Redirect)] },
+            AddressCheck check => check with { Steps = [.. check.Steps.Select(Step)] },
+            ReferenceList references => references with
+            {
+                Items = [.. references.Items.Select(item => item with { Summary = item.Summary is { } summary ? Summary(summary) : null })],
+            },
             EntryWriteResult write => Write(write),
             ComponentResult component => component with { Entry = Write(component.Entry) },
             VersionView version => Version(version),
@@ -138,6 +146,16 @@ internal static partial class EntryLoader
             : personal && schema.FindType(key) is { HoldsPersonalData: true } type ? type.IsPersonal
             : null;
 
+        EntrySummary Summary(EntrySummary summary) => summary with { PublishUntilFailed = StoredProblem(summary.PublishUntilFailed) };
+
+        RedirectItem Redirect(RedirectItem redirect) => redirect with { Entry = redirect.Entry is { } entry ? Summary(entry) : null };
+
+        AddressStep Step(AddressStep step) => step with
+        {
+            Redirect = step.Redirect is { } redirect ? redirect with { Entry = redirect.Entry is { } entry ? Summary(entry) : null } : null,
+            Waiting = step.Waiting is { } waiting ? Redirect(waiting) : null,
+        };
+
         EntryView View(EntryView view)
         {
             if (Hidden(view.Type) is not { } hidden)
@@ -145,7 +163,11 @@ internal static partial class EntryLoader
                 return view;
             }
             var fields = (JsonObject)view.Fields.DeepClone();
-            var sys = actor.ReadsContent ? view.Sys : view.Sys with { Title = null, Address = view.Sys.Url };
+            var sys = view.Sys with { PublishUntilFailed = StoredProblem(view.Sys.PublishUntilFailed) };
+            if (!actor.ReadsContent)
+            {
+                sys = sys with { Title = null, Address = sys.Url };
+            }
             return view with
             {
                 Sys = sys.Conflicts is { } markers ? sys with { Conflicts = WithholdMarkers(hidden, markers) } : sys,

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -52,6 +53,119 @@ public sealed class PlanCommandTests
         var second = (await cli.RunAsync("seed")).Ok();
         Assert.All(second.Data!["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
         Assert.False((bool)second.Data["published"]!);
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_applies_to_an_empty_database_and_skips_one_with_content_keeping_edits()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+
+        var first = (await cli.RunAsync("seed", "--if-empty", "--json")).Ok();
+        Assert.True((bool)first.Data!["published"]!);
+        Assert.Empty(first.Data!["skipped"]!.AsArray());
+
+        async Task<string?> HeadingAsync()
+        {
+            var resolved = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
+            return (string?)resolved["entry"]!["fields"]!["heading"];
+        }
+        Assert.Equal("Halvard Outdoor", await HeadingAsync());
+
+        // Edit a seeded entry: a restart's seed leaves the edit alone.
+        var root = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/", TestContext.Current.CancellationToken))!;
+        var rootId = Guid.Parse((string)root["entry"]!["id"]!);
+        await host.ExecuteAsync(new Operations.Entries.UpdateEntry
+        {
+            Entry = new Aronia.Content.EntryRef(rootId), Target = "shared", Set = new JsonObject { ["heading"] = "Edited locally" },
+        });
+        await host.PublishAsync(rootId);
+
+        var skipped = (await cli.RunAsync("seed", "--if-empty", "--json")).Ok();
+        Assert.False((bool)skipped.Data!["seeded"]!);
+        Assert.Equal("hasEntries", (string?)skipped.Data!["reason"]);
+        Assert.Equal(["reason", "seeded"], skipped.Data!.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("Edited locally", await HeadingAsync());
+
+        // On a terminal the skip names the command that applies the plan, in this invocation's name.
+        cli.Variables["ARONIA_COMMAND"] = "npx aronia-cms";
+        var text = (await cli.RunAsync("seed", "--if-empty", "--text")).Ok();
+        Assert.Contains("Seed skipped", text.Out, StringComparison.Ordinal);
+        Assert.Contains("npx aronia-cms seed", text.Out, StringComparison.Ordinal);
+
+        // Without --if-empty the seed still applies to a database with content and repairs the drift.
+        var repaired = (await cli.RunAsync("seed", "--json")).Ok();
+        Assert.Empty(repaired.Data!["skipped"]!.AsArray());
+        Assert.Contains(repaired.Data!["steps"]!.AsArray(), s => (string?)s!["outcome"] == "updated");
+        Assert.Equal("Halvard Outdoor", await HeadingAsync());
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_counts_deleted_entries_as_filling_the_database()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var author = (await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Gone" },
+        })).Entry.Id;
+        await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(author) });
+
+        var skipped = (await cli.RunAsync("seed", "--if-empty", "--json")).Ok();
+        Assert.False((bool)skipped.Data!["seeded"]!);
+        Assert.Equal("hasEntries", (string?)skipped.Data!["reason"]);
+        Assert.Equal(["reason", "seeded"], skipped.Data!.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("older")]
+    [InlineData("unreachable")]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_question_itself_fails(string failure)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = failure == "older"
+            ? HostFailures.WithoutOperation("system.hasEntries")
+            : HostFailures.Unreachable("/system/has-entries");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.NotEqual(0, refused.Exit);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_caller_cannot_ask()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = HostFailures.Refusing("/system/has-entries", HttpStatusCode.Forbidden, "refused", "missingPermission",
+            "The actor may not ask whether the database has entries.");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.Equal(3, refused.Exit);
+        Assert.Contains("may not ask whether the database has entries", (string?)refused.Problem["message"], StringComparison.Ordinal);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
+
+    [Fact]
+    public async Task Seed_if_empty_fails_without_seeding_when_the_answer_is_malformed()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.WrapHandler = HostFailures.Answering("/system/has-entries", """{ "entries": 0, "empty": true }""");
+
+        var refused = await cli.RunAsync("seed", "--if-empty", "--json");
+
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Equal("badResponse", (string?)refused.Problem["reason"]);
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
     }
 
     [Fact]

@@ -456,8 +456,8 @@ problems show on their fields as they come back.
 - A changeset's page lists the problems by entry, and says when the list stops at 100.
 - **Pages that would be under each other** (`treeCycle`) are listed by title, with what to do: another parent for a move, a page moved out of the
   loop for a changeset.
-- **Validation stops after the first phase with problems**: entries, then routes, then scheduled changesets. Entries and routes collect all of theirs.
-  Scheduled changesets report the first one that the change breaks, as publishing does.
+- **Validation stops after the first phase with problems**: entries, then routes, then scheduled changesets. The first two list all of theirs.
+  Of scheduled changesets, only the first one broken is reported.
 
 ### Publishing
 
@@ -467,18 +467,17 @@ problems show on their fields as they come back.
   entry would publish or its problems, each linked to its field.
 - **A ticked entry with a problem stops the publish** until the person unticks it. The dialog never leaves one out by itself, and the
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **What is ticked goes live in one transaction or not at all**: one `entries.publish` with the others in `with`
-  ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token.
-- **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says that this solves it. Otherwise the row says why not.
+- **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
+- **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
   So does a published picture described anew in the open form, also when the entry has no edits of its own.
-  Any other entry it refers to is named, and the person ticks it. What they may not publish, or others are editing, is named with what to do.
+  Any other entry it refers to is named, for the person to tick, or with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
   publish dialog and Check for problems say the same.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own (`changesets.create`,
-  `changesets.addEntry` with `move` for each), then schedule it or ask for its review. Each move names the revision that was checked. Others' edit leases are
+- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, then
+  schedule it or ask for its review. Each move names the revision that was checked. Others' edit leases are
   shown first.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on from
   there. When the last answer is lost, the changeset is read before anything is said about it.
@@ -487,6 +486,9 @@ problems show on their fields as they come back.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
   while it is live. After asking for approval the entry stays open in its changeset, in Browse.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
+- **Publish until** is beside Publish: the end time of the entry or of chosen languages, set or cancelled now or in a
+  changeset ([03](03-content-model.md#publish-until)). When the worker is refused at the time, Details shows the problem. The publish dialog, Details and a review say the end times.
+  `entries.find` lists refused ones with `publishUntilFailed`.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token. The admin never builds a confirmation of its own.
 
@@ -728,22 +730,21 @@ a schema plan.
 - **Approve sends the content hash the person opened.** If the changeset has changed since, the review says so, and approving waits until they say that they have looked at the latest changes. The dialog names the entries
   they haven't ticked, those unchanged since their own earlier review apart. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
 - **Publishing** runs `changesets.publish` as a dry run with the content hash, lists what each entry publishes, and confirms with the dry run's token and the same hash.
-- **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says beforehand what would refuse it. A time that a clock
+- **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
 - **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
   to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
 - **Abandon** shows its dry run first.
-- **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too, so an
-  approval that a later edit dropped shows without a reload.
+- **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
 - **The edits are kept** as when removing one. The dialog says where they go, and that an approval is needed again where there was one.
-- When keeping them would let more people read the entry, it stops at that step, says who can read it now and afterwards, and asks, again if that has changed since. Removing one says it before the button.
+- When keeping them would let more people read the entry, it stops at that step, says who can read it now and afterwards, and asks, again if that has changed since.
 - It doesn't start for the only entry, with pages made in the changeset under it, or less than two minutes before the time.
-- **The changeset is read again after each step and each lost answer**, and what comes next follows from what it is, never from which call was sent.
-- **If anyone else has changed it, nothing more is done.** The dialog says what the changeset is now.
-- While the changeset is off its schedule, the dialog closes only by a button that says so, and the review goes on saying it afterwards.
+- **The changeset is read again after each step and each lost answer**, and what comes next follows from what it is.
+- **If anyone else has changed it, nothing more is done**, and the dialog says what it is now.
+- While the changeset is off its schedule, the dialog closes only by a button that says so. The review says it afterwards.
 
 ### Comparing on the pages (M24)
 

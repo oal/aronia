@@ -60,6 +60,9 @@ public static class ChangeKinds
 
     /// <summary>The entry's own visibility, applied when the changeset publishes (payload <c>visibility</c>, M20).</summary>
     public const string Visibility = "visibility";
+
+    /// <summary>The end time a part stops being published (payload <c>publishUntil</c>, null clears it), applied when the changeset publishes.</summary>
+    public const string PublishUntil = "publishUntil";
 }
 
 /// <summary>Loading, locking and checking changesets, shared by the changeset operations and the write targets.</summary>
@@ -417,7 +420,7 @@ internal static class ChangesetRules
             var last = part.PublishedVersionId is null && part.FirstPublishedAt is not null
                 ? input.LastVersions.FirstOrDefault(v => v.Locale == part.Locale)
                 : null;
-            parts.Add((JsonNode)new JsonObject
+            var partState = new JsonObject
             {
                 ["locale"] = part.Locale,
                 ["publishedVersion"] = part.PublishedVersionId,
@@ -425,7 +428,13 @@ internal static class ChangesetRules
                 ["baseVersion"] = published?.Id ?? last?.Id,
                 ["firstPublishedAt"] = Time(part.FirstPublishedAt),
                 ["publishedAt"] = Time(part.PublishedAt),
-            });
+            };
+            // Written only when set, so approvals recorded before end times existed keep their content hash.
+            if (part.PublishUntil is not null)
+            {
+                partState["publishUntil"] = Time(part.PublishUntil);
+            }
+            parts.Add((JsonNode)partState);
         }
         JsonObject? parentState = null;
         if (place.Parent is { } parentId && snapshot.Inputs.TryGetValue(parentId, out var parentInput))

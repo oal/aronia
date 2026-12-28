@@ -500,4 +500,37 @@ public sealed partial class MoveOutOfChangesetTests
         await SetVisibilityAsync(host, pages[2], changeset, "public");
         await QuietAsync(await Entries.CreateAsync(host, Entries.LandingPage("plan", "Plan", "main", pages[2]).With("changeset", changeset)));
     }
+
+    [Fact]
+    public async Task An_end_time_isnt_dropped_without_a_word()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, pages) = await Cs.PagesAsync(host, "live", "part");
+        var draft = await Entries.CreateAsync(host, Entries.LandingPage("draft", "Draft", "main", root));
+        var changeset = await Cs.CreateAsync(host);
+        var made = (string)(await host.Authoring.PostJson("entries", Entries.LandingPage("made", "Made", "main", root).With("changeset", changeset))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var until = host.Clock.GetUtcNow().AddHours(3).UtcDateTime.ToString("O");
+        foreach (var entry in (string[])[.. pages, draft, made])
+        {
+            (await Cs.PatchAsync(host, entry, changeset, new JsonObject { ["summary"] = "Edited" })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"entries/{entry}/publish-until", new JsonObject { ["publishUntil"] = until, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        }
+
+        // Only what is published has an end time, so the shared draft holds none, of a published entry or of another.
+        foreach (var entry in (string[])[pages[0], draft, made])
+        {
+            foreach (var dryRun in (bool[])[true, false])
+            {
+                var answer = (await MoveOutAsync(host, changeset, entry, dryRun)).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal([("changeLeftOut", "/changes/publishUntil")], Warnings(answer));
+                Assert.Contains(until, (string?)answer["warnings"]!.AsArray().Single(w => (string?)w!["code"] == "changeLeftOut")!["message"]);
+            }
+            Assert.Equal("Edited", await FieldAsync(host, entry, "summary"));
+            Assert.Null((await Cs.EntryAsync(host, entry))["sys"]!["publishUntil"]);
+        }
+
+        // A part that moves alone leaves it in the changeset.
+        Assert.Empty(Warnings((await MoveOutAsync(host, changeset, pages[1], parts: ["invariant"])).Expect(HttpStatusCode.OK).Json));
+        Assert.NotNull((await Cs.EntryAsync(host, pages[1], changeset))["sys"]!["publishUntil"]);
+    }
 }

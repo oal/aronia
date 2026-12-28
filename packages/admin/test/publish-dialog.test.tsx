@@ -2,6 +2,7 @@
 // ticked entry, one entry and several, asking for approval and scheduling, each step that can fail, and who sees what.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { createI18n } from "../src/i18n/i18n.js";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
@@ -75,12 +76,14 @@ interface Options {
   address?: (entry: string) => string | undefined;
   /** The draft's revision, by entry. */
   revision?: (entry: string) => number;
+  /** An entry's end times. */
+  until?: { [entry: string]: { [key: string]: Json } };
   /** Drafts beside the shared one, as drafts.list lists them. */
   drafts?: { [entry: string]: Json[] };
 }
 
 /** An editor on one article, among its site's unpublished edits, that keeps the changeset the dialog makes. */
-function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, drafts = {} }: Options = {}) {
+function host({ rows: listed = rows, access = {}, first, held, refused = {}, same = [], absent = {}, leased = [], revision = () => 3, address = () => undefined, until = {}, drafts = {} }: Options = {}) {
   const changeset = { made: false, title: "", state: "open", entries: [] as string[], publishAt: null as string | null };
   const view = (): Json => ({
     id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1 + changeset.entries.length, contentHash: `sha256:${changeset.entries.length}`,
@@ -91,7 +94,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
     const row = listed.find((r) => r.id === entry)!;
     return {
       id: entry, type: row.type, locale: row.type === "article" ? "en" : null,
-      sys: { site: "main", version: null, revision: revision(entry), status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+      sys: { site: "main", version: null, revision: revision(entry), status: row.status, title: row.title, url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [], ...until[entry] },
       fields: row.type === "article" ? { slug: "a", heading: row.title, summary: "New" } : { name: row.title },
     };
   };
@@ -109,7 +112,7 @@ function host({ rows: listed = rows, access = {}, first, held, refused = {}, sam
       const found = listed.filter((r) => r.status === status && (types.length === 0 || types.includes(r.type)) && (!q.has("site") || q.get("site") === (r.site === undefined ? "main" : r.site)) && (q.get("editedBy") !== "me" || r.by === ola)).sort((a, b) => a.minutes - b.minutes);
       const from = Number(q.get("cursor") ?? 0);
       const limit = Number(q.get("limit") ?? 20);
-      return { status: 200, body: { items: found.slice(from, from + limit).map(summary), next: from + limit < found.length ? String(from + limit) : null } };
+      return { status: 200, body: { items: found.slice(from, from + limit).map((r): Json => ({ ...(summary(r) as { [key: string]: Json }), ...until[r.id] })), next: from + limit < found.length ? String(from + limit) : null } };
     }
     if (path === "/changesets" && call.method === "POST") {
       changeset.made = true;
@@ -202,6 +205,15 @@ async function tickTwo(dialog: HTMLElement) {
 const refusal = (entry: string): Answer => problem(422, "validation", "validationFailed", "The entry has problems.", "Fix them.", { errors: [{ pointer: "/fields/heading", code: "required", message: "The heading is required.", entry, locale: "en" }] });
 
 describe("what the publish dialog lists", () => {
+  it("says when a ticked entry comes off the site again, and which language does sooner", async () => {
+    const soon = "2027-04-25T16:00:00Z";
+    const late = "2027-05-01T16:00:00Z";
+    const { dateTime } = createI18n("en");
+    const dialog = await open(host({ until: { [HERE]: { publishUntilEntry: late, publishUntilLocale: soon } } }));
+    await ready(dialog, HERE);
+    expect(within(row(dialog, HERE)).getByTestId("publish-until").textContent).toBe(`${dateTime(soon)} (English) and ${dateTime(late)}`);
+  });
+
   it("ticks the opened entry alone, with the person's other edits and then others' under it", async () => {
     const fake = host();
     const dialog = await open(fake);

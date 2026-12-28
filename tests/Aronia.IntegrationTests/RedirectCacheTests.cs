@@ -5,6 +5,7 @@ using Aronia.TestStorage;
 using Aronia.TestModel;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
+using Aronia.Operations;
 
 namespace Aronia.IntegrationTests;
 
@@ -162,7 +163,7 @@ public sealed class RedirectCacheTests
         (await host.Authoring.PostJson($"changesets/{scheduled}/schedule",
             new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromHours(1));
-        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(Ct);
+        await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
         await AssertEventPurgesAsync(host, redirect, "r:main:en", "entry.published", "entry.moved");
     }
 

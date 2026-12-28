@@ -134,6 +134,38 @@ public sealed class ReferenceNotLiveTests
     }
 
     [Fact]
+    public async Task A_target_that_ends_before_a_changeset_publishes_isnt_live_then()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var related = await Entries.CreateAndPublishAsync(host, Entries.Article("related", "Related", author, parent: root));
+        var changeset = await ChangesetAsync(host);
+        await EditAsync(host, root, new JsonObject { ["related"] = related }, changeset: changeset);
+        string At(double hours) => host.Clock.GetUtcNow().AddHours(hours).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var end = At(2);
+        (await host.Authoring.PostJson($"entries/{related}/publish-until", new JsonObject { ["publishUntil"] = end, ["target"] = "shared" })).Expect(HttpStatusCode.OK);
+        async Task<JsonNode> ScheduleAsync(string at, bool dryRun = true) =>
+            (await host.Authoring.PostJson($"changesets/{changeset}/schedule{(dryRun ? "?dryRun=true" : "")}", new JsonObject { ["publishAt"] = at })).Expect(HttpStatusCode.OK).Json;
+        List<(string?, string?, string?, string)> expected = [(root, "/fields/related", related, "en")];
+
+        Assert.Empty(NotLive((await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json));
+        Assert.Empty(NotLive(await ScheduleAsync(At(1))));
+        foreach (var at in (string[])[end, At(3)])
+        {
+            var answer = await ScheduleAsync(at);
+            Assert.Equal(expected, NotLive(answer));
+            Assert.Contains(end, (string?)answer["warnings"]!.AsArray().Single(w => (string?)w!["code"] == "refNotLive")!["message"]);
+        }
+        Assert.Equal(expected, NotLive(await ScheduleAsync(At(3), dryRun: false)));
+        // A scheduled changeset is validated as it will be then.
+        Assert.Equal(expected, NotLive((await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json));
+
+        // Ending later, it is live then.
+        (await host.Authoring.PostJson($"entries/{related}/publish-until", new JsonObject { ["publishUntil"] = At(5), ["target"] = "shared" })).Expect(HttpStatusCode.OK);
+        Assert.Empty(NotLive((await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json));
+    }
+
+    [Fact]
     public async Task Where_an_approval_is_needed_the_refusal_carries_the_warnings()
     {
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Types:0"] = "article" });

@@ -68,7 +68,7 @@ function viewOf(w: World): { [key: string]: Json } {
     id: CS, title: "Spring campaign", description: null, kind: "named", state: w.state, owner: ola, publishAt: w.publishAt, version: w.version,
     contentHash: `sha256:${w.entries.map((e) => `${e.id.slice(-2)}@${e.revision}`).join("+")}`,
     createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, failure: null,
-    entries: w.entries.map((e) => ({ id: e.id, type: "article", title: e.title, created: e.created, parts: [{ locale: "en", revision: e.revision, changedFields: ["heading"], conflicts: [] }], changes: e.created ? [{ kind: "create", locale: null }] : w.change !== null && e.id === E1 ? [{ kind: w.change, locale: null }] : [] })),
+    entries: w.entries.map((e) => ({ id: e.id, type: "article", title: e.title, created: e.created, parts: [{ locale: "en", revision: e.revision, changedFields: ["heading"], conflicts: [] }], changes: [...(e.created ? [{ kind: "create", locale: null }] : []), ...(w.change !== null && e.id === E1 ? [{ kind: w.change, locale: null }] : [])] })),
     conflicts: 0, sites: [], warnings: [], review,
   };
 }
@@ -215,6 +215,13 @@ describe("taking an entry out of a scheduled changeset", () => {
     fireEvent.click(within(dialog).getByTestId("take-out-confirm"));
     await waitFor(() => expect(screen.queryByTestId("take-out-dialog")).toBeNull());
     expect((await screen.findByTestId("compare-done")).textContent).toContain("changes of its own to Heading");
+  });
+
+  it.each([false, true])("says that an end time isn't kept (made in the changeset: %s)", async (created) => {
+    const w = world({ change: "publishUntil" });
+    const host = hostOf({ ...w, entries: w.entries.map((e, i) => (i === 0 ? { ...e, created } : e)) });
+    const notice = await within(await open(host)).findByTestId("edits-not-as-is");
+    expect(notice.textContent).toContain("Its end time isn't kept. Set it again when it is published.");
   });
 
   it("doesn't offer to keep them where a choice between two versions waits already", async () => {

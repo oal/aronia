@@ -18,15 +18,27 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     public async ValueTask<EntryWriteResult> Handle(PublishEntry op, OperationContext ctx, CancellationToken ct)
     {
         // ADR 0019: changes to published state are serialised, and the lock is taken before validating.
+        var until = op.PublishUntil?.ToUniversalTime();
+        if (until is { } time)
+        {
+            time = time.AddTicks(-(time.Ticks % 10));
+            if (time <= ctx.Now)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "'publishUntil' must be in the future.", "Give a later time, or set it with entries.setPublishUntil.",
+                    [new ProblemError("/publishUntil", "badInput", "Not in the future")]);
+            }
+            until = time;
+        }
         await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         if (op.With is { } others)
         {
-            return await TogetherAsync(op, [.. others.Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()], ctx, ct).ConfigureAwait(false);
+            return await TogetherAsync(op, until, [.. others.Select(e => e.Id).Where(id => id != op.Entry.Id).Distinct()], ctx, ct).ConfigureAwait(false);
         }
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 
         var parts = ChooseParts(op, ctx, loaded);
-        if (parts.Count == 0)
+        var untilChanges = UntilChanges(until, op, loaded);
+        if (parts.Count == 0 && untilChanges.Count == 0)
         {
             // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
             await EntryLimits.RequireAsync(ctx, loaded, Asked(op, loaded), ct).ConfigureAwait(false);
@@ -35,7 +47,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
 
         // One pipeline for every change to published state: the after-state is computed first and validated as a whole
         // (with every scheduled changeset it could break), then written.
-        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Publish = parts }], ct).ConfigureAwait(false))[0];
+        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Publish = parts, PublishUntilChanges = untilChanges }], ct).ConfigureAwait(false))[0];
         return await PublishedAsync(op, ctx, publication, ct).ConfigureAwait(false);
     }
 
@@ -43,7 +55,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     /// Publishes the entry and those <c>with</c> it, judged against one future state as a changeset's entries are: the pipeline writes
     /// them all or none. The problems of every entry are collected, and each error names its entry (<see cref="PublishRefusal"/>).
     /// </summary>
-    private static async ValueTask<EntryWriteResult> TogetherAsync(PublishEntry op, IReadOnlyList<Guid> with, OperationContext ctx, CancellationToken ct)
+    private static async ValueTask<EntryWriteResult> TogetherAsync(PublishEntry op, DateTimeOffset? until, IReadOnlyList<Guid> with, OperationContext ctx, CancellationToken ct)
     {
         EntryLoader.RefuseVersion(op.Entry);
         List<Guid> ids = [op.Entry.Id, .. with];
@@ -60,9 +72,11 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             }
             var own = id == op.Entry.Id;
             List<PartState> parts = own ? ChooseParts(op, ctx, entry) : [.. entry.AllParts.Where(p => p.HasPending)];
-            if (parts.Count > 0)
+            // The end time is the entry's alone, as its languages are.
+            var untilChanges = own ? UntilChanges(until, op, entry) : [];
+            if (parts.Count > 0 || untilChanges.Count > 0)
             {
-                plans.Add(new EntryPlan(entry) { Publish = parts });
+                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges });
             }
             else
             {
@@ -87,6 +101,30 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
                 : new PublishedWith(id, loaded[id].Entry.Type, null, [], true))],
             Unchanged = published.Count == 0,
         };
+    }
+
+    /// <summary>The parts whose end time the publish changes: the chosen languages', or the whole entry's (its invariant part's).</summary>
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, PublishEntry op, LoadedEntry loaded)
+    {
+        var changes = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+        if (until is not { } at)
+        {
+            return changes;
+        }
+        IReadOnlyList<string> targets = op.Locales is { Count: > 0 } locales
+            ? [.. locales.Distinct(StringComparer.Ordinal)]
+            : [PartRow.Invariant];
+        foreach (var locale in targets)
+        {
+            var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
+                ?? throw Fail.Usage(UsageReason.BadInput, $"The entry has no variant in '{locale}' to set an end time on.",
+                    "Add it first with entries.addLocale.");
+            if (part.PublishUntil != at)
+            {
+                changes[locale] = at;
+            }
+        }
+        return changes;
     }
 
     /// <summary>The locales the entry's own publish asks about, for grant limits.</summary>
@@ -125,8 +163,13 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         };
     }
 
-    private static PublishInfo InfoOf(OperationContext ctx, EntryPublication publication)
+    /// <summary>The versions the publish made; null when it only changed the end time, which makes none.</summary>
+    private static PublishInfo? InfoOf(OperationContext ctx, EntryPublication publication)
     {
+        if (publication.Published.Count == 0)
+        {
+            return null;
+        }
         var first = publication.Published[0];
         return new PublishInfo(first.Version, first.Number, [.. publication.Routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))])
         {

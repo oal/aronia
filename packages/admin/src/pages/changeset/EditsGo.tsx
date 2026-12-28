@@ -32,7 +32,7 @@ export function widerReaders(warnings: Warnings | null | undefined): WiderReader
   return (warnings ?? []).find((w) => w.code === "widerReaders")?.readers ?? null;
 }
 
-const CHANGE_TEXT = { move: "editsGo.leftOut.move", visibility: "editsGo.leftOut.visibility", unpublish: "editsGo.leftOut.unpublish", delete: "editsGo.leftOut.delete" } as const;
+const CHANGE_TEXT = { move: "editsGo.leftOut.move", visibility: "editsGo.leftOut.visibility", unpublish: "editsGo.leftOut.unpublish", delete: "editsGo.leftOut.delete", publishUntil: "editsGo.leftOut.publishUntil" } as const;
 
 /** Whether it is what the person was shown: the same readers now and afterwards, restricted by the same pages. */
 export function sameReaders(one: WiderReaders, shown: WiderReaders | null): boolean {

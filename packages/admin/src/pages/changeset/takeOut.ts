@@ -292,7 +292,9 @@ export class TakeOut {
 
   /** A published entry's structural changes, and the fields that the shared draft changes too. */
   async #notKept(entry: Held): Promise<NotAsItIs & { undecided: string[] }> {
-    if (entry.created) return { ...NOTHING, undecided: [] };
+    // Only what is published has an end time, so no draft holds one.
+    const ends = entry.changes.some((c) => c.kind === "publishUntil") ? ["publishUntil"] : [];
+    if (entry.created) return { ...NOTHING, leftOut: ends, undecided: [] };
     const { items } = await this.#api.call("drafts.list", { entry: this.#entry });
     const fields: string[] = [];
     const undecided: string[] = [];
@@ -308,9 +310,9 @@ export class TakeOut {
       }
       undecided.push(...both.filter((f) => waiting.has(f)));
     }
-    const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create");
+    const kinds = [...new Set(entry.changes.map((c) => c.kind))].filter((kind) => kind !== "create" && kind !== "publishUntil");
     const live = kinds.length > 0 && (await this.#api.call("entries.get", { entry: this.#entry })).sys.status !== "unpublished";
-    return { leftOut: live ? kinds : [], fields: [...new Set(fields)], undecided: [...new Set(undecided)] };
+    return { leftOut: [...(live ? kinds : []), ...ends], fields: [...new Set(fields)], undecided: [...new Set(undecided)] };
   }
 
   /** The entries whose drafts in the changeset refer to one. */
