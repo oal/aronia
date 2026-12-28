@@ -1310,15 +1310,13 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aro
 
 ## The admin assistant (M22)
 
-*Built: M22-B (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel) and M22-C
-(the panel in the full-screen preview, pointing, the preview following the changeset, choosing a changeset;
-[13](13-admin.md#the-assistant-m22)).* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+An agent built into the admin, for editors who don't bring an assistant of their own: they ask
 in words, it does the content work in a changeset, and they review and publish it. It is optional
 (`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
 ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,
 in a changeset per conversation ([ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md)). What it adds
-over the remote MCP server is where it sits: it is told the page, entry, layer and locale the person is on and, in the
-full-screen preview, the element they pointed at, and the preview shows its changes as it makes them
+over the remote MCP server is where it sits: it is told the page, entry, layer and locale the person is on and, where they
+pointed, the element on the page, and the stage shows its changes as it makes them
 ([13](13-admin.md#the-assistant-m22)).
 
 ### Setting it up
@@ -1567,8 +1565,8 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 - **Or a changeset the person chooses** when starting a conversation, among the open ones they may write to. The panel
   says what that does: the assistant becomes one of its authors, so it needs the approvals agents' work needs, and an
   approval it had is dropped by the first write (as any write to an approved changeset drops it).
-- **Leases.** The assistant takes no leases. A lease held by the same user (their open form, their full-screen
-  preview) neither warns nor refuses its writes: it is the person's own work. Other people's leases warn, or refuse
+- **Leases.** The assistant takes no leases. A lease held by the same user (their open form)
+  neither warns nor refuses its writes: it is the person's own work. Other people's leases warn, or refuse
   with `draftLeased` under `Aronia:Leases:Blocking`, and the refusal goes back to the model, which tells the person.
   The lease check (`EditLeases.CheckWriteAsync`) compares the user alone when the writer's client is
   `aronia-assistant`; `NoteModel` predicts it. *As built (M22-B):* the client id is `Actor.AssistantClient`. Only
@@ -1637,17 +1635,16 @@ own material, which the person can read.
 ### Context from the admin
 
 Each turn carries what the person is looking at, as structured data in that turn's message (never in the system text):
-the section and route, the open entry (id, type, locale, the layer), the full-screen preview's page, what the person
+the section and route, the open entry (id, type, locale, the layer), or the page on the stage where its address has no entry, what the person
 pointed at (the overlay's `aronia:focus` names the entry, locale and path; the host adds the field's value, read as the
 person's assistant), the date and the person's time zone, the person's name and the admin's
 language (the assistant answers in it). No screenshots and no images of the page in the first cut.
 
-*As built (M22-C):* in the full-screen preview the context adds `page` (`site`, `path`, `locale`, `entry`) and the layer
-shown, and the page's entry is the open entry. The admin sends `pointed` as a reference only, `{ entry, locale, path,
-changeset }` (the layer the page showed, null for the shared drafts), after saving the page's own editor session for
-that entry (the full screen's, or the form's beside the editor's pane), so what was typed is in the draft; when that
+The admin sends `pointed` as a reference only, `{ entry, locale, path,
+changeset }` (the layer the page showed, null for the shared drafts), after saving the editor session of
+that entry, so what was typed is in the draft; when that
 save fails or leaves changes refused or in conflict, nothing is sent and the panel says so. A field path follows the
-core's patch-path rules in both (`SEGMENT` in the admin's `model/patch.ts`, `Drafts.IsPath` on the host), so the admin
+core's patch-path rules in both, so the admin
 never offers a pointer the host refuses. The host
 (`PointedElement` in `Aronia.Assistant`) refuses a malformed one before the model is called (`badInput`: an entry that
 isn't a uuid, a path that isn't a field path of at most 300 characters, a layer that isn't a uuid), then reads the entry
@@ -1751,12 +1748,7 @@ stalled and malformed ones included). `ScriptedReply` can fail before the answer
 (`FailAfterText`), report no usage (`NoUsage`) or wait until the request is cancelled (`Hang`). The property suite's assistant writer is a token
 through the assistant's client that its host marks as the assistant (`TransformActors` in `Aronia.Testing`), since no
 token is the assistant by its name.
-`e2e-admin.sh` gets an `m22` flow on the scripted model: a
-conversation in the editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset
-published by the person. *As built:* the `m22b` flow holds the conversation in the editor, Apply and the changeset's
-page; the `m22` flow (M22-C, `E2E_ONLY=m22`) points at the article's heading in full screen, asks for it to be shorter
-and watches the preview switch to the conversation's changeset and the heading change (the scripted model halves a
-pointed field's words), in English and Norwegian, light and dark, desktop and phone.
+The browser flows in `e2e-admin.sh` run on the scripted model.
 
 ## Skills and agent documentation
 

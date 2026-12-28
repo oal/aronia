@@ -179,8 +179,7 @@ components:
 The source of truth is `src/styles.css` (tokens on `:root`, then every component, built only from them). The host's own
 pages (`src/Aronia.Identity/Assets/pages.css`) carry the same token values; `test/tokens.test.ts` keeps them equal. The
 values above are the light theme; the dark ones are in `styles.css` and in the sidecar (`.impeccable/design.json`).
-The direction and its *As built* notes are in [13, Look and layout](../../docs/spec/13-admin.md#look-and-layout); the
-prototype it came from is `.impeccable/prototypes/warm/enamel-v3.html`.
+The rules behind it are in [13, Look and layout](../../docs/spec/13-admin.md#look-and-layout).
 
 ## Overview
 
@@ -303,35 +302,43 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **A page that fills the window** ends at the bar: `100vh` less `--bar-height`. What floats over a page (a menu that opens
   downwards, a popover) asks `stageBottom()` in `frame.tsx` where the page ends.
 - **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
-  `<BarSlot place="action">`, at most one main action. Up to 1023 px the modes are a row over the rest. Up to 1179 px a page with modes
-  has the layer's name alone in the working-in switch, at most 240 px wide, and the page's name
-  gives way before it.
+  `<BarSlot place="action">`, at most one main action. **The bar's size follows its own room in rem** (`data-size`: wide, medium, rows, small,
+  phone, narrow, tight), so larger text makes it smaller. At `rows` the modes are a row over the rest. The page's name gives way before the
+  layer's.
 - **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
 - **A notice about the person** (`.roles-notice`: roles that don't count now) sits above the page and scrolls
   away with it, since what stays in view takes the page's room in a small window. Where the entry fills the window,
-  it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
-  frame, and show it only where they have nothing else to show.
+  it keeps that height under the notice and the window scrolls past it.
 - **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar, by `--bar-height`.
-- **Phone (820 px and below):** the page first, with the panel closed. The address is a back arrow and the page's name, and
-  "Edits go to" is hidden visually. The working-in switch is 24 px high under the name, with 34 px to press, and a save state is its icon.
-  `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the panel, the stage, the full screen and the compare page
-  keep clear of the safe areas.
+- **A phone's bar** (`small` and below) is one line: the panel's button, the page's name over where edits go (one press for both, the
+  "Edits go to" hidden visually), **Edit** as one button (`.bar-mode`, filled while on), the main action and "…" with the rest. Words have a
+  short form (`.bar-short`), and a save state is its icon. On the narrowest, the name has a row of its own.
+- **Phone (820 px and below, or a coarse pointer):** targets are 44 px and inputs 16 px, or iOS zooms the page. The page is first, with the
+  panel closed. A dialog's buttons stay at its foot. `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the
+  panel and the stage keep clear of the safe areas.
+- **Room for the keyboard:** `components/keyboard.ts` puts `--keyboard`, `--visible-top` and `data-keyboard` on the root element. What is fixed
+  at the window's foot stands on `--bar-top`, never on 0. The panel's foot is hidden while something is typed.
+- **Low windows** (`data-low`: under 360 px in sight): heads and tools scroll away with the content instead of staying, so what is written has the room.
 - **The Site tab** (`pages/content/SiteTab.tsx`): the switcher and New page on one 40 px line, a small heading with **Organise** at its
   end, the page tree, a hairline, then **Also on the site** as 36 px links. On the stage the same tree has column headers (Page, Locales,
   On the site, Edited by) in one hairline panel.
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
   - **page**: the site's own page on `--canvas`.
-  - **document**: write mode on `--surface`, 760 px at most, centred.
+  - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
   below. It scrolls on its own; its head (name, type, close, tabs) stays.
 - **The bar's joined control** (`.bar-segments`): one edge around the modes, the chosen one filled with
   `--bar-ink`, the words in the bar's own colour, so it is the lightest part in dark too. Beside it stand icon buttons of 40 px. The main action is the one filled button; a problem is amber
   (`.bar-fix`), and nothing to do is a text with a check mark, never a disabled button.
-- **The strip** (`.editor-strip`) over the bar holds what the person must know now, one notice per line.
+- **The strip** (`.editor-strip`) over the bar holds what the person must know now, one notice per line. The note about approval (`.approval-note`) has its icon in `--cs`.
+- **The text's tools** (`.editor-tools`) are a row of one height under it, right over the bar: 47 px, 53 px under a finger. It keeps its room without tools and then holds a hint in `--text-2`. On a phone it is
+  52 px in the bar's own colours, and there only with the tools.
+- **An earlier version** covers the stage, which stays loaded behind it. A line over the bar (`.version-note`) says which it is, and the bar has the steps, the view
+  (Page, Text), **Back to the draft** and **Bring back**.
 - **The preview at real widths:** desktop 1280, tablet 768, phone 390 px, scaled to fit and saying so ("1,280 px · shown
   at 68%"), never an in-between width.
 - At 820 px a list's table becomes one panel of stacked rows (each row its labelled values, apart by hairlines); at
@@ -380,11 +387,11 @@ by the text, `spark` among them.
 ### Badges, chips and tokens
 - 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
   warning (amber with its line), danger. No pills.
-- Restricted (M20-D): a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
+- Restricted: a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
   visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
   room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility
   change in a review is amber like a move (`.badge-visibility`); a widening sits in a warning notice.
-- **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
+- **A role's limits** (`.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
   `--text-2`; the roles dialog lists limited grants as `.grant-item` rows (role, limits, Remove) above `.grant-form`, a
   fieldset with the role, site and page selects in one wrapping row and the type and language checkboxes in columns.
 - **A site's mark** (`.site-mark`, `SiteMark.tsx`): the site's favicon on a `--surface-2` tile with a hairline, else its
@@ -442,7 +449,7 @@ by the text, `spark` among them.
   `--accent`, `--text-xs`, medium); gone when the edit ends.
 - **A list item's own problem** (a component of a type its list doesn't take): the core's words under the card's head
   (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
-  (`.item-card-invalid`), and the toggle described by it. Over the full-screen preview, where an item's fields have no card, it is above them.
+  (`.item-card-invalid`), and the toggle described by it. Over the page, where an item's fields have no card, it is above them.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 - **Rows render when their own value or shared state changes:** `FieldRow` and list items compare their value, place and
   `sameFormShared` before rendering, so a key press never repaints the whole form. An editor that reads another field's
@@ -503,7 +510,7 @@ by the text, `spark` among them.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
   under a field label, each with its consequence as the description.
 
-### The assistant's panel (M22-B)
+### The assistant's panel
 - **The tab** (`.assistant[data-variant="tab"]`): it fills the panel's Assistant tab, the conversation scrolling and the box under it.
   Its head is New conversation (quiet) alone, since the tab names it and the panel closes it.
 - **The changeset card** (`.assistant-changeset`): a 3 px edge in the changeset's colour (`--cs`, as the working-in
@@ -516,33 +523,27 @@ by the text, `spark` among them.
 - **The box** (`.assistant-compose`): a textarea in a bordered box that takes the focus ring, the keys and the budget
   left under it in `--text-3`, Send or Stop at its end.
 
-### The assistant in full screen (M22-C)
-- **The bar's button** (`.assistant-button.assistant-button-bar`): a spark icon and "Assistant", 32 px, before Exit; `--accent-soft` while open.
-- **The window** (`.assistant[data-variant="window"]`): fixed over the site's top right corner (`data-side="left"` the
-  top left), 380 px wide and at most 620 px tall, `--border-strong`, `--radius-lg` and `--shadow-lg`; New conversation by
-  its icon, then the side (`swap`) and fold (chevron) buttons before close; folded (`data-folded`) it is its head. Under
-  760 px a sheet along the bottom (62% of the height, rounded top corners) that, while pointing (`data-pointing`), keeps
-  only its head and the pointing line.
+### Pointing for the assistant
 - **Pointing** (`.assistant-pointing`): a dashed `--accent` line on `--accent-soft` with the `point` icon, the hint and
-  Stop pointing; **Point** is a small quiet button with the `point` icon above the box.
+  Stop pointing. On a phone the panel gives way to the page and keeps this line alone; **Point** is a small quiet button with the `point` icon above the box.
 - **The pointed chip** (`.chip.assistant-pointed`): `--surface-2` with `--border-strong`, the `point` icon in `--agent`,
   "*Field* on *Title*" and a 28 px remove button. The person's message
   repeats it above its text (`.assistant-person-pointed`, `--text-xs`, `--text-2`).
 - **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
 
-### A field over the page (M23)
-One surface in three places, over the full-screen preview (`pages/preview/FieldSurface.tsx`). Its parts are always the same:
+### A field over the page
+One surface in three places, over the stage (`editor/surface/FieldSurface.tsx`). Its parts are always the same:
 the name (`.field-surface-title`, `--text-md` bold) with **All of {list}** (`.field-surface-crumb`, `--accent`) above it and
-**Open in the editor** as an icon at its end; the form's own rows; a foot with the save state, **Undo changes** (quiet, only
+**All fields** as an icon at its end; the form's own rows; a foot with the save state, **Undo changes** (quiet, only
 once something changed) and **Done** (primary). A single field's label isn't repeated under the name.
 - **The popover** (`.field-popover`): `--surface`, `--border-strong`, `--radius-lg`, `--shadow-lg`, 360 px, 520 px for
   formatted text and lists (`.field-popover-wide`), 14 px from its region with an arrow at it, 12 px from the window's edge.
-  z-index 40: over the assistant's window (30), under modals (50).
+  z-index 40, under modals (50).
 - **The dialog** (`.field-dialog`): the modal overlay and frame with the same parts, for a region with no room beside it.
 - **The drawer** (`.field-drawer`): under 760 px, and on a phone on its side. 16 px top corners, a 28 px handle that is a
-  button across the width, Done in its head (thumbs reach it over the keyboard), controls at least 40 px high, inputs 16 px.
-  At most half the visible height, or all but 12 px. It slides in 0.2 s, not when it takes another field's place, and not
-  with reduced motion.
+  button across the width, and Done in its head, where a thumb reaches it over the keyboard. The page ends where the drawer starts
+  (`--field-drawer`), and the bar waits under it. At most half of what can be seen, more by its handle. It slides in 0.2 s, not when it takes
+  another field's place, and not with reduced motion.
 - **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
   has the focus: Keep changes after Escape, Continue editing where what was typed isn't finished.
 
@@ -577,45 +578,27 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   or the screen is low) the sheet is compact (`data-compact`): a heading of one line with **Remove link** in it, no label to be seen, and the box and two
   results in view. When someone else changed the words, a message and **Close** take the box's place. z-index 50.
 - **The chosen words** (`.rt-chosen`) keep a mark while the picker is open and has the focus; a bare caret shows as a line.
-- **The text's tools** (`.rt-toolbar`) are in the text's field, or in the slot a parent gives. On a phone, or under a finger, they are 44 px on one
+- **The text's tools** (`.rt-toolbar`) are in the strip over the bar, where undo stays at the end (`.rt-group-history`), or in the text's field in a drawer or a dialog. **Same as on the site** (`.tools-on-site`) is
+  `--text-2`, and **Changed** is `--cs-ink`. On a phone, or under a finger, they are 44 px on one
   row that scrolls sideways.
 - **Insert points** between list items: a hairline with a round plus at its middle, shown on hover only; from the
   keyboard, the item's More menu (Add above, Add below).
 
-### Comparing on the pages (M24)
-Full screen, drawn without the admin's frame (`pages/compare`). **Before is amber, After is teal**: the frame labels
-(`.compare-frame-before`, `--attn`, a dashed swatch; `.compare-frame-after`, `--cs-ink`, a solid `--cs` swatch) match the
-outlines the site's overlay draws, so the pair reads the same in the frame and around it.
-- **The bar** (`.compare-bar`): `--surface` along the top, back to the changeset (`.compare-back`, quiet, `arrowLeft`), the title
-  at `--text-lg` with the changeset page's badges, and Reject… then Approve… (primary) at its end; each opens a dialog.
-- **The rail** (`.compare-rail`): 288 px of `--surface` on the left; *Reviewed n of m* over a 6 px `--cs` bar; each entry a
-  row with its tick and a button (title `--weight-semibold`, only standout badges — new, taken down, moved, changed again;
-  its type stays for assistive tech and where titles collide); the selected one on `--accent-soft`, its own address and one
-  collapsed "Used on N other pages" disclosure whose items lead with the page title and its path second. Under 760 px it
-  isn't drawn: two labelled `SelectField`s (entry, page) and the progress line sit above the controls on `--surface`
-  (`.compare-picker`), with the labels visually hidden to keep the phone's header compact, so the frame starts near the top.
-- **The controls** (`.compare-toolbar`): `--surface-2`. Its `.compare-toolbar-row` is one line from 1280 px (English and
-  Norwegian): previous / *Change n of m* / next; the view segment (`.compare-views`, hidden for an entry without a page);
-  Side by side / Flip or the Before/After toggle (`.preview-devices`); then, pushed right in `.compare-toolbar-end`, a
-  **Display** button opening a `.menu-popover` with Desktop/Phone (a single-choice section) and Outline changes / Scroll
-  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (still
-  focusable, and saying why, when every entry is ticked). Key hints are the buttons' tooltips, not text in the bar, and
-  left out on touch. The unsynced note in `--attn` takes a line of its own. A skip to the drawer (`.compare-skip`,
-  `--accent-solid`) shows only while focused, before the frames.
-- **Change by change**: the text column or drawer marks the current change at `[data-change-key]`; in the text view every
-  field has padding (`.compare-diff-body .field-diff`, no shift as the mark moves) so the 2 px `--accent` ring clears its
-  label and text. A current table row is outlined (`tr[data-change-current]`), never filled, so the removed/added red/green
-  stays; the removed/added blocks keep their bars and background.
-- **The frames** (`.compare-frame`): `--radius-lg` cards with their label and address in a head; the site on `--canvas`, flush at
-  Desktop, a shadowed card at Phone. In flip mode both share one grid cell and the hidden one is `visibility: hidden`, so it
-  keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
-- **The drawer** (`.compare-drawer`): `--surface` under the frames, open a fixed 33% of the height whatever the entry's
-  changes (they scroll inside), so the frames keep their size; its head sticky with the toggle, the type and the Reviewed tick.
-- **The pictures** (`.page-pictures`, M24-C): on a changeset's page, each entry's first page before and after as two 240 by
-  150 px windows (136 by 96 on a phone) onto a static frame drawn at 1024 px and scaled down by a transform, with a chevron
-  between; the labels as the route's (Before a dashed `--attn` on `--attn-soft`, After `--on-cs` on `--cs`). The whole pair is one
-  link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
-  `--surface-2` box.
+### The review
+A changeset on the stage (`pages/review`), in the same frame as everything else. **Before is amber and dashed, After is teal and solid**: the labels
+(`.compare-frame-before`, `--attn`; `.compare-frame-after`, `--cs-ink`) match the outlines the site's overlay draws, so the pair reads the
+same in the frame and around it.
+- **The panel** (`.review-panel`) has the Today tab to itself: the way back, the title with its badges, the problems, then the entries (`.review-entry-row`: a tick, a
+  600 title, its type and badges). The open entry lists its changes, 32 px each (44 px under a finger), the current one on `--accent-soft`. The foot stays in
+  view with **Reviewed, next entry** and a switch for the wording of the changes.
+- **The bar** has the steps (`.review-steps`: previous, *2 of 5*, next), how the entry shows (Page, Side by side, Text and page, Text), a **Display** menu, the
+  main action with at most one beside it, and "…".
+- **Two pages** (`.compare-frames`) are `--radius-lg` cards with their label and address in a head of one line, so both frames are as high. Below
+  1100 px there is **one page at a time**, which fills the stage under a line with Before and After.
+- **On a phone** the steps and Before, After and Text are a strip over the bar, and the bar says how far the review has come where edits otherwise go.
+- **The text** (`.review-text`) is a column of 88 characters. Every field has padding, so the 2 px `--accent` ring on the current change moves nothing. A
+  table row is outlined, never filled, so its red and green stay.
+- **A missing side** is a dashed `--surface-2` box with its reason (`.compare-placeholder`).
 
 ### An address's way (Redirects)
 
@@ -641,7 +624,7 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
 close button. It never leaves by itself and there is one at a time. Use it where there is something to take back (**Undo**), and where
 the publish dialog is done: that it is live, or which changeset the work went to (**Open the changeset**).
 
-### Diffs (M24-C)
+### Diffs
 - **Rich text inline** (`.rich-diff`): one column on `--surface`. Inserted words are `<ins>` on `--added`, underlined in
   `--added-line`; deleted words `<del>` on `--removed` in `--text-2`, struck through in `--removed-line`; each announces
   "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge

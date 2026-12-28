@@ -30,7 +30,7 @@ const value: RichText = {
 };
 
 /**
- * Rich text with where its links go: in reviews (a changeset's changes, the compare route's drawer, a version) the whole address
+ * Rich text with where its links go: in reviews (a changeset's changes, the review's text, a version) the whole address
  * after an external link's text and the entry an internal one leads to, in the assistant's answers an external link's host.
  */
 const meta = {

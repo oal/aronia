@@ -1,18 +1,14 @@
 # The admin redesign: one panel, one stage, one bar
 
 For those who build it. Decided with the repository owner after fifteen rounds of clickable prototypes, on 2026-12-27. What the
-admin does today is in [13](../spec/13-admin.md); each step below changes that page, [DESIGN.md](../../packages/admin/DESIGN.md) and
-the tests in the same pull request. The one hard decision is [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md).
+admin does is in [13](../spec/13-admin.md). The one hard decision is [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md).
 
-**Status.** A1 is built: the panel, the stage and the bar are around every page. A2 is
-built: the page tree and **Also on the site** are in the Site tab, and `/admin/content` stays as **Organise**, the same tree on the stage.
-The assistant is already in its tab, which is part of A4. B1 is built: an entry's page, document or form has the stage, with Browse, Edit and Translate in the
-bar and **All fields** as a drawer. Until B2 a region of the page opens its field in the drawer, and the full screen is in the bar's view
-menu. A `[WriteMode]` type's page can't be edited in place on the stage, since Edit shows its document.
+**Status, 2026-12-28.** Groups A to C are built and merged into `feat/admin-redesign`. Left before the branch goes to `main`: the browser checks and the
+writer's first week ([below](#how-we-know-it-works)), and the full gate. D1 to D3 follow on `main`.
 
 ## Why
 
-People who build sites on Aronia like what the admin can do, and find it clumsy to use. The causes in today's admin:
+People who build sites on Aronia like what the admin can do, and find it clumsy to use. The causes in the admin before this:
 
 - Finding something starts with its type. The tree, the type lists and the media library are three places, and the tree goes away
   when an entry opens.
@@ -56,22 +52,7 @@ On a phone the stage comes first with the panel closed. The panel then covers th
 - **Go back.** History shows an earlier version on the stage, and brings back all of it or one field.
 - **Decide a conflict** at the field on the page. The main action says **1 to decide** until then.
 
-## What it is built from
-
-Today's code holds nearly all of it. The work is mostly to put it in one place and take the copies away.
-
-| Part | From | Change |
-|---|---|---|
-| Stage, page | `editor/EntryEditor.tsx`'s `EditorLayout`: its frame already outlives the entry and follows links in the preview | The frame fills the stage. The inspector becomes the drawer, closed at first and always mounted, so problems, conflicts and Go to field work unseen |
-| Editing over the page | `pages/preview/FieldSurface.tsx`, `FieldPopover`, `FieldDrawer` | They take the editor's own session and form context |
-| Full screen | `pages/preview/FullScreenPreview.tsx`, `PageSessions.tsx`, `PreviewBar.tsx` | Removed when the stage does what they do. `/admin/preview` leads to the page on the stage |
-| Tree | `pages/content/ContentTree.tsx`, `treeStore.ts`, `moveFlow.ts` | A compact row in the panel. The store, drag and drop and keyboard moves stay |
-| Lists, media, redirects | `TypeList`, `AssetLibrary`, `Redirects` | Drawn on the stage as they are, then restyled |
-| Find | `components/CommandPalette.tsx` | The same combobox and searches, in the panel |
-| Today | `pages/Home.tsx` | The same reads, as rows in the panel |
-| Assistant | `assistant/AssistantPanel.tsx` | `variant="tab"`; the docked panel and the window go |
-| Review | `pages/compare`, `pages/changeset`, `model/changes.ts`, `FieldDiff.tsx` | One review at `/admin/changesets/$id`. `/compare` leads there |
-| Publish | `editor/PublishEntry.tsx`, `pages/changeset/PublishChangeset.tsx` | One dialog with ticks |
+## Building it
 
 ### Rules for the build
 
@@ -102,34 +83,11 @@ No new operation is needed for the steps below. `entries.publish` got one field,
 
 ## Steps
 
-Each step is one pull request into `feat/admin-redesign`, reviewed on its own. Steps in the same group can be built at the same
-time once what they need is in.
+Each step is one pull request, reviewed on its own.
 
-### A. The frame
-
-| Step | What | Needs |
-|---|---|---|
-| **A1** | `Panel`, `Stage` and `Bar` in place of the sidebar, the top line and the phone's tab bar. The working-in switch and the address steps in the bar. The panel remembers open or closed and its tab per person. Every page of today drawn on the stage. The Site tab holds links to the sections for now. **Built** | |
-| **A2** | The tree in the Site tab with **Also on the site** under it, the site switcher and **New page** over it. The open page filled and brought into view. **Built** | A1 |
-| **A3** | The Today tab from Home, with **With an editor** and **Carry on writing**. `/admin` opens the site's first page with Today showing | A1 |
-| **A4** | The find box, from the palette. The Assistant tab | A1 |
-
-### B. The stage
-
-| Step | What | Needs |
-|---|---|---|
-| **B1** | The entry on the stage: the preview at full size, Browse, Edit and Translate, the form as a drawer (**All fields**), history, problems and details in it. The bar takes over the editor's two header rows. **Built** | A1 |
-| **B2** | A field over the page on the editor's session. `/admin/preview` leads to the stage, and the full screen's own sessions and bar are removed. An address that is no entry still shows | B1 |
-| **B3** | Writing: the `[WriteMode]` document on the stage in Edit, the strip of tools over the bar in every rich text, the picker of links that keeps the chosen words lit, says where a link leads and can remove it | B1 |
-| **B4** | The phone: the bar's small form, the panel over the page, the field drawer with the bar | B2, A2 |
-
-### C. Going live
-
-| Step | What | Needs |
-|---|---|---|
-| **C1** | The publish dialog with ticks, **Schedule…** and **Ask for approval…**. The page stays on the stage after asking, and the bar says who has it (the dialog is built, on the editor as it is until B1) | B1 |
-| **C2** | The review on the stage: the changeset's page and compare as one, with its entries and changes in the panel and its actions in the bar | B1, A3 |
-| **C3** | History on the stage, with all of it or one field brought back. A conflict decided at its field on the page. One entry out of a scheduled changeset | B2, C2 |
+- **Built:** the frame (A1), the tree in the panel (A2), Today (A3), Find and the assistant's tab (A4), the entry on the stage (B1), a field over the
+  page (B2), writing (B3), the phone (B4), the publish dialog (C1), the review on the stage (C2), and history, conflicts and taking one entry out of a
+  scheduled changeset (C3).
 
 ### D. The rest
 
@@ -139,7 +97,7 @@ time once what they need is in.
 | **D2** | Statistics, People, System, the person's settings and the schema plan as plain documents with one heading, one width and one way back | A1 |
 | **D3** | A sweep: unused styles, strings and components out; accessibility, Norwegian and dark; the demonstration's scenes and their pins; the website's guides | all |
 
-`main` is merged into the branch at least at the start of each group. The branch goes to `main` after group C, when no page has two
+The branch goes to `main` after group C, when no page has two
 ways to do one thing, and D follows as ordinary pull requests. Before that merge a new tester does the writer's first week
 ([below](#how-we-know-it-works)).
 

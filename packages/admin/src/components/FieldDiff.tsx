@@ -172,7 +172,7 @@ function sharedRef(item: JsonObject): string | null {
 /** Where a diff's asset references are read from (for their file's thumbnail): the changeset and the part's locale. */
 export const DiffReads = createContext<{ changeset: string | null; locale: string | null }>({ changeset: null, locale: null });
 
-/** The change a rendered part is in and the current change being reviewed (the compare route marks and scrolls to it). */
+/** The change a rendered part is in and the current change being reviewed (the review marks and scrolls to it). */
 export const DiffChanges = createContext<{ part: number; current: string | null } | null>(null);
 
 type ChangeAttrs = { "data-change-key"?: string; "data-change-current"?: "true" };

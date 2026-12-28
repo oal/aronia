@@ -29,7 +29,7 @@ export interface AppServices {
   upload: Uploader;
   /** Resolves a path the preview shows to its entry (the Query API with the pane's preview token); a test passes a fake. */
   resolvePreview: PreviewResolver;
-  /** Whether a version overlay's preview token still reads (the compare route's, M24-B2); a test passes a fake. */
+  /** Whether a version overlay's preview token still reads (the review's, M24-B2); a test passes a fake. */
   checkPreview: PreviewChecker;
   /** The assistant's endpoints (M22); a test passes the fake host's. */
   assistant: AssistantClient;

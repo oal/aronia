@@ -160,7 +160,7 @@ export function previewResolverFor(fetchImpl?: typeof fetch): PreviewResolver {
  */
 export type PreviewChecker = (site: string, token: string) => Promise<"ok" | "outdated">;
 
-/** The compare route's check of a version-overlay token: one read of the site's root through the Query API on this host. */
+/** The review's check of a version-overlay token: one read of the site's root through the Query API on this host. */
 export function previewCheckerFor(fetchImpl?: typeof fetch): PreviewChecker {
   const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
   return async (site, token) => {

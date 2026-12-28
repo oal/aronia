@@ -43,7 +43,7 @@ function renewIn(expiresAt: string | null | undefined): number | false {
 
 /**
  * What a preview token reads: a layer (the shared drafts, or a changeset's stack) or, since M24, what is published now
- * (`published`, the compare route's Before of an open changeset), or a published changeset's version overlay, before or
+ * (`published`, the review's Before of an open changeset), or a published changeset's version overlay, before or
  * after it (`before`, `after`; M24-B2).
  */
 export type PreviewTokenKind = "layer" | "published" | "before" | "after";
@@ -58,7 +58,7 @@ function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKi
 /**
  * The preview token for a site's layer (the shared drafts, or a changeset), for what is published now (`published`), or for
  * a published changeset's side (`before`, `after`), made again 45 seconds before it expires. Tokens are kept by kind, so two
- * frames of one site (the compare route's) each have their own.
+ * frames of one site (the review's) each have their own.
  */
 export function usePreviewToken(site: string, changeset: string | null, kind: PreviewTokenKind = "layer") {
   const { api } = useApp();
@@ -136,7 +136,7 @@ export interface PreviewFrameOptions {
   onPoint?: (focus: FocusRequest | null) => void;
   /** Where the open field's region is (`channel.opened`), or how the person left it on the page (M23). */
   onRegion?: (region: RegionUpdate) => void;
-  /** The frame reads what is published now (a published-only token, the compare route's Before; M24) rather than `changeset`'s layer. */
+  /** The frame reads what is published now (a published-only token, the review's Before; M24) rather than `changeset`'s layer. */
   published?: boolean;
   /**
    * The frame reads `changeset`'s version overlay, before or after it (a published changeset's side, M24-B2). A token the Query API
@@ -145,7 +145,7 @@ export interface PreviewFrameOptions {
   versions?: "before" | "after" | null;
   /**
    * Letters after the tab's slot (`a`, `b`): a frame of its own beside another of the same site in this tab, on a slot of its
-   * own (the compare route's two; M24). The stage uses the tab's slot itself.
+   * own (the review's two; M24). The stage uses the tab's slot itself.
    */
   slotSuffix?: string;
   /** The person scrolled the page (`aronia:scroll`, from an overlay that compares; M24): where it is now. */
@@ -261,7 +261,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
-        // Whether the site's overlay keeps two frames of a tab apart: the compare route and the pictures load a second
+        // Whether the site's overlay keeps two frames of a tab apart: the review loads a second
         // frame of the site only once one said so.
         PREVIEW_SUPPORT.set(supportKey(where.current.template, where.current.site), message.features.includes("compare") ? "compares" : "older");
         // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
