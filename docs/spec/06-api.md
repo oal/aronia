@@ -729,6 +729,7 @@ the first one's id and number at the top for single-part entries, the locales th
   "entry": { "id": "…", "type": "article", "locale": "en", "sys": { … }, "fields": { … } },
   "target": { "kind": "changeset", "changeset": { "id": "…", "title": "Claude's changes for Kari" } },
   "draft": { "revision": 7, "changedFields": ["heading", "sections"], "conflicts": [] },
+  "otherLocales": [ { "locale": "nb", "revision": 7, "changedFields": ["inputs"] } ],
   "changes": [ { "path": "heading", "before": "Hello", "after": "Hello, world", "component": null },
                { "path": "sections[k:7Hq2].headline", "before": "Welcome", "after": "Welcome!", "component": "hero" },
                { "path": "sections[k:9Pz1]", "before": null, "after": { "key": "9Pz1", "type": "faq", "fields": { … } }, "component": "faq" },
@@ -744,7 +745,13 @@ the first one's id and number at the top for single-part entries, the locales th
 ```
 
 - `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
-  merging in v1. `changes` lists exactly what this write changed, per component by key, from the same differ as
+  merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
+  change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
+  revision for every part it changes), and the fields its draft changes. It is empty unless a carry changed another
+  language, and every entry write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale`
+  with `from` report it empty, and a dry run gives the same as the real call. A matched-list carry warns
+  `matchedListKeys` as [03](03-content-model.md#components) says.
+- `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
   dropped and new ones appended at the end (so an item inserted anywhere else, or a move, reports it).
@@ -990,14 +997,18 @@ objects' fields (`seo.title`) and items of component lists and lists of plain ob
 the patch also writes applies on top of it (`seo` and `seo.title` together: the object, then its field).
 `ops` (insert, move, remove, as built in M3) are applied in order after `set`: each names a list (a component list or
 a list of plain objects, also nested: `sections[k:7Hq2].items`), and `insert` takes a `value` (after or before a key,
-or at the end; a value without a key gets a new one), `move` a `key` (after or before another, or to the end),
-`remove` a `key`. They become a set of the whole list, so normalisation, references and conflicts follow the same
-rules; an unknown key is `not_found`/`component`. A `set` inside an item of the list (`sections[k:7Hq2].headline`)
-composes with them, applied on top of the list the ops make: it moves with its item, it may address an item an
-`insert` adds with its own key, and one inside an item an op removes is `usage`/`badPath` (it would be lost); the
-write reports the list once, its items and order compared with what was there. A list that `set` or `unset` names, or one inside a value `set` writes whole (`sections[k:7Hq2]` with an op on
-`sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are detected per
-top-level field, so a component list counts as one field.
+or at the end; without a key, or with a null one, it gets a new key), `move` a `key` (after or before
+another, or to the end), `remove` a `key`. They become a set of the whole list, so normalisation, references and
+conflicts follow the same rules; an unknown key is `not_found`/`component`. A `set` inside an item of the list
+(`sections[k:7Hq2].headline`) composes with them, applied on top of the list the ops make: it moves with its item, it
+may address an item an `insert` adds with its own key, and one inside an item an op removes is `usage`/`badPath` (it
+would be lost); the write reports the list once, its items and order compared with what was there. A dry run and the
+real call may give different new keys. A list that `set` or `unset` names, or one inside a value `set` writes whole
+(`sections[k:7Hq2]` with an op on `sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are
+detected per top-level field, so a component list counts as one field.
+
+A matched-list write changes the entry's other languages in the layer written, as [03](03-content-model.md#components)
+describes.
 
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same

@@ -185,6 +185,14 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
     /// <summary>The draft after the write; null when no draft remains (after a publish, or when the draft equals published).</summary>
     public required DraftInfo? Draft { get; init; }
 
+    /// <summary>
+    /// The entry's other languages whose drafts this write changed, because a matched list carried the change to them
+    /// (docs/spec/03-content-model.md#components): each part's locale, its new revision and the fields its draft changes.
+    /// Empty when the write touched no other language (every entry type without a matched list, and a write whose only
+    /// changes are texts in one language).
+    /// </summary>
+    public IReadOnlyList<OtherLocale> OtherLocales { get; init; } = [];
+
     /// <summary>Exactly what this write changed.</summary>
     public required IReadOnlyList<FieldChange> Changes { get; init; }
 
@@ -259,6 +267,9 @@ public sealed record ChangesetStub(Guid Id, string Title)
 }
 
 public sealed record DraftInfo(long Revision, IReadOnlyList<string> ChangedFields, JsonArray Conflicts);
+
+/// <summary>Another language whose draft a write changed by carrying a matched list's change to it: its locale, the part's new revision and the fields its draft changes.</summary>
+public sealed record OtherLocale(string Locale, long Revision, IReadOnlyList<string> ChangedFields);
 
 /// <summary>
 /// One change, by path (<see cref="FieldChanges"/>): a field (<c>heading</c>), a field inside a plain object or a

@@ -21,4 +21,46 @@ public static class StoredJson
 
     /// <summary>Parses stored JSON, at <see cref="MaxDepth"/>.</summary>
     public static JsonNode? Parse(ReadOnlySpan<byte> utf8Json) => JsonNode.Parse(utf8Json, documentOptions: Options);
+
+    /// <summary>Deep equality of JSON where an object's properties compare by name whatever their order.</summary>
+    public static bool Same(JsonNode? a, JsonNode? b)
+    {
+        switch (a, b)
+        {
+            case (null, null):
+                return true;
+            case (JsonObject x, JsonObject y):
+                if (x.Count != y.Count)
+                {
+                    return false;
+                }
+                foreach (var (key, value) in x)
+                {
+                    if (!y.TryGetPropertyValue(key, out var other) || !Same(value, other))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case (JsonArray x, JsonArray y):
+                if (x.Count != y.Count)
+                {
+                    return false;
+                }
+                for (var i = 0; i < x.Count; i++)
+                {
+                    if (!Same(x[i], y[i]))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case (JsonObject, _) or (_, JsonObject):
+                return false;
+            case (JsonArray, _) or (_, JsonArray):
+                return false;
+            default:
+                return JsonNode.DeepEquals(a, b);
+        }
+    }
 }
