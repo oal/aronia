@@ -1277,16 +1277,16 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 as `schema_status`, `schema_plan` and `codegen`. Coding agents that prefer MCP to shelling out get the same
 contract.
 
-As built (M5-B): JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
+JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
 to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-32700`, `-32600`, `-32601` or `-32602`,
-and closing stdin ends the server even with a question open; a question reached after it closed isn't asked), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
+and closing stdin ends the server even with a question open; a question reached after it closed isn't asked). The CLI implements this small subset itself: it keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
 `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
-`schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
+`schema_plan`, `codegen`. The mapped tools are the catalog's `[McpTool]` operations, with the title,
 description and annotations the host's catalog gives (see Tools). Each mapped tool's input schema is its operation's
 (plus `dryRun` and `confirmToken` for writes), and its annotations come from the operation's metadata: `readOnlyHint` for reads, `destructiveHint` for
 publishing, destructive and external effects, `idempotentHint` for reads and idempotent operations, `openWorldHint` for
@@ -1294,21 +1294,22 @@ external ones. A publishing or destructive call without a token runs its dry run
 elicitation where the host supports it, or returns `{ needsConfirmation, dryRun, confirmToken }` for the agent to show
 the user and call again with `confirmToken`. A problem is a tool result with `isError` and the server's code, reason,
 hint and fix. Read tools return the API's JSON (long rich text shortened unless `full`); Markdown out isn't offered
-by the tools (the C# `MarkdownWriter` exists since v1 and `aronia export --into` uses it). Since v1 a result's JSON comes
+by the tools. A result's JSON comes
 once, as text content (the tools declare no output schema, so there is no `structuredContent` for a host to pass along
 twice), and a write's result names the entry it wrote (`entry: { id, type, locale, sys }`) beside its `changes`
 instead of repeating its fields; `get_entry` reads them. The input schemas carry the catalog's property descriptions
 (`[Description]`, and `[AllowedValues]` as an `enum`): `update_entry` documents its `set` paths, its `ops` (`insert`,
 `move`, `remove`) and `$markdown` with directives. `get_entry`'s `select` and the CLI's `--select` pick fields on the client: the Authoring
-API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
-`[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
-per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
-yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
-approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
-project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
-alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
-rules below plus the actor, the environment and what its token may do.
+API reads whole entries. The catalog's `[McpTool]` gives both servers `get_history`, `get_version` and `restore_version`
+(`entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's per-client
+changeset unless told otherwise), `search` (`entries.search`: full text over the agent's view, drafts included),
+`diff_versions` (`entries.diff`) and `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
+yet: `resolve_url`, `view_media`, resources, MCP tasks and upload from a URL. For `request_review` (above), `aronia mcp` opens the
+approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL. `upload_asset` takes a file from the
+project folder by the file-reference rule: uploaded unless the host has it, then an asset entry created with its
+alt text in the agent's target, returned with its blob. Server instructions are the
+rules below plus the actor, the environment and what its token may do. The version warning and the
+warnings about the connection known when the server starts come once in the `initialize` instructions.
 
 To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aronia.Cli/AGENTS.md`): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
