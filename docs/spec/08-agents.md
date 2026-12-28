@@ -754,7 +754,7 @@ publish: true
   alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
   spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, or a Markdown link to it in a rich-text
   `$markdown` value, inline or from a file, nested or in an unselected entry); an image
-  no remaining step makes or names goes, with a warning, on its `set` step. An
+  no remaining step makes or names goes, with a warning, on its `set` step. An untyped `$asset` reads links with all asset types' fields; fields every type makes JSON or computes are skipped. An
   image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
   has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,
   since the host makes only create steps before the plan's first step. Each `$asset` value stays as its own step and field
@@ -773,7 +773,7 @@ publish: true
   and compares values in the form a write stores: numbers by value, a link's `anchor` and `query` without a leading `#`
   or `?` and empty ones absent, an instant in UTC with `Z`, a time as `HH:mm:ss` with a fraction when present, a
   decimal without trailing zeros, an earlier enum member as its current key, a reference id as a canonical GUID, a
-  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. Outside JSON
+  blob's `sha256` in lowercase, and text without preview marks; text isn't trimmed and keeps its case. Warnings don't break a `$markdown`/`$html` match. Outside JSON
   fields, `null` and a missing value compare alike and a `null` list compares as `[]`. A `json` field compares exactly
   and is written in full, with no link, null or value rules at any depth. An asset's blob keeps the plan's own `$blob`
   path while its hash is the same; another file writes the exported `$blob` reference. When `Same`, the
@@ -814,7 +814,7 @@ publish: true
   top-level fields and locales too. A file named by a nested
   `$markdown` value, or by a step this export doesn't map names (a top-level value included), is never written: a mapped
   value that still says what the file says keeps the reference, and one that says something different is written inline
-  with a warning. Values
+  with a warning. A refused text file in an unmapped step stays, warning once per file: links weren't counted. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
   (a `$key`) without the fields read with it. A `json` field is written as it is stored, at every depth. A field at its default is left out of a step unless that entry and locale's
   own steps set it; a new field of a non-localized kind goes on the create step, and a new localized field of a locale on that locale's step. Empty values inside a field are left out

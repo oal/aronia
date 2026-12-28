@@ -119,34 +119,35 @@ internal static class PlanMerge
         var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var images = new PlanImages(connection, folder, display, ns, originals, Target, EntryOf, ct, files);
-        // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, and the entry it
-        // belongs to. A file named by a nested value, or by a step this export doesn't map, is never written.
-        var textReferences = new List<(string? Entry, bool Mapped, string Reference)>();
-        void FindTextReferences(JsonNode? node, bool mapped, string? entry)
+        // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, the entry it
+        // belongs to, and where its step is. A file named by a nested value, or by a step this export doesn't map, is never written.
+        var textReferences = new List<(string? Entry, bool Mapped, string Reference, int Step)>();
+        void FindTextReferences(JsonNode? node, bool mapped, string? entry, int stepIndex)
         {
             if (node is JsonObject textObject)
             {
                 if (textObject.Count == 1 && textObject["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var source)
                     && PlanFile.IsFileReference(source))
                 {
-                    textReferences.Add((entry, mapped, source));
+                    textReferences.Add((entry, mapped, source, stepIndex));
                     return;
                 }
                 foreach (var (_, child) in textObject)
                 {
-                    FindTextReferences(child, false, entry);
+                    FindTextReferences(child, false, entry, stepIndex);
                 }
             }
             else if (node is JsonArray list)
             {
                 foreach (var child in list)
                 {
-                    FindTextReferences(child, false, entry);
+                    FindTextReferences(child, false, entry, stepIndex);
                 }
             }
         }
-        foreach (var step in steps)
+        for (var stepIndex = 0; stepIndex < steps.Count; stepIndex++)
         {
+            var step = steps[stepIndex];
             if (step["fields"] is not JsonObject fields)
             {
                 continue;
@@ -155,7 +156,7 @@ internal static class PlanMerge
             var mappedStep = step["create"] is not null || step["set"] is not null;
             foreach (var (_, fieldValue) in fields)
             {
-                FindTextReferences(fieldValue, mappedStep, stepEntry);
+                FindTextReferences(fieldValue, mappedStep, stepEntry, stepIndex);
             }
         }
         await images.ScanAsync(steps).ConfigureAwait(false);
@@ -171,7 +172,7 @@ internal static class PlanMerge
         var stepReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
         var fieldsReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
         PlanValueMapper mapper = null!;
-        var pendingTextCount = -1;
+        var pendingTextCount = 0;
         void InvalidateStepReferences()
         {
             stepReferenceCache.Clear();
@@ -356,39 +357,39 @@ internal static class PlanMerge
 
         ManifestType? SchemaType(string? key) => key is null ? null : export.Schema.Types.FirstOrDefault(t => t.Key == key);
 
-        ManifestType? AssetTypeOf(JsonObject assetValue) =>
-            Text(assetValue["type"]) is { } typeKey ? SchemaType(typeKey)
-                : export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+        List<ManifestType> TypesOf(string? key) => key is not null && SchemaType(key) is { } named ? [named] : [];
 
-        ManifestType? TypeOfStep(JsonObject step)
+        List<ManifestType> AssetTypesOf(JsonObject assetValue) =>
+            Text(assetValue["type"]) is { } typeKey ? TypesOf(typeKey) : [.. export.Schema.Types.Where(t => t.Kind == "asset")];
+
+        IReadOnlyList<ManifestField>? ComputedOf(IReadOnlyList<ManifestType> types) =>
+            types.Count == 0 || types.Any(t => t.Computed is null) ? null
+                : [.. types[0].Computed!.Where(c => types.All(t => t.Computed!.Any(x => x.Key == c.Key)))];
+
+        List<ManifestType> TypesOfStep(JsonObject step)
         {
             if (Text(step["create"]) is { } create)
             {
-                return SchemaType(create);
+                return TypesOf(create);
             }
             if (step["set"] is not null && Target(step["set"]) is { } target)
             {
                 if (originals.TryGetValue(target, out var createStep) && Text(createStep["create"]) is { } created)
                 {
-                    return SchemaType(created);
+                    return TypesOf(created);
                 }
                 if (export.Entries.TryGetValue(target, out var exportedEntry))
                 {
-                    return exportedEntry.Type;
+                    return [exportedEntry.Type];
                 }
                 if (images.Values.TryGetValue(target, out var values))
                 {
-                    foreach (var value in values)
-                    {
-                        if (Text(value["type"]) is { } typeKey)
-                        {
-                            return SchemaType(typeKey);
-                        }
-                    }
-                    return export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+                    return values.Any(v => Text(v["type"]) is null)
+                        ? [.. export.Schema.Types.Where(t => t.Kind == "asset")]
+                        : [.. values.Select(v => SchemaType(Text(v["type"]))).OfType<ManifestType>().Distinct()];
                 }
             }
-            return null;
+            return [];
         }
 
         IReadOnlyList<ManifestField>? ObjectFields(string? name) =>
@@ -452,8 +453,8 @@ internal static class PlanMerge
                 }
                 else if (o.ContainsKey("$asset"))
                 {
-                    var type = AssetTypeOf(o);
-                    await FieldsAsync(o, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
+                    var types = AssetTypesOf(o);
+                    await FieldsAsync(o, types.SelectMany(t => t.Fields), ComputedOf(types), ids).ConfigureAwait(false);
                 }
                 else if (o["fields"] is JsonObject values)
                 {
@@ -470,8 +471,8 @@ internal static class PlanMerge
         // An unknown type or field is walked by value, so `$markdown` in a JSON field counts as a link when its type can't be known.
         async Task AddMarkdownReferencesAsync(JsonObject step, JsonObject fields, HashSet<string> ids)
         {
-            var type = TypeOfStep(step);
-            await FieldsAsync(fields, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
+            var types = TypesOfStep(step);
+            await FieldsAsync(fields, types.SelectMany(t => t.Fields), ComputedOf(types), ids).ConfigureAwait(false);
         }
 
         async Task<HashSet<string>> ReferencesInStepAsync(JsonObject step)
@@ -507,20 +508,50 @@ internal static class PlanMerge
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sharedTextFiles = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (entry, mapped, reference) in textReferences)
+        var unreadable = new Dictionary<string, (string File, int Step)>(StringComparer.Ordinal);
+        void NoteUnreadable(string key, string file, int stepIndex) => unreadable.TryAdd(key, (file, stepIndex));
+        foreach (var (entry, mapped, reference, stepIndex) in textReferences)
         {
+            string? path = null;
             if (entry is not null && exported.Contains(entry) && mapped)
             {
                 continue;
             }
             try
             {
-                sharedTextFiles.Add(Path.GetFullPath(PlanFile.ResolveReference(reference, folder, display)));
+                path = Path.GetFullPath(PlanFile.ResolveReference(reference, folder, display));
+                sharedTextFiles.Add(path);
             }
             catch (CliProblemException e) when (e.Problem.Reason == "fileNotFound")
             {
-                sharedTextFiles.Add(Path.GetFullPath(Path.Combine(folder, reference[1..].Replace('\\', Path.DirectorySeparatorChar))));
+                path = Path.GetFullPath(Path.Combine(folder, reference[1..].Replace('\\', Path.DirectorySeparatorChar)));
+                sharedTextFiles.Add(path);
+                NoteUnreadable(path, reference, stepIndex);
             }
+            catch (CliProblemException) when (entry is not null && exported.Contains(entry))
+            {
+                throw;
+            }
+            catch (CliProblemException)
+            {
+                NoteUnreadable(reference, reference, stepIndex);
+            }
+            if (path is not null && !unreadable.ContainsKey(path) && !markdownFileTexts.TryGetValue(path, out _))
+            {
+                var content = await ReadMarkdownFileAsync(path).ConfigureAwait(false);
+                if (content is null)
+                {
+                    NoteUnreadable(path, reference, stepIndex);
+                }
+                else
+                {
+                    markdownFileTexts[path] = content;
+                }
+            }
+        }
+        foreach (var (file, stepIndex) in unreadable.Values)
+        {
+            connection.Output.Warnings.Add($"The text file '{file}' named by /steps/{stepIndex} can't be read, so its links weren't counted.");
         }
 
         // What the plan's own assets ($asset) have as their visibility and fields now: those an exported entry refers to and

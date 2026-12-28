@@ -185,13 +185,13 @@ internal sealed class PlanValueMapper
             }
             if (fromPlan && obj.Count == 1 && Text(obj["$markdown"]) is { } markdown)
             {
-                return ParseMarkdown(Source(markdown, html: false)) is { } parsed
+                return ParseMarkdown(Source(markdown, html: false), field) is { } parsed
                     ? Record(NormalizeDoc(parsed, fromPlan, false), obj, true, record)
                     : NormalizeGeneric(obj, fromPlan, record);
             }
             if (fromPlan && obj.Count == 1 && Text(obj["$html"]) is { } html)
             {
-                return ParseHtml(Source(html, html: true)) is { } parsed
+                return ParseHtml(Source(html, html: true), field) is { } parsed
                     ? Record(NormalizeDoc(parsed, fromPlan, false), obj, true, record)
                     : NormalizeGeneric(obj, fromPlan, record);
             }
@@ -1209,7 +1209,7 @@ internal sealed class PlanValueMapper
 
     private bool MarkdownReadsBack(string markdown, JsonObject doc, ManifestField? field)
     {
-        var parsed = ParseMarkdown(markdown);
+        var parsed = ParseMarkdown(markdown, field);
         return parsed is not null && Equal(doc, Expand(parsed, field, fromPlan: true, record: false));
     }
 
@@ -1225,9 +1225,9 @@ internal sealed class PlanValueMapper
         && (obj.ContainsKey("href") || obj.ContainsKey("ref") || obj.ContainsKey("url")
             || obj.ContainsKey("anchor") || obj.ContainsKey("query"));
 
-    private JsonObject? ParseMarkdown(string? markdown)
+    private JsonObject? ParseMarkdown(string? markdown, ManifestField? field)
     {
-        if (markdown is null)
+        if (markdown is null || markdown.Length > Markdown.MaxLength)
         {
             return null;
         }
@@ -1240,18 +1240,27 @@ internal sealed class PlanValueMapper
         {
             return null;
         }
-        if (parsed.Unsupported.Count > 0)
+        if (parsed.Unsupported.Contains("keyLink") || !AllowedBy(parsed.Document, field))
         {
             return null;
         }
         foreach (var node in (parsed.Document["content"] as JsonArray ?? []).OfType<JsonObject>().Where(n => Text(n["type"]) == "component"))
         {
-            if (node["attrs"] is not JsonObject attrs || attrs["body"] is not { } body)
+            if (node["attrs"] is not JsonObject attrs || Text(attrs["componentType"]) is not { } componentType
+                || field?.Components?.Contains(componentType) != true)
+            {
+                return null;
+            }
+            if (attrs["body"] is not { } body)
             {
                 continue;
             }
-            var type = _schema.Types.FirstOrDefault(t => t.Key == Text(attrs["componentType"]));
-            if (type?.Fields.FirstOrDefault(f => f.Kind == "richText") is not { } target)
+            var type = _schema.Types.FirstOrDefault(t => t.Key == componentType);
+            if (type?.Fields.FirstOrDefault(f => f.Kind == "richText" && !f.Retired) is not { } target)
+            {
+                return null;
+            }
+            if (body is JsonObject bodyDoc && !AllowedBy(bodyDoc, target))
             {
                 return null;
             }
@@ -1270,16 +1279,42 @@ internal sealed class PlanValueMapper
         return parsed.Document;
     }
 
-    private static JsonObject? ParseHtml(string? html)
+    private static bool AllowedBy(JsonObject doc, ManifestField? field)
     {
-        if (html is null)
+        if (field?.Allow is not { } allow)
+        {
+            return true;
+        }
+        bool AllowedNode(JsonNode? node)
+        {
+            if (node is not JsonObject obj)
+            {
+                return true;
+            }
+            if (Text(obj["type"]) is { } type && type is not ("doc" or "text" or "listItem" or "tableRow" or "tableHeader" or "tableCell" or "component")
+                && allow.Nodes?.Contains(type) != true)
+            {
+                return false;
+            }
+            if (obj["marks"] is JsonArray marks && marks.OfType<JsonObject>().Any(m => Text(m["type"]) is { } mark && allow.Marks?.Contains(mark) != true))
+            {
+                return false;
+            }
+            return obj["content"] is not JsonArray content || content.All(AllowedNode);
+        }
+        return AllowedNode(doc);
+    }
+
+    private static JsonObject? ParseHtml(string? html, ManifestField? field)
+    {
+        if (html is null || html.Length > Html.MaxLength)
         {
             return null;
         }
         try
         {
-            var parsed = Html.ToRichText(html);
-            return parsed.Unsupported.Count == 0 ? parsed.Document : null;
+            var allow = field?.Allow is { } declared ? new HtmlAllow(declared.Nodes, declared.Marks) : null;
+            return Html.ToRichText(html, allow: allow).Document;
         }
         catch (HtmlTooLargeException)
         {
