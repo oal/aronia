@@ -3071,103 +3071,169 @@ internal static class ModelParser
 
     private enum RedeclaredGetterKind { NotRedeclared, Backing, Base, Other }
 
+    /// <summary>
+    /// Reads a field's default from the most derived declaration. A redeclared field's getter is classified first:
+    /// its own backing field takes its initializer or the C# default, a getter returning only <c>base.X</c> takes the
+    /// base declaration's default through every level, and any other getter takes only its own <c>[Default]</c>.
+    /// </summary>
     private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem) =>
-        ResolveDefaultCore(property, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out problem, nested: false);
-
-    private static FieldDefault? ResolveDefaultCore(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem, bool nested)
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem)
     {
         problem = null;
         var syntax = SyntaxIn<PropertyDeclarationSyntax>(context.Compilation, property.DeclaringSyntaxReferences);
-        var fromMetadata = UsesPackageMetadata(property, context, syntax);
         var baseField = BaseFieldDeclaration(property);
-        var getter = baseField is not null && syntax is not null ? RedeclaredGetterKindOf(syntax, property.Name) : RedeclaredGetterKind.NotRedeclared;
-        var writtenOutGetter = getter is RedeclaredGetterKind.Base or RedeclaredGetterKind.Other;
-        var defaultAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
-        if (defaultAttribute is not null)
+        var getter = baseField is null
+            ? RedeclaredGetterKind.NotRedeclared
+            : syntax is null ? RedeclaredGetterKind.Other : RedeclaredGetterKindOf(syntax, property.Name);
+        var ownDefaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+
+        if (getter == RedeclaredGetterKind.NotRedeclared)
         {
-            var fromAttribute = ResolveDefaultAttribute(property, defaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
-            if (fromAttribute is null)
+            if (ownDefaultAttribute is not null)
             {
-                return null;
+                var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
+                if (fromAttribute is null)
+                {
+                    return null;
+                }
+                CompareDefaultWithField(property, syntax, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
+                return fromAttribute;
             }
-            if (!nested && !writtenOutGetter && context.Package is null && property.ContainingAssembly is { } ownAssembly &&
-                SymbolEqualityComparer.Default.Equals(ownAssembly, context.Compilation.Assembly))
+            if (UsesPackageMetadata(property, context, syntax))
             {
-                if (syntax?.Initializer?.Value is { } declared)
-                {
-                    var actual = EvaluateSourceInitializer(property, declared, accessor, objectModel, enumModel, context, itemAccessor);
-                    if (actual is not null && !actual.Equals(fromAttribute))
-                    {
-                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                            "its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]"));
-                    }
-                }
-                else
-                {
-                    var csharpDefault = CSharpDefaultValue(property.Type, accessor, clrNullable: false, enumModel, out var csharpProblem);
-                    if (csharpDefault is null || !csharpDefault.Equals(fromAttribute))
-                    {
-                        var reason = csharpProblem is null
-                            ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
-                            : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
-                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name, reason));
-                    }
-                }
+                return ResolveMetadataDefault(property, accessor, objectModel, enumModel);
             }
-            return fromAttribute;
+            var initializer = syntax?.Initializer?.Value;
+            if (syntax is null && accessor is "refs" or "components" or "list")
+            {
+                // A built-in type read from metadata has no initializer to read; its lists start empty.
+                return FieldDefault.EmptyList;
+            }
+            return initializer is null
+                ? CSharpFieldDefault(property, accessor, enumModel)
+                : EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
         }
 
-        if (fromMetadata)
+        switch (getter)
         {
-            // A package read from metadata (or a compilation reference) takes the metadata path whether or not its
-            // symbols carry syntax: the package's build has already refused anything other than a constant or [Default]
-            // initializer that matches what the site records.
-            return accessor switch
-            {
-                "refs" or "components" or "list" or "objects" => FieldDefault.EmptyList,
-                "string" or "slug" => new FieldDefault("string", ""),
-                "bool" => new FieldDefault("bool", "false"),
-                "int32" or "int64" or "double" => new FieldDefault("number", "0"),
-                "decimal" => new FieldDefault("decimal", "0"),
-                "enum" => EnumDefault(property.Type, enumModel, 0m),
-                "richText" => FieldDefault.EmptyRichText,
-                "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
-                _ => null,
-            };
-        }
-        var initializer = syntax?.Initializer?.Value;
-        if (syntax is null && accessor is "refs" or "components" or "list")
-        {
-            // A built-in type read from metadata has no initializer to read; its lists start empty.
-            return FieldDefault.EmptyList;
-        }
-        if (initializer is null)
-        {
-            if (getter == RedeclaredGetterKind.Base && baseField is not null)
-            {
-                return ResolveDefaultCore(baseField, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out problem, nested: true);
-            }
-            if (getter == RedeclaredGetterKind.Other)
-            {
-                problem = "its getter doesn't only return the base field, so the default can't be read here: add [Default(…)] (an initializer doesn't compile on a property with a written-out getter)";
+            case RedeclaredGetterKind.Backing:
+                var backingAttribute = EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+                if (backingAttribute is not null)
+                {
+                    var fromAttribute = ResolveDefaultAttribute(property, backingAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
+                    if (fromAttribute is null)
+                    {
+                        return null;
+                    }
+                    CompareDefaultWithField(property, syntax, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
+                    return fromAttribute;
+                }
+                if (UsesPackageMetadata(property, context, syntax))
+                {
+                    return ResolveMetadataDefault(property, accessor, objectModel, enumModel);
+                }
+                var backingInitializer = syntax?.Initializer?.Value;
+                return backingInitializer is null
+                    ? CSharpFieldDefault(property, accessor, enumModel)
+                    : EvaluateSourceInitializer(property, backingInitializer, accessor, objectModel, enumModel, context, itemAccessor);
+
+            case RedeclaredGetterKind.Base:
+                // This property's initializer, if any, sets its own backing field, which its getter never reads.
+                var baseDefault = ResolveDefault(baseField!, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out var baseProblem);
+                if (ownDefaultAttribute is not null)
+                {
+                    var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
+                    if (fromAttribute is null)
+                    {
+                        return null;
+                    }
+                    if (baseDefault is not null && !baseDefault.Equals(fromAttribute))
+                    {
+                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
+                            "its [Default(…)] doesn't match the base field's default: change [Default] or the base field's default"));
+                    }
+                    return fromAttribute;
+                }
+                if (baseDefault is not null)
+                {
+                    return baseDefault;
+                }
+                problem = baseProblem;
                 return null;
-            }
-            return accessor switch
-            {
-                "int32" or "int64" => new FieldDefault("number", "0"),
-                "double" => new FieldDefault("number", "0"),
-                "decimal" => new FieldDefault("decimal", "0"),
-                "bool" => new FieldDefault("bool", "false"),
-                "slug" => new FieldDefault("string", ""),
-                // default(TEnum) is the member with the value 0.
-                "enum" => EnumDefault(property.Type, enumModel, 0m),
-                _ => null,
-            };
+
+            default:
+                // A kind without a constant default has no [Default] advice to give: keep the base's default as main did.
+                if (HasNoConstantDefault(accessor, kind))
+                {
+                    var unchanged = ResolveDefault(baseField!, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor, itemType, out var unchangedProblem);
+                    problem = unchangedProblem;
+                    return unchanged;
+                }
+                if (ownDefaultAttribute is not null)
+                {
+                    var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
+                    return fromAttribute;
+                }
+                problem = "its getter doesn't only return its own backing field or the base field, so the default can't be read here: add [Default(…)] on this property";
+                return null;
         }
-        return EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
     }
+
+    private static void CompareDefaultWithField(IPropertySymbol property, PropertyDeclarationSyntax? syntax, FieldDefault fromAttribute,
+        string accessor, ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
+    {
+        if (context.Package is not null || property.ContainingAssembly is not { } ownAssembly ||
+            !SymbolEqualityComparer.Default.Equals(ownAssembly, context.Compilation.Assembly))
+        {
+            return;
+        }
+        if (syntax?.Initializer?.Value is { } declared)
+        {
+            var actual = EvaluateSourceInitializer(property, declared, accessor, objectModel, enumModel, context, itemAccessor);
+            if (actual is not null && !actual.Equals(fromAttribute))
+            {
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
+                    "its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]"));
+            }
+        }
+        else
+        {
+            var csharpDefault = CSharpDefaultValue(property.Type, accessor, clrNullable: false, enumModel, out var csharpProblem);
+            if (csharpDefault is null || !csharpDefault.Equals(fromAttribute))
+            {
+                var reason = csharpProblem is null
+                    ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
+                    : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name, reason));
+            }
+        }
+    }
+
+    private static FieldDefault? ResolveMetadataDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel) =>
+        accessor switch
+        {
+            "refs" or "components" or "list" or "objects" => FieldDefault.EmptyList,
+            "string" or "slug" => new FieldDefault("string", ""),
+            "bool" => new FieldDefault("bool", "false"),
+            "int32" or "int64" or "double" => new FieldDefault("number", "0"),
+            "decimal" => new FieldDefault("decimal", "0"),
+            "enum" => EnumDefault(property.Type, enumModel, 0m),
+            "richText" => FieldDefault.EmptyRichText,
+            "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
+            _ => null,
+        };
+
+    private static FieldDefault? CSharpFieldDefault(IPropertySymbol property, string accessor, EnumModel? enumModel) =>
+        accessor switch
+        {
+            "int32" or "int64" or "double" => new FieldDefault("number", "0"),
+            "decimal" => new FieldDefault("decimal", "0"),
+            "bool" => new FieldDefault("bool", "false"),
+            "slug" => new FieldDefault("string", ""),
+            // default(TEnum) is the member with the value 0.
+            "enum" => EnumDefault(property.Type, enumModel, 0m),
+            _ => null,
+        };
 
     /// <summary>The base declaration whose field a derived field overrides or redeclares, or null when there is none.</summary>
     internal static IPropertySymbol? BaseFieldDeclaration(IPropertySymbol property)
@@ -3323,12 +3389,16 @@ internal static class ModelParser
         };
     }
 
+    private static bool HasNoConstantDefault(string accessor, string kind) =>
+        accessor == "object" || kind is "object" or "objects" ||
+        accessor is "refs" or "components" or "ref" or "component" or "richText";
+
     /// <summary>Reads a <c>[Default(…)]</c>: a scalar constant, or several values or an array for a list field.</summary>
     private static FieldDefault? ResolveDefaultAttribute(IPropertySymbol property, AttributeData attribute, string accessor, ObjectModel? objectModel,
         EnumModel? enumModel, string kind, string? itemKind, string? itemAccessor, out string? problem)
     {
         problem = null;
-        if (accessor == "object" || kind == "object" || kind == "objects" || accessor is "refs" or "components" or "ref" or "refs" or "component" or "components" or "richText")
+        if (HasNoConstantDefault(accessor, kind))
         {
             problem = "this field has no constant default to give; plain objects start from their own fields' defaults, and rich text from RichText.Empty";
             return null;

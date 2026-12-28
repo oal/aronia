@@ -18,7 +18,7 @@ internal static class ConstructorAssignmentChecker
 {
     private sealed record Source(IConstructorBodyOperation? Operation, SyntaxNode Syntax, SemanticModel Model, bool Primary, IInvocationOperation? PrimaryBaseInvocation = null);
 
-    private sealed record ResolvedValue(bool Known, object? Value, bool StringEmpty)
+    private sealed record ResolvedValue(bool Known, object? Value, bool StringEmpty, IOperation? Origin = null)
     {
         public static readonly ResolvedValue Unknown = new(false, null, false);
     }
@@ -504,7 +504,7 @@ internal static class ConstructorAssignmentChecker
             {
                 return ApplyUnary(unary, operand);
             }
-            return ResolvedValue.Unknown;
+            return new ResolvedValue(false, null, false, operation);
         }
 
         private static ResolvedValue ApplyUnary(IUnaryOperation operation, ResolvedValue operand)
@@ -548,7 +548,8 @@ internal static class ConstructorAssignmentChecker
             }
             if (!value.Known)
             {
-                return valueOperation is not null && UncomparableMayMatchDefault(field, property, valueOperation);
+                var origin = value.Origin ?? valueOperation;
+                return origin is not null && UncomparableMayMatchDefault(field, property, origin);
             }
             if (value.StringEmpty)
             {
@@ -623,7 +624,39 @@ internal static class ConstructorAssignmentChecker
             CollectionExpressionSyntax { Elements.Count: 0 } => true,
             ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
             ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
+            InvocationExpressionSyntax invocation => IsEmptyEnumerable(invocation) || IsMaterializedEmptyEnumerable(invocation),
             _ => false,
+        };
+
+        private static bool IsEmptyEnumerable(InvocationExpressionSyntax invocation) =>
+            invocation.Expression is MemberAccessExpressionSyntax
+            {
+                Expression: { } owner,
+                Name: GenericNameSyntax { Identifier.ValueText: "Empty" },
+            } && LastName(owner) is "Array" or "Enumerable";
+
+        private static bool IsMaterializedEmptyEnumerable(InvocationExpressionSyntax invocation) =>
+            invocation.Expression is MemberAccessExpressionSyntax
+            {
+                Expression: { } receiver,
+                Name.Identifier.ValueText: "ToArray" or "ToList",
+            } && UnwrapParentheses(receiver) is InvocationExpressionSyntax inner && IsEmptyEnumerable(inner);
+
+        private static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
+        {
+            while (expression is ParenthesizedExpressionSyntax parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+            return expression;
+        }
+
+        private static string? LastName(ExpressionSyntax expression) => expression switch
+        {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+            AliasQualifiedNameSyntax name => name.Name.Identifier.ValueText,
+            _ => null,
         };
 
         private static bool IsParameterlessNew(ExpressionSyntax expression) => expression switch
