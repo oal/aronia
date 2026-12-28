@@ -326,7 +326,7 @@ function isRichTextChange(defKind: string | null, before: JsonValue, after: Json
   return defKind === null && [before, after].every((v) => v === null || isRichText(v)) && [before, after].some(isRichText);
 }
 
-/** Emits the changes of one ValueDiff (a field or a field inside an item), recursing inside rich text to blocks and rows. */
+/** Emits the changes of one ValueDiff (a field or a field inside an item), recursing inside rich text to blocks and rows (not when `whole`: a new entry's). */
 function valueChanges(
   path: string,
   before: JsonValue,
@@ -334,9 +334,10 @@ function valueChanges(
   defKind: string | null,
   part: number,
   changes: EntryChange[],
+  whole: boolean,
 ): void {
   const base = `p${part}:${path}`;
-  if (isRichTextChange(defKind, before, after)) {
+  if (!whole && isRichTextChange(defKind, before, after)) {
     richTextChanges({ path, before, after }, part, base, changes);
   } else {
     changes.push({ key: base, part, path, kind: "field" });
@@ -351,7 +352,7 @@ export function shownStructuralChanges(entry: Pick<EntryLike, "created" | "chang
 /**
  * An entry's changes in reading order: structural changes, a visibility change, then each change per part as the entry's
  * changes render (grouped per top-level field and component item), with rich text split into its changed blocks and
- * table rows.
+ * table rows. A new entry's fields are each one change: none of its text is new beside other text.
  */
 export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChange[] {
   const changes: EntryChange[] = [];
@@ -362,11 +363,11 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
     for (const group of groupChanges(part.changes)) {
       const topDef = fieldKindOf(entry, model, group.field);
       if (group.whole !== null && group.rows.length === 0) {
-        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes);
+        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes, entry.created);
         continue;
       }
       if (group.whole !== null) {
-        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes);
+        valueChanges(group.whole.path, group.whole.before, group.whole.after, topDef, partIndex, changes, entry.created);
       }
       for (const row of group.rows) {
         if (row.kind === "order") {
@@ -375,7 +376,7 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
         }
         if (row.kind === "value") {
           const def = defKindIn(entry, model, row.change.path);
-          valueChanges(row.change.path, row.change.before, row.change.after, def, partIndex, changes);
+          valueChanges(row.change.path, row.change.before, row.change.after, def, partIndex, changes, entry.created);
           continue;
         }
         const item = row.item;
@@ -384,7 +385,7 @@ export function listEntryChanges(entry: EntryLike, model?: FormModel): EntryChan
         } else {
           for (const fieldChange of item.fields) {
             const path = `${item.path}.${fieldChange.path}`;
-            valueChanges(path, fieldChange.before, fieldChange.after, defKindIn(entry, model, path), partIndex, changes);
+            valueChanges(path, fieldChange.before, fieldChange.after, defKindIn(entry, model, path), partIndex, changes, entry.created);
           }
         }
       }

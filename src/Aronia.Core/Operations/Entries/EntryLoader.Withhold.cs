@@ -88,7 +88,11 @@ internal static partial class EntryLoader
             ChangesetDiff diff => diff with
             {
                 Entries = [.. diff.Entries.Select(e => Hidden(e.Type) is { } hidden
-                    ? e with { Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes), Conflicts = WithholdMarkers(hidden, p.Conflicts) })] }
+                    ? e with
+                    {
+                        Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes), Conflicts = WithholdMarkers(hidden, p.Conflicts) })],
+                        Since = e.Since is { } since ? since with { Parts = [.. since.Parts.Select(p => p with { Changes = WithholdChanges(hidden, p.Changes) })] } : null,
+                    }
                     : e)],
             },
             ChangesetValidation validation => validation with

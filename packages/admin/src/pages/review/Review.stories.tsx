@@ -28,6 +28,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** Sent back before by the person looking: only what changed since shows, from what they read. */
+export const OnlyWhatChangedSince: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { since: "mine" }) } };
+
+/** The same on a phone: what is left out is said first. */
+export const OnlyWhatChangedSinceOnPhone: Story = { ...OnlyWhatChangedSince, globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** The same with everything: what is new since is marked. */
+export const EverythingSinceMarked: Story = { args: { search: { show: "all", view: "both" } }, parameters: { fakeHost: compareHost(changesets.newsletter, { since: "mine" }) } };
+
+/** A new entry as text: its values as they are, with nothing marked as added. */
+export const NewEntryAsText: Story = { args: { search: { entry: ids.springHours, view: "text" } } };
+
 /** Side by side: the page as it is and as it will be. */
 export const SideBySide: Story = { args: { search: { view: "pages" } } };
 

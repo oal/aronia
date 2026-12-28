@@ -41,6 +41,8 @@ export interface ReviewActionsProps {
   previewable: readonly string[] | null;
   /** The names of the entries this person hasn't ticked. */
   unticked: readonly string[];
+  /** Those without a tick that this person read in their earlier review, as they were then; null where they did none. */
+  unchanged: Unchanged | null;
   dialog: ReviewDialog;
   onDialog: (dialog: ReviewDialog) => void;
   removing: Held | null;
@@ -63,7 +65,7 @@ interface Item extends BarMenuItem {
   act: () => void;
 }
 
-export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
+export function ReviewActions({ view, lead, offers, canApprove, canReject, decision, busy, previewable, unticked, unchanged, dialog, onDialog, removing, onRemoving, takingOut, onTakingOut, onFix, onEdit, narrow, pages }: ReviewActionsProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -178,7 +180,7 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
           {main.label}
         </Button>
       ) : null}
-      <DecisionDialog kind={dialog === "approve" || dialog === "reject" ? dialog : null} title={changesetTitle(view, i18n)} decision={decision} busy={busy} unticked={unticked} onClose={close} />
+      <DecisionDialog kind={dialog === "approve" || dialog === "reject" ? dialog : null} title={changesetTitle(view, i18n)} decision={decision} busy={busy} unticked={unticked} unchanged={unchanged} onClose={close} />
       <PublishChangesetDialog changeset={view.id} isOpen={dialog === "publish"} onOpenChange={(open) => onDialog(open ? "publish" : null)} onPublished={(result) => {
         decision.setLive(result.entries.flatMap((e) => e.routes.map((r) => ({ entry: e.entry, ...r }))));
         said(t("manage.published"), result.changeset.contentHash);
@@ -202,11 +204,33 @@ export function ReviewActions({ view, lead, offers, canApprove, canReject, decis
   );
 }
 
-/** How many entries without a tick the Approve dialog names. */
+/** How many entries without a tick the Approve dialog names of each kind. */
 const NAMED = 5;
 
+/** The entries without a tick that are as they were when this person last decided, and what they decided. */
+export interface Unchanged {
+  kind: string;
+  names: readonly string[];
+}
+
+function Unticked({ names, lead, testId }: { names: readonly string[]; lead: string; testId: string }) {
+  const { t } = useI18n();
+  if (names.length === 0) return null;
+  return (
+    <div className="review-unticked" data-testid={testId}>
+      <p>{lead}</p>
+      <ul>
+        {names.slice(0, NAMED).map((name, i) => (
+          <li key={i}>{name}</li>
+        ))}
+        {names.length > NAMED ? <li>{t("review.untickedMore", { count: names.length - NAMED })}</li> : null}
+      </ul>
+    </div>
+  );
+}
+
 /** Approve, with a comment if the person likes, or Send back with one that says what needs to change. */
-export function DecisionDialog({ kind, title, decision, busy, unticked, onClose }: { kind: "approve" | "reject" | null; title: string; decision: Decision; busy: boolean; unticked: readonly string[]; onClose: () => void }) {
+export function DecisionDialog({ kind, title, decision, busy, unticked, unchanged = null, onClose }: { kind: "approve" | "reject" | null; title: string; decision: Decision; busy: boolean; unticked: readonly string[]; unchanged?: Unchanged | null; onClose: () => void }) {
   const { t } = useI18n();
   const form = (submit: () => void, heading: string, body: ReactNode, confirm: ReactNode) => (
     <form
@@ -244,17 +268,8 @@ export function DecisionDialog({ kind, title, decision, busy, unticked, onClose 
                   ) : (
                     <p>{t("compare.approveText")}</p>
                   )}
-                  {unticked.length > 0 ? (
-                    <div className="review-unticked" data-testid="approve-unticked">
-                      <p>{t("review.unticked", { count: unticked.length })}</p>
-                      <ul>
-                        {unticked.slice(0, NAMED).map((name, i) => (
-                          <li key={i}>{name}</li>
-                        ))}
-                        {unticked.length > NAMED ? <li>{t("review.untickedMore", { count: unticked.length - NAMED })}</li> : null}
-                      </ul>
-                    </div>
-                  ) : null}
+                  <Unticked names={unticked} lead={t("review.unticked", { count: unticked.length })} testId="approve-unticked" />
+                  {unchanged ? <Unticked names={unchanged.names} lead={t(unchanged.kind === "approved" ? "review.unchanged.approved" : "review.unchanged.rejected", { count: unchanged.names.length })} testId="approve-unchanged" /> : null}
                   <TextAreaField label={t("review.comment")} value={decision.comment} onChange={decision.setComment} maxLength={2000} rows={3} />
                 </>,
                 <Button type="submit" variant="primary" icon="check" isDisabled={busy || decision.changedSince || decision.reviewedHash === null} data-testid="compare-approve-submit">

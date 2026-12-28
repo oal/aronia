@@ -191,6 +191,9 @@
 #      names what is missing; approval asked for, sent back on a phone, found in Today, asked for again; published with a link
 #      to the page on the site; a page scheduled, and the next edit saved in the shared draft. Screenshots in
 #      artifacts/admin-shots/week/. E2E_ONLY=week.
+#  31. A second review (scripts/admin-shots.mjs reviewAgainFlow): an article made in a changeset on its page, with nothing before;
+#      the changeset sent back, one sentence changed, and that sentence alone in the next review, then everything with it
+#      marked. Screenshots in artifacts/admin-shots/review-again/. E2E_ONLY=review-again.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

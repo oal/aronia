@@ -452,7 +452,13 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
     if (rest === "/references") return ok({ items: [], next: null });
     if (rest === "/events") return ok({ items: [], next: null });
     if (rest === "/versions" && call.method === "GET") {
-      return ok({ items: entry.versions.filter((v) => entry.localized ? v["locale"] === locale : true).map(versionItem), next: null });
+      const versions = entry.versions.filter((v) => entry.localized ? v["locale"] === locale : true);
+      // A version here holds the whole entry, so each is one part. The ones before it are after it in the list.
+      const whole = (v: Row, at: number): Json => {
+        const before = versions.slice(at + 1).find((o) => o["kind"] === "published" || o["changeset"] === v["changeset"]);
+        return [{ id: v["id"] ?? null, number: v["number"] ?? 1, locale: v["locale"] ?? null, current: v["current"] === true, made: true, first: before === undefined, changedFields: before === undefined ? [] : fieldChanges(before["fields"] as Fields, v["fields"] as Fields).map((c) => c.path) }];
+      };
+      return ok({ items: versions.map((v, at) => ({ ...versionItem(v), whole: whole(v, at) })), next: null });
     }
     const versionRestore = new RegExp(`^/versions/([^/]+)/restore$`).exec(rest);
     if (versionRestore) {

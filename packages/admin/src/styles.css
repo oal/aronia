@@ -4679,6 +4679,34 @@ a.tab:focus-visible {
   color: var(--text-2);
   font-size: var(--text-sm);
 }
+.history-shared {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+/* The parts of a version to bring back: what each changes under its name. */
+.bring-back,
+.bring-back-part {
+  display: grid;
+  gap: var(--space-2);
+}
+.bring-back p {
+  margin: 0;
+}
+.bring-back-part {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.bring-back-about {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: 28px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.bring-back-others {
+  color: var(--text);
+}
 .discard-parts {
   display: grid;
   gap: var(--space-2);
@@ -6666,7 +6694,34 @@ img.ProseMirror-separator {
 .review-notices .notice {
   margin: 0;
 }
-.review-older,
+.review-since {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.review-since p {
+  margin: 0;
+}
+.review-since-choice {
+  flex-wrap: wrap;
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .review-since-choice .review-side-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.badge-since {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+:is(.review-text, .review-wording) [data-change-since]:not([data-change-current]) {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .review-unread {
   display: grid;
   justify-items: start;
@@ -6680,6 +6735,12 @@ img.ProseMirror-separator {
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-sm);
+}
+.review-older {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-2);
 }
 .review-older .icon {
   flex: none;

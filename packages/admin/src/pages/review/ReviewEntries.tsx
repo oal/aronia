@@ -13,12 +13,15 @@ import type { EntryDiff } from "../changeset/decision.js";
 import { structuralChanges } from "../changeset/EntryChanges.js";
 import type { ReviewRow } from "./entries.js";
 import type { ReviewPage } from "./pages.js";
+import type { SinceReview } from "./since.js";
 
 /** What a tick means: Reviewed (an open changeset) or Checked (a published one). */
 export type TickWording = "reviewed" | "looked";
 
 export interface ReviewEntriesProps {
   rows: readonly ReviewRow[];
+  /** The earlier review: an entry with something new since says so. */
+  since: SinceReview | null;
   selected: string | null;
   onSelect: (entry: string) => void;
   ticked: ReadonlySet<string>;
@@ -30,7 +33,7 @@ export interface ReviewEntriesProps {
   children: ReactNode;
 }
 
-export function ReviewEntries({ rows, selected, onSelect, ticked, wording, onTick, summary, children }: ReviewEntriesProps) {
+export function ReviewEntries({ rows, since, selected, onSelect, ticked, wording, onTick, summary, children }: ReviewEntriesProps) {
   const { t } = useI18n();
   const titles = new Map<string, number>();
   for (const row of rows) titles.set(row.name, (titles.get(row.name) ?? 0) + 1);
@@ -39,6 +42,8 @@ export function ReviewEntries({ rows, selected, onSelect, ticked, wording, onTic
       {rows.map((row) => {
         const isSelected = row.id === selected;
         const line = isSelected ? null : summary(row);
+        // Where only what changed shows, every entry has.
+        const mark = since === null || !since.changed.has(row.id) || row.diff === null ? null : !row.diff.since?.read ? t("since.badge.unread") : since.show === "all" ? t("since.badge") : null;
         return (
           <li key={row.id} className="review-entry" data-selected={isSelected ? "true" : undefined} data-entry={row.id} data-testid="compare-entry">
             <div className="review-entry-row">
@@ -50,8 +55,9 @@ export function ReviewEntries({ rows, selected, onSelect, ticked, wording, onTic
                   {row.name}
                   <span className={(titles.get(row.name) ?? 0) > 1 ? "review-entry-type" : "visually-hidden"}> {row.typeName}</span>
                 </span>
-                {row.badges.length > 0 ? (
+                {row.badges.length > 0 || mark !== null ? (
                   <span className="review-entry-badges">
+                    {mark !== null ? <Badge tone="accent">{mark}</Badge> : null}
                     {row.badges.map((badge) => (
                       <Badge key={badge.label} tone={badge.tone}>
                         {badge.label}
@@ -105,7 +111,7 @@ function groupsOf(diff: EntryDiff, changes: readonly EntryChange[], model: FormM
 }
 
 /** The selected entry's changes, each to go to; the one the person is on is filled. */
-export function ReviewChanges({ diff, changes, current, model, onGo }: { diff: EntryDiff; changes: readonly EntryChange[]; current: string | null; model: FormModel; onGo: (key: string) => void }) {
+export function ReviewChanges({ diff, changes, current, model, onGo, since }: { diff: EntryDiff; changes: readonly EntryChange[]; current: string | null; model: FormModel; onGo: (key: string) => void; /** The changes new since the earlier review; null where that isn't asked. */ since: ReadonlySet<string> | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   if (changes.length === 0) return <p className="review-note">{t("review.noFieldChanges")}</p>;
@@ -115,6 +121,7 @@ export function ReviewChanges({ diff, changes, current, model, onGo }: { diff: E
         <li key={group.id}>
           <button type="button" className="review-change" aria-current={current !== null && group.keys.includes(current) ? "true" : undefined} onClick={() => onGo(group.keys[0]!)} data-testid="review-change">
             <span className="review-change-name">{group.label}</span>
+            {since !== null && group.keys.some((k) => since.has(k)) ? <Badge tone="accent">{t("since.mark")}</Badge> : null}
             {group.keys.length > 1 ? <span className="review-change-count">{t("review.changeCount", { count: group.keys.length })}</span> : null}
           </button>
         </li>

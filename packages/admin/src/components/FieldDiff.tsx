@@ -173,12 +173,30 @@ function sharedRef(item: JsonObject): string | null {
 export const DiffReads = createContext<{ changeset: string | null; locale: string | null }>({ changeset: null, locale: null });
 
 /** The change a rendered part is in and the current change being reviewed (the review marks and scrolls to it). */
-export const DiffChanges = createContext<{ part: number; current: string | null } | null>(null);
+export const DiffChanges = createContext<DiffPlace | null>(null);
 
-type ChangeAttrs = { "data-change-key"?: string; "data-change-current"?: "true" };
-function changeAttrs(key: string | undefined, current: string | null | undefined): ChangeAttrs {
+export interface DiffPlace {
+  part: number;
+  current: string | null;
+  /** The entry is new: its values show as they are, since nothing in it is marked against another version. */
+  created?: boolean;
+  /** The changes new since an earlier review, which are marked. */
+  since?: ReadonlySet<string>;
+}
+
+type ChangeAttrs = { "data-change-key"?: string; "data-change-current"?: "true"; "data-change-since"?: "true" };
+function changeAttrs(key: string | undefined, ctx: DiffPlace | null): ChangeAttrs {
   if (key === undefined) return {};
-  return { "data-change-key": key, ...(current === key ? { "data-change-current": "true" as const } : {}) };
+  return { "data-change-key": key, ...(ctx?.current === key ? { "data-change-current": "true" as const } : {}), ...(ctx?.since?.has(key) ? { "data-change-since": "true" as const } : {}) };
+}
+
+/** Beside a field's or a component's name: something in it is new since the earlier review. */
+function SinceMark({ path }: { path: string }) {
+  const { t } = useI18n();
+  const ctx = useContext(DiffChanges);
+  const key = `p${ctx?.part}:${path}`;
+  if (!ctx?.since || ![...ctx.since].some((k) => k === key || (k.startsWith(key) && /^[:.[#]/.test(k.slice(key.length))))) return null;
+  return <span className="badge badge-since">{t("since.mark")}</span>;
 }
 
 /** A blob value's file, as a thumbnail reads it. */
@@ -1013,7 +1031,7 @@ export function RichTextDiff({ before, after, titles, model, changePath }: { bef
   const ctx = useContext(DiffChanges);
   const rows = useMemo(() => diffRichText(before, after), [before, after]);
   const keyOf = (i: number, tableRow?: number) => (ctx === null ? undefined : richTextChangeKey(ctx.part, changePath ?? "", i, tableRow));
-  const attrs = (i: number, tableRow?: number) => changeAttrs(keyOf(i, tableRow), ctx?.current);
+  const attrs = (i: number, tableRow?: number) => changeAttrs(keyOf(i, tableRow), ctx);
   if (rows.length === 0) return <p className="muted">{t("diff.empty")}</p>;
   return (
     <div className="rich-diff rich-text">
@@ -1089,12 +1107,23 @@ function ValueDiff({ path, changePath, label, def, scope, before, after, model, 
   const components = def?.kind === "components" || (def === null && [before, after].every((v) => v === null || (Array.isArray(v) && v.every(isComponentItem))) && [before, after].some((v) => Array.isArray(v) && v.length > 0));
   const inner = (value: JsonValue) => scopeInside(def, value, scope);
   const keyPath = changePath ?? path;
-  const attrs = richText || ctx === null ? {} : changeAttrs(`p${ctx.part}:${keyPath}`, ctx.current);
+  const attrs = richText || ctx === null ? {} : changeAttrs(`p${ctx.part}:${keyPath}`, ctx);
+  if (ctx?.created && before === null) {
+    return (
+      <div className="field-diff" data-field={path} data-kind="new" {...changeAttrs(`p${ctx.part}:${keyPath}`, ctx)}>
+        <h4 className="field-name">
+          {label} <SinceMark path={keyPath} />
+        </h4>
+        <ValueView value={after} def={def} scope={inner(after)} model={model} titles={titles} />
+      </div>
+    );
+  }
   return (
     <ReferenceChanges values={[before, after]} titles={titles}>
       <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")} {...attrs}>
         <h4 className="field-name">
           {label} {unchanged ? <span className="muted">{t("diff.unchangedField")}</span> : null}
+          <SinceMark path={keyPath} />
         </h4>
         {richText ? (
           <RichTextDiff before={before} after={after} titles={titles} model={model} changePath={keyPath} />
@@ -1150,13 +1179,14 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
     ) : (
       <JsonView value={v} />
     );
-  const wholeAttrs = item.status === "changed" || ctx === null ? {} : changeAttrs(`p${ctx.part}:${item.path}`, ctx.current);
+  const wholeAttrs = item.status === "changed" || ctx === null ? {} : changeAttrs(`p${ctx.part}:${item.path}`, ctx);
   return (
     <li className={`component-row component-${status}`} data-item={item.path} {...wholeAttrs}>
       <p title={t("diff.key", { key: item.key })}>
-        <span className={`badge badge-${status}`}>{t(ITEM_STATUS[item.status])}</span> <strong>{typeName}</strong>
+        {ctx?.created && item.status === "added" ? null : <span className={`badge badge-${status}`}>{t(ITEM_STATUS[item.status])}</span>} <strong>{typeName}</strong>
         {summary ? <span className="component-summary"> {summary}</span> : null}
         {list.inner.length > 0 ? <span className="muted"> {t("diff.in", { list: list.inner })}</span> : null}
+        {item.status === "changed" ? null : <SinceMark path={item.path} />}
       </p>
       {item.status === "replaced" ? (
         <div className="sides">
@@ -1223,7 +1253,7 @@ function OrderDiff({ order, type, model, types, values }: { order: OrderChange; 
     </div>
   );
   return (
-    <li className="component-row component-moved" data-order={order.list} {...(ctx === null ? {} : changeAttrs(`p${ctx.part}:${order.list}#order`, ctx.current))}>
+    <li className="component-row component-moved" data-order={order.list} {...(ctx === null ? {} : changeAttrs(`p${ctx.part}:${order.list}#order`, ctx))}>
       <p>
         {moved ? <span className="badge badge-moved">{t("diff.reordered")}</span> : <span className="badge badge-added">{t("diff.insertedInPlace")}</span>}
         {list.inner.length > 0 ? <span className="muted"> {list.inner}</span> : null}
