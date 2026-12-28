@@ -20,6 +20,7 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
 
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _pending = new();
+    private readonly List<string> _connectionWarnings = [.. connection.Output.Warnings.Select(CliOutput.WarningText).Distinct(StringComparer.Ordinal)];
     private readonly object _pendingGate = new();
     private bool _inputEnded;
 
@@ -341,10 +342,15 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
             await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
             var meta = await connection.MetaAsync(cancellationToken).ConfigureAwait(false);
             instructions = McpTools.Instructions(meta, connection.Name);
-            var warnings = connection.Output.Warnings.Select(CliOutput.WarningText).Distinct(StringComparer.Ordinal).ToList();
+            var warnings = new List<string>();
+            if (Connection.VersionWarning(meta.Version) is { } versionWarning)
+            {
+                warnings.Add(versionWarning);
+            }
+            warnings.AddRange(_connectionWarnings);
             if (warnings.Count > 0)
             {
-                instructions += "\n\n" + string.Join("\n", warnings.Select(warning => "warning: " + warning));
+                instructions += "\n\n" + string.Join("\n", warnings.Distinct(StringComparer.Ordinal).Select(warning => "warning: " + warning));
             }
         }
         catch (CliProblemException e)

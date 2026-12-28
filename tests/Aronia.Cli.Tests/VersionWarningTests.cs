@@ -12,6 +12,8 @@ public sealed class VersionWarningTests : IDisposable
     private readonly Dictionary<string, string> _env = new(StringComparer.Ordinal);
     private string _serverVersion = CliOutput.Version;
     private bool _metaUnreachable;
+    private TimeSpan _metaDelay = TimeSpan.Zero;
+    private readonly List<string> _requestPaths = [];
     private string? _processPath = "/usr/local/bin/aronia";
 
     public VersionWarningTests()
@@ -278,6 +280,65 @@ public sealed class VersionWarningTests : IDisposable
         Assert.DoesNotContain("warning:", error.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Codegen_without_a_token_only_reads_the_schema_and_meta_and_writes_no_credentials()
+    {
+        _env.Remove("ARONIA_TOKEN");
+        _serverVersion = "999.999.999";
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(target));
+        Assert.Contains("warning: " + Connection.VersionWarning("999.999.999")!, error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(
+            ["GET /api/authoring/v1/meta", "GET /api/query/v1/schema"],
+            _requestPaths.Order(StringComparer.Ordinal));
+        Assert.False(File.Exists(Path.Combine(_dir, "config", "credentials.json")));
+    }
+
+    [Fact]
+    public async Task Codegen_from_a_host_that_needs_no_token_still_warns_when_the_versions_differ()
+    {
+        _env.Remove("ARONIA_TOKEN");
+        _serverVersion = "0.0.0-0";
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        Assert.Contains("warning: " + Connection.VersionWarning("0.0.0-0")!, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Codegen_watch_from_a_host_makes_no_request()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--watch", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("conflictingOptions", output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_requestPaths);
+        Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task Codegen_from_a_host_does_not_wait_long_for_a_slow_meta_answer()
+    {
+        _serverVersion = "999.999.999";
+        _metaDelay = TimeSpan.FromSeconds(30);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var target = Path.Combine(_dir, "aronia.gen.ts");
+        var exit = await AroniaCli.RunAsync(["codegen", "--from", "http://localhost:5999", "-o", target], Context(output, error), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(target));
+        Assert.Empty(error.ToString());
+    }
+
     private Task<JsonNode> DoctorVersionFindingAsync() => DoctorFindingAsync("version");
 
     // A manifest doctor can load but not generate types from has two findings: read, then not supported.
@@ -307,20 +368,28 @@ public sealed class VersionWarningTests : IDisposable
 
     private sealed class Handler(VersionWarningTests owner) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            lock (owner._requestPaths)
+            {
+                owner._requestPaths.Add($"{request.Method.Method} {path}");
+            }
             if (path == "/api/query/v1/health")
             {
-                return Task.FromResult(Json(new JsonObject { ["status"] = "healthy" }));
+                return Json(new JsonObject { ["status"] = "healthy" });
             }
             if (path == "/api/authoring/v1/meta")
             {
+                if (owner._metaDelay > TimeSpan.Zero)
+                {
+                    await Task.Delay(owner._metaDelay, cancellationToken).ConfigureAwait(false);
+                }
                 if (owner._metaUnreachable)
                 {
                     throw new HttpRequestException("The host didn't answer.");
                 }
-                return Task.FromResult(Json(new JsonObject
+                return Json(new JsonObject
                 {
                     ["version"] = owner._serverVersion,
                     ["environment"] = "development",
@@ -330,17 +399,17 @@ public sealed class VersionWarningTests : IDisposable
                     ["permissions"] = new JsonArray(),
                     ["scopes"] = new JsonArray(),
                     ["features"] = new JsonArray(),
-                }));
+                });
             }
             if (path == "/api/authoring/v1/operations")
             {
-                return Task.FromResult(Json(new JsonObject { ["items"] = new JsonArray() }));
+                return Json(new JsonObject { ["items"] = new JsonArray() });
             }
             if (path == "/api/query/v1/schema")
             {
-                return Task.FromResult(Json((JsonNode)JsonNode.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")))!));
+                return Json((JsonNode)JsonNode.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")))!);
             }
-            return Task.FromResult(Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound));
+            return Json(new JsonObject { ["code"] = "not_found", ["reason"] = "missing", ["detail"] = "Not here." }, HttpStatusCode.NotFound);
         }
 
         private static HttpResponseMessage Json(JsonNode body, HttpStatusCode status = HttpStatusCode.OK) =>

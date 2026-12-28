@@ -364,14 +364,6 @@ internal sealed class Connection : IDisposable
         }
     }
 
-    /// <summary>The version the host reports (<c>GET /meta</c>), or null when its answer doesn't say.</summary>
-    public async Task<string?> HostVersionAsync(CancellationToken cancellationToken)
-    {
-        await SignInAsync(cancellationToken).ConfigureAwait(false);
-        var response = await Client.SendAsync(HttpMethod.Get, HostClient.AuthoringBase + "meta", null, null, cancellationToken).ConfigureAwait(false);
-        return response.Json is JsonObject meta && meta["version"] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null;
-    }
-
     /// <summary>A warning when the server's semantic version differs from the CLI's, build metadata aside (the catalog is read live, so calls still bind).</summary>
     public static string? VersionWarning(string serverVersion) =>
         VersionComparison.Compare(serverVersion, CliOutput.Version) switch

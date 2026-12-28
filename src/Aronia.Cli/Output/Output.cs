@@ -149,13 +149,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
         }
     }
 
-    private void WriteTextWarnings()
-    {
-        foreach (var warning in Warnings)
-        {
-            PrintWarning(warning);
-        }
-    }
+    private void WriteTextWarnings() => PrintNewWarnings();
 
     /// <summary>Prints the warnings no earlier call printed (a long-running command's log).</summary>
     public void PrintNewWarnings()

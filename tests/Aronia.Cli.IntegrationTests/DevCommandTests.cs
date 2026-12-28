@@ -213,6 +213,42 @@ public sealed class DevCommandTests
     }
 
     [Fact]
+    public async Task Dev_prints_a_plan_warning_once_when_codegen_reports_on_the_same_log()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var plan = Path.Combine(cli.Home, "warning-plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c8e
+            steps:
+              - create: landingPage
+                key: page
+                site: main
+                fields:
+                  slug: warning-page
+                  heading: Warning page
+                  body: { $html: "<p>ok <span>inside</span></p>" }
+            """);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = cli.CreateContext(stdout, stderr);
+        var log = CliOutput.Log(context);
+        Assert.True(await DevCommand.SeedAsync(context, log, "http://localhost", AroniaTestHost.DevelopmentToken, plan,
+            noSeed: false, TestContext.Current.CancellationToken));
+        Assert.Contains("element span", stderr.ToString(), StringComparison.Ordinal);
+
+        var target = Path.Combine(cli.Home, "aronia.gen.ts");
+        var manifest = Repo.PathOf("samples", "Example.Model", "aronia.schema.json");
+        var exit = await Codegen.CodegenCommand.RunAsync(context, log,
+            new Codegen.CodegenCommand.CodegenOptions(manifest, null, target, Watch: false, Check: false), TestContext.Current.CancellationToken);
+        Assert.Equal(ExitCodes.Ok, exit);
+        Assert.Equal(1, stderr.ToString().Split("element span", StringSplitOptions.None).Length - 1);
+        Assert.Equal("", stdout.ToString());
+    }
+
+    [Fact]
     public async Task Dev_rewrites_a_stale_unedited_skill_and_only_warns_about_an_edited_one()
     {
         await using var host = await SampleHost.StartAsync();

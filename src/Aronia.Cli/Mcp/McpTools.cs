@@ -161,9 +161,6 @@ internal sealed class McpTools
     public async Task<JsonObject> CallAsync(string name, JsonNode? arguments, CancellationToken cancellationToken)
     {
         var tool = _tools.FirstOrDefault(t => t.Name == name) ?? throw new McpToolNotFoundException($"There is no tool '{name}'.");
-        var warnings = _server.Connection.Output.Warnings;
-        var before = warnings.Count;
-        JsonObject Finish(JsonObject structured, bool isError) => Result(WithWarnings(structured, warnings.Skip(before).ToList()), isError);
         try
         {
             var args = CheckArguments(arguments);
@@ -175,7 +172,7 @@ internal sealed class McpTools
                 result["approval"] = await AskForApprovalAsync(url,
                     $"\"{Commands.Render.ChangesetName(result)}\" is ready for review. A person approves it on its approval page (with their passkey); the assistant can't.", cancellationToken).ConfigureAwait(false);
             }
-            return Finish(result, isError: false);
+            return Result(result, isError: false);
         }
         catch (CliProblemException e)
         {
@@ -190,35 +187,12 @@ internal sealed class McpTools
                 error["approvalUrl"] = url;
                 error["approval"] = await AskForApprovalAsync(url, $"{p.Message} A person approves it on its approval page; then publish it again.", cancellationToken).ConfigureAwait(false);
             }
-            return Finish(new JsonObject { ["error"] = error }, isError: true);
+            return Result(new JsonObject { ["error"] = error }, isError: true);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            return Finish(new JsonObject { ["error"] = new JsonObject { ["code"] = "internal", ["reason"] = "unexpected", ["message"] = e.Message } }, isError: true);
+            return Result(new JsonObject { ["error"] = new JsonObject { ["code"] = "internal", ["reason"] = "unexpected", ["message"] = e.Message } }, isError: true);
         }
-    }
-
-    /// <summary>Adds a tool call's CLI warnings to its answer's warnings, as the CLI's JSON envelope carries them.</summary>
-    private static JsonObject WithWarnings(JsonObject structured, IReadOnlyList<JsonNode> added)
-    {
-        if (added.Count == 0)
-        {
-            return structured;
-        }
-        if (structured["warnings"] is not JsonArray warnings)
-        {
-            warnings = [];
-            structured["warnings"] = warnings;
-        }
-        foreach (var warning in added)
-        {
-            var text = warning.ToJsonString();
-            if (!warnings.Any(existing => existing?.ToJsonString() == text))
-            {
-                warnings.Add(warning.DeepClone());
-            }
-        }
-        return structured;
     }
 
     private static JsonObject CheckArguments(JsonNode? arguments)

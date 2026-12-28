@@ -136,10 +136,6 @@ internal static class CodegenCommand
         }
         var target = options.Out is not null ? context.ResolvePath(options.Out) : config?.CodegenOutput ?? context.ResolvePath(DefaultOutput);
         var source = ChooseSource(context, output, config, options);
-        if (source is HostSource)
-        {
-            await WarnHostVersionAsync(context, output, options.From!, cancellationToken).ConfigureAwait(false);
-        }
 
         if (options.Watch)
         {
@@ -162,34 +158,6 @@ internal static class CodegenCommand
         }
         Report(output, result, options.Check);
         return ExitCodes.Ok;
-    }
-
-    /// <summary>Warns on stderr when the host's version differs from the CLI's; a host that doesn't answer its version leaves codegen working.</summary>
-    private static async Task WarnHostVersionAsync(CliContext context, CliOutput output, string from, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var connection = Host.Connection.Open(context, output, from);
-            var version = await connection.HostVersionAsync(cancellationToken).ConfigureAwait(false);
-            if (Host.Connection.VersionWarning(version ?? "") is { } warning)
-            {
-                context.Say("warning: " + warning);
-            }
-        }
-        catch (CliProblemException)
-        {
-            // Not signed in, or the host doesn't answer /meta: codegen still reads the schema.
-        }
-        catch (HttpRequestException)
-        {
-        }
-        catch (System.Text.Json.JsonException)
-        {
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // The question timed out: codegen still reads the schema.
-        }
     }
 
     private static Source ChooseSource(CliContext context, CliOutput output, ProjectConfig? config, CodegenOptions options)

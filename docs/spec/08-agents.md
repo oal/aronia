@@ -118,7 +118,7 @@ Aronia enforces every rule in the domain core.
   `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose version differs from the CLI's gets a warning
   that says which is older (a semantic version comparison, build metadata ignored; an unreadable version gets no warning and never
   fails the command; operations still bind, from the server's catalog, cached per host and catalog hash). `aronia codegen --from`
-  asks for the host's version and warns on stderr; a host that doesn't answer that doesn't fail it.
+  asks for the host's version beside the schema request and warns on stderr; a missing answer doesn't fail it.
   One sign-in runs at a time (the stdio MCP handles requests concurrently), so one agent token is minted, and it is
   minted with a client of its own: the person's token never goes out on the agent's requests. The config folder is
   created readable by the user only (mode 0700).
@@ -1310,7 +1310,7 @@ approval page through URL elicitation when its host declares `elicitation.url`, 
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
 alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
 rules below plus the actor, the environment and what its token may do. Connection warnings come once in the
-`initialize` instructions; tool-call warnings come in the result's `warnings`.
+`initialize` instructions, the version warning first.
 
 To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see `src/Aronia.Cli/AGENTS.md`): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
