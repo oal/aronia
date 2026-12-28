@@ -788,6 +788,7 @@ export const en = {
   "editor.asset.uploaded": "{name} uploaded.",
   "picture.text.own": "What is written in “{field}” comes first here.",
   "picture.text.places": "The picture is used in {count} places, and this description goes with it to all of them.",
+  "picture.text.many": "The picture is used in more than {count} places, and this description goes with it to all of them.",
   "picture.text.everywhere": "The description goes with the picture wherever it is used.",
   "picture.text": "Describe the picture for people who can't see it",
   "editor.asset.noPreview": "No preview",

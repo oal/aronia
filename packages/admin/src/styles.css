@@ -10616,13 +10616,10 @@ table.list tbody tr:hover th {
 
 /* A file or an asset in a diff: a small thumbnail beside what it is (name, size). */
 .diff-file,
-/* In a narrow panel the words go under the picture, not into what is left beside it. */
-.diff-asset,
-.diff-file {
-  flex-wrap: wrap;
-}
 .diff-asset {
   display: flex;
+  /* In a narrow panel the words go under the picture, not into what is left beside it. */
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;

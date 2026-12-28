@@ -21,9 +21,9 @@ function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "n
           which === "other" ? (
             <OtherEntryNote region={{ entry: sharedAuthorId, locale: "en", path: "name" }} changeset={null} onEdit={() => undefined} onClose={() => undefined} />
           ) : which === "offline" ? (
-            <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={Object.assign(session, { state: "unsaved", offline: true })} model={model} type={type} />
+            <StripNotices lease={{ status: "mine", holder: null }} onTakeOver={() => undefined} session={session} saving={{ offline: true }} model={model} type={type} />
           ) : which === "held" ? (
-            <StripNotices lease={held} onTakeOver={() => undefined} session={session} model={model} type={type} />
+            <StripNotices lease={held} onTakeOver={() => undefined} session={session} saving={{ offline: false }} model={model} type={type} />
           ) : (
             <FormNotices reads={which === "noPreview" ? null : which} noPreviewOn={which === "noPreview" ? "main" : null} />
           )

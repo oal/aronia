@@ -20,6 +20,7 @@ import {
   setAt,
   toPatch,
   topOf,
+  type Batch,
   type Change,
   type FieldConflict,
   type Held,
@@ -120,6 +121,8 @@ export interface SessionOptions {
   shape?: Shape;
   /** A problem's index-based pointer (`/fields/sections/0/fields/headline`) as the form's path, read against these values (the draft as the core counted in it: the one it answered, or with the refused batch applied). */
   locate?: (pointer: string, values: JsonObject) => string | null;
+  /** The first write makes the entry's variant in the target's locale where it has none (a picture described in a new language). */
+  addsLocale?: boolean;
   /** Item keys and idempotency keys (tests make them predictable). */
   newKey?: () => string;
 }
@@ -134,7 +137,7 @@ function isConflict(error: unknown): boolean {
 }
 
 /** Failures worth trying again as they are (the connection, the host being unavailable or failing). */
-function isTransient(error: unknown): boolean {
+export function isTransient(error: unknown): boolean {
   if (!isAroniaError(error)) return true;
   return error.status === 0 || error.code === "unavailable" || error.code === "internal" || error.code === "rate_limited";
 }
@@ -177,6 +180,7 @@ export class EditorSession {
   private disposed = false;
   private readonly delay: number;
   private readonly locate: SessionOptions["locate"];
+  private readonly addsLocale: boolean;
   /** Who last changed a conflicting path's field, by path. */
   private readonly changedBy = new Map<string, ActorLike>();
   private place: PlaceEdit | null = null;
@@ -194,6 +198,7 @@ export class EditorSession {
     this.markers = readMarkers(entry.sys.conflicts);
     this.delay = options.delay ?? AUTOSAVE_DELAY_MS;
     this.locate = options.locate;
+    this.addsLocale = options.addsLocale === true;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -622,6 +627,21 @@ export class EditorSession {
     await this.running;
   }
 
+  /** Whether the next write makes the variant. */
+  private get missing(): boolean {
+    return this.addsLocale && this.target.locale !== null && !(this.sys.locales ?? []).includes(this.target.locale);
+  }
+
+  private write(batch: Batch): Promise<AuthoringResult<"entries.update">> {
+    const { entry, locale, changeset } = this.target;
+    const layer = changeset ? { changeset } : { target: "shared" };
+    const { idempotencyKey } = batch;
+    const patch = toPatch(batch.changes);
+    return this.missing && locale !== null
+      ? this.api.call("entries.addLocale", { entry, locale, ...layer, fields: patch.set ?? {} }, { idempotencyKey })
+      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, baseRevision: batch.baseRevision }, { idempotencyKey });
+  }
+
   private async run(): Promise<void> {
     for (let rounds = 0; rounds < 8; rounds++) {
       const batch = this.buffer.retry() ?? this.buffer.take();
@@ -630,17 +650,7 @@ export class EditorSession {
       this.state = "saving";
       this.changed(null);
       try {
-        const result = await this.api.call(
-          "entries.update",
-          {
-            entry: this.target.entry,
-            locale: this.target.locale,
-            ...(this.target.changeset ? { changeset: this.target.changeset } : { target: "shared" }),
-            ...toPatch(batch.changes),
-            baseRevision: batch.baseRevision,
-          },
-          { idempotencyKey: batch.idempotencyKey },
-        );
+        const result = await this.write(batch);
         const answer = fieldsOf(result.entry.fields);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);
@@ -656,7 +666,8 @@ export class EditorSession {
         // More than one batch takes: the ones that follow aren't new rounds.
         if (more) rounds--;
       } catch (error) {
-        if (isConflict(error)) {
+        // (Someone else made the variant first: theirs is read, and written to.)
+        if (isConflict(error) || (this.missing && isAroniaError(error) && error.reason === "variantExists")) {
           if (!(await this.settle())) return;
           continue;
         }

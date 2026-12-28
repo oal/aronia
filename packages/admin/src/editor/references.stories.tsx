@@ -68,6 +68,7 @@ export const PictureWithItsOwnText: Story = {
         {({ model }) => (
           <PictureText
             picture={{ id: ids.home, type: "image", locale: null, fields: { alt: "Apple trees in bloom" }, sys: { title: "Apple trees in bloom", locales: [], site: null } } as unknown as Entry}
+            path="image"
             owner={{ type: "scene" }}
             field={model.types.get("scene")!.fields[0]!}
             readOnly={false}

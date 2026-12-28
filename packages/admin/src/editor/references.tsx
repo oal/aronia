@@ -505,7 +505,7 @@ export function AssetEditor(p: FieldEditorProps) {
               </span>
             ) : null}
           </div>
-          {file.data && ctx.model.types.get(file.data.entry.type)?.assetKind === "image" ? <PictureText key={file.data.entry.id} picture={file.data.entry} owner={p.owner} field={p.field} readOnly={p.readOnly} /> : null}
+          {file.data && ctx.model.types.get(file.data.entry.type)?.assetKind === "image" ? <PictureText key={file.data.entry.id} picture={file.data.entry} path={p.path} owner={p.owner} field={p.field} readOnly={p.readOnly} /> : null}
         </div>
       ) : p.appearance === "place" ? (
         // Write mode's place for a picture: what it is, large, with the ways to fill it under it.

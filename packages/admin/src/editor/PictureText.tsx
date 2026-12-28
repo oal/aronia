@@ -1,21 +1,23 @@
 // A picture's text for people who can't see it, beside the picture where it is used (docs/spec/13-admin.md#field-editors). It
 // is the picture's own `alt`, so it goes everywhere the picture is used, which a line says. A model that gives this use a
-// text of its own has it beside the field, and that one comes first. Written to the picture's entry in the form's layer.
+// text of its own has it beside the field, and that one comes first. The picture's entry has a session of its own in the
+// form's layer (`ctx.saving`), so it is saved, tried again, leased and asked about as the form's own fields are.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { describeProblem } from "../api.js";
-import { mayRun, useAccess, useApp } from "../app.js";
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { releaseLeaseOnExit } from "../api.js";
+import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo } from "../app.js";
+import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { fieldLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
+import { fieldLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { rightsFor, writes } from "../model/rights.js";
-import { useForm } from "./context.js";
-import type { Entry } from "./session.js";
-import { useUnfinished } from "./unfinished.js";
+import { FormContext, useForm } from "./context.js";
+import { FieldProblems } from "./FieldProblems.js";
+import { ConflictBox, RefusedBox } from "./Form.js";
+import { holderName, othersLeases, useLease } from "./lease.js";
+import type { Entry, EditorTarget } from "./session.js";
 
 /** The field of a picture's type that its text is in, as the core gives it to pages (`alt`). */
 const ALT = "alt";
-/** How long a pause in the typing lasts before the text is saved. */
-const SAVE_AFTER_MS = 1000;
 
 /** The text field beside a picture's that is this use's own text for it: `alt`, `altText`, `heroAlt` or `heroAltText`. */
 export function ownTextFor(model: FormModel, owner: FieldOwner, picture: FieldDef): FieldDef | null {
@@ -26,33 +28,52 @@ export function ownTextFor(model: FormModel, owner: FieldOwner, picture: FieldDe
   return found.sort((a, b) => names.indexOf(a.key.toLowerCase()) - names.indexOf(b.key.toLowerCase()))[0] ?? null;
 }
 
-export function PictureText({ picture, owner, field, readOnly }: { picture: Entry; owner: FieldOwner; field: FieldDef; readOnly: boolean }) {
+export function PictureText({ picture, path, owner, field, readOnly }: { picture: Entry; path: string; owner: FieldOwner; field: FieldDef; readOnly: boolean }) {
+  const type = useForm().model.types.get(picture.type);
+  const def = type?.fields.find((f) => f.key === ALT && f.kind === "text");
+  return type && def ? <PictureTextField picture={picture} path={path} owner={owner} field={field} type={type} def={def} readOnly={readOnly} /> : null;
+}
+
+function PictureTextField({ picture, path, owner, field, type, def, readOnly }: { picture: Entry; path: string; owner: FieldOwner; field: FieldDef; type: TypeDef; def: FieldDef; readOnly: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
-  const { api } = useApp();
+  const { api, session: auth } = useApp();
   const access = useAccess().data;
+  const me = useSessionInfo()?.user.id ?? null;
+  const adminClient = useAdminClient();
   const client = useQueryClient();
   const id = useId();
-  const type = ctx.model.types.get(picture.type);
-  const def = type?.fields.find((f) => f.key === ALT && f.kind === "text");
-  const written = typeof picture.fields[ALT] === "string" ? picture.fields[ALT] : "";
-  const [text, setText] = useState(written);
-  const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
-  const [failure, setFailure] = useState<string | null>(null);
-  const saved = useRef(written);
-  const now = useRef(text);
-  now.current = text;
-  const locale = def?.localized ? ctx.locale : null;
-  /** The picture has nothing in this language yet: the first text makes it. */
-  const missing = useRef(false);
-  missing.current ||= locale !== null && !(picture.sys.locales ?? []).includes(locale);
-  // Written elsewhere since: taken where nothing is being typed.
+  const [form] = useState(() => ctx.saving.picture(picture, type, path));
+  const { session } = form;
+  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  // Read again elsewhere: what isn't saved here is kept on it.
+  useEffect(() => session.refreshed(picture), [session, picture]);
+  // Written: what else shows the picture reads it again.
+  const { savedAt } = session;
+  const title = session.sys.title;
+  const { titles } = ctx;
   useEffect(() => {
-    if (now.current === saved.current) setText(written);
-    saved.current = written;
-  }, [written]);
-  useUnfinished(text !== written && text !== saved.current);
+    if (savedAt === null) return;
+    titles.remember(picture.id, { title, type: picture.type, url: null });
+    void client.invalidateQueries({ queryKey: ["asset-file", picture.id] });
+  }, [savedAt, title, titles, client, picture.id, picture.type]);
+
+  // Leased from when somebody goes into the text, as an entry is from when somebody edits it.
+  const [entered, setEntered] = useState(false);
+  const mayWrite = !readOnly && mayRun(access, "entries.update") && writes(rightsFor(access, session.sys.site, picture.type, session.sys.rights));
+  const release = useCallback((target: EditorTarget) => releaseLeaseOnExit(auth, target), [auth]);
+  const own = useLease(api, entered && mayWrite ? session.target : null, release);
+  const holder = own.status === "pending" ? othersLeases(session.sys.leases, session.target, me, adminClient).find((l) => l.locale === session.target.locale) : undefined;
+  const lease = holder ? { status: "other" as const, holder } : own;
+  const locked = !mayWrite || lease.status === "other" || lease.status === "takenOver";
+  useEffect(() => session.setReadOnly(locked), [session, locked]);
+  const enter = () => {
+    if (entered) return;
+    setEntered(true);
+    form.entered = true;
+    void session.reread();
+  };
 
   const uses = useQuery({
     queryKey: ["where-used", picture.id, ctx.changeset, "count"],
@@ -60,90 +81,75 @@ export function PictureText({ picture, owner, field, readOnly }: { picture: Entr
     staleTime: 60_000,
     queryFn: async () => {
       const page = await api.call("entries.whereUsed", { entry: picture.id, limit: 50, ...(ctx.changeset ? { changeset: ctx.changeset } : {}) });
-      return new Set(page.items.map((i) => i.from.id)).size;
+      return { count: new Set(page.items.map((i) => i.from.id)).size, more: page.next !== null };
     },
   });
-
-  const writing = useRef<Promise<void> | null>(null);
-  const save = useCallback(async () => {
-    // One at a time: what is typed during a write goes with the next.
-    while (writing.current) await writing.current;
-    const value = now.current.trim() === "" ? "" : now.current;
-    if (value === saved.current) return;
-    const layer = ctx.changeset ? { changeset: ctx.changeset } : { target: "shared" };
-    const write = async () => {
-      setState("saving");
-      setFailure(null);
-      try {
-        const answer =
-          missing.current && locale !== null
-            ? await api.call("entries.addLocale", { entry: picture.id, locale, fields: { [ALT]: value }, ...layer })
-            : await api.call("entries.update", { entry: picture.id, ...(locale ? { locale } : {}), set: { [ALT]: value === "" ? null : value }, ...layer });
-        missing.current = false;
-        saved.current = value;
-        ctx.titles.remember(picture.id, { title: answer.entry.sys.title ?? (value || null), type: picture.type, url: null });
-        setState("saved");
-        void client.invalidateQueries({ queryKey: ["asset-file", picture.id] });
-      } catch (error) {
-        setState("idle");
-        setFailure(describeProblem(error, i18n).message);
-      }
-    };
-    writing.current = write().finally(() => (writing.current = null));
-    await writing.current;
-  }, [api, client, ctx.changeset, ctx.titles, i18n, locale, picture.id, picture.type]);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef(save);
-  latest.current = save;
-  // Taken away with a text on its way: it is written still.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-      void latest.current();
-    },
-    [],
+  // What the form's own boxes read, from the picture.
+  const inside = useMemo(
+    () => ({ ...ctx, session, readOnly: locked, conflictAt: (at: string) => session.conflictAt(at), heldAt: (at: string) => session.heldAt(at), valueAt: (at: string) => session.valueAt(at) }),
+    [ctx, session, locked],
   );
 
-  if (!type || !def) return null;
-  const locked = readOnly || !mayRun(access, "entries.update") || !writes(rightsFor(access, picture.sys.site, picture.type, picture.sys.rights));
-  const own = ownTextFor(ctx.model, owner, field);
-  const count = uses.data ?? 0;
-  const says = [own ? t("picture.text.own", { field: fieldLabel(ctx.model, owner, own) }) : null, count > 1 ? t("picture.text.places", { count }) : t("picture.text.everywhere")].filter((s): s is string => s !== null).join(" ");
+  const value = session.valueAt(ALT);
+  const text = typeof value === "string" ? value : "";
+  const held = session.heldAt(ALT);
+  const problems = session.placedWarnings.filter((p) => p.path === ALT).map((p) => p.warning);
+  const mine = ownTextFor(ctx.model, owner, field);
+  const { count, more } = uses.data ?? { count: 0, more: false };
+  const says = [
+    mine ? t("picture.text.own", { field: fieldLabel(ctx.model, owner, mine) }) : null,
+    more ? t("picture.text.many", { count }) : count > 1 ? t("picture.text.places", { count }) : t("picture.text.everywhere"),
+  ].filter((s): s is string => s !== null).join(" ");
+  const state = session.state === "unsaved" ? t("editor.save.unsaved") : session.state === "saving" ? t("editor.save.saving") : session.state === "saved" && savedAt !== null ? t("editor.save.saved") : null;
   return (
     <div className="picture-text" data-testid="picture-text">
       <label className="field-sublabel" htmlFor={id}>
         {t("picture.text")}
       </label>
+      {mayWrite && (lease.status === "other" || lease.status === "takenOver") ? (
+        <Notice tone="warning" role="alert" testId="picture-lease" title={t(lease.status === "other" ? "lease.other.title" : "lease.taken.title", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") })}>
+          <div className="buttons">
+            <Button
+              size="sm"
+              variant="primary"
+              onPress={() => {
+                setEntered(true);
+                form.entered = true;
+                void own.takeOver().then(() => session.reread());
+              }}
+            >
+              {t(lease.status === "other" ? "lease.takeOver" : "lease.takeBack")}
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
       <textarea
         id={id}
         className="input textarea"
         rows={2}
         value={text}
         readOnly={locked}
-        aria-describedby={`${id}-says`}
+        aria-invalid={held.length > 0 || problems.length > 0 ? true : undefined}
+        aria-describedby={`${id}-says${problems.length > 0 ? ` ${id}-problems` : ""}${held.length > 0 ? ` ${id}-refused` : ""}`}
         {...(def.constraints.maxLength !== undefined ? { maxLength: def.constraints.maxLength } : {})}
+        onFocus={enter}
         onChange={(e) => {
-          setText(e.target.value);
-          setState("idle");
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => void latest.current(), SAVE_AFTER_MS);
+          const next = e.target.value;
+          session.set(ALT, next === "" && def.nullable ? null : next, next === "" && !def.nullable);
         }}
-        onBlur={() => {
-          clearTimeout(timer.current);
-          void latest.current();
-        }}
+        onBlur={() => void session.flush()}
       />
       <p id={`${id}-says`} className="field-description">
         {says}
       </p>
       <p className="muted picture-text-state" role="status">
-        {state === "saving" ? t("editor.save.saving") : state === "saved" ? t("editor.save.saved") : null}
+        {state}
       </p>
-      {failure ? (
-        <p className="field-local-error" role="alert">
-          {failure}
-        </p>
-      ) : null}
+      <FieldProblems id={problems.length > 0 ? `${id}-problems` : undefined} problems={problems} />
+      <FormContext.Provider value={inside}>
+        {held.length > 0 ? <RefusedBox id={`${id}-refused`} path={ALT} held={held} /> : null}
+        {session.conflictAt(ALT) ? <ConflictBox path={ALT} field={def} /> : null}
+      </FormContext.Provider>
     </div>
   );
 }

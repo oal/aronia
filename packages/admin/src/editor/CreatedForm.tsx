@@ -13,6 +13,7 @@ import { FormSections } from "./Form.js";
 import { UnsavedNotice, useLeaveCheck } from "./leave.js";
 import { useLease } from "./lease.js";
 import type { Picked } from "./Picker.js";
+import { FormSaving } from "./saving.js";
 import { EditorSession, type Entry, type EditorTarget } from "./session.js";
 import { sessionOptions, useFormValue } from "./useFormValue.js";
 
@@ -28,30 +29,25 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
   const model = parent.model;
   const target: EditorTarget = useMemo(() => ({ entry: entry.id, locale: type.localized ? entry.locale : null, changeset: parent.changeset }), [entry, type, parent.changeset]);
   const [session] = useState(() => new EditorSession(api, target, entry, sessionOptions(model, type)));
-  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  const [saving] = useState(() => new FormSaving(api, { session, model, type }));
+  useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   const lease = useLease(api, target, release);
   const readOnly = lease.status === "other" || lease.status === "takenOver";
   const [busy, setBusy] = useState(false);
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
-  useEffect(
-    () => () => {
-      void session.flush().finally(() => session.dispose());
-    },
-    [session],
-  );
-  const leaving = useLeaveCheck(session, target, model, type);
-  const ctx = useFormValue({ session, model, type, target, readOnly, announce: parent.announce });
+  useEffect(() => () => saving.close(), [saving]);
+  const leaving = useLeaveCheck(saving, target);
+  const ctx = useFormValue({ session, saving, model, type, target, readOnly, announce: parent.announce });
   const done = useCallback(async () => {
     setBusy(true);
-    await session.flush();
-    if (session.unsaved) {
+    if (!(await saving.saved())) {
       setBusy(false);
       return;
     }
     onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.url });
-  }, [session, type, entry.id, onDone]);
+  }, [session, saving, type, entry.id, onDone]);
   return (
     <FormContext.Provider value={ctx}>
       <div className="create-form" data-testid="create-form">
@@ -69,9 +65,9 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
         <div className="create-form-fields" tabIndex={0} role="region" aria-label={t("picker.create.fields", { type: typeLabel(model, type.key) })}>
           <FormSections fields={type.fields} owner={{ type: type.key }} />
         </div>
-        {session.state === "unsaved" || session.state === "attention" ? (
+        {saving.state === "unsaved" || saving.state === "attention" ? (
           <p className="field-local-error" role="alert">
-            {t(session.state === "unsaved" ? "editor.save.unsaved" : "editor.save.attention")}
+            {t(saving.state === "unsaved" ? "editor.save.unsaved" : "editor.save.attention")}
           </p>
         ) : null}
         <div className="dialog-actions">
