@@ -7,7 +7,7 @@
 // unless someone else changed the field since the page showed it: the page keeps its text while it is edited, so what
 // is typed there then is a conflict (`EditorSession.collide`), as it would be in the form. An edit reads the draft again as it starts.
 // Holds no rule: what is written is still the core's to accept.
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { isMac } from "../../components/CommandPalette.js";
@@ -50,7 +50,7 @@ function textOf(value: JsonValue | undefined): string {
 
 /**
  * The fields to offer the page (`fields`, the same object while nothing about them changes), what an edit from the page
- * does (`onEdit`), and `endEdit` for a page that loaded again or a frame that went away (the open edit ends there).
+ * does (`onEdit`), whether one is open there (`editing`), and `endEdit` for a page that loaded again or a frame that went away (the open edit ends there).
  */
 export function usePageEdits({ session, model, type, target, readOnly, readOnlyFields, set, channel, onStart, onEnd }: PageEditOptions) {
   const { t } = useI18n();
@@ -81,12 +81,14 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
   );
   // The one edit open on the page: its field, the text the page showed as it started, and the last value it
   // set. What the field held then is the session's (`placeOrigin`): it may have been behind the page.
+  const [editing, setEditing] = useState(false);
   const open = useRef<{ path: string; seen: string; last: string | null; nullable: boolean } | null>(null);
   // The edit on the page ended (or its end never arrived: the page loaded again, the frame went away): its state goes.
   // What it set stays (a draft like any other, in the history), written at once.
   const endEdit = useLatest(() => {
     if (open.current === null) return;
     open.current = null;
+    setEditing(false);
     session.closePlace();
     onEnd?.();
     void session.flush();
@@ -109,6 +111,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
       if (!active) return;
       endEdit();
       open.current = { path: edit.path, seen: edit.value, last: null, nullable: def.field.nullable };
+      setEditing(true);
       session.openPlace(edit.path, edit.value);
       // Someone else may have saved since the session last read the draft (the page follows at once).
       void session.reread();
@@ -155,5 +158,22 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
     }
     endEdit();
   }, [readOnly, listPaths, session, channel, target.entry, pageLocale, set, endEdit]);
-  return { fields, onEdit, endEdit };
+  return { fields, onEdit, endEdit, editing };
+}
+
+/** How long the person has been still (no edit open, everything saved) before the page goes to a changed address: they may be going from one text to the next. */
+export const ADDRESS_WAIT_MS = 1_000;
+
+/**
+ * The address the page is shown at: the entry's (`address`), but a changed one only once the person has been still
+ * (`settled`) for a moment. Going there loads the page anew, which would end an edit on it and lose what is typed next.
+ */
+export function useSettledAddress(address: string | null, settled: boolean): string | null {
+  const [taken, setTaken] = useState(address);
+  useEffect(() => {
+    if (!settled || taken === address) return;
+    const timer = setTimeout(() => setTaken(address), ADDRESS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [address, settled, taken]);
+  return taken;
 }

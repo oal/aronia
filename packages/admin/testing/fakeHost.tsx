@@ -91,6 +91,14 @@ export interface SignedIn {
   signedIn?: Promise<unknown>;
 }
 
+/** Entries and summaries with an address where the handler gives none: the one they are published at, as a page whose drafts don't move it has. */
+export function withAddresses(body: Json): Json {
+  if (Array.isArray(body)) return body.map(withAddresses);
+  if (body === null || typeof body !== "object") return body;
+  const out = Object.fromEntries(Object.entries(body).map(([key, value]) => [key, withAddresses(value)]));
+  return "url" in out && "locales" in out && "title" in out && !("address" in out) && !("depth" in out) ? { ...out, address: out["url"]! } : out;
+}
+
 /** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
 export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = {}) {
   const handle = publishingTogether(answers);
@@ -125,7 +133,7 @@ export function fakeHost(answers: Handler, { user = OLA, signedIn }: SignedIn = 
     const answer = (await handle(call)) ?? defaults(call);
     if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
     if (answer && "file" in answer) return fetch(answer.file, { signal: init?.signal ?? null });
-    return answer ? json(answer.status, answer.body, answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
+    return answer ? json(answer.status, withAddresses(answer.body), answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {
     fetch: fetchImpl,

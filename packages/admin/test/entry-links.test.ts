@@ -77,13 +77,15 @@ describe("@ menu rules", () => {
 
   it("lists recent entries with entries.find for an empty query and searches with entries.search for a query, in the field's site and layer, with the signal", async () => {
     const calls: { op: string; input: unknown; options: unknown }[] = [];
+    // As the core lists them: published or not, at the address the layer has them at.
+    const listed = ({ url, ...rest }: ReturnType<typeof entry>) => ({ ...rest, url: null, address: url });
     const api = {
       call: async (op: string, input: unknown, options?: unknown) => {
         calls.push({ op, input, options });
         if (op === "entries.search") {
-          return { items: [{ entry: entry("e1", "article", "Garden talk in April", "/talk", "shared"), score: 1, highlights: [] }], next: null };
+          return { items: [{ entry: listed(entry("e1", "article", "Garden talk in April", "/talk", "shared")), score: 1, highlights: [] }], next: null };
         }
-        return { items: [entry("e2", "landingPage", null, null), entry("e3", "landingPage", "Opening hours", null)], next: null };
+        return { items: [listed(entry("e2", "landingPage", null, null)), listed(entry("e3", "landingPage", "Opening hours", null))], next: null };
       },
     } as unknown as AuthoringClient;
     const controller = new AbortController();

@@ -17,6 +17,18 @@ export function originOf(site: { readonly origin: string | null; readonly origin
   return (locale !== null ? site.origins?.[locale] : undefined) ?? site.origin;
 }
 
+/** The site a URL is on, by its origin, its path there and the locale whose own host it is; null where no site here has that origin. */
+export function placeOf<S extends Parameters<typeof originOf>[0]>(sites: readonly S[], url: string): { site: S; path: string; locale: string | null } | null {
+  if (!URL.canParse(url)) return null;
+  const { origin, pathname } = new URL(url);
+  const at = (known: string | null | undefined) => !!known && URL.canParse(known) && new URL(known).origin === origin;
+  for (const site of sites) {
+    const locale = Object.entries(site.origins ?? {}).find(([, own]) => at(own))?.[0] ?? null;
+    if (locale !== null || at(site.origin)) return { site, path: pathname, locale };
+  }
+  return null;
+}
+
 /** A site as sites.list gives it, as far as naming it goes. */
 export interface NamedSite {
   readonly id: string;

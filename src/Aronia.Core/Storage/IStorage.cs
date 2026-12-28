@@ -1162,6 +1162,12 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Where pages are, published and in a layer, per site and locale, ordered by both, in one statement. In the layer as a preview of it alone
+    /// (<see cref="Query.StackSource"/>) reads them: its draft route, no path where it has a document of the page without one, else the published path.
+    /// </summary>
+    ValueTask<IReadOnlyList<PageAddressRow>> GetPageAddressesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>The canonical draft routes of entries, their own and derived ones, in a layer (in every layer when null).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 

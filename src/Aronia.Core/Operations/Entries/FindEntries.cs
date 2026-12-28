@@ -141,6 +141,12 @@ public sealed record EntrySummary(
     /// <summary>The newest write of the entry as the layer has it: its drafts there and its parts' published versions (its creation when it has neither).</summary>
     public EntryEdit? LastEdit { get; init; }
 
+    /// <summary>
+    /// The path a preview of the layer has the page at, published or not, as <c>entries.get</c>'s <c>sys.address</c>; null while it has
+    /// none there, as one read from its shared draft in a changeset's view (<see cref="Layer"/>) hasn't.
+    /// </summary>
+    public string? Address { get; init; }
+
     /// <summary>When the earliest scheduled changeset that changes it publishes.</summary>
     public DateTimeOffset? ScheduledAt { get; init; }
 
@@ -242,7 +248,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         // The page's entries and canonical routes in bulk (a few reads for the page, none per row).
         var ids = page.Select(r => r.Id).ToList();
         var inputs = await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false);
-        var routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var addresses = (await ctx.Content.GetPageAddressesAsync(op.Changeset ?? ChangesetRules.SharedLayer, ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.LastEditBy.Id), ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
         // Deleted tree pages say how many unplaced pages they hide (their children wait under them, out of the tree).
@@ -258,7 +264,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             }
             var (loaded, shared) = LoadForSummary(ctx, input, op.Changeset);
             var locale = LocaleFor(ctx, loaded, op.Locale);
-            items.Add(Summarize(ctx, loaded, locale, routes[row.Id]) with
+            items.Add(Summarize(ctx, loaded, locale, addresses[row.Id]) with
             {
                 Layer = shared ? SharedLayerName : null,
                 LastEdit = new EntryEdit(row.LastEditAt, names.View(row.LastEditBy)),
@@ -337,6 +343,18 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         // Nothing of it in this view (unpublished, in a changeset that doesn't draft it): where it was last published.
         return loaded.Variant(standard)?.LastPublished is not null ? standard
             : loaded.Variants.Values.Where(v => v.LastPublished is not null).Select(v => v.Locale).Min(StringComparer.Ordinal) ?? standard;
+    }
+
+    /// <summary>An entry's summary with its address in the layer, from <see cref="IContentStore.GetPageAddressesAsync"/>.</summary>
+    internal static EntrySummary Summarize(OperationContext ctx, LoadedEntry loaded, string? locale, IEnumerable<PageAddressRow> pages)
+    {
+        var readLocale = locale ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId);
+        var page = loaded.Type.IsPage ? pages.FirstOrDefault(p => p.SiteId == loaded.Entry.SiteId && p.Locale == readLocale) : null;
+        return Summarize(ctx, loaded, locale, Enumerable.Empty<RouteRow>()) with
+        {
+            Url = page?.Published,
+            Address = EntryLoader.AddressFor(ctx.Actor, loaded.Type, page?.Published, page?.InLayer),
+        };
     }
 
     /// <summary>An entry's summary in a locale, from what was loaded: no reads (the title is a plain field, no references are expanded).</summary>

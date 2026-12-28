@@ -1836,6 +1836,7 @@ export interface ComponentsExtractResult {
         status: "unpublished" | "published" | "changed";
         title: string | null;
         url: string | null;
+        address?: string | null;
         alternates?: { [key: string]: string };
         locales?: string[];
         createdAt: string;
@@ -2016,6 +2017,7 @@ export interface ComponentsInlineResult {
         status: "unpublished" | "published" | "changed";
         title: string | null;
         url: string | null;
+        address?: string | null;
         alternates?: { [key: string]: string };
         locales?: string[];
         createdAt: string;
@@ -2423,6 +2425,7 @@ export interface DraftsResolveConflictsResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -2600,6 +2603,7 @@ export interface EntriesAddLocaleResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -2788,6 +2792,7 @@ export interface EntriesCreateResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -2962,6 +2967,7 @@ export interface EntriesDeleteResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3165,6 +3171,7 @@ export interface EntriesDuplicateResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3382,6 +3389,7 @@ export interface EntriesFindResult {
         name: string | null;
       };
     } | null;
+    address?: string | null;
     scheduledAt?: string | null;
     deleted?: boolean | null;
     leases?: ({
@@ -3438,6 +3446,7 @@ export interface EntriesGetResult {
     status: "unpublished" | "published" | "changed";
     title: string | null;
     url: string | null;
+    address?: string | null;
     alternates?: { [key: string]: string };
     locales?: string[];
     createdAt: string;
@@ -3529,6 +3538,7 @@ export interface EntriesMoveResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3704,6 +3714,7 @@ export interface EntriesPublishResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -3882,6 +3893,7 @@ export interface EntriesReplacePartResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4056,6 +4068,7 @@ export interface EntriesRestoreResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4234,6 +4247,7 @@ export interface EntriesRestoreVersionResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4423,6 +4437,7 @@ export interface EntriesSearchResult {
           name: string | null;
         };
       } | null;
+      address?: string | null;
       scheduledAt?: string | null;
       deleted?: boolean | null;
       leases?: ({
@@ -4493,6 +4508,7 @@ export interface EntriesSetVisibilityResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4667,6 +4683,7 @@ export interface EntriesSingletonResult {
     status: "unpublished" | "published" | "changed";
     title: string | null;
     url: string | null;
+    address?: string | null;
     alternates?: { [key: string]: string };
     locales?: string[];
     createdAt: string;
@@ -4720,6 +4737,7 @@ export interface EntriesUnpublishResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -4915,6 +4933,7 @@ export interface EntriesUpdateResult {
       status: "unpublished" | "published" | "changed";
       title: string | null;
       url: string | null;
+      address?: string | null;
       alternates?: { [key: string]: string };
       locales?: string[];
       createdAt: string;
@@ -5160,6 +5179,7 @@ export interface EntriesWhereUsedResult {
           name: string | null;
         };
       } | null;
+      address?: string | null;
       scheduledAt?: string | null;
       deleted?: boolean | null;
       leases?: ({
@@ -5863,6 +5883,7 @@ export interface RedirectsCheckResult {
             name: string | null;
           };
         } | null;
+        address?: string | null;
         scheduledAt?: string | null;
         deleted?: boolean | null;
         leases?: ({
@@ -5943,6 +5964,7 @@ export interface RedirectsCheckResult {
             name: string | null;
           };
         } | null;
+        address?: string | null;
         scheduledAt?: string | null;
         deleted?: boolean | null;
         leases?: ({
@@ -6036,6 +6058,7 @@ export interface RedirectsListResult {
           name: string | null;
         };
       } | null;
+      address?: string | null;
       scheduledAt?: string | null;
       deleted?: boolean | null;
       leases?: ({

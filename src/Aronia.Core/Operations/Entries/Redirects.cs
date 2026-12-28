@@ -416,7 +416,7 @@ internal static class RedirectReads
         {
             items.Add(new RedirectItem(RedirectOrigins.Manual, redirect.From, redirect.Source.Locale, redirect.Status, targets.Of(redirect))
             {
-                Entry = FindEntriesHandler.Summarize(ctx, redirect.Shown, FindEntriesHandler.SummaryLocale(ctx, redirect.Shown), []) with
+                Entry = FindEntriesHandler.Summarize(ctx, redirect.Shown, FindEntriesHandler.SummaryLocale(ctx, redirect.Shown), Enumerable.Empty<RouteRow>()) with
                 {
                     Layer = redirect.Shared ? FindEntriesHandler.SharedLayerName : null,
                     LastEdit = new EntryEdit(redirect.Row.LastEditAt, names.View(redirect.Row.LastEditBy)),
@@ -749,7 +749,7 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
         var loaded = (await EntryLoader.SummaryInputsAsync(ctx, ids, ct).ConfigureAwait(false)).ToDictionary(i => i.Key, i => FindEntriesHandler.LoadForSummary(ctx, i.Value, layer).Loaded);
         var edits = loaded.ToDictionary(l => l.Key, l => LastEdit(l.Value));
         var names = await ActorNames.LoadAsync(ctx, edits.Values.Select(e => e.By.Id), ct).ConfigureAwait(false);
-        return loaded.ToDictionary(l => l.Key, l => FindEntriesHandler.Summarize(ctx, l.Value, FindEntriesHandler.SummaryLocale(ctx, l.Value), []) with
+        return loaded.ToDictionary(l => l.Key, l => FindEntriesHandler.Summarize(ctx, l.Value, FindEntriesHandler.SummaryLocale(ctx, l.Value), Enumerable.Empty<RouteRow>()) with
         {
             LastEdit = new EntryEdit(edits[l.Key].At, names.View(edits[l.Key].By)),
         });

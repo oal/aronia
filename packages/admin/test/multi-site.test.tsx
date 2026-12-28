@@ -7,7 +7,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PreviewChannel } from "../src/editor/preview/link.js";
-import { previewTemplateOf, siteLabel } from "../src/model/site.js";
+import { placeOf, previewTemplateOf, siteLabel } from "../src/model/site.js";
 import { SitesOverview } from "../src/pages/content/SitesOverview.js";
 import { memoryRouter } from "../src/router.js";
 import { accessOf, FakeAdmin, testQueryClient, type Handler } from "../testing/fakeHost.js";
@@ -26,6 +26,14 @@ afterEach(() => {
 const PREVIEW = "https://library.example.com/__aronia/preview?path=/#token={token}";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const listCalls = (calls: readonly Call[]) => calls.filter((c) => url(c).pathname === "/api/authoring/v1/changesets" && c.method === "GET");
+
+it("knows the site and locale a URL is on by its origin", () => {
+  const one = { id: "main", origin: "https://www.example.com" };
+  const two = { id: "docs", origin: "https://docs.example.org", origins: { en: "https://docs.example.org", nb: "https://no.example.org" } };
+  expect(placeOf([one, two], "https://www.example.com/about?x=1#y")).toEqual({ site: one, path: "/about", locale: null });
+  expect(placeOf([one, two], "https://no.example.org/om")).toEqual({ site: two, path: "/om", locale: "nb" });
+  expect(placeOf([one, two], "https://elsewhere.example.net/about")).toBeNull();
+});
 
 describe("naming sites and their preview addresses", () => {
   it("names a site by its label in the UI language, then its label, its origin's host and its id", () => {

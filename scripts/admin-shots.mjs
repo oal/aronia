@@ -9195,42 +9195,131 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await page.goto(`${host}/admin/settings`);
     const asOla = caller(host, await sessionToken(page));
     await asOla("POST", `changesets/${changeset}/request-review`, {});
-    // And from a page the person made, with the bar's dialog: the page stays on the stage, Today has it under With an
-    // editor, and it isn't one more that waits for them, then and after a reload.
-    const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
-    const heading = "The soup kitchen";
-    const kitchen = (await asOla("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: home, fields: { slug: `kitchen-${randomUUID().slice(0, 8)}`, heading, summary: "Open all winter." } })).entry.id;
-    await page.goto(`${host}/admin/entries/${kitchen}?locale=en&mode=edit`);
-    await page.getByTestId("panel-tab-today").click();
-    await page.getByTestId("today-section-writing").locator(`.today-link[href*="${kitchen}"]`).waitFor({ timeout: 15_000 });
-    const count = () => page.getByTestId("panel-waiting").textContent({ timeout: 15_000 });
-    const before = await count();
-    await page.getByTestId("editor-publish").click();
-    const dialog = page.getByTestId("publish-entry");
-    await dialog.getByTestId("publish-ask").and(page.locator(":enabled")).click({ timeout: 15_000 });
-    await dialog.getByTestId("publish-request-confirm").and(page.locator(":enabled")).click({ timeout: 15_000 });
-    await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
-    let asked;
-    for (const when of ["once asked", "after a reload"]) {
-      await page.getByTestId("approval-note").waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page doesn't say that it waits for approval`));
-      await page.frameLocator('[data-testid="preview-frame"]:visible').getByRole("heading", { name: heading }).first().waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page isn't on the stage: ${page.url()}`));
-      want(new URL(page.url()).pathname === `/admin/entries/${kitchen}`, `${when}, the person was taken to ${page.url()}`);
-      asked = new URL(page.url()).searchParams.get("changeset") ?? fail(`${when}, the page isn't open in its changeset: ${page.url()}`);
-      const row = page.locator(`.today-link[href*="${asked}"]`);
-      await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
-      await page.waitForLoadState("networkidle").catch(() => {});
-      want((await row.count()) === 1, `${when}, Today lists it more than once`);
-      want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
-      if (when === "once asked") {
-        await check(page, errors, "approval asked for", { strict: true });
-        await shoot(page, "asked-en-light-desktop");
-        await page.reload();
-      }
+    // The heading of a page whose slug still follows it, typed on the page with pauses longer than the autosave and the wait
+    // for a changed address: the page stays, every word is saved, and it goes to its new address once the person is done.
+    // Then the same with a field open over the page right after the heading.
+    {
+      const tag = randomUUID().slice(0, 8);
+      const id = (await asOla("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `ladles-${tag}`, heading: `Ladles ${tag}`, publishedOn: "2026-12-14", body: md(Array.from({ length: 30 }, (_, i) => `Ladle ${i + 1} hangs by the stove.`).join("\n\n")) } })).entry.id;
+      await page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
+      const frame = page.locator('[data-testid="preview-frame"]:visible');
+      const site = page.frameLocator('[data-testid="preview-frame"]:visible');
+      const h1 = site.locator("h1").first();
+      const path = async () => new URL(await frame.getAttribute("src"), host).searchParams.get("path");
+      const read = async () => (await asDev("GET", `entries/${id}?locale=en`)).fields;
+      const stays = async (what, was) => {
+        await page.waitForTimeout(3_000);
+        want((await path()) === was && (await h1.evaluate((el) => el.ownerDocument.defaultView.__same === true)), `${what}: the page loaded again: ${await path()}`);
+      };
+      const mark = () => h1.evaluate((el) => void (el.ownerDocument.defaultView.__same = true));
+      const follows = (slug, what) => until(async () => `${what}: the page didn't go to its new address: ${await path()}`, async () => (await path())?.endsWith(`/${slug}`) === true && (await h1.textContent({ timeout: 1_000 }).catch(() => "")).includes("Ladles"));
+      await h1.filter({ hasText: tag }).waitFor({ timeout: 20_000 });
+      const was = await path();
+      await mark();
+      const startEdit = () => until("double-clicking the heading didn't start an edit in place", async () => {
+        if ((await site.locator("[data-aronia-editing]").count()) === 1) return true;
+        await h1.dblclick();
+        return false;
+      }, 20);
+      await startEdit();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(" one");
+      await until("the first words weren't saved", async () => (await read()).slug === `ladles-${tag}-one`);
+      await stays("a pause in the heading", was);
+      await page.keyboard.type(" two");
+      await until(async () => `words typed after a pause are gone: ${(await read()).heading}`, async () => (await read()).heading === `Ladles ${tag} one two`);
+      // Somewhat down the page, with the wheel: it is there again once the page has moved.
+      await page.keyboard.press("Enter");
+      const box = await frame.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, 250);
+      const scrolled = () => h1.evaluate((el) => Math.round(el.ownerDocument.defaultView.scrollY));
+      await until("the page didn't scroll", async () => (await scrolled()) > 100);
+      const down = await scrolled();
+      await follows(`ladles-${tag}-one-two`, "done in the heading");
+      let now;
+      await until(() => `the page isn't where it was scrolled to: ${now}, not ${down}`, async () => Math.abs((now = await scrolled()) - down) <= 40);
+
+      // With the drawer away a field opens over the page.
+      if (await page.getByTestId("editor-drawer-close").isVisible()) await page.getByTestId("editor-drawer-close").click();
+      await h1.scrollIntoViewIfNeeded();
+      const next = await path();
+      await mark();
+      await startEdit();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(" three");
+      await page.keyboard.press("Enter");
+      await site.getByText("Ladle 1 hangs by the stove.").first().dblclick();
+      const over = page.getByTestId("field-surface");
+      await over.waitFor({ timeout: 10_000 });
+      const text = over.locator(".ProseMirror").first();
+      await text.click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.type("Before. ");
+      await stays("a pause in a field over the page", next);
+      await shoot(page, "field-over-changed-address");
+      await page.keyboard.type("After. ");
+      await page.getByTestId("field-surface-done").click();
+      await until("words typed over the page are gone", async () => JSON.stringify((await read()).body).includes("Before. After. Ladle 1"));
+      await follows(`ladles-${tag}-one-two-three`, "done in a field over the page");
+      await check(page, errors, "a heading typed on a page whose address follows it", { strict: true });
+      await asDev("POST", `entries/${id}/delete`, {});
     }
-    await asDev("POST", `changesets/${asked}/abandon`, {});
+    ok("a heading typed on the page with pauses keeps the page and every word, as a field over it does; the page goes to its new address after, scrolled as it was");
+    // And from a page and an article the person made, which show before they are ever published, with the bar's dialog: the
+    // page stays on the stage, Today has it under With an editor, and it isn't one more that waits for them, then and after
+    // a reload.
+    const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
+    const tail = randomUUID().slice(0, 8);
+    for (const input of [
+      { type: "landingPage", parent: home, fields: { slug: `kitchen-${tail}`, heading: "The soup kitchen", summary: "Open all winter." } },
+      // Not in the tree: at its place under the page its type is mounted at.
+      { type: "article", fields: { slug: `ladle-${tail}`, heading: "The long ladle", publishedOn: "2026-12-14", body: md("Soup keeps well.") } },
+    ]) {
+      const { heading } = input.fields;
+      const made = (await asOla("POST", "entries", { site: "main", locale: "en", ...input })).entry.id;
+      await page.goto(`${host}/admin/entries/${made}?locale=en&mode=edit`);
+      const shows = (when) => page.frameLocator('[data-testid="preview-frame"]:visible').getByRole("heading", { name: heading }).first().waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the ${input.type} isn't on the stage: ${page.url()}`));
+      const framed = () => page.locator('[data-testid="preview-frame"]:visible').getAttribute("src").then((src) => new URL(src, host).searchParams.get("path"));
+      await shows("never published");
+      await shoot(page, `never-published-${input.type}`);
+      // Its page follows its slug, once saved.
+      const slug = `renamed-${randomUUID().slice(0, 8)}`;
+      if (!(await page.locator('[data-path="slug"] input').first().isVisible())) await page.getByTestId("editor-drawer-toggle").click();
+      await page.locator('[data-path="slug"] input').first().fill(slug);
+      await until(async () => `the ${input.type}'s page didn't follow its slug: ${await framed()}`, async () => (await framed())?.endsWith(`/${slug}`) === true);
+      await shows("with another slug");
+      await page.getByTestId("panel-tab-today").click();
+      await page.getByTestId("today-section-writing").locator(`.today-link[href*="${made}"]`).waitFor({ timeout: 15_000 });
+      const count = () => page.getByTestId("panel-waiting").textContent({ timeout: 15_000 });
+      const before = await count();
+      await page.getByTestId("editor-publish").click();
+      const dialog = page.getByTestId("publish-entry");
+      await dialog.getByTestId("publish-ask").and(page.locator(":enabled")).click({ timeout: 15_000 });
+      await dialog.getByTestId("publish-request-confirm").and(page.locator(":enabled")).click({ timeout: 15_000 });
+      await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
+      let asked;
+      for (const when of ["once asked", "after a reload"]) {
+        await page.getByTestId("approval-note").waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page doesn't say that it waits for approval`));
+        await shows(when);
+        want(new URL(page.url()).pathname === `/admin/entries/${made}`, `${when}, the person was taken to ${page.url()}`);
+        asked = new URL(page.url()).searchParams.get("changeset") ?? fail(`${when}, the page isn't open in its changeset: ${page.url()}`);
+        const row = page.locator(`.today-link[href*="${asked}"]`);
+        await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
+        await page.waitForLoadState("networkidle").catch(() => {});
+        want((await row.count()) === 1, `${when}, Today lists it more than once`);
+        want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
+        if (when === "once asked") {
+          await check(page, errors, "approval asked for", { strict: true });
+          await shoot(page, `asked-${input.type}-en-light-desktop`);
+          await page.reload();
+        }
+      }
+      await asDev("POST", `changesets/${asked}/abandon`, {});
+    }
     await context.close();
   }
-  ok("asked for approval, the page stays on the stage, and Today has it under With an editor and not among what waits for the person");
+  ok("a page and an article show before they are published and follow their slug; asked for approval, the page stays on the stage, and Today has it under With an editor and not among what waits for the person");
   for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
     const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
     await writeMode(context);
