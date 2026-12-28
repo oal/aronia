@@ -471,9 +471,9 @@ problems show on their fields as they come back.
   ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says that this solves it. Otherwise the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
-  So does a published picture whose description was changed in the open form, also when the entry has no edits of its own.
-  Any other entry it refers to is named, and the person ticks it. What they may not publish, or what others are editing, is named with what to do.
-- **What will be missing on the site is said above the buttons**: each reference that won't be live, by field and entry. A changeset's review, its
+  So does a published picture described anew in the open form, also when the entry has no edits of its own.
+  Any other entry it refers to is named, and the person ticks it. What they may not publish, or others are editing, is named with what to do.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
   publish dialog and Check for problems say the same.
 - **Right before anything goes out**, what is typed is saved, and it stops while something isn't. If an entry was edited, moved or
   deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
@@ -731,16 +731,16 @@ a schema plan.
 - **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says beforehand what would refuse it. A time that a clock
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
 - **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
-  to the shared draft. Throwing them away is a choice of its own, never the first. The dialog says what isn't kept as it is, and when the core refuses, it lists the entries that must go first.
+  to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
 - **Abandon** shows its dry run first.
 - **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too, so an
   approval that a later edit dropped shows without a reload.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
-- **The edits are kept** as when removing one, and whoever wrote them finds the entry under Carry on writing. The dialog says first where they go, and that an approval is needed again where there was one.
-- When keeping them would let more people read the entry, it stops at that step, says who can read it now and afterwards, and asks. Removing one says it before the button.
-- It doesn't start when the entry is the only one, when pages made in the changeset are under it, or when it is less than two minutes to the time.
+- **The edits are kept** as when removing one. The dialog says where they go, and that an approval is needed again where there was one.
+- When keeping them would let more people read the entry, it stops at that step, says who can read it now and afterwards, and asks, again if that has changed since. Removing one says it before the button.
+- It doesn't start for the only entry, with pages made in the changeset under it, or less than two minutes before the time.
 - **The changeset is read again after each step and each lost answer**, and what comes next follows from what it is, never from which call was sent.
 - **If anyone else has changed it, nothing more is done.** The dialog says what the changeset is now.
 - While the changeset is off its schedule, the dialog closes only by a button that says so, and the review goes on saying it afterwards.
