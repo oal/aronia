@@ -1102,15 +1102,17 @@ internal sealed class PlanValueMapper
         {
             return;
         }
+        var computed = type.Computed is { Count: > 0 } list ? new HashSet<string>(list.Select(c => c.Key), StringComparer.Ordinal) : null;
         foreach (var name in value.Select(p => p.Key).ToList())
         {
             if (name is "$asset" or "type")
             {
                 continue;
             }
-            var head = name.Split('.', '[')[0];
+            var end = name.IndexOfAny(['.', '[']);
+            var head = end < 0 ? name : name[..end];
             var field = type.Fields.FirstOrDefault(f => f.Key == head)
-                ?? type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true);
+                ?? (end < 0 && computed?.Contains(head) == true ? null : type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true));
             if (field?.Localized == true)
             {
                 value.Remove(name);

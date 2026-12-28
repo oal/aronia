@@ -1515,16 +1515,18 @@ internal static class PlanExecutor
         return types;
     }
 
-    /// <summary>A field key with a renamed field's earlier key replaced by its current key, as <c>Drafts.CanonicalPath</c> does.</summary>
+    /// <summary>
+    /// A field key with a renamed field's earlier key replaced by its current key, as <c>Drafts.Prepare</c> resolves a
+    /// path: a computed value's whole key is no field's, while a path further in by an earlier key is the renamed field's.
+    /// </summary>
     internal static string CanonicalAssetField(ContentTypeSchema type, string key)
     {
-        var end = key.IndexOfAny(['.', '[']);
-        var head = end < 0 ? key : key[..end];
-        if (type.FindField(head) is not null)
+        if (UpdateEntryHandler.FieldOf(type, key) is not { } field)
         {
             return key;
         }
-        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + key[head.Length..] : key;
+        var head = EntryWrites.TopField(key);
+        return field.Key + key[head.Length..];
     }
 
     /// <summary>One <c>$asset</c> value in a plan, with the step, path, locale and ordinal it appears at.</summary>

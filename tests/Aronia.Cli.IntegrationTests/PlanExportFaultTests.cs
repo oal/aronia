@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Plans;
 using Aronia.Testing;
@@ -818,6 +819,59 @@ public sealed class PlanExportFaultTests
         await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
         Assert.Equal(localesBefore, (await GetAsync(to, asset))["sys"]!["locales"]!.ToJsonString());
         Assert.Equal(fieldsBefore, (await GetAsync(to, asset))["fields"]!.ToJsonString());
+    }
+
+    private sealed class ComputedCaptionModel : IContentModel
+    {
+        private const string Hash = "sha256:computedcaption0000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            var image = manifest["types"]!.AsArray().Single(t => (string?)t!["key"]! == "image")!.AsObject();
+            image["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] == "caption")!["renamedFrom"] = new JsonArray("oldCaption");
+            var computed = image["computed"] as JsonArray ?? new JsonArray();
+            computed.Add(new JsonObject { ["key"] = "oldCaption", ["kind"] = "text", ["format"] = null, ["nullable"] = false });
+            image["computed"] = computed;
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task A_computed_values_whole_key_is_not_a_localized_field_when_an_image_is_copied_to_another_locale()
+    {
+        await using var source = await SampleHost.StartAsync<ComputedCaptionModel>();
+        await using var target = await SampleHost.StartAsync<ComputedCaptionModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: landingPage\n    key: front\n    site: docs\n    fields: { slug: front, heading: Front, publishedOn: 2026-01-01 }\n"
+            + "  - create: author\n    key: kari\n    fields: { name: Kari }\n"
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot, oldCaption: Old } }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        (await cli.RunAsync("locale", "add", Id("one"), "nb", "--from", "en", "--shared")).Ok();
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = await ReadPlanAsync(plan);
+        var set = exported["steps"]!.AsArray().OfType<JsonObject>()
+            .Single(s => s["set"] is not null && (string?)s["locale"] == "nb");
+        var hero = set["fields"]!["hero"]!.AsObject();
+        Assert.Equal("Old", (string?)hero["oldCaption"]);
+        Assert.False(hero.ContainsKey("alt"), hero.ToJsonString());
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        var asset = AssetId(Convert.FromBase64String(Png));
+        Assert.Equal(
+            (await GetAsync(cli, asset))["fields"]!.ToJsonString(),
+            (await GetAsync(to, asset))["fields"]!.ToJsonString());
     }
 
     // #855: an entry that exists only outside the default locale exports as a plan an empty host takes.
@@ -2437,6 +2491,133 @@ public sealed class PlanExportFaultTests
 
         AssertSameFiles(before, await SnapshotAsync(folder), full ? "unchanged full export" : "unchanged partial export");
         await NothingChangesAsync(cli, plan);
+    }
+
+    private static string MarkdownLink(string form, string sha, string assetId) => form switch
+    {
+        "asset-key" => $"[it](aronia:$asset:{sha})",
+        "asset-key-anchor" => $"[it](aronia:$asset:{sha}#top)",
+        "asset-key-auto" => $"<aronia:$asset:{sha}>",
+        "id" => $"[it](aronia:{assetId})",
+        "id-upper" => $"[it](aronia:{assetId.ToUpperInvariant()})",
+        "id-query-anchor" => $"[it](aronia:{assetId}?tab=news#top)",
+        "id-auto" => $"<aronia:{assetId}>",
+        _ => throw new ArgumentOutOfRangeException(nameof(form)),
+    };
+
+    private static string MarkdownValue(string markdown) => "{ $markdown: " + JsonSerializer.Serialize(markdown) + " }";
+
+    private static async Task PartialExportKeepsMarkdownLinkedImageAsync(string place, string form)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var link = MarkdownLink(form, sha, asset);
+        var oneBody = place == "exported" ? $", body: {MarkdownValue(link)}" : "";
+        var twoFields = place switch
+        {
+            "inline" or "exported" or "localized" => $", body: {MarkdownValue(link)}",
+            "file" => ", body: { $markdown: \"@texts/body.md\" }",
+            "component" => $", sections: [ {{ type: faq, fields: {{ items: [ {{ type: faqItem, fields: {{ question: Q, answer: {MarkdownValue(link)} }} }} ] }} }} ]",
+            _ => throw new ArgumentOutOfRangeException(nameof(place)),
+        };
+        if (place == "file")
+        {
+            Directory.CreateDirectory(Path.Combine(folder, "texts"));
+            await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), link + "\n", Ct);
+        }
+        var twoLocale = place == "localized" ? "nb" : null;
+        var twoStep =
+            $"  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n"
+            + (twoLocale is null ? "" : $"    locale: {twoLocale}\n")
+            + $"    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}{twoFields} }}\n";
+        var steps =
+            DocsPage("front") + KariCreate
+            + $"  - create: article\n    key: one\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: one, heading: One, publishedOn: 2026-01-02, author: {{ $key: kari }}, hero: {{ $asset: \"@files/dot.png\", alt: Dot }}{oneBody} }}\n"
+            + twoStep;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [asset] = FieldsText(await GetAsync(cli, asset)),
+            [Id("one")] = FieldsText(await GetAsync(cli, Id("one"))),
+            [Id("two")] = FieldsText(await GetAsync(cli, Id("two"), twoLocale)),
+        };
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expected[asset], FieldsText(await GetAsync(to, asset)));
+        Assert.Equal(expected[Id("one")], FieldsText(await GetAsync(to, Id("one"))));
+        Assert.Equal(expected[Id("two")], FieldsText(await GetAsync(to, Id("two"), twoLocale)));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Theory]
+    [InlineData("asset-key")]
+    [InlineData("asset-key-anchor")]
+    [InlineData("asset-key-auto")]
+    [InlineData("id")]
+    [InlineData("id-upper")]
+    [InlineData("id-query-anchor")]
+    [InlineData("id-auto")]
+    public async Task A_partial_export_keeps_an_image_named_only_by_a_markdown_link_in_each_address_form(string form)
+    {
+        await PartialExportKeepsMarkdownLinkedImageAsync("inline", form);
+    }
+
+    [Theory]
+    [InlineData("file")]
+    [InlineData("component")]
+    [InlineData("localized")]
+    [InlineData("exported")]
+    public async Task A_partial_export_keeps_an_image_named_only_by_a_markdown_link_wherever_the_text_stands(string place)
+    {
+        await PartialExportKeepsMarkdownLinkedImageAsync(place, "asset-key");
+    }
+
+    [Theory]
+    [InlineData("code-block")]
+    [InlineData("escaped")]
+    public async Task A_partial_export_ignores_an_image_address_that_is_not_a_markdown_link(string kind)
+    {
+        await using var source = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        await using var target = await SampleHost.StartAsync<Aronia.TestModel.TestModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var sha = Sha(dot);
+        var text = kind == "code-block" ? $"[it](aronia:$asset:{sha})" : $"\\[it](aronia:$asset:{sha})";
+        var markdown = kind == "code-block" ? $"```\n{text}\n```" : text;
+        var steps =
+            DocsPage("front") + KariCreate
+            + "  - create: article\n    key: one\n    site: docs\n    parent: { $key: front }\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, author: { $key: kari }, hero: { $asset: \"@files/dot.png\", alt: Dot } }\n"
+            + $"  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}, body: {MarkdownValue(markdown)} }}\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.DoesNotContain((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image");
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(FieldsText(await GetAsync(cli, Id("two"))), FieldsText(await GetAsync(to, Id("two"))));
+        Assert.Equal(FieldsText(await GetAsync(cli, Id("one"))), FieldsText(await GetAsync(to, Id("one"))));
     }
 
     // A key is a name, even when its text looks like the image's id.

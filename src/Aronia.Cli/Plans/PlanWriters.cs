@@ -21,6 +21,7 @@ internal sealed class PlanWriters
     private readonly string _defaultLocale;
     private readonly bool _localized;
     private readonly Dictionary<string, Key?> _keys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _computed = new(StringComparer.Ordinal);
     private bool _renamedInPath;
 
     public PlanWriters(SchemaManifest schema, ManifestType type, string defaultLocale)
@@ -66,7 +67,7 @@ internal sealed class PlanWriters
         }
         var end = key.IndexOfAny(['.', '[']);
         var head = end < 0 ? key : key[..end];
-        var field = FieldOf(_type.Fields, head);
+        var field = FieldOf(_type.Fields, head, end < 0 ? ComputedKeys(_type.Key) : null);
         var path = end < 0 ? null : key[head.Length..];
         var result = field is null ? null : new Key(field, key, head, path is null ? null : CanonicalPath(field, path));
         _keys[key] = result;
@@ -296,7 +297,7 @@ internal sealed class PlanWriters
         switch (field.Kind)
         {
             case "object":
-                return RenameFields(value as JsonObject, ObjectFields(field.Object));
+                return RenameFields(value as JsonObject, ObjectFields(field.Object), null);
             case "component":
                 return RenameItem(field, value);
             case "components" or "objects" when value is JsonArray items:
@@ -315,9 +316,16 @@ internal sealed class PlanWriters
         }
     }
 
-    private bool RenameItem(ManifestField field, JsonNode? item) =>
-        item is JsonObject envelope && RenameFields(envelope["fields"] as JsonObject,
-            field.Kind == "objects" ? ObjectFields(field.Object) : TypeFields(Text(envelope["type"])));
+    private bool RenameItem(ManifestField field, JsonNode? item)
+    {
+        if (item is not JsonObject envelope)
+        {
+            return false;
+        }
+        var type = field.Kind == "objects" ? null : Text(envelope["type"]);
+        return RenameFields(envelope["fields"] as JsonObject,
+            field.Kind == "objects" ? ObjectFields(field.Object) : TypeFields(type), type is null ? null : ComputedKeys(type));
+    }
 
     private bool RenameInRichText(JsonNode? node)
     {
@@ -331,16 +339,17 @@ internal sealed class PlanWriters
         }
         else if (node is JsonObject obj)
         {
-            var fields = TypeFields(Text(obj["componentType"]));
+            var type = Text(obj["componentType"]);
+            var fields = TypeFields(type);
             foreach (var (name, value) in obj)
             {
-                changed |= name == "fields" && fields is not null ? RenameFields(value as JsonObject, fields) : RenameInRichText(value);
+                changed |= name == "fields" && fields is not null ? RenameFields(value as JsonObject, fields, type is null ? null : ComputedKeys(type)) : RenameInRichText(value);
             }
         }
         return changed;
     }
 
-    private bool RenameFields(JsonObject? values, List<ManifestField>? fields)
+    private bool RenameFields(JsonObject? values, List<ManifestField>? fields, HashSet<string>? computed)
     {
         if (values is null || fields is null)
         {
@@ -350,7 +359,7 @@ internal sealed class PlanWriters
         for (var i = 0; i < values.Count; i++)
         {
             var (name, value) = values.GetAt(i);
-            if (FieldOf(fields, name) is not { } field)
+            if (FieldOf(fields, name, computed) is not { } field)
             {
                 continue;
             }
@@ -364,8 +373,27 @@ internal sealed class PlanWriters
         return changed;
     }
 
-    private static ManifestField? FieldOf(List<ManifestField> fields, string name) =>
-        fields.FirstOrDefault(f => f.Key == name) ?? fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
+    private static ManifestField? FieldOf(List<ManifestField> fields, string name, HashSet<string>? computed = null)
+    {
+        if (fields.FirstOrDefault(f => f.Key == name) is { } field)
+        {
+            return field;
+        }
+        return computed?.Contains(name) == true ? null : fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
+    }
+
+    private HashSet<string>? ComputedKeys(string? type)
+    {
+        if (type is null || _schema.Types.FirstOrDefault(t => t.Key == type)?.Computed is not { Count: > 0 } computed)
+        {
+            return null;
+        }
+        if (_computed.TryGetValue(type, out var known))
+        {
+            return known;
+        }
+        return _computed[type] = new HashSet<string>(computed.Select(c => c.Key), StringComparer.Ordinal);
+    }
 
     private string CanonicalPath(ManifestField field, string path)
     {

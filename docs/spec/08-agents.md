@@ -598,7 +598,7 @@ publish: true
   the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
   last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
   because publishing refuses them. A plan whose `$asset` values for one file set a field (the same field after renamed
-  keys; for a localized field only in the same locale, with the default filled in; compared after `$key` is resolved)
+  keys, except a computed value's whole key; for a localized field only in the same locale, with the default filled in; compared after `$key` is resolved)
   and a later value overrides it with a different value warns `assetValueConflict` once per file, naming the fields and
   the paths of the overridden value and the last that sets that field and saying the last one counts; a field one value
   leaves out is no conflict, and the `blob` field and file names never warn. The type is the asset entry's own when it
@@ -751,7 +751,8 @@ publish: true
   that the selection names or finds, is read too, and its last writer gets the site's value, also in a step of an
   entry the export doesn't cover. Any other image stays untouched while the export leaves its last makers and writers
   alone. A remaining step names the image by a `set` step about it or any reference that resolves to it (an id in any
-  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, nested or in an unselected entry); an image
+  spelling, `{ id }` or `{ $key }`, including `{ $key: "asset:<hash>" }`, or a Markdown link to it in `$markdown`,
+  inline or from a file, nested or in an unselected entry); an image
   no remaining step makes or names goes, with a warning, on its `set` step. An
   image that still exists and the export otherwise reads gets its create step too, so the plan says what the site
   has. It also gets its create step when a step before its first `$asset` maker names it by id or such a reference,

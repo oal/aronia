@@ -161,11 +161,43 @@ internal static class PlanMerge
         await images.ScanAsync(steps).ConfigureAwait(false);
 
         // Every entry or asset a node's references resolve to: a plain id in any spelling, { id }, { $key }
-        // (including an asset's key, "asset:<hash>"), or a $asset value.
-        // The text of a $key, and a step's own key, are names: they never count as an id, even when they look like one.
+        // (including an asset's key, "asset:<hash>"), a $asset value, or a Markdown internal link in a $markdown value.
+        // The text of a $key, a step's own key, and text that isn't rich text are names: they never count as an id,
+        // even when they look like one.
         async Task<HashSet<string>> ReferencesInAsync(JsonNode? node)
         {
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            async Task AddMarkdownAsync(string source)
+            {
+                if (PlanFile.IsFileReference(source))
+                {
+                    try
+                    {
+                        var path = PlanFile.ResolveReference(source, folder, display);
+                        if (!File.Exists(path))
+                        {
+                            return;
+                        }
+                        source = await File.ReadAllTextAsync(path, Encoding.UTF8, ct).ConfigureAwait(false);
+                    }
+                    catch (CliProblemException)
+                    {
+                        return;
+                    }
+                }
+                try
+                {
+                    // The same parser and key resolution the host applies $markdown with, so code and images are no links.
+                    var parsed = Markdown.ToRichText(source, int.MaxValue, key => Guid.Parse(IdOfKey(key)));
+                    foreach (var link in parsed.Links)
+                    {
+                        ids.Add(link.Id);
+                    }
+                }
+                catch (MarkdownTooLargeException)
+                {
+                }
+            }
             var pending = new Stack<JsonNode?>([node]);
             while (pending.TryPop(out var current))
             {
@@ -175,6 +207,11 @@ internal static class PlanMerge
                         if (o.ContainsKey("$asset"))
                         {
                             ids.UnionWith(await images.IdsOfAsync(o).ConfigureAwait(false));
+                        }
+                        else if (o.Count == 1 && IsText(o["$markdown"]))
+                        {
+                            await AddMarkdownAsync(o["$markdown"]!.GetValue<string>()).ConfigureAwait(false);
+                            break;
                         }
                         else if ((IsText(o["$key"]) || IsText(o["id"])) && Target(o) is { } reference)
                         {
