@@ -1,4 +1,4 @@
-// `/admin` (docs/spec/13-admin.md#home): the site's first page on the stage. Where there is none, or none the person may
+// `/admin` (docs/spec/13-admin.md#today): the site's first page on the stage. Where there is none, or none the person may
 // open, a plain welcome says how to begin.
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";

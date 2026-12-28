@@ -381,13 +381,13 @@ In the admin's pane, preview responses carry each field's address hidden in its 
 
 ### Editing on the page
 
-In the admin's pane the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token stays read-only** ([13](13-admin.md#on-the-page)).
+On the admin's stage the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token stays read-only** ([13](13-admin.md#on-the-page)).
 
 **From the form to the page.** A patch replaces a marked text only where it holds the field's previous value and nothing else. A cut, formatted or combined text waits for the server's render after the autosave.
 
 **From the page to the form**
 
-- A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. Another entry's field opens that entry's form instead.
+- A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
 - Enter or leaving commits, and Escape cancels. In a field with several lines Enter is a new line, and Ctrl or Cmd with Enter commits.
 - **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
 - **The accepted risk:** a script on the site can type into the field a person is editing there, while they edit it. It writes drafts only, visibly in the form, and the history can undo it.
@@ -395,15 +395,15 @@ In the admin's pane the page follows the form as an editor types, and plain text
 
 **Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
-**Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so the pane couldn't navigate otherwise. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
+**Links.** A plain click follows a link, as on the site. Nearly every link sits in a region, so the page couldn't be browsed otherwise. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
 **A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click might no longer count as the person's when the message arrives.
 
 ### Fields opened over the page
 
-In the admin's full-screen preview a field that isn't plain text opens beside its region ([13](13-admin.md#editing-fields-in-full-screen)). The overlay says what the person asked for and where the region is. The admin draws the field and writes. The feature is `open`.
+In the admin's Edit mode a field that isn't plain text opens beside its region ([13](13-admin.md#fields-over-the-page)). The overlay says what the person asked for and where the region is. The admin draws the field and writes. The feature is `open`.
 
-- The admin offers it in `aronia:fields`: `"double"` opens on a double-click or Enter, `"tap"` (a phone) from the admin's own bar.
+- The admin offers it in `aronia:fields`: with `"double"` a double-click or Enter opens it, with `"tap"` (a phone) a tap does, and nothing is edited in place.
 - The page keeps saying where the region is as it moves, with a null `rect` while it doesn't show. It also says when the person clicked outside every region or pressed Escape, and the admin decides what that means.
 - **On a phone** there is no Alt-click, so the first tap on a link that holds one of the page's own fields selects the field, and the next follows the link. Other links are followed at once, so menus work as on the site.
 - An image, a link, a list or a whole formatted text opens only where an element is marked with `editable()`.
@@ -412,7 +412,7 @@ In the admin's full-screen preview a field that isn't plain text opens beside it
 
 In the admin's **Browse** mode ([13](13-admin.md#modes)) the previewed page works as it does on the site: no region is outlined under the pointer, a click does what the page does with it, and no focus is sent. The feature is `browse`. A region the admin highlights is still outlined, and pointing for the assistant works in every mode.
 
-With an overlay without the feature the admin ignores its focus messages and sends no fields, so nothing opens or is edited while browsing.
+With an older overlay the admin ignores its focus messages and sends no fields, so nothing is edited while browsing.
 
 ### Field hints
 
@@ -425,12 +425,12 @@ A preview read with `Aronia-Hints: 1` also gets the label and placeholder of eac
 
 ### Comparing two frames (M24)
 
-The admin shows a changeset's page before and after, side by side ([13](13-admin.md#comparing-on-the-pages-m24)). The feature is `compare`, and `blocks` adds single blocks of rich text.
+The review shows a changeset's page before and after, side by side or one at a time ([13](13-admin.md#comparing-on-the-pages-m24)). The feature is `compare`, and `blocks` adds single blocks of rich text.
 
 - **Outlines** are the changed fields' regions, with one label per entry, also where an entry shows on another's page. A path without a region outlines the closest one around it. A changed block is found by its text. When it isn't found, the field's region is outlined.
 - **Scrolling.** The page tells the admin where it is only just after the person's own gesture in that frame, so two frames never echo each other. It names regions near a line in the viewport. The other frame moves in proportion between the regions that both have, so shared content stays level.
 - **Each frame has a slot of its own, and keeps its slot state in `window.name`.** The two share the site's `sessionStorage`, so an overlay that keeps its slot there would mix them up: Before would show After. The admin loads a second frame of a site only once a first has named `compare`. Until then it shows one at a time.
-- **Pictures of pages** are frames with `static=1`. The overlay draws nothing in them, and they open no stream, which would hold one of a browser's six connections to a host.
+- **A static frame** (`static=1`) is a still page. The overlay draws nothing in it, and it opens no stream.
 - **What the frames read** follows the token, not what the adapter understood: published content and the changeset for an open one, two version overlays for a published one ([06](06-api.md#comparing-a-changeset-m24)).
 
 ## Rich text

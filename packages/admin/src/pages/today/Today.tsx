@@ -1,4 +1,4 @@
-// The panel's Today tab (docs/spec/13-admin.md#home): what needs the person now and what they were doing, each row opening
+// The panel's Today tab (docs/spec/13-admin.md#today): what needs the person now and what they were doing, each row opening
 // its thing on the stage. First the reviews that wait for them, then what they asked others to look at, what they were
 // writing, and below that what goes on around them: changesets in progress, scheduled and published lately, and what the
 // statistics found. A section without anything isn't drawn, and a changeset is in one of them only.

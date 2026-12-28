@@ -1,4 +1,4 @@
-// What the panel's Today tab says about the changesets it read (docs/spec/13-admin.md#home): where each one goes, so that
+// What the panel's Today tab says about the changesets it read (docs/spec/13-admin.md#today): where each one goes, so that
 // none is listed twice, and how several lists read a page at a time become one, newest first. It holds no rule: what a
 // person may review is the core's answer (`awaitingMyReview`).
 import type { AuthoringResult } from "@aronia-cms/client/authoring";

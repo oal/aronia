@@ -1,4 +1,4 @@
-// What the panel's Today tab reads (docs/spec/13-admin.md#home). Each list is read once and goes on a page at a time.
+// What the panel's Today tab reads (docs/spec/13-admin.md#today). Each list is read once and goes on a page at a time.
 // Only what waits for the person is read while the tab isn't shown, and nothing polls: a list is read again when the window gets the focus, when
 // something changes it here (components/refresh.ts) and when the tab is shown again.
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
