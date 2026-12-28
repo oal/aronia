@@ -2568,6 +2568,55 @@ public sealed class PlanExportFidelityTests
         Assert.Equal("Original body.\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct));
     }
 
+    [Theory]
+    [InlineData("inline")]
+    [InlineData("file")]
+    [InlineData("html")]
+    [InlineData("component")]
+    [InlineData("localized")]
+    public async Task Rich_text_with_unsupported_constructs_keeps_the_plans_text_when_the_value_is_unchanged(string form)
+    {
+        await using var source = await SampleHost.StartAsync<RichNoteModel>();
+        await using var target = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        const string Text = "Hello ![alt text](https://example.com/a.png) and <b>raw</b>.";
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), Text + "\n", Ct);
+        var body = form switch
+        {
+            "file" => "{ $markdown: \"@texts/body.md\" }",
+            "html" => """{ $html: "<p>Hello <span>raw</span> <img src='https://example.com/a.png' alt='pic'></p>" }""",
+            "component" => "{ $markdown: \":::quote{#q1 text=Q1}\\n" + Text + "\\n:::\\n\" }",
+            _ => "{ $markdown: \"" + Text + "\" }",
+        };
+        var steps = form == "localized"
+            ? "  - create: landingPage\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, body: { $markdown: \"" + Text + "\" } }\n"
+                + "  - set: { $key: art }\n    locale: nb\n    fields: { slug: art-nb, heading: Art nb, body: { $markdown: \"" + Text + "\" } }\n"
+            : Page("front") + Journal
+                + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: " + body + " }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        await ApplyAndPublishAsync(cli, plan);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var beforeText = await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal(beforeText, await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct));
+        await NothingChangesAsync(cli, plan);
+        var (to, _) = await SessionAsync(target);
+        using var toSession = to;
+        await ApplyAndPublishAsync(to, plan);
+        Assert.Equal((await GetAsync(cli, Id("art")))["fields"]!.ToJsonString(), (await GetAsync(to, Id("art")))["fields"]!.ToJsonString());
+        if (form == "localized")
+        {
+            var from = (await cli.RunAsync("get", Id("art"), "--locale", "nb", "--full")).Ok().Data!;
+            var copied = (await to.RunAsync("get", Id("art"), "--locale", "nb", "--full")).Ok().Data!;
+            Assert.Equal(from["fields"]!.ToJsonString(), copied["fields"]!.ToJsonString());
+        }
+    }
+
     private sealed class RefusingAliasReads(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
