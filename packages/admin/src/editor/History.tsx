@@ -1,5 +1,5 @@
-// The entry's history (docs/spec/13-admin.md#saving): its versions and saved drafts (entries.versions, with who made each and
-// why), and what happened to it (entries.events). A version pressed goes on the stage (versions/EarlierVersion.tsx), and
+// The entry's history (docs/spec/13-admin.md#saving): its versions and saved drafts (entries.versions, a row for what was
+// saved or published together, with who, why and what it changed), and what happened to it (entries.events). A version pressed goes on the stage (versions/EarlierVersion.tsx), and
 // under it stands what differs from the draft, each field with Bring back.
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -20,6 +20,7 @@ import { actorName } from "../model/review.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 import { VersionMark } from "./versions/EarlierVersion.js";
 import { versionKind } from "./versions/kind.js";
+import { changedText, isLive } from "./versions/parts.js";
 import type { Earlier } from "./versions/useEarlier.js";
 
 type Event = AuthoringResult<"entries.events">["items"][number];
@@ -76,11 +77,11 @@ export function HistoryPanel({
   // answered the first page is remembered for the following pages only: the first page, read again (the window coming
   // back), asks by id first, so a changeset published while the drawer is open is seen at once.
   const layer = useRef<{ key: string; changeset: string | null } | null>(null);
-  const layerKey = `${target.entry}|${target.changeset ?? ""}|${session.sys.revision}`;
+  const layerKey = `${target.entry}|${target.locale ?? ""}|${target.changeset ?? ""}|${session.sys.revision}`;
   const readVersions = (changeset: string | null, cursor: string | null) =>
-    api.call("entries.versions", { entry: target.entry, limit: 20, ...(changeset ? { changeset } : {}), ...(cursor ? { cursor } : {}) });
+    api.call("entries.versions", { entry: target.entry, together: true, ...(target.locale === null ? {} : { locale: target.locale }), limit: 20, ...(changeset ? { changeset } : {}), ...(cursor ? { cursor } : {}) });
   const versions = useInfiniteQuery({
-    queryKey: ["history", target.entry, "versions", target.changeset, session.sys.revision],
+    queryKey: ["history", target.entry, "versions", target.locale, target.changeset, session.sys.revision],
     queryFn: async ({ pageParam }) => {
       const answered = pageParam !== null && layer.current?.key === layerKey ? layer.current.changeset : undefined;
       if (answered !== undefined) return readVersions(answered, pageParam);
@@ -98,11 +99,7 @@ export function HistoryPanel({
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,
   });
-  // The parts this form edits: the invariant part and its locale's variant.
-  const items = useMemo(
-    () => (versions.data?.pages.flatMap((p) => p.items) ?? []).filter((v) => v.locale === null || target.locale === null || v.locale === target.locale),
-    [versions.data, target.locale],
-  );
+  const items = useMemo(() => versions.data?.pages.flatMap((p) => p.items) ?? [], [versions.data]);
   return (
     <Tabs className="drawer-tabs" data-testid="history">
       <TabList className="tabs tab-list" aria-label={t("history.title")}>
@@ -122,6 +119,7 @@ export function HistoryPanel({
           <ol className="history-list" data-testid="history-versions">
             {items.map((v) => {
               const shown = earlier.version?.id === v.id;
+              const changed = changedText(v, model, entryType, i18n);
               return (
                 <li key={v.id} className="history-item" data-kind={v.kind} data-reason={v.reason ?? undefined} data-shown={shown ? "true" : undefined}>
                   <button type="button" className="history-pick" aria-current={shown ? "true" : undefined} onClick={() => (shown ? earlier.close() : onChoose(v, items))} data-version={v.id} data-testid="history-pick">
@@ -129,12 +127,12 @@ export function HistoryPanel({
                     <span className="history-item-main">
                       <span className="history-item-title">{i18n.dateTime(v.createdAt)}</span>
                       <span className="history-item-meta">
-                        {actorText(v.actor, t, adminClient)}, {versionKind(v, i18n)} #{v.number}
-                        {target.locale !== null ? `, ${v.locale ? i18n.languageName(v.locale) : t("history.sharedFields")}` : ""}
+                        {versionKind(v, i18n)}, {actorText(v.actor, t, adminClient)}
                       </span>
+                      {changed === null ? null : <span className="history-item-meta">{changed}</span>}
                       {v.note ? <span className="history-note">“{v.note}”</span> : null}
                     </span>
-                    {v.current ? <Badge tone="accent">{t("history.live")}</Badge> : null}
+                    {isLive(v) ? <Badge tone="accent">{t("history.live")}</Badge> : null}
                   </button>
                   {v.changeset ? (
                     <Link to="/changesets/$id" params={{ id: v.changeset }} className="text-link history-changeset">
@@ -183,9 +181,10 @@ function Differs({ earlier }: { earlier: Earlier }) {
               <li key={f.field} className="history-differs-field">
                 <button type="button" className="review-change" aria-current={current !== undefined && f.keys.includes(current) ? "true" : undefined} onClick={() => steps.go(f.keys[0]!)}>
                   <span className="review-change-name">{f.label}</span>
+                  {f.shared ? <span className="history-shared">{t("form.shared")}</span> : null}
                 </button>
                 {earlier.mayBringBack ? (
-                  <Button size="sm" isDisabled={earlier.busy} aria-label={t("version.bringBackField", { field: f.label })} onPress={() => earlier.bringBack(f.field)} data-testid="history-bring-back">
+                  <Button size="sm" isDisabled={earlier.busy} aria-label={t("version.bringBackField", { field: f.label })} onPress={() => earlier.bringBackField(f.field)} data-testid="history-bring-back">
                     {t("version.bringBack")}
                   </Button>
                 ) : null}

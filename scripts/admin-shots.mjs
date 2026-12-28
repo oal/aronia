@@ -1641,6 +1641,9 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   ok("translation mode showed the other locale beside localized fields only (nested ones too); Copy wrote a patch");
 
   // 3. History: versions and saved drafts with who and why, a diff between two versions with rich text rendered.
+  // A shared field differs too, so that the version is of both the text and the shared fields.
+  const sharedWas = (await read(article)).publishedOn;
+  await asOla("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { publishedOn: "2027-02-14" } });
   await asOla("POST", `entries/${article}/checkpoints`, { locale: "en", target: "shared", note: "Before the spring rewrite" });
   const h = await open();
   await h.page.goto(editorUrl(article));
@@ -1650,7 +1653,12 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const versions = drawer.getByTestId("history-versions");
   await versions.locator("li").first().waitFor({ timeout: 15_000 });
   await drawer.getByText("Ola Nordmann").first().waitFor({ timeout: 5_000 });
-  const oldest = versions.locator('li[data-kind="published"]').filter({ hasText: "English" }).last();
+  const oldest = versions.locator('li[data-kind="published"]').last();
+  const together = await asDev("GET", `entries/${article}/versions?locale=en&together=true&limit=100`);
+  const rows = await versions.locator("li[data-kind]").count();
+  if (rows !== Math.min(20, together.items.length)) fail(`the history has ${rows} rows for ${together.items.length} saves and publishes`);
+  if (new Set(together.items.filter((v) => v.kind === "published").map((v) => v.createdAt)).size !== together.items.filter((v) => v.kind === "published").length) fail("a publish is in the history more than once");
+  await oldest.getByText(/^(The first version|Changed )/).waitFor({ timeout: 5_000 }).catch(() => fail("a row of the history doesn't say what changed"));
   await oldest.getByTestId("history-pick").click();
   await h.page.getByTestId("version-stage").waitFor({ timeout: 15_000 });
   await h.page.getByTestId("version-note").getByText("Published").waitFor({ timeout: 5_000 });
@@ -1673,7 +1681,18 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await h.page.getByRole("button", { name: "Undo", exact: true }).click();
   await until("undoing didn't put the draft's summary back", async () => (await read(article)).summary === draftSummary);
   await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
-  await until("the version isn't in the draft", async () => (await read(article)).summary === wanted);
+  // The text and the shared fields differ, and the shared ones change Norwegian too: which, is asked. Both come back in one write.
+  const parts = h.page.getByTestId("bring-back-dialog");
+  await parts.getByText(/this also changes Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
+  await check(h.page, h.errors, "which parts to bring back (en, light, desktop)");
+  await shoot(h.page, "bring-back-parts-en-light-desktop");
+  const revision = (await asDev("GET", `entries/${article}?locale=en`)).sys.revision;
+  await parts.getByTestId("bring-back-confirm").click();
+  await until("the version's text and shared fields aren't both in the draft", async () => {
+    const now = await read(article);
+    return now.summary === wanted && now.publishedOn === sharedWas;
+  });
+  if ((await asDev("GET", `entries/${article}?locale=en`)).sys.revision !== revision + 1) fail("the text and the shared fields weren't brought back in one write");
   await h.page.getByTestId("version-stage").waitFor({ state: "detached", timeout: 15_000 });
   await h.page.frameLocator('[data-testid="preview-frame"]').getByText(wanted).first().waitFor({ timeout: 15_000 }).catch(() => fail("the page doesn't show what was brought back"));
   await shoot(h.page, "brought-back-en-light-desktop");
@@ -6654,7 +6673,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const v = await start({ ...options });
     await openDrawer(v.page, "history");
     // The version the changeset replaced: its page is the changeset's side before.
-    await v.page.getByTestId("history-pick").filter({ hasText: "Published #" }).nth(1).click();
+    await v.page.locator('[data-testid="history-versions"] li[data-kind="published"]').nth(1).getByTestId("history-pick").click();
     const stage = v.page.getByTestId("version-stage");
     const old = stage.frameLocator("iframe");
     await old.getByText("What to wear when the day starts with frost.").first().waitFor({ timeout: 30_000 }).catch(() => fail(`the earlier version's page isn't on the stage (${name})`));
@@ -9930,7 +9949,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
     await menu(s.page, "editor-menu-history");
     await s.page.getByTestId("history-pick").nth(2).waitFor({ timeout: 15_000 });
     await thumbs(s.page, `History (${name})`);
-    await s.page.getByTestId("history-pick").filter({ hasText: "#" }).nth(1).tap();
+    await s.page.getByTestId("history-pick").nth(1).tap();
     const stage = s.page.getByTestId("version-stage");
     await stage.waitFor({ timeout: 15_000 });
     await s.page.getByTestId("version-bring-back").and(s.page.locator(":enabled")).waitFor({ timeout: 15_000 });

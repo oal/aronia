@@ -19,7 +19,7 @@ const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const pathOf = (call: Call) => url(call).pathname;
 const text = (key: string, label: string, more: { [key: string]: Json } = {}): Json => ({ key, kind: "text", label, localized: true, ...more });
 const manifest: Json = {
-  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", route: { pattern: "/{slug}" }, fields: [text("heading", "Heading", { required: true }), text("summary", "Summary", { nullable: true }), text("intro", "Intro", { nullable: true }), { key: "story", kind: "richText", label: "Story", localized: true, nullable: true }] }],
+  types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", route: { pattern: "/{slug}" }, fields: [text("heading", "Heading", { required: true }), text("summary", "Summary", { nullable: true }), text("intro", "Intro", { nullable: true }), { key: "story", kind: "richText", label: "Story", localized: true, nullable: true }, { key: "place", kind: "text", label: "Place", localized: false, nullable: true }] }],
   objects: [],
   enums: [],
   labels: {},
@@ -29,7 +29,15 @@ const version = (id: string, number: number, more: { [key: string]: Json } = {})
 const OLD: Fields = { heading: "Old heading", summary: "Old summary", intro: "An intro" };
 const refused = (status: number, code: string, reason: string) => ({ status, body: { type: "about:blank", title: "No", status, code, reason, detail: "The host said no.", errors: [] } as Json });
 
+/** The older version with the shared fields it was published with: two versions of one moment. */
+const part = (id: string, number: number, locale: string | null, changedFields: string[], more: { [key: string]: Json } = {}): Json => ({ id, number, locale, current: false, made: true, first: false, changedFields, ...more });
+const WHOLE = [part("v-2", 2, "en", ["heading", "summary"]), part("s-2", 2, null, ["place"])];
+
 class Cms {
+  /** Set: what each version is with the entry's shared fields, and the entry has Norwegian too. */
+  whole = false;
+  /** Restoring the shared fields is refused. */
+  sharedRefused = false;
   fields: Fields = { heading: "New heading", summary: "New summary", intro: "An intro" };
   revision = 3;
   markers: Json[] = [];
@@ -39,10 +47,10 @@ class Cms {
   before: (() => void) | null = null;
   /** Another person's save lands just after the next restore, before the draft is read again. */
   after: (() => void) | null = null;
-  restores: { fields: string[] | null; dry: boolean; base: number }[] = [];
+  restores: { fields: string[] | null; dry: boolean; base: number; versions?: string[] }[] = [];
   operations = ["access.mine", "entries.get", "entries.update", "entries.versions", "entries.getVersion", "entries.restoreVersion", "entries.diff", "entries.events", "drafts.lease", "drafts.resolveConflicts", "preview.createToken", "schema.get", "sites.list", "changesets.compare"];
   entry(): Json {
-    return { id: ID, type: "article", locale: "en", sys: { site: "main", version: null, revision: this.revision, status: "changed", title: this.fields["heading"] ?? null, url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [], conflicts: this.markers }, fields: { ...this.fields } };
+    return { id: ID, type: "article", locale: "en", sys: { site: "main", version: null, revision: this.revision, status: "changed", title: this.fields["heading"] ?? null, url: "/news/hello", locales: this.whole ? ["en", "nb"] : ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [], conflicts: this.markers }, fields: { ...this.fields } };
   }
   save(more: Fields) {
     this.fields = { ...this.fields, ...more };
@@ -63,14 +71,17 @@ class Cms {
       return { status: 200, body: { entry: this.entry(), warnings: [], draft: { conflicts: this.markers } } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: this.entry() };
-    if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: { items: [version("v-4", 4, { kind: "checkpoint", reason: "autosave" }), version("v-3", 3, { changeset: CS, current: true }), version("v-2", 2)], next: null } };
+    if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: { items: [version("v-4", 4, { kind: "checkpoint", reason: "autosave" }), version("v-3", 3, { changeset: CS, current: true }), version("v-2", 2, this.whole ? { whole: WHOLE } : {})], next: null } };
     if (path === `${BASE}/entries/${ID}/versions/v-9`) return { status: 200, body: { entry: ID, type: "article", version: version("v-9", 9), parent: null, fields: {} } };
     if (path.endsWith("/restore")) {
       const dry = url(call).searchParams.get("dryRun") === "true";
-      const body = call.body as { fields?: string[]; baseRevision: number };
-      this.restores.push({ fields: body.fields ?? null, dry, base: body.baseRevision });
+      const body = call.body as { fields?: string[]; with?: string; baseRevision: number };
+      const versions = [path.split("/").at(-2)!, ...(body.with ? [body.with] : [])];
+      this.restores.push({ fields: body.fields ?? null, dry, base: body.baseRevision, ...(this.whole ? { versions } : {}) });
       if (body.baseRevision !== this.revision) return refused(409, "conflict", "revisionMismatch");
-      const changes = Object.keys(OLD).filter((f) => (body.fields ?? Object.keys(OLD)).includes(f) && OLD[f] !== this.fields[f]).map((f) => ({ path: f, before: this.fields[f] ?? null, after: OLD[f]! }));
+      if (this.sharedRefused && versions.includes("s-2")) return refused(403, "refused", "missingPermission");
+      const old: Fields = { ...(versions.some((v) => v.startsWith("v-")) ? OLD : {}), ...(versions.includes("s-2") ? { place: "The old barn" } : {}) };
+      const changes = Object.keys(old).filter((f) => (body.fields ?? Object.keys(old)).includes(f) && old[f] !== this.fields[f]).map((f) => ({ path: f, before: this.fields[f] ?? null, after: old[f]! }));
       if (!dry) {
         if (call.confirmToken !== "ct") return refused(409, "conflict", "badConfirmToken");
         this.save(Object.fromEntries(changes.map((c) => [c.path, c.after])));
@@ -82,6 +93,7 @@ class Cms {
       }
       return answer;
     }
+    if (path === `${BASE}/entries/${ID}/diff` && url(call).searchParams.get("to") === "s-2") return { status: 200, body: { entry: ID, type: "article", from: "draft", to: "s-2", parts: [{ locale: null, before: true, after: true, changes: [{ path: "place", before: this.fields["place"] ?? null, after: "The old barn" }] }] } };
     if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "draft", to: "v-2", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "summary", before: this.fields["summary"] ?? null, after: "Old summary" }] }] } };
     if (path === `${BASE}/changesets/${CS}/compare`)
       return { status: 200, body: { changeset: CS, state: "published", entries: [{ entry: ID, type: "article", title: "Old heading", kind: "changed", parts: [{ locale: "en", before: "v-2", after: "v-3", current: "v-3" }], pages: [{ site: "main", locale: "en", path: "/news/hello", key: null, previousPath: null }], changedAgain: null, beforeMissing: false }], total: 1, next: null, publishedAt: "2026-11-03T08:00:00Z", publishedBy: kari, visibility: "current" } };
@@ -235,6 +247,64 @@ describe("an earlier version on the stage", () => {
     expect(screen.getByTestId("version-stage")).toBeTruthy();
     fireEvent.click(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(cms.fields["summary"]).toBe("New summary"));
+  });
+
+  /** The older version chosen, with its shared fields, and Bring back pressed: which parts, asked. */
+  async function choosing(cms: Cms) {
+    cms.whole = true;
+    cms.fields["place"] = "The new hall";
+    await open(cms);
+    await pick(2);
+    const back = await screen.findByTestId<HTMLButtonElement>("version-bring-back");
+    await waitFor(() => expect(back.disabled).toBe(false));
+    fireEvent.click(back);
+    return screen.findByTestId("bring-back-dialog");
+  }
+
+  it("is one row for what was published together, and brings back the text and the shared fields in one write, saying which languages those change", async () => {
+    const cms = new Cms();
+    const dialog = await choosing(cms);
+    expect(screen.getAllByTestId("history-pick")[2]!.textContent).toContain("Changed Heading, Summary, and Place");
+    expect(within(screen.getByTestId("history-differs")).getByRole("button", { name: /^Place/ }).textContent).toContain("Shared by all languages");
+    expect(within(dialog).getByRole("checkbox", { name: "The English text" })).toHaveProperty("checked", true);
+    expect(within(dialog).getByRole("checkbox", { name: "Shared fields" })).toHaveProperty("checked", true);
+    expect(dialog.textContent).toContain("this also changes Norwegian Bokmål");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("bring-back-confirm"));
+    await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The old barn" }));
+    expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: null, dry: false, base: 3, versions: ["v-2", "s-2"] }]);
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(cms.fields).toMatchObject({ heading: "New heading", summary: "New summary", place: "The new hall" }));
+  });
+
+  it("brings back only the part chosen, and says so", async () => {
+    const cms = new Cms();
+    const dialog = await choosing(cms);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Shared fields" }));
+    fireEvent.click(within(dialog).getByTestId("bring-back-confirm"));
+    await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The new hall" }));
+    expect((await screen.findByTestId("toast")).textContent).toContain("The English text from");
+  });
+
+  it("brings back a shared field by its own part's version", async () => {
+    const cms = new Cms();
+    await choosing(cms);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Bring back Place" }));
+    await waitFor(() => expect(cms.fields["place"]).toBe("The old barn"));
+    expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: ["place"], dry: false, base: 3, versions: ["s-2"] }]);
+    expect(cms.fields["heading"]).toBe("New heading");
+  });
+
+  it("still offers the text where the shared fields are refused, and says why those are", async () => {
+    const cms = new Cms();
+    cms.sharedRefused = true;
+    const dialog = await choosing(cms);
+    expect(within(dialog).getByRole("checkbox", { name: "Shared fields" })).toHaveProperty("disabled", true);
+    expect(dialog.textContent).toContain("You don't have permission to do this");
+    fireEvent.click(within(dialog).getByTestId("bring-back-confirm"));
+    await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The new hall" }));
+    expect(cms.restores.filter((r) => !r.dry)).toMatchObject([{ versions: ["v-2"] }]);
   });
 
   it("writes nothing when someone saved meanwhile, says so, and shows what differs now", async () => {

@@ -2257,6 +2257,15 @@ export interface DraftsCheckpointResult {
     createdAt: string;
     parents: string[];
     current: boolean;
+    whole?: ({
+      id: string;
+      number: number;
+      locale: string | null;
+      current: boolean;
+      made: boolean;
+      first: boolean;
+      changedFields: string[];
+    })[] | null;
   })[];
 }
 
@@ -2305,6 +2314,15 @@ export interface DraftsDiscardResult {
       createdAt: string;
       parents: string[];
       current: boolean;
+      whole?: ({
+        id: string;
+        number: number;
+        locale: string | null;
+        current: boolean;
+        made: boolean;
+        first: boolean;
+        changedFields: string[];
+      })[] | null;
     } | null;
   })[];
   warnings?: ({
@@ -3503,6 +3521,15 @@ export interface EntriesGetVersionResult {
     createdAt: string;
     parents: string[];
     current: boolean;
+    whole?: ({
+      id: string;
+      number: number;
+      locale: string | null;
+      current: boolean;
+      made: boolean;
+      first: boolean;
+      changedFields: string[];
+    })[] | null;
   };
   parent: string | null;
   fields: { [key: string]: JsonValue };
@@ -4225,6 +4252,7 @@ export interface EntriesRestoreVersionInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
   version: string;
+  with?: string | null;
   fields?: string[] | null;
   /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
@@ -5092,6 +5120,7 @@ export interface EntriesVersionsInput {
   locale?: string | null;
   kind?: string | null;
   changeset?: string | null;
+  together?: boolean | null;
   limit?: number | null;
   cursor?: string | null;
 }
@@ -5114,6 +5143,15 @@ export interface EntriesVersionsResult {
     createdAt: string;
     parents: string[];
     current: boolean;
+    whole?: ({
+      id: string;
+      number: number;
+      locale: string | null;
+      current: boolean;
+      made: boolean;
+      first: boolean;
+      changedFields: string[];
+    })[] | null;
   })[];
   next: string | null;
 }
@@ -7800,7 +7838,7 @@ export interface AuthoringOperations {
   "changesets.compare": { input: ChangesetsCompareInput; result: ChangesetsCompareResult };
   /** Create a named changeset: forked drafts and structural changes that are validated as a whole and published atomically, now or at a scheduled time. */
   "changesets.create": { input: ChangesetsCreateInput; result: ChangesetsCreateResult };
-  /** What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. */
+  /** What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. After a review, since says which one, and each entry's since what changed in it since the reviewer read it. */
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
@@ -7876,7 +7914,7 @@ export interface AuthoringOperations {
   "entries.replacePart": { input: EntriesReplacePartInput; result: EntriesReplacePartResult };
   /** Restore a deleted entry, with its drafts. It stays unpublished until it is published again. */
   "entries.restore": { input: EntriesRestoreInput; result: EntriesRestoreResult };
-  /** Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are. */
+  /** Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are. A version holds one part: with names a language's beside the shared fields', and both are restored in one write, or neither. */
   "entries.restoreVersion": { input: EntriesRestoreVersionInput; result: EntriesRestoreVersionResult };
   /** Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included, best match first: each entry once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval. */
   "entries.search": { input: EntriesSearchInput; result: EntriesSearchResult };
@@ -7888,7 +7926,7 @@ export interface AuthoringOperations {
   "entries.unpublish": { input: EntriesUnpublishInput; result: EntriesUnpublishResult };
   /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. */
   "entries.update": { input: EntriesUpdateInput; result: EntriesUpdateResult };
-  /** List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion. */
+  /** List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. With together, one item for what one save or publish made of a language and the shared fields: which fields it changed, and the versions that together are the entry as it was then (whole). Read one with entries.getVersion. */
   "entries.versions": { input: EntriesVersionsInput; result: EntriesVersionsResult };
   /** List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out. */
   "entries.whereUsed": { input: EntriesWhereUsedInput; result: EntriesWhereUsedResult };

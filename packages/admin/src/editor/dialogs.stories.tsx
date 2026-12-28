@@ -40,6 +40,7 @@ const version = (id: string, number: number, kind: string, reason: string | null
   createdAt: ago(minutes),
   parents: [],
   current,
+  whole: [{ id, number, locale: null, current, made: true, first: number === 4, changedFields: number === 7 ? ["title", "summary", "starts"] : ["summary"] }],
 });
 
 /** What the dialogs ask the host: the discard's dry run, the versions, a diff. */

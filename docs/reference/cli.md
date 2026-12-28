@@ -674,6 +674,7 @@ Write an earlier version's values into a draft in the current write target (entr
 
 | Option | Description |
 |---|---|
+| `--with` `<version>` | The version of the entry's other part (a language's beside the shared fields') to restore in the same write. |
 | `--field`, `-f` `<field>` | Only these fields (repeat it for several). |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--shared` | Write to the shared draft, even when the current target is a changeset or an agent runs the CLI. |

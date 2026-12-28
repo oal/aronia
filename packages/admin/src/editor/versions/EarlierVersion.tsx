@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { throughAgent, useAdminClient } from "../../app.js";
 import { BarSlot } from "../../components/frame.js";
+import { fieldNameOf } from "../../components/FieldDiff.js";
 import { Icon } from "../../components/icons.js";
 import { initials } from "../../components/PersonMenu.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -26,6 +27,7 @@ import { supportKey, usePreviewSupport } from "../preview/support.js";
 import type { EditorTarget } from "../session.js";
 import { versionKind } from "./kind.js";
 import type { Earlier } from "./useEarlier.js";
+import { BringBackDialog } from "./BringBackDialog.js";
 import { useVersionPage, type Version } from "./versionPage.js";
 
 const nothing = () => undefined;
@@ -102,6 +104,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
 
   const who = actorName(version.actor, { t });
   const when = i18n.dateTime(version.createdAt);
+  const [asking, setAsking] = useState(false);
   const same = differences !== null && changes.length === 0;
   const about = same
     ? t("version.same")
@@ -214,11 +217,12 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
             {t("version.same.short")}
           </span>
         ) : (
-          <Button variant="primary" icon="history" onPress={() => earlier.bringBack(null)} isDisabled={busy || differences === null || differences.refused !== null} data-testid="version-bring-back">
+          <Button variant="primary" icon="history" onPress={() => (earlier.asks ? setAsking(true) : earlier.bringBack(differences?.parts.filter((p) => p.changes.length > 0) ?? []))} isDisabled={busy || differences === null || differences.refused !== null} data-testid="version-bring-back">
             {t("version.bringBack")}
           </Button>
         )}
       </BarSlot>
+      {differences === null ? null : <BringBackDialog isOpen={asking} onOpenChange={setAsking} earlier={earlier} parts={differences.parts} when={when} fieldName={(field) => fieldNameOf(model, type.key, field, t)} />}
     </>
   );
 }

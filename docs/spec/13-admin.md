@@ -429,12 +429,13 @@ field under the draft in a changeset (a conflict marker).
 - **Typing never decides**, since a person may type without having seen the other text.
 - Markers are resolved for each field (`drafts.resolveConflicts`).
 
-**History** (`entries.versions`, `entries.events`) lists the versions and drafts of the parts the form edits, who made each and why, and what happened to the entry.
+**History** (`entries.versions` with `together`, `entries.events`) has one row for each save or publish of the entry: who made it, when, and which fields it changed. A writer sees one article with one
+history, so a language's text and the shared fields are never two rows.
 
 - **A version picked shows on the stage**, with what differs from the draft marked. Only some versions have a page: what is published now, and both sides
   of a published changeset. The others show the differences as text, and say why.
-- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), and **Undo** takes that back while keeping what
-  anyone changed in those fields since.
+- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. It asks which of them when both differ, or when the
+  shared fields change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
 - **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
 - **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else. Otherwise the
   changeset's filter would hide the shared versions.

@@ -746,7 +746,9 @@ comes due.
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
     `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
     publishes now. Checkpoints of a changeset the actor doesn't see are left out before paging, and a published version is
-    never left out ([09](09-security.md#changesets-and-sites)). With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
+    never left out ([09](09-security.md#changesets-and-sites)). With `together` there is one item for each save or publish of a
+    language and the shared fields, with the fields it changed and the versions that together are the entry as it was then
+    (`whole`). With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
     there is found. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
     read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
     (a conflict marker's base side reads this way), and reads the entry in the layer of the version. Both check the
@@ -759,7 +761,8 @@ comes due.
   - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
-    same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
+    same as for any edit. `with` names the version of the entry's other part, and both are restored in one write or
+    neither. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
     key never changes. Restoring is a draft write: nothing is published or changed in place. It checks the entry and
     the actor's site in the layer the write goes to first, answering `not_found`/`entry` for any failure there as
     for an id that doesn't exist, whatever version or fields are named; then the version (`not_found`/`version`), then

@@ -675,10 +675,10 @@ function gardenTalk(locale: "en" | "nb", options: EditorOptions): Json {
 
 const versions = (): Json => ({
   items: [
-    { id: "0195f3b0-0000-7000-8000-0000000007b4", number: 9, locale: "en", kind: "checkpoint", reason: "autosave", note: null, changeset: null, actor: people.ola, createdAt: ago(40), parents: [], current: false },
-    { id: "0195f3b0-0000-7000-8000-0000000007b3", number: 8, locale: "en", kind: "checkpoint", reason: "manual", note: "Before the new summary", changeset: null, actor: people.nora, createdAt: ago(60 * 26), parents: [], current: false },
-    { id: "0195f3b0-0000-7000-8000-0000000007b2", number: 7, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.nora, createdAt: ago(60 * 24 * 6), parents: [], current: true },
-    { id: "0195f3b0-0000-7000-8000-0000000007b1", number: 4, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.ola, createdAt: ago(60 * 24 * 19), parents: [], current: false },
+    { id: "0195f3b0-0000-7000-8000-0000000007b4", number: 9, locale: "en", kind: "checkpoint", reason: "autosave", note: null, changeset: null, actor: people.ola, createdAt: ago(40), parents: [], current: false, whole: [{ id: "0195f3b0-0000-7000-8000-0000000007b4", number: 9, locale: "en", current: false, made: true, first: false, changedFields: ["summary"] }] },
+    { id: "0195f3b0-0000-7000-8000-0000000007b3", number: 8, locale: "en", kind: "checkpoint", reason: "manual", note: "Before the new summary", changeset: null, actor: people.nora, createdAt: ago(60 * 26), parents: [], current: false, whole: [{ id: "0195f3b0-0000-7000-8000-0000000007b3", number: 8, locale: "en", current: false, made: true, first: false, changedFields: ["summary"] }] },
+    { id: "0195f3b0-0000-7000-8000-0000000007b2", number: 7, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.nora, createdAt: ago(60 * 24 * 6), parents: [], current: true, whole: [{ id: "0195f3b0-0000-7000-8000-0000000007b2", number: 7, locale: "en", current: true, made: true, first: false, changedFields: ["summary"] }] },
+    { id: "0195f3b0-0000-7000-8000-0000000007b1", number: 4, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.ola, createdAt: ago(60 * 24 * 19), parents: [], current: false, whole: [{ id: "0195f3b0-0000-7000-8000-0000000007b1", number: 4, locale: "en", current: false, made: true, first: true, changedFields: ["summary"] }] },
   ],
   next: null,
 });
