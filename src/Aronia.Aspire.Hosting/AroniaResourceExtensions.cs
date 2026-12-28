@@ -131,7 +131,8 @@ public static class AroniaResourceExtensions
             string[] prefix = options.Cli is null ? ["aronia"] : [];
             if (options.Seed)
             {
-                var seed = builder.AddExecutable($"{name}-seed", command, root, [.. prefix, "seed", "--if-empty"])
+                // Aspire reads the output through a pipe, where the CLI writes JSON. The text names the command to run after a skip.
+                var seed = builder.AddExecutable($"{name}-seed", command, root, [.. prefix, "seed", "--if-empty", "--text"])
                     .WithEnvironment("ARONIA_ENV", resources.Endpoint)
                     .WithEnvironment("ARONIA_TOKEN", resources.DevelopmentTokenValue)
                     .WithEnvironment("ARONIA_AGENT", "0")

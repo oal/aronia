@@ -29,6 +29,6 @@ public sealed class AspireSeedTests
         {
             await annotation.Callback(new CommandLineArgsCallbackContext(values, seed));
         }
-        Assert.Equal(["aronia", "seed", "--if-empty"], values.Select(argument => argument?.ToString()));
+        Assert.Equal(["aronia", "seed", "--if-empty", "--text"], values.Select(argument => argument?.ToString()));
     }
 }
