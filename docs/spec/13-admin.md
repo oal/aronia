@@ -470,7 +470,7 @@ problems show on their fields as they come back.
   ([06](06-api.md#publishing-entries-together)), and the dry run's confirm token.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says that this solves it. Otherwise the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
-  So does a published picture whose description was changed in the open form.
+  So does a published picture whose description was changed in the open form, also when the entry has no edits of its own.
   Any other entry it refers to is named, and the person ticks it. What they may not publish, or what others are editing, is named with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live, by field and entry. A changeset's review, its
   publish dialog and Check for problems say the same.

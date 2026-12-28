@@ -71,6 +71,14 @@ export class FormSaving {
     });
   }
 
+  /** Whether a picture the form uses has edits that aren't on the site, which can go out from here. */
+  get picturesChanged(): boolean {
+    return this.usedPictures.some((id) => {
+      const { session } = this.pictures.get(id)!;
+      return session.dirty || session.sys.status !== "published";
+    });
+  }
+
   get forms(): readonly OpenForm[] {
     return [this.form, ...this.pictures.values()];
   }

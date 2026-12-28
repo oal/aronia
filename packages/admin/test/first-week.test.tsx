@@ -251,7 +251,7 @@ describe("a picture's description is saved as the form's own text is", () => {
     const state = { texts: { ...texts }, revision: 2, down: false, writes: [] as Call[], leases: 0 };
     const picture = (locale: string): Json => ({
       id: image, type: "image", locale,
-      sys: { site: null, version: null, revision: state.revision, status: "published", title: "Apple trees", url: null, locales: Object.keys(state.texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [] },
+      sys: { site: null, version: null, revision: state.revision, status: state.writes.length > 0 ? "changed" : "published", title: "Apple trees", url: null, locales: Object.keys(state.texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [] },
       fields: { alt: state.texts[locale] ?? null },
     });
     const wrote = (locale: string, call: Call): Json => {
@@ -353,6 +353,20 @@ describe("a picture's description is saved as the form's own text is", () => {
     expect(within(dialog).queryByTestId("not-live")).toBeNull();
     fireEvent.click(confirm());
     await waitFor(() => expect(published()).toEqual([own ? [image] : []]));
+  });
+
+  it("can be published from a page with no edits of its own", async () => {
+    const { fake, state } = host(undefined, (call) => {
+      if (pathOf(call) !== `${BASE}/entries/${ids.gardenTalk}` || call.method !== "GET") return undefined;
+      const body = bodyOf(editorHost(), call.path);
+      return { status: 200, body: { ...body, sys: { ...(body["sys"] as Obj), status: "published" }, fields: { ...(body["fields"] as Obj), image: { id: image, type: "image", sys: { title: "Apple trees" } } } } };
+    });
+    renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fake);
+    await box();
+    expect(screen.queryByTestId("editor-publish")).toBeNull();
+    await write("Apple trees in bloom");
+    await waitFor(() => expect(state.texts["en"]).toBe("Apple trees in bloom"));
+    await waitFor(() => expect((screen.getByTestId("editor-publish") as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("goes on in a language someone else made first, showing both texts", async () => {

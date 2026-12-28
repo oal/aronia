@@ -9640,6 +9640,7 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
     if (!(await ticked(first))) fail(`the described picture isn't ticked with its article (${device})`);
     await press(dialog.getByTestId("publish-confirm"));
     await until(`the picture's description isn't live after publishing (${device})`, async () => (await statusOf(first)) === "published");
+    await page.getByTestId("editor-publish").waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail(`the bar still offers to publish once the description is live (${device})`));
     ok(`a picture's description goes live with the article it was written in (${device})`);
 
     // 3. Asking for approval takes the next picture along. A changeset without it says so where it is reviewed.
