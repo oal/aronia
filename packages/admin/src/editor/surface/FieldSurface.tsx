@@ -18,6 +18,7 @@ import { FieldProblems } from "../FieldProblems.js";
 import { whyReadOnly } from "../Form.js";
 import { focusTarget } from "../focusTarget.js";
 import { useMediaQuery } from "../preview/layout.js";
+import { ToolsInField } from "../richtext/toolsSlot.js";
 import type { PreviewChannel, RegionRect } from "../preview/link.js";
 import type { EditorTarget } from "../session.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -316,13 +317,16 @@ export function FieldSurface({ open, type, target, channel, why, control, onWide
   };
   return (
     <div className="field-surface-scope" onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}>
-      {surface === "drawer" ? (
-        <FieldDrawer {...parts} switched={open.switched === true} />
-      ) : surface === "dialog" ? (
-        <FieldDialog {...parts} />
-      ) : (
-        <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
-      )}
+      {/* Beside the popover the strip over the bar is in reach; the other two cover it. */}
+      <ToolsInField when={surface !== "popover"}>
+        {surface === "drawer" ? (
+          <FieldDrawer {...parts} switched={open.switched === true} />
+        ) : surface === "dialog" ? (
+          <FieldDialog {...parts} />
+        ) : (
+          <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
+        )}
+      </ToolsInField>
     </div>
   );
 }

@@ -5,7 +5,7 @@
 // until it is taken back. The core decides who holds it; this only asks and shows the answer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
-import { throughAgent } from "../app.js";
+import { isPerson, throughAgent } from "../model/review.js";
 import type { I18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import type { EditorTarget, Sys } from "./session.js";
@@ -21,7 +21,7 @@ export function holderName(lease: Pick<Lease, "name" | "actor">, t: I18n["t"], a
 /** The leases others hold on the part a form writes, as the entry was read (the person's own in this admin aside). */
 export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: string | null, adminClient: string | null): NonNullable<Sys["leases"]> {
   return (leases ?? []).filter(
-    (l) => !(l.actor.id === user && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
+    (l) => !isPerson(l.actor, user, adminClient) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
   );
 }
 

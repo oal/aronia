@@ -3,8 +3,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeNewest, sortChangesets, type Changeset, type Detail } from "../src/model/today.js";
+import { isPerson } from "../src/model/review.js";
 import { ago, changesets, editorHost, ids, libraryHost, people } from "../testing/fixtures.js";
-import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
+import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
 afterEach(() => {
@@ -25,7 +26,7 @@ const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, t
 const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, entries: 1, ...extra });
 
 describe("sorting changesets", () => {
-  const sort = (reviews: Changeset[], mine: Changeset[], details: { [id: string]: Detail | "unknown" | undefined }) => sortChangesets(reviews, mine, (id) => details[id], people.ola.id);
+  const sort = (reviews: Changeset[], mine: Changeset[], details: { [id: string]: Detail | "unknown" | undefined }) => sortChangesets(reviews, mine, (id) => details[id], (actor) => isPerson(actor, people.ola.id, ADMIN_CLIENT));
   const review = (id: string, extra: Partial<Changeset> = {}) => item(id, { state: "in_review", reviewRequestedAt: "2026-12-01T09:00:00Z", ...extra });
 
   it("leaves out the person's own requests from what waits, but not what an agent asked for them", () => {
@@ -219,6 +220,28 @@ describe("Today", () => {
       return { status: 200, body: { ...(review(Number(id.slice(1))) as { [key: string]: Json }), entries: [], review: { requested: { by: people.nora, at: ago(1), contentHash: "h", comment: null }, rejected: null, approvals: [] } } };
     };
   };
+
+  it("doesn't count what the person asked for here, which waits for others, and does count what an agent asked with their name", async () => {
+    const base = waitingHost(3);
+    renderAt(
+      "/admin/changesets",
+      fakeHost(async (call) => {
+        const answer = (await base(call)) as { status: number; body: { [key: string]: Json } };
+        const by = /\/changesets\/r1$/.test(url(call).pathname) ? people.ola : /\/changesets\/r2$/.test(url(call).pathname) ? { ...people.ola, client: "Claude" } : null;
+        return by === null ? answer : { ...answer, body: { ...answer.body, review: { requested: { by, at: ago(1), contentHash: "h", comment: null }, rejected: null, approvals: [] } } };
+      }),
+    );
+    const tab = await screen.findByRole("tab", { name: /^Today/ });
+    await waitFor(() => expect(tab.textContent).toContain("2"));
+    fireEvent.click(tab);
+    const waiting = await section("Waiting for you");
+    expect(titles(waiting)).toEqual(["Review 2", "Review 3"]);
+    expect(waiting.textContent).toContain("Ola Nordmann (Claude)");
+    expect(waiting.textContent).not.toContain(ADMIN_CLIENT);
+    const others = await section("With an editor");
+    expect(titles(others)).toEqual(["Review 1"]);
+    expect(others.textContent).toContain("You asked");
+  });
 
   it("stays as it is while the next reviews are read, with the focus kept", async () => {
     let release = () => {};

@@ -4,7 +4,7 @@
 import { Link } from "@tanstack/react-router";
 import { useId, type ReactNode, type Ref } from "react";
 import { Switch } from "react-aria-components";
-import type { ChangesetRecord } from "../../app.js";
+import { useAdminClient, type ChangesetRecord } from "../../app.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { Icon } from "../../components/icons.js";
 import { Badge, Button, HashDetails, RelativeTime, StateBadge, useKindLabel } from "../../components/ui.js";
@@ -41,6 +41,7 @@ export interface ReviewPanelProps {
 
 export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
   const i18n = useI18n();
+  const adminClient = useAdminClient();
   const { t } = i18n;
   const kindLabel = useKindLabel();
   const reasonId = useId();
@@ -75,7 +76,7 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
           ) : null}
         </div>
         <p className="review-by">
-          {authorsText({ owner: view.owner, authors: view.review.authors ?? null }, i18n)}, <RelativeTime value={view.updatedAt} />
+          {authorsText({ owner: view.owner, authors: view.review.authors ?? null }, i18n, adminClient)}, <RelativeTime value={view.updatedAt} />
         </p>
         {view.description ? <p className="review-description">{view.description}</p> : null}
         {view.state === "scheduled" && view.publishAt ? (

@@ -570,8 +570,8 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.locator('[data-path="heading"] input').waitFor({ timeout: 10_000 });
     } else if (v.view === "page" && (await page.getByTestId("editor-drawer").isVisible())) await page.getByTestId("editor-drawer-close").click();
     if (stage === "page") {
-      // The page fills the window down to the bar, and nothing scrolls behind it.
-      const fills = await page.evaluate(() => ({ top: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().top, bottom: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().bottom, bar: document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
+      // The page fills the window down to the bar, or to the strip of text tools over it, and nothing scrolls behind it.
+      const fills = await page.evaluate(() => ({ top: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().top, bottom: document.querySelector('[data-testid="editor-stage"]').getBoundingClientRect().bottom, bar: (document.querySelector('[data-testid="text-tools"]') ?? document.querySelector('[data-testid="bar"]')).getBoundingClientRect().top || document.querySelector('[data-testid="bar"]').getBoundingClientRect().top, scrolls: document.documentElement.scrollHeight - window.innerHeight }));
       if (Math.abs(fills.top) > 1 || Math.abs(fills.bottom - fills.bar) > 1 || fills.scrolls > 0) fail(`${label}: the page doesn't fill the window down to the bar: ${JSON.stringify(fills)}`);
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
       if (v.device === "desktop" && v.view === "fields") {
@@ -2060,8 +2060,9 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const body = a.page.locator('.rt[data-path="body"] .ProseMirror');
   if ((await body.getAttribute("aria-labelledby")) === null || (await body.getAttribute("role")) !== "textbox") fail("the text editor isn't a labelled textbox");
   const toolbar = a.page.getByRole("toolbar", { name: "Formatting for Text" });
-  if ((await toolbar.locator('[tabindex="0"]').count()) !== 1) fail("the toolbar isn't one tab stop");
   await body.click();
+  await toolbar.waitFor({ timeout: 10_000 }).catch(() => fail("the text's tools aren't in the strip over the bar"));
+  if ((await toolbar.locator('[tabindex="0"]').count()) !== 1) fail("the toolbar isn't one tab stop");
   await a.page.keyboard.press("Control+End");
   await a.page.keyboard.press("Enter");
   await a.page.keyboard.type("## Tools you need");
@@ -2168,6 +2169,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const nb = await open({ lang: "nb", theme: "dark", device: "tall" });
   await nb.page.goto(editorUrl(article));
   await ready(nb.page);
+  await nb.page.locator('.rt[data-path="body"] .ProseMirror').focus();
   await nb.page.getByRole("toolbar", { name: "Formatering for Tekst" }).waitFor({ timeout: 10_000 }).catch(() => fail("the toolbar isn't named in Norwegian"));
   await nb.page.locator('.rt[data-path="body"] h2').first().scrollIntoViewIfNeeded();
   await check(nb.page, nb.errors, "rich text (nb, dark, desktop)");
@@ -2185,12 +2187,12 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await ready(f.page);
   const noteRow = f.page.locator('[data-path="factBox.note"]').first();
   await noteRow.scrollIntoViewIfNeeded();
+  const note = f.page.locator('.rt[data-path="factBox.note"] .ProseMirror');
+  await note.click();
   const noteBar = f.page.getByRole("toolbar", { name: "Formatting for Note" });
   await noteBar.waitFor({ timeout: 10_000 }).catch(() => fail("the fact box's note has no toolbar"));
   const tools = await noteBar.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
   if (tools.join() !== "Bold,Italic,Link,Undo,Redo") fail(`the note's toolbar offers ${tools.join(", ")}`);
-  const note = f.page.locator('.rt[data-path="factBox.note"] .ProseMirror');
-  await note.click();
   await f.page.keyboard.type("## Prune on a ");
   await f.page.keyboard.press("Control+i");
   await f.page.keyboard.type("dry");
@@ -6216,6 +6218,8 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   );
   if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
   await shoot(a.page, "link-en-light-desktop");
+  // The popover stays on the stage, which ends at the strip of tools.
+  const foot = (await a.page.getByTestId("text-tools").boundingBox()).y;
   await a.site.locator("html").evaluate(() => window.scrollBy(0, -120));
   let moved;
   await until(
@@ -6223,7 +6227,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     async () => {
       const after = await still("the popover never came to rest after the scroll", boxes);
       moved = { region: Math.round(after.region.y - beside.region.y), surface: Math.round(after.surface.y - beside.surface.y) };
-      return moved.region !== 0 && overlap(after.surface, after.region) === 0 && (Math.abs(moved.surface - moved.region) <= 4 || after.surface.y <= 20 || after.surface.y + after.surface.height >= 830);
+      return moved.region !== 0 && overlap(after.surface, after.region) === 0 && (Math.abs(moved.surface - moved.region) <= 4 || after.surface.y <= 20 || after.surface.y + after.surface.height >= foot - 14);
     },
   );
   ok(`the popover sits beside its region and follows it as the page scrolls (${JSON.stringify(moved)})`);
@@ -6238,6 +6242,9 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await a.page.waitForTimeout(400);
   await shoot(a.page, "formatted-text-en-light-desktop");
   await check(a.page, a.errors, "formatted text over the page (en, light)", { strict: true });
+  // Its tools are in the strip over the bar, under the popover and never behind it.
+  const [strip, popover] = [await a.page.getByTestId("text-tools").getByRole("toolbar").boundingBox(), await a.surface.boundingBox()];
+  if (strip === null || popover === null || popover.y + popover.height > strip.y) fail(`the field over the page reaches the strip of tools: ${JSON.stringify([popover, strip])}`);
   // One Escape closes only the open menu (the / and @ menus), not the field and not with its question: in a real
   // browser the menu's marker is gone before the surface's handler runs unless it reads it on the way down.
   for (const typed of [" /", " @"]) {
@@ -8795,7 +8802,8 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         return range.getBoundingClientRect();
       };
       const y = box(chars[from]).top;
-      if (y < 200 || y > innerHeight - 60) chars[from][0].parentElement.scrollIntoView({ block: "center" });
+      // Clear of the strip of tools and the bar.
+      if (y < 200 || y > innerHeight - 240) chars[from][0].parentElement.scrollIntoView({ block: "center" });
       const first = box(chars[from]);
       const last = box(chars[from + text.length - 1]);
       return { x1: first.left + 0.5, y1: first.top + first.height / 2, x2: last.right - 0.5, y2: last.top + last.height / 2 };
@@ -8840,7 +8848,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     return opened;
   };
   const picker = (page) => page.getByTestId("link-picker");
-  const tool = (page, name) => page.locator('.rt[data-path="body"]').getByRole("toolbar").getByRole("button", { name, exact: true });
+  const tool = (page, name) => page.getByTestId("text-tools").getByRole("toolbar").getByRole("button", { name, exact: true });
 
   for (const touch of [false, true]) {
     const where = touch ? "phone, touch" : "desktop";
@@ -8999,9 +9007,9 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     ok(`${where}: the picker said where the link led, changed it to an address and removed it with its words kept; every way of closing gave the caret back`);
 
     // 7. The toolbar: targets, one tab stop, arrow keys.
-    const small = await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item]').evaluateAll((els, least) => els.map((el) => [el.dataset.rtItem, el.getBoundingClientRect()]).filter(([, b]) => b.width < least || b.height < least).map(([n, b]) => `${n} ${b.width}x${b.height}`), touch ? 44 : 24);
+    const small = await page.locator('[data-testid="text-tools"] .rt-toolbar [data-rt-item]').evaluateAll((els, least) => els.map((el) => [el.dataset.rtItem, el.getBoundingClientRect()]).filter(([, b]) => b.width < least || b.height < least).map(([n, b]) => `${n} ${b.width}x${b.height}`), touch ? 44 : 24);
     want(small.length === 0, `${where}: the toolbar has targets that are too small: ${small.join(", ")}`);
-    want((await page.locator('.rt[data-path="body"] .rt-toolbar [data-rt-item][tabindex="0"]').count()) + (await page.locator('.rt[data-path="body"] .rt-toolbar button[data-rt-item]:not([tabindex])').count()) === 1, `${where}: the toolbar isn't one tab stop`);
+    want((await page.locator('[data-testid="text-tools"] .rt-toolbar [data-rt-item][tabindex="0"]').count()) + (await page.locator('[data-testid="text-tools"] .rt-toolbar button[data-rt-item]:not([tabindex])').count()) === 1, `${where}: the toolbar isn't one tab stop`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     want(wide <= 0, `${where}: the page scrolls sideways by ${wide} px`);
     await page.locator('[data-path="heading"] :is(input, textarea)').first().focus();
@@ -9054,6 +9062,144 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await context.close();
   }
   ok("with the keyboard up at 390x844, at 320x568 and at 640x400 the words stand over the sheet, with the box and two results in view");
+
+  // 10. The strip of tools: right over the bar, or over the keyboard on a phone, with the caret's line over it, and nothing moves.
+  const long = await article(Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1} of a long text about soup.`).join("\n\n"));
+  const measured = (page) =>
+    page.evaluate(() => {
+      const box = (el) => el?.getBoundingClientRect();
+      const tools = box(document.querySelector('[data-testid="text-tools"]'));
+      const selection = getSelection();
+      const line = selection.rangeCount > 0 ? selection.getRangeAt(0).getClientRects()[0] : undefined;
+      return { tools: tools && tools.height > 0 ? { top: Math.round(tools.top), bottom: Math.round(tools.bottom) } : null, bar: Math.round(box(document.querySelector(".bar")).top), line: line && Math.round(line.bottom), lineTop: line && Math.round(line.top), first: Math.round(box(document.querySelector('.rt[data-path="body"] .ProseMirror > *')).top) };
+    });
+  for (const touch of [false, true]) {
+    const where = touch ? "phone, touch" : "desktop";
+    const { context, page, errors } = await open(long, touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } });
+    const before = await measured(page);
+    want(touch ? before.tools === null : before.tools?.bottom === before.bar, `${where}: the strip of tools is at ${JSON.stringify(before)} before the caret is in a text`);
+    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
+    await (touch ? first.tap() : first.click());
+    await tool(page, "Bold").waitFor();
+    const during = await measured(page);
+    want(during.tools?.bottom === during.bar && during.first === before.first, `${where}: the caret in the text moved something: ${JSON.stringify({ before, during })}`);
+    await page.keyboard.press("Control+End");
+    if (touch) await page.evaluate(() => window.__keyboard(336));
+    let now;
+    await until(() => `${where}: the strip or the last line isn't where it should be: ${JSON.stringify(now)}`, async () => ((now = await measured(page)).tools?.bottom === now.bar && (!touch || now.bar < page.viewportSize().height - 336) && now.line <= now.tools.top));
+    await check(page, errors, `the strip of tools (${where})`, { strict: true });
+    await shoot(page, `strip-${touch ? "phone-keyboard" : "desktop"}`);
+    // A narrow phone, and one on its side, where the tools have the bar's place while the keyboard is up.
+    if (touch) {
+      const upright = page.viewportSize();
+      for (const [width, height, keys] of [[320, 568, 250], [660, 320, 150], [660, 320, 200]]) {
+        const at = `${width}x${height} with ${keys} px of keyboard`;
+        await page.evaluate(() => window.__keyboard(0));
+        await page.setViewportSize({ width, height });
+        await page.evaluate((px) => window.__keyboard(px), keys);
+        await page.keyboard.press("Control+End");
+        await until(() => `${at}: the strip or the line written isn't in sight: ${JSON.stringify(now)}`, async () => ((now = await measured(page)).tools?.bottom === height - keys && now.line <= now.tools.top && now.lineTop >= 0));
+        await shoot(page, `strip-${width}x${height}-${keys}`);
+        await page.evaluate(() => window.__keyboard(0));
+        await until(`${at}: the bar didn't come back`, () => page.locator(".bar").evaluate((el) => getComputedStyle(el).visibility === "visible"));
+      }
+      await page.setViewportSize(upright);
+      await page.evaluate(() => window.__keyboard(336));
+    }
+    // A menu of the strip gives the caret back.
+    await page.keyboard.type(" The end.");
+    await (touch ? tool(page, /^Text style/).tap() : tool(page, /^Text style/).click());
+    await page.getByRole("menuitem", { name: "Heading 2" }).click();
+    await until(`${where}: a menu of the strip didn't give the caret back`, () => inText(page));
+    await page.keyboard.type(" And more.");
+    await until(async () => `${where}: writing went on in the wrong place: ${JSON.stringify((await blocks(page)).slice(-2))}`, async () => (await blocks(page)).at(-1).endsWith("The end. And more."));
+    await until(`${where}: the text wasn't saved`, async () => JSON.stringify((await stored(long)).at(-1)).includes("And more."));
+    await context.close();
+  }
+  ok("the tools stand right over the bar, over the keyboard too, on a narrow phone and one on its side, clear of the line being written, and nothing moves as they come");
+
+  // With the bar's place taken, a save that doesn't arrive and a colleague's change bring the bar back, with what to do.
+  {
+    const low = await article("Soup keeps well.");
+    const { context, page } = await open(low, { device: "phone" });
+    await page.setViewportSize({ width: 660, height: 320 });
+    await page.locator('.rt[data-path="body"] .ProseMirror > *').first().tap();
+    let now;
+    const barTells = async (id, keys, what) => {
+      await until(() => `${what} isn't told over ${keys} px of keyboard: ${JSON.stringify(now)}`, async () => {
+        now = await measured(page);
+        const button = await page.getByTestId(id).boundingBox({ timeout: 1_000 }).catch(() => null);
+        return button !== null && button.y >= now.bar - 1 && button.y + button.height <= 320 - keys + 1 && now.tools === null && now.lineTop >= 0 && now.line <= now.bar && (await page.locator(".bar").evaluate((el) => getComputedStyle(el).visibility === "visible"));
+      });
+      want(await inText(page), `${what} took the caret`);
+    };
+    const toolsBack = (keys) => until(() => `the tools didn't come back: ${JSON.stringify(now)}`, async () => (now = await measured(page)).tools?.bottom === 320 - keys);
+    for (const keys of [150, 200]) {
+      await page.evaluate((px) => window.__keyboard(px), keys);
+      await toolsBack(keys);
+      const down = (route) => (route.request().method() === "PATCH" ? route.abort() : route.fallback());
+      await page.route("**/api/authoring/v1/entries/**", down);
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(` Kept ${keys}.`);
+      await barTells("save-retry", keys, "a save that didn't arrive");
+      await shoot(page, `low-not-saved-${keys}`);
+      await page.unroute("**/api/authoring/v1/entries/**", down);
+      await page.getByTestId("save-retry").tap();
+      await toolsBack(keys);
+    }
+    await asDev("PATCH", `entries/${low}`, { locale: "en", set: { body: md("Soup keeps for a week.") } });
+    await page.keyboard.type(" And mine.");
+    await barTells("editor-decide", 200, "a colleague's change to the same text");
+    await shoot(page, "low-to-decide");
+    await context.close();
+  }
+  ok("on a phone on its side a save that didn't arrive and a colleague's change are told in the bar, over the keyboard, with the line in sight");
+
+  // 11. Carry on writing in Today: the entry in Edit, with the caret at the end of its text and in sight.
+  {
+    const { context, page, errors } = await openWith({ storageState, viewport: { width: 1440, height: 900 } });
+    await writeMode(context);
+    await page.goto(`${host}/admin`);
+    await page.getByTestId("panel-tab-today").click();
+    await page.locator(`.today-link[href*="${long}"]`).click();
+    await until("Carry on writing didn't put the caret in the text", () => inText(page));
+    await page.keyboard.type(" Again.");
+    await until(async () => `Carry on writing put the caret elsewhere: ${JSON.stringify((await blocks(page)).slice(-1))}`, async () => (await blocks(page)).at(-1).endsWith("And more. Again."));
+    const at = await measured(page);
+    want(at.line > 0 && at.line <= at.tools.top, `the caret isn't in sight after Carry on writing: ${JSON.stringify(at)}`);
+    await check(page, errors, "carry on writing", { strict: true });
+    await shoot(page, "carry-on-writing");
+    await context.close();
+  }
+  ok("Carry on writing opens the text with the caret at its end, in sight");
+
+  // 12. Waiting for approval: who asked and the way to the review, over the bar; editing goes on.
+  const changeset = (await asDev("POST", "changesets", { title: "Soup for the winter" })).id;
+  const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", publishedOn: "2026-12-14", body: md("Soup keeps well.") } })).entry.id;
+  // Asked from the browser: the host names the admin as the client, and the person is still "you".
+  {
+    const { context, page } = await openWith({ storageState });
+    await page.goto(`${host}/admin/settings`);
+    await caller(host, await sessionToken(page))("POST", `changesets/${changeset}/request-review`, {});
+    await context.close();
+  }
+  for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
+    const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
+    await writeMode(context);
+    await page.goto(`${host}/admin/entries/${waits}?locale=en&changeset=${changeset}&mode=edit`);
+    const note = page.getByTestId("approval-note");
+    await note.waitFor({ timeout: 20_000 });
+    want((await note.textContent()).includes(lang === "nb" ? "Du ba om godkjenning" : "You asked for approval"), `${name}: the note doesn't know who asked: ${await note.textContent()}`);
+    want((await page.locator(`a[href*="/changesets/${changeset}"]:visible`).count()) > 0, `${name}: there is no way to the review`);
+    await page.locator('[data-path="heading"] :is(input, textarea)').first().fill(`A soup for ${name} days`);
+    await until(`${name}: an edit while it waits wasn't saved`, async () => (await asDev("GET", `entries/${waits}?locale=en&changeset=${changeset}`)).fields.heading === `A soup for ${name} days`);
+    want((await note.getAttribute("data-state")) === "waiting", `${name}: an edit while it waits changed what the note says`);
+    await check(page, errors, `waiting for approval (${lang}, ${theme}, ${name})`, { strict: true });
+    await shoot(page, `waiting-${lang}-${theme}-${name}`);
+    await context.close();
+  }
+  await asDev("POST", `changesets/${changeset}/abandon`, {});
+  ok("an entry whose changeset waits for approval says who asked and since when, and takes edits");
   return written;
 }
 

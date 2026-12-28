@@ -10,7 +10,10 @@ import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
 import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
+import { isPerson, type ActorRef } from "./model/review.js";
 import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
+
+export { throughAgent } from "./model/review.js";
 import type { Session, SessionToken } from "./session.js";
 
 /** What every page uses: the session, the Authoring API client and the host's configuration. */
@@ -75,9 +78,14 @@ export function useAdminClient(): string | null {
   return useAccess().data?.actor.client ?? null;
 }
 
-/** Whether an actor acted through an agent or another app, not this admin. */
-export function throughAgent(actor: { client: string | null }, adminClient: string | null): boolean {
-  return actor.client !== null && actor.client !== adminClient;
+/**
+ * Whether an actor is this person, in the admin: the one rule for "yours" and "you". An agent acting for them, with their
+ * name, isn't.
+ */
+export function useIsMe(): (actor: ActorRef) => boolean {
+  const person = useSessionInfo()?.user.id ?? null;
+  const adminClient = useAdminClient();
+  return useCallback((actor: ActorRef) => isPerson(actor, person, adminClient), [person, adminClient]);
 }
 
 /** Whether the actor may run an operation at all; true while access.mine is unknown (the core decides). */

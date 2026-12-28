@@ -5,7 +5,7 @@
 // (toolsSlot.tsx): it knows nothing about the field around it.
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
@@ -46,9 +46,11 @@ export interface ToolbarProps {
   toolbarRef: RefObject<HTMLDivElement | null>;
   onLink: () => void;
   onInsertComponent: (type: string) => void;
+  /** What stands between the tools and undo. */
+  aside?: ReactNode;
 }
 
-export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent }: ToolbarProps) {
+export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, onLink, onInsertComponent, aside }: ToolbarProps) {
   const { t } = useI18n();
   const [active, setActive] = useState<string | null>(null);
   const s = useEditorState({
@@ -96,14 +98,41 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
   ];
   const headings = n.has("heading");
   const inserts = allowed.components.length > 0 || n.has("table") || n.has("horizontalRule");
-  for (const g of [markGroup, blockGroup, historyGroup]) if (g.length > 0) groups.push(g);
+  for (const g of [markGroup, blockGroup]) if (g.length > 0) groups.push(g);
 
   // The roving stop: the tool last used or focused while it is enabled, else the first enabled one.
-  const all = [...(headings ? [{ name: "block", enabled: true }] : []), ...groups.flat().map((g) => ({ name: g.name, enabled: g.enabled })), ...(inserts ? [{ name: "insert", enabled: true }] : []), ...(s.inTable && n.has("table") ? [{ name: "table", enabled: true }] : [])];
+  const all = [...(headings ? [{ name: "block", enabled: true }] : []), ...groups.flat().map((g) => ({ name: g.name, enabled: g.enabled })), ...(inserts ? [{ name: "insert", enabled: true }] : []), ...(s.inTable && n.has("table") ? [{ name: "table", enabled: true }] : []), ...historyGroup.map((g) => ({ name: g.name, enabled: g.enabled }))];
   const stop = all.find((x) => x.name === active && x.enabled)?.name ?? all.find((x) => x.enabled)?.name ?? null;
   const tabIndexOf = (name: string) => (name === stop ? 0 : -1);
   const afterMenu = () => requestAnimationFrame(() => requestAnimationFrame(() => editor.commands.focus()));
   const blockLabel = s.level > 0 ? t("rt.heading", { level: s.level }) : s.codeBlock ? t("rt.codeBlock") : t("rt.paragraph");
+
+  const button = (tool: ReturnType<typeof toggle>) => {
+    const keys = tool.keys ? shortcut(tool.keys) : null;
+    const name = t(tool.key);
+    return (
+      <button
+        key={tool.name}
+        type="button"
+        className="rt-tool"
+        data-rt-item={tool.name}
+        tabIndex={tabIndexOf(tool.name)}
+        aria-pressed={tool.name === "undo" || tool.name === "redo" ? undefined : tool.pressed}
+        aria-label={name}
+        aria-keyshortcuts={keys?.aria}
+        title={keys ? `${name} (${keys.shown})` : name}
+        disabled={!tool.enabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onFocus={() => setActive(tool.name)}
+        onClick={() => {
+          setActive(tool.name);
+          tool.run();
+        }}
+      >
+        <RichIcon name={tool.icon} />
+      </button>
+    );
+  };
 
   return (
     <div
@@ -113,6 +142,10 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
       aria-label={t("rt.toolbar", { label })}
       aria-controls={editorId}
       data-testid="rt-toolbar"
+      // Beside its tools a press leaves the caret and the chosen words in the text. (Its menus' presses come through here too.)
+      onMouseDown={(e) => {
+        if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest("button")) e.preventDefault();
+      }}
       onKeyDown={(e) => {
         const root = toolbarRef.current;
         if (!root || !(e.target instanceof Node) || !root.contains(e.target)) return;
@@ -163,32 +196,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
       {groups.map((group, gi) => (
         <span key={gi} className="rt-group">
           {(headings || gi > 0) && <span className="rt-separator" role="separator" aria-orientation="vertical" />}
-          {group.map((tool) => {
-            const keys = tool.keys ? shortcut(tool.keys) : null;
-            const name = t(tool.key);
-            return (
-              <button
-                key={tool.name}
-                type="button"
-                className="rt-tool"
-                data-rt-item={tool.name}
-                tabIndex={tabIndexOf(tool.name)}
-                aria-pressed={tool.name === "undo" || tool.name === "redo" ? undefined : tool.pressed}
-                aria-label={name}
-                aria-keyshortcuts={keys?.aria}
-                title={keys ? `${name} (${keys.shown})` : name}
-                disabled={!tool.enabled}
-                onMouseDown={(e) => e.preventDefault()}
-                onFocus={() => setActive(tool.name)}
-                onClick={() => {
-                  setActive(tool.name);
-                  tool.run();
-                }}
-              >
-                <RichIcon name={tool.icon} />
-              </button>
-            );
-          })}
+          {group.map(button)}
         </span>
       ))}
       {inserts ? (
@@ -208,7 +216,8 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                   const k = String(key);
                   if (k === "table") editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
                   else if (k === "rule") editor.chain().focus().setHorizontalRule().run();
-                  else onInsertComponent(k.slice("component:".length));
+                  else return onInsertComponent(k.slice("component:".length));
+                  afterMenu();
                 }}
               >
                 {allowed.components.map((type) => (
@@ -270,6 +279,7 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
                     c.deleteTable().run();
                     break;
                 }
+                afterMenu();
               }}
             >
               <MenuItem id="rowBefore" className="menu-item">
@@ -301,6 +311,11 @@ export function Toolbar({ editor, allowed, model, label, editorId, toolbarRef, o
           </Popover>
         </MenuTrigger>
       ) : null}
+      {aside}
+      <span className="rt-group rt-group-history">
+        <span className="rt-separator" role="separator" aria-orientation="vertical" />
+        {historyGroup.map(button)}
+      </span>
     </div>
   );
 }
