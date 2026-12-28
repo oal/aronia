@@ -4338,7 +4338,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await takeOut.getByTestId("take-out-go-on").click();
   await takeOut.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`taking the entry out stopped: ${await takeOut.innerText()}`));
   const after = await changesetOf(spring);
-  if (after.state !== "scheduled" || after.publishAt !== at || after.entries.some((e) => e.id === hours)) fail(`after taking the entry out, the changeset is ${after.state} for ${after.publishAt} with ${after.entries.length} entries`);
+  if (after.state !== "scheduled" || after.publishAt !== at || after.entries.length === 0 || after.entries.some((e) => e.id === hours)) fail(`after taking the entry out, the changeset is ${after.state} for ${after.publishAt} with ${after.entries.length} entries`);
   await a.page.unroute(losing);
   a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !/Failed to load resource|ERR_FAILED/.test(String(e))));
   await a.page.getByTestId("compare-done").waitFor({ timeout: 10_000 });
@@ -8747,12 +8747,13 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
 }
 
 /**
- * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 5 and 9):
+ * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 7 and 9; `m15aFlow` has 8):
  * words chosen with the mouse are what the link picker links, and what is typed in the picker stays out of the text;
  * Bold on chosen words and with nothing chosen; a link that stays on its words through edits and undo; a paragraph split
  * in a draft and undone; four paragraphs pasted as plain text and as HTML; where a link leads, changed and removed, and
  * the caret back after every way of closing the picker. On a desktop with a mouse and at 390 × 844 with touch, then the
- * picker in Norwegian and dark on both. Axe and the CSP on each. Screenshots in artifacts/admin-shots/stage/.
+ * picker in Norwegian and dark on both. Yesterday's page opened from Today in a new session, and approval asked for from
+ * the page. Axe and the CSP on each. Screenshots in artifacts/admin-shots/stage/.
  */
 export async function stageFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -8820,8 +8821,8 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     want((await chosen(page)) === words, `dragging over "${words}" chose "${await chosen(page)}"`);
   };
   /**
-   * Chooses words with a finger: a long press takes a word, as on a phone. More than one word is what the handles are for,
-   * which a browser without a screen doesn't draw: the selection is then made as they make it.
+   * Chooses words with a finger: a real tap puts the caret there. A browser without a screen takes no word on a long press
+   * and draws no handles, so the selection is then made as they make it.
    */
   const press = async (page, words) => {
     const p = (await at(page, words)) ?? fail(`"${words}" isn't in the text`);
@@ -8942,10 +8943,12 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
     want((await blocks(page)).slice(0, 2).join("|") === "Soup |keeps well.", `${where}: Enter made ${JSON.stringify(await blocks(page))}`);
-    await page.waitForTimeout(1500);
+    await until(async () => `${where}: the split was stored as ${JSON.stringify(await stored(id))}`, async () => (await stored(id)).length === 4);
+    await page.waitForTimeout(500);
     want((await blocks(page)).slice(0, 2).join("|") === "Soup |keeps well.", `${where}: once saved, the split was ${JSON.stringify(await blocks(page))}`);
     await page.keyboard.press("Control+z");
     want((await blocks(page))[0] === "Soup keeps well." && (await blocks(page)).length === 3, `${where}: undoing the split gave ${JSON.stringify(await blocks(page))}`);
+    await until(async () => `${where}: the split undone was stored as ${JSON.stringify(await stored(id))}`, async () => { const now = await stored(id); return now.length === 3 && JSON.stringify(now[0]).includes("Soup keeps well."); });
     ok(`${where}: a paragraph split with Enter kept both halves, saved too, and Undo joined it`);
 
     // 5. Four paragraphs pasted, as plain text and as HTML.
@@ -8959,11 +8962,17 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await page.keyboard.press("Control+End");
       await page.keyboard.press("Enter");
       const before = (await blocks(page)).length;
+      // The browser's own copy and paste: the copy takes what another program would have put there.
       await page.evaluate((values) => {
-        const transfer = new DataTransfer();
-        for (const [type, value] of Object.entries(values)) transfer.setData(type, value);
-        document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+        const copy = (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          for (const [type, value] of Object.entries(values)) event.clipboardData.setData(type, value);
+        };
+        window.addEventListener("copy", copy, { capture: true, once: true });
       }, data);
+      await page.keyboard.press("Control+c");
+      await page.keyboard.press("Control+v");
       const now = await blocks(page);
       want(now.length === before + 3 && now.slice(-4).join("|") === four.join("|"), `${where}: four paragraphs pasted as ${kind} became ${JSON.stringify(now.slice(before - 1))}`);
       want((await runs(page, now.length - 1)).every((r) => !r.bold), `${where}: four plain paragraphs pasted as ${kind} came out bold`);
@@ -9155,13 +9164,17 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   }
   ok("on a phone on its side a save that didn't arrive and a colleague's change are told in the bar, over the keyboard, with the line in sight");
 
-  // 11. Carry on writing in Today: the entry in Edit, with the caret at the end of its text and in sight.
+  // 11. The next day, in a new session: the unfinished entry is under Carry on writing in Today, and opens in Edit with the
+  // caret at the end of its text and in sight.
   {
     const { context, page, errors } = await openWith({ storageState, viewport: { width: 1440, height: 900 } });
     await writeMode(context);
+    await context.clock.setSystemTime(Date.now() + 24 * 3600_000);
     await page.goto(`${host}/admin`);
     await page.getByTestId("panel-tab-today").click();
-    await page.locator(`.today-link[href*="${long}"]`).click();
+    const row = page.getByTestId("today-section-writing").locator(`.today-link[href*="${long}"]`);
+    want(/Not on the site.*(yesterday|1 day ago)/.test((await row.textContent()) ?? ""), `Today says of yesterday's page: ${await row.textContent()}`);
+    await row.click();
     await until("Carry on writing didn't put the caret in the text", () => inText(page));
     await page.keyboard.type(" Again.");
     await until(async () => `Carry on writing put the caret elsewhere: ${JSON.stringify((await blocks(page)).slice(-1))}`, async () => (await blocks(page)).at(-1).endsWith("And more. Again."));
@@ -9178,11 +9191,46 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   const waits = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", changeset, fields: { slug: `waits-${randomUUID().slice(0, 8)}`, heading: "A soup for dark days", publishedOn: "2026-12-14", body: md("Soup keeps well.") } })).entry.id;
   // Asked from the browser: the host names the admin as the client, and the person is still "you".
   {
-    const { context, page } = await openWith({ storageState });
+    const { context, page, errors } = await openWith({ storageState, viewport: { width: 1440, height: 900 } });
     await page.goto(`${host}/admin/settings`);
-    await caller(host, await sessionToken(page))("POST", `changesets/${changeset}/request-review`, {});
+    const asOla = caller(host, await sessionToken(page));
+    await asOla("POST", `changesets/${changeset}/request-review`, {});
+    // And from a page the person made, with the bar's dialog: the page stays on the stage, Today has it under With an
+    // editor, and it isn't one more that waits for them, then and after a reload.
+    const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((e) => e.url === "/").id;
+    const heading = "The soup kitchen";
+    const kitchen = (await asOla("POST", "entries", { type: "landingPage", site: "main", locale: "en", parent: home, fields: { slug: `kitchen-${randomUUID().slice(0, 8)}`, heading, summary: "Open all winter." } })).entry.id;
+    await page.goto(`${host}/admin/entries/${kitchen}?locale=en&mode=edit`);
+    await page.getByTestId("panel-tab-today").click();
+    await page.getByTestId("today-section-writing").locator(`.today-link[href*="${kitchen}"]`).waitFor({ timeout: 15_000 });
+    const count = () => page.getByTestId("panel-waiting").textContent({ timeout: 15_000 });
+    const before = await count();
+    await page.getByTestId("editor-publish").click();
+    const dialog = page.getByTestId("publish-entry");
+    await dialog.getByTestId("publish-ask").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await dialog.getByTestId("publish-request-confirm").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
+    let asked;
+    for (const when of ["once asked", "after a reload"]) {
+      await page.getByTestId("approval-note").waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page doesn't say that it waits for approval`));
+      await page.frameLocator('[data-testid="preview-frame"]:visible').getByRole("heading", { name: heading }).first().waitFor({ timeout: 20_000 }).catch(() => fail(`${when}, the page isn't on the stage: ${page.url()}`));
+      want(new URL(page.url()).pathname === `/admin/entries/${kitchen}`, `${when}, the person was taken to ${page.url()}`);
+      asked = new URL(page.url()).searchParams.get("changeset") ?? fail(`${when}, the page isn't open in its changeset: ${page.url()}`);
+      const row = page.locator(`.today-link[href*="${asked}"]`);
+      await page.getByTestId("today-section-editor").locator(row).filter({ hasText: "You asked for a review" }).waitFor({ timeout: 15_000 }).catch(() => fail(`${when}, Today doesn't list it under With an editor`));
+      await page.waitForLoadState("networkidle").catch(() => {});
+      want((await row.count()) === 1, `${when}, Today lists it more than once`);
+      want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
+      if (when === "once asked") {
+        await check(page, errors, "approval asked for", { strict: true });
+        await shoot(page, "asked-en-light-desktop");
+        await page.reload();
+      }
+    }
+    await asDev("POST", `changesets/${asked}/abandon`, {});
     await context.close();
   }
+  ok("asked for approval, the page stays on the stage, and Today has it under With an editor and not among what waits for the person");
   for (const [lang, theme, options, name] of [["en", "light", { viewport: { width: 1440, height: 900 } }, "desktop"], ["nb", "dark", { device: "phone" }, "phone"]]) {
     const { context, page, errors } = await openWith({ storageState, lang, theme, ...options });
     await writeMode(context);
@@ -9766,6 +9814,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
     if (!added) fail("no page was made for the schedule");
   }
   await asDev("POST", `changesets/${later}/schedule`, { publishAt: new Date(Date.now() + 9 * 24 * 3600_000).toISOString() });
+  const planned = (await changesetOf(later)).publishAt;
   for (const [name, viewport, rows, lang, theme] of [["390", { width: 390, height: 844 }, 1, "en", "light"], ["320", { width: 320, height: 640 }, 2, "nb", "dark"], ["side", { width: 844, height: 390 }, 1, "en", "light"]]) {
     const s = await start({ device: undefined, viewport, touch: true, lang, theme });
     // A decision, over the page.
@@ -9820,7 +9869,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
       await takeOut.getByTestId("take-out-confirm").tap();
       await takeOut.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`the entry wasn't taken out on the phone: ${await takeOut.innerText()}`));
       const after = await changesetOf(later);
-      if (after.state !== "scheduled" || after.entries.length !== 1) fail(`after taking one out the changeset is ${after.state} with ${after.entries.length} entries`);
+      if (after.state !== "scheduled" || after.publishAt !== planned || after.entries.length !== 1) fail(`after taking one out the changeset is ${after.state} for ${after.publishAt} with ${after.entries.length} entries`);
     }
     await s.context.close();
   }
