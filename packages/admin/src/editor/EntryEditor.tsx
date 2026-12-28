@@ -996,10 +996,23 @@ function Editor({
                     icon: publishAction === "request" ? "review" : "check",
                     disabled: session.state === "unsaved",
                   };
-  const onMain = () => leaveField(goMain);
+  // The text last written in, which has the caret again after a press on Try again: that button goes with the trouble.
+  const writtenIn = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const onFocus = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && target.closest(".editor-form") !== null) writtenIn.current = target;
+      else if (!(target instanceof Element) || target.closest(".bar") === null) writtenIn.current = null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  const retry = () => {
+    void session.retry();
+    if (writtenIn.current?.isConnected) writtenIn.current.focus({ preventScroll: true });
+  };
+  const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
   const goMain = () => {
-    if (main?.kind === "retry") void session.retry();
-    else if (main?.kind === "decide") decide(decisions[0]!);
+    if (main?.kind === "decide") decide(decisions[0]!);
     else if (main?.kind === "publish") {
       void session.flush();
       setPublishing(true);
@@ -1032,7 +1045,7 @@ function Editor({
           <BarSlot place="state">
             <Holders others={holders} />
             {canWrite ? (
-              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null ? () => void session.retry() : null} />
+              <SaveIndicator state={session.state} savedAt={session.savedAt} onRetry={compact === null ? retry : null} />
             ) : access.isPending ? null : (
               <span className="bar-state" data-testid="read-only-state">
                 <Icon name="lock" />

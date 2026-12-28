@@ -348,7 +348,11 @@ describe("something that stops the save, with the bar away", () => {
     await act(() => new Promise((r) => setTimeout(r, 60)));
     expect(heard.filter((words) => words.startsWith("Your latest changes aren't saved."))).toHaveLength(1);
     broken = false;
-    fireEvent.click(await screen.findByTestId("save-retry"));
+    // The press takes the focus to the button, and the text has the caret again.
+    const retry = await screen.findByTestId("save-retry");
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(textOf("body"));
     await waitFor(() => expect(editor().dataset["trouble"]).toBeUndefined(), { timeout: 15_000 });
     watch.disconnect();
   }, 40_000);
