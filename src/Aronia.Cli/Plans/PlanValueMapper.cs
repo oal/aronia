@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Aronia.Cli.Content;
 using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
@@ -15,7 +16,7 @@ namespace Aronia.Cli.Plans;
 /// plan's node untouched; otherwise <c>Map</c> goes one level down with the matching parts of the plan's node, and what
 /// has no plan part is written as before.
 /// </summary>
-internal sealed class PlanValueMapper
+internal sealed partial class PlanValueMapper
 {
     private readonly SchemaManifest _schema;
     private readonly string _folder;
@@ -304,11 +305,16 @@ internal sealed class PlanValueMapper
 
     private static JsonNode? NormalizeDecimal(JsonValue value)
     {
-        var text = value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString();
-        return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+        var written = value.GetValueKind() == JsonValueKind.String;
+        var text = written ? value.GetValue<string>() : value.ToJsonString();
+        return (!written || DecimalText().IsMatch(text)) && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
             ? JsonValue.Create(number.ToString("0.############################", CultureInfo.InvariantCulture))
             : null;
     }
+
+    // What the host accepts as a decimal's text (FieldValues in Aronia.Core).
+    [GeneratedRegex(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex DecimalText();
 
     private JsonNode? NormalizeEnum(string? name, string value)
     {
@@ -1314,7 +1320,9 @@ internal sealed class PlanValueMapper
         try
         {
             var allow = field?.Allow is { } declared ? new HtmlAllow(declared.Nodes, declared.Marks) : null;
-            return Html.ToRichText(html, allow: allow).Document;
+            // The conversion leaves out most of what the field doesn't allow, but not paragraphs.
+            var document = Html.ToRichText(html, allow: allow).Document;
+            return AllowedBy(document, field) ? document : null;
         }
         catch (HtmlTooLargeException)
         {
