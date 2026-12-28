@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { RouterProvider } from "@tanstack/react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
-import { accessOf, fakeHost, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
+import { accessOf, fakeHost, invalidEntry, keepDrawer, openDrawer, renderAt, type Answer, type Call, type Json, type RenderOptions } from "./harness.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
 import { editorRegistry } from "../src/editor/useFormValue.js";
@@ -450,8 +450,8 @@ describe("typing in the entry editor renders what it changes", () => {
     const h = host({
       operations: ["entries.publish"],
       more: (call) =>
-        pathOf(call) === `${BASE}/entries/${ID}/publish` && call.method === "POST"
-          ? { status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/fields/links/1/fields/label", code: "fieldInvalid", message: "'label' is required to publish", entry: ID }] } }
+        pathOf(call) === `${BASE}/entries/${ID}/validate` && call.method === "POST"
+          ? invalidEntry(ID, { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/sections/0/fields/links/1/fields/label", code: "fieldInvalid", message: "'label' is required to publish", entry: ID }] })
           : undefined,
     });
     await open(h);
@@ -702,7 +702,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     h.state.sys = { firstPublishedAt: null };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
-    const slug = screen.getByRole("textbox", { name: "Slug" }) as HTMLInputElement;
+    const slug = screen.getByRole("textbox", { name: "Address name" }) as HTMLInputElement;
     // The slug follows the title while it is generated, without rendering the slug's own row for nothing.
     fireEvent.change(heading, { target: { value: "New Directory" } });
     expect(slug).toHaveProperty("value", "new-directory");

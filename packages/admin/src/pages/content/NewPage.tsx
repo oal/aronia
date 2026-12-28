@@ -1,32 +1,35 @@
-// New page (docs/spec/13-admin.md#content): the button in the panel's Site tab, on the welcome page and in Today, and what
+// New (docs/spec/13-admin.md#content): the button in the panel's Site tab, on the welcome page and in Today, and what
 // Find offers when nothing has the words typed.
 import { useState, type ReactNode } from "react";
 import { mayRun, useAccess, useApp } from "../../app.js";
 import { Button } from "../../components/ui.js";
 import type { SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { allowedIn, type FormModel } from "../../model/form.js";
+import { needsSite, type FormModel, type TypeDef } from "../../model/form.js";
 import { mayChangeSomewhere } from "../../model/rights.js";
 import { NewEntryDialog } from "./NewEntry.js";
-import { canPlace, childTypesFor } from "./rules.js";
+import { useMounts } from "./mounts.js";
+import { canPlace, childTypesFor, newTypesFor } from "./rules.js";
 import { useOpenEntry, useTreeScope } from "./scope.js";
 import { TOP, treeStoreFor } from "./treeStore.js";
 
 /**
- * Any type the person may make here, under the page on the stage to begin with. `open` is null where they can't make a
+ * Any type the person may make here, what goes under the page on the stage first. `pagesOnly` leaves out what isn't a page. `open` is null where they can't make a
  * page, or no site is chosen; `dialog` is drawn wherever the caller is.
  */
-export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void): { open: ((title?: string) => void) | null; dialog: ReactNode } {
+export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void, pagesOnly = false): { open: ((title?: string) => void) | null; dialog: ReactNode } {
   const { t } = useI18n();
   const { api } = useApp();
   const access = useAccess();
   const openId = useOpenEntry();
   const scope = useTreeScope(site ?? "");
+  const mounted = useMounts(model, scope, site !== null);
   const [suggested, setSuggested] = useState<SuggestedParent | null>(null);
   const [title, setTitle] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
   if (model === null || site === null) return { open: null, dialog: null };
-  const types = [...model.types.values()].filter((type) => type.tree && allowedIn(type, scope.site) && mayChangeSomewhere(access.data, scope.site, type.key));
+  const { pages, entries } = newTypesFor(model, scope.site, (type) => mayChangeSomewhere(access.data, needsSite(type) ? scope.site : null, type.key));
+  const types = pagesOnly ? pages : [...pages, ...entries];
   if (!mayRun(access.data, "entries.create") || types.length === 0) return { open: null, dialog: null };
   /** The page on the stage where it takes pages, else the page it is under, else the site's one top page. */
   const suggest = (): SuggestedParent | null => {
@@ -34,11 +37,11 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
     const open = openId === null ? undefined : store.node(openId);
     const above = open === undefined ? undefined : store.node(store.find(open.id)?.parent ?? "");
     const top = store.level(TOP)?.items ?? [];
-    const node = [open, above, top.length === 1 ? top[0] : undefined].find((n) => n !== undefined && childTypesFor(model, n.type, scope.site).length > 0);
+    const node = [open, above, top.length === 1 ? top[0] : undefined].find((n) => n !== undefined && (childTypesFor(model, n.type, scope.site).length > 0 || mounted(n.id).length > 0));
     return node ? { id: node.id, type: node.type, label: node.title ?? t("entry.untitled") } : null;
   };
-  // Those that go under the suggested page first.
-  const fits = (key: string) => (suggested !== null && canPlace(model, key, suggested.type) ? 0 : 1);
+  // What is listed under the page first, then what goes under it, the other pages, and the rest.
+  const order = (type: TypeDef) => (suggested !== null && mounted(suggested.id).includes(type) ? 0 : suggested !== null && canPlace(model, type.key, suggested.type) ? 1 : pages.includes(type) ? 2 : 3);
   return {
     open: (named) => {
       setSuggested(suggest());
@@ -53,7 +56,7 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
           void treeStoreFor(api, scope).keep(id);
           onCreated();
         }}
-        types={[...types].sort((a, b) => fits(a.key) - fits(b.key))}
+        types={[...types].sort((a, b) => order(a) - order(b))}
         scope={{ model, ...scope }}
         suggested={suggested ?? undefined}
         title={title}

@@ -1,7 +1,7 @@
-// Check for problems: what would stop the entry from publishing (its publish dry run, or its changeset's validation), each
+// Check for problems: what would stop the entry from publishing (its own validation, or its changeset's), each
 // problem placed at its field of the open form. The core finds them; this only places and words them.
 import { useState } from "react";
-import { isAroniaError, type ProblemError } from "@aronia-cms/client";
+import type { ProblemError } from "@aronia-cms/client";
 import { cyclePages, errorText, explainProblem, type CyclePage } from "../api.js";
 import { useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -51,46 +51,44 @@ export function useEntryCheck({ session, target, model, type, announce }: { sess
     await session.flush();
     setCheckedAt(session.sys.revision);
     try {
-      let errors: ProblemError[] = [];
+      const errors: ProblemError[] = [];
       const notices: EntryProblem[] = [];
       let other: unknown = null;
       let elsewhere: { changeset: string; count: number } | null = null;
-      if (target.changeset) {
-        const result = await api.call("changesets.validate", { changeset: target.changeset });
-        const all = result.problems ?? [];
-        const items = all.length > 0 ? all : result.problem ? [{ entry: null, problem: result.problem }] : [];
-        for (const item of items) {
-          const listed = (item.problem.errors ?? []) as ProblemError[];
-          if (item.entry === target.entry) {
-            const pages = cyclePages(item.problem.reason, item.problem.extensions);
-            const explained = explainProblem(item.problem.reason, item.problem.extensions, i18n);
-            if (listed.length > 0 && pages.length === 0) {
-              errors.push(...listed);
-            } else {
-              // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
-              const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
-              notices.push({
-                code,
-                title: explained?.title ?? item.problem.title,
-                message: explained?.message ?? item.problem.detail ?? item.problem.title,
-                hint: explained?.hint ?? item.problem.hint ?? null,
-                pages,
-              });
-            }
-          } else if (item.entry === null) {
-            errors.push(...listed.filter((e) => e.entry === target.entry));
+      // A read, both of them: what a writer who may not publish can ask too.
+      const result = target.changeset
+        ? await api.call("changesets.validate", { changeset: target.changeset })
+        : await api.call("entries.validate", { entry: target.entry });
+      const all = result.problems ?? [];
+      const items = all.length > 0 ? all : result.problem ? [{ entry: target.changeset ? null : target.entry, problem: result.problem }] : [];
+      for (const item of items) {
+        const listed = (item.problem.errors ?? []) as ProblemError[];
+        if (item.entry === target.entry) {
+          const pages = cyclePages(item.problem.reason, item.problem.extensions);
+          const explained = explainProblem(item.problem.reason, item.problem.extensions, i18n);
+          if (listed.length > 0 && pages.length === 0) {
+            errors.push(...listed);
+          } else {
+            // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
+            const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
+            notices.push({
+              code,
+              title: explained?.title ?? item.problem.title,
+              message: explained?.message ?? item.problem.detail ?? item.problem.title,
+              hint: explained?.hint ?? item.problem.hint ?? null,
+              pages,
+            });
           }
+        } else if (item.entry === null) {
+          errors.push(...listed.filter((e) => e.entry === target.entry));
         }
-        if (!result.valid && errors.length === 0 && notices.length === 0) {
+      }
+      if (!result.valid && errors.length === 0 && notices.length === 0) {
+        if (target.changeset) {
           const count = result.problemCount ?? 0;
           elsewhere = { changeset: target.changeset, count: count > 0 ? count : items.length };
-        }
-      } else {
-        try {
-          await api.call("entries.publish", { entry: target.entry }, { dryRun: true });
-        } catch (error) {
-          if (isAroniaError(error) && error.fieldErrors.length > 0) errors = error.fieldErrors;
-          else other = error;
+        } else {
+          other = new Error(result.problem?.detail ?? result.problem?.title ?? t("problem.generic"));
         }
       }
       const mine = errors.filter((e) => e.entry === undefined || e.entry === target.entry);

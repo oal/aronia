@@ -113,6 +113,12 @@ export function actorName(actor: ActorLike, i18n: Pick<I18n, "t">): string {
   return actor.id;
 }
 
+/** Who sent the changeset back, with which comment: until it is asked about again. */
+export function returnedOf(changeset: { state: string; review?: Pick<Review, "requested" | "rejected"> }): Review["rejected"] {
+  const { requested, rejected } = changeset.review ?? {};
+  return changeset.state === "open" && rejected && (!requested || rejected.at >= requested.at) ? rejected : null;
+}
+
 /** What tells who an actor is. */
 export interface ActorRef {
   id: string;

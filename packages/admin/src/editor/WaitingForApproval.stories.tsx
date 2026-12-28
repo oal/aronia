@@ -30,4 +30,6 @@ export const YouAsked: Story = inIt(changesets.readingHour);
 /** Someone else asked, and this person may approve it. */
 export const SomeoneAsked: Story = inIt(changesets.newsletter);
 export const Approved: Story = inIt(changesets.newsletter, { state: "approved", approved: true });
+/** An editor sent it back: what they said stays in sight while it is written again. */
+export const SentBack: Story = inIt(changesets.april, { rejected: true });
 export const ReadOnly: Story = { ...inIt(changesets.newsletter), args: { changeset: changesets.newsletter, canWrite: false } };

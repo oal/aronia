@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessOf, axeViolations, fakeHost, servicesFor, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, invalidEntry, servicesFor, type Call, type Json } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
 import { readForm, shapeOf, type FormModel } from "../src/model/form.js";
@@ -818,7 +818,7 @@ describe("something typed that isn't finished (M23)", () => {
     const { ask } = await open(
       cms({
         operations: [...operations, "entries.publish"],
-        extra: (call) => (pathOf(call) === `${BASE}/entries/${ID}/publish` ? problem(422, "validation", "invalidContent", { errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "Too short.", entry: ID, locale: "en" }] }) : undefined),
+        extra: (call) => (pathOf(call) === `${BASE}/entries/${ID}/validate` ? invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "invalidContent", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "Too short.", entry: ID, locale: "en" }] }) : undefined),
       }),
     );
     fireEvent.click(screen.getByTestId("editor-drawer-toggle"));

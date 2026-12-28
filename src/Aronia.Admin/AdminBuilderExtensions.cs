@@ -187,6 +187,8 @@ internal sealed partial class AdminJsonContext : JsonSerializerContext;
 /// </summary>
 internal sealed class AdminEndpoints : IAroniaEndpoints
 {
+    public AroniaEndpointsKind Kind => AroniaEndpointsKind.Admin;
+
     private const string PolicyToImages = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:";
 
     private const string PolicyAfterImages = "; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";

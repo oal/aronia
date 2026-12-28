@@ -21,6 +21,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { actorWithClient } from "../model/review.js";
 import { writes, type Rights } from "../model/rights.js";
+import { siteAddress } from "../model/site.js";
 import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
@@ -61,7 +62,7 @@ export function topField(path: string): string {
 /** What the dialog did with what was ticked, and where it is now. */
 export type Released =
   /** `live`: how many of them really went live, as the core answered. */
-  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean }
+  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean; /** Where the opened entry's page is on the site. */ page?: string | null }
   /** Moved into a changeset that waits for approval, or goes live at a time (in words). */
   | { kind: "asked"; entries: readonly string[]; changeset: { id: string; title: string } }
   | { kind: "scheduled"; entries: readonly string[]; changeset: { id: string; title: string }; when: string }
@@ -264,7 +265,9 @@ export function PublishEntryDialog({
       // The same call has the same key, so one that got no answer can be sent again without publishing twice.
       const result = await api.call("entries.publish", input, { idempotencyKey: keys.current.of("entries.publish", input), ...(token ? { confirmToken: token } : {}) });
       const live = wentLive(result, input.entry);
-      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage) });
+      const at = result.published?.routes ?? [];
+      const own = at.find((r) => r.locale === result.entry.locale) ?? at[0];
+      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage), page: own ? siteAddress(sites, own) : null });
     } catch (err) {
       if (mayPass(err)) throw err;
       keys.current.forget("entries.publish", input);

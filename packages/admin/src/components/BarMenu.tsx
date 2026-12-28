@@ -16,6 +16,8 @@ export interface BarMenuItem {
   /** Drawn after a separator (the actions that remove something go last, apart). */
   apart?: boolean;
   testId?: string;
+  /** An address outside the admin, which opens in a tab of its own. */
+  href?: string;
 }
 
 /** A list of its own inside the menu. */
@@ -47,7 +49,7 @@ export function BarMenu({ ref, testId, top = null, items, pages = [], onAction, 
   const apart = items.filter((i) => i.apart);
   if (top === null && items.length === 0 && pages.length === 0) return null;
   const item = (i: BarMenuItem) => (
-    <MenuItem key={i.id} id={i.id} className={`menu-item${i.danger ? " menu-item-danger" : ""}`} textValue={i.label} isDisabled={i.disabled ?? false} onAction={() => onAction(i.id)} data-testid={i.testId}>
+    <MenuItem key={i.id} id={i.id} className={`menu-item${i.danger ? " menu-item-danger" : ""}`} textValue={i.label} isDisabled={i.disabled ?? false} {...(i.href ? { href: i.href, target: "_blank", rel: "noreferrer" } : { onAction: () => onAction(i.id) })} data-testid={i.testId}>
       <Icon name={i.icon} />
       {i.label}
     </MenuItem>

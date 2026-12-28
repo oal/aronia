@@ -14,6 +14,7 @@ import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
+import type { FormSaving } from "./saving.js";
 import type { EditorSession, EditorTarget, PlacedProblem, Warning } from "./session.js";
 
 /** A text standing for every warning on every field: equal only when the same warnings show at the same paths. */
@@ -32,6 +33,7 @@ export function editorRegistry(): EditorRegistry {
 
 export function useFormValue({
   session,
+  saving,
   model,
   type,
   target,
@@ -46,6 +48,7 @@ export function useFormValue({
   onPage = null,
 }: {
   session: EditorSession;
+  saving: FormSaving;
   model: FormModel;
   type: TypeDef;
   target: EditorTarget;
@@ -188,6 +191,7 @@ export function useFormValue({
   return useMemo((): FormContextValue => ({
     model,
     session,
+    saving,
     registry: editorRegistry(),
     entryType: type.key,
     site: sys.site,
@@ -222,6 +226,7 @@ export function useFormValue({
   }), [
     model,
     session,
+    saving,
     type,
     sys,
     target.locale,

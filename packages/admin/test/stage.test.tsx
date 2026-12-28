@@ -7,7 +7,7 @@ import { barSize } from "../src/components/Bar.js";
 import { noteCreated } from "../src/editor/created.js";
 import { SLOW_PAGE_MS } from "../src/editor/preview/PreviewPane.js";
 import { readDrawer, writeDrawer } from "../src/model/drawer.js";
-import { accessOf, axeViolations, fakeHost, fromMenu, keepDrawer, openDrawer, renderAt, type Call, type Json } from "./harness.js";
+import { accessOf, axeViolations, fakeHost, fromMenu, invalidEntry, keepDrawer, openDrawer, renderAt, type Call, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -45,7 +45,7 @@ const operations = [...reader, "drafts.lease", "entries.publish", "entries.updat
 interface Options {
   operations?: string[];
   status?: string;
-  publish?: () => { status: number; body: Json };
+  problem?: { [key: string]: Json };
   /** Who holds each entry's lease, as reads show it. */
   leases?: () => Json[];
   /** Answers `drafts.lease`; default: held by the person. */
@@ -59,7 +59,7 @@ interface Options {
 const kari: Json = { locale: "en", layer: null, actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", since: "2026-11-29T09:00:00Z", expiresAt: "2099-11-29T09:02:00Z" };
 const leased = (held: boolean): { status: number; body: Json } => ({ status: 200, body: { entry: ID, locale: "en", changeset: null, held, lease: held ? null : kari, takenOver: false, renewAfter: 30 } });
 
-function host({ operations: may = operations, status = "changed", publish, leases = () => [], lease = () => leased(true), other, nb = status }: Options = {}) {
+function host({ operations: may = operations, status = "changed", problem, leases = () => [], lease = () => leased(true), other, nb = status }: Options = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   const entry = (id: string, locale: string): Json => ({
@@ -74,7 +74,7 @@ function host({ operations: may = operations, status = "changed", publish, lease
     const locale = url(call).searchParams.get("locale") ?? "en";
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: may }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
-    if (path === `${BASE}/entries/${ID}/publish` && publish) return publish();
+    if (path === `${BASE}/entries/${ID}/validate` && problem) return invalidEntry(ID, problem);
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
       revision++;
@@ -601,8 +601,8 @@ describe("the bar", () => {
     expect((await screen.findByTestId("editor-nothing")).textContent).toContain("Nothing to publish");
     expect(screen.queryByTestId("editor-publish")).toBeNull();
     cleanup();
-    const publish = () => ({ status: 422, body: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/summary", code: "fieldInvalid", message: "'summary' is required to publish", entry: ID }] } as Json });
-    await open(host({ publish }));
+    const problem = { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/summary", code: "fieldInvalid", message: "'summary' is required to publish", entry: ID }] };
+    await open(host({ problem }));
     await fromMenu("editor-more", "editor-menu-check");
     const fix = await screen.findByRole("button", { name: "1 thing to fix" });
     const problems = await screen.findByTestId("problems-panel");

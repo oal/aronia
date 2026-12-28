@@ -6,7 +6,7 @@ import axe from "axe-core";
 import type { AppServices } from "../src/app.js";
 import { writeDrawer, type DrawerTab } from "../src/model/drawer.js";
 import { memoryRouter } from "../src/router.js";
-import { FakeAdmin, servicesFor, testQueryClient, type FakeHost, type RenderOptions } from "../testing/fakeHost.js";
+import { FakeAdmin, servicesFor, testQueryClient, type FakeHost, type Json, type RenderOptions } from "../testing/fakeHost.js";
 
 export { ADMIN_CLIENT, accessOf, fakeHost, problem, servicesFor, type Answer, type Call, type FakeHost, type Handler, type Json, type RenderOptions } from "../testing/fakeHost.js";
 
@@ -63,4 +63,9 @@ export async function axeViolations(): Promise<string[]> {
     resultTypes: ["violations"],
   });
   return results.violations.map((v) => `${v.id} (${v.impact ?? "?"}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+/** What `entries.validate` answers for an entry with this problem. */
+export function invalidEntry(entry: string, problem: { [key: string]: Json }): { status: number; body: Json } {
+  return { status: 200, body: { valid: false, problem, problems: [{ entry, problem }], problemCount: 1 } };
 }

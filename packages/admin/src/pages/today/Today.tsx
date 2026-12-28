@@ -1,5 +1,5 @@
 // The panel's Today tab (docs/spec/13-admin.md#today): what needs the person now and what they were doing, each row opening
-// its thing on the stage. First the reviews that wait for them, then what they asked others to look at, what they were
+// its thing on the stage. First what was sent back to them, then the reviews that wait for them, what they asked others to look at, what they were
 // writing, and below that what goes on around them: changesets in progress, scheduled and published lately, and what the
 // statistics found. A section without anything isn't drawn, and a changeset is in one of them only.
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import { RelativeTime, StateBadge } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorName, actorWithClient, authorsText, changesetTitle, type ActorLike } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
-import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Stream } from "../../model/today.js";
+import { askedBy, editedIn, mergeNewest, type Changeset, type EditorRow, type Entry, type Sorted, type Stream } from "../../model/today.js";
 import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
@@ -77,7 +77,7 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   const all = [writingList, others, scheduled, published];
   const reading = settling || all.some((l) => l.pending) || findings.pending;
   const failed = all.some((l) => l.error) || Boolean(waiting.list.error ?? mine.owned.error ?? mine.authored.error);
-  const nothing = !reading && !failed && waiting.items.length + sorted.withEditor.length + writing.items.length + progress.length + scheduled.items.length + published.items.length + findings.items.length === 0 && !all.some((l) => l.more);
+  const nothing = !reading && !failed && waiting.items.length + sorted.returned.length + sorted.withEditor.length + writing.items.length + progress.length + scheduled.items.length + published.items.length + findings.items.length === 0 && !all.some((l) => l.more);
 
   if (access.data === undefined && access.isError)
     return (
@@ -94,6 +94,9 @@ export function Today({ shown, waiting, onPick }: { shown: boolean; waiting: Wai
   return (
     <div className="today" data-testid="today">
       {nothing ? <FirstDay model={model} onPick={onPick} /> : null}
+      <Section id="returned" title={t("today.returnedToYou")} list={{ ...mine.owned, items: sorted.returned, more: false, error: null }} quiet>
+        {(row) => <ReturnedRow key={row.item.id} row={row} />}
+      </Section>
       {reviews ? (
         <Section id="waiting" title={t("today.waiting")} list={{ ...waiting.list, items: waiting.items, more: waiting.list.more || (waiting.deciding && waiting.items.length > 0), fetching: waiting.list.fetching || waiting.deciding }} count={waiting.count}>
           {(item) => <ReviewRow key={item.id} item={item} waiting={waiting} />}
@@ -287,15 +290,45 @@ function ReviewRow({ item, waiting }: { item: Changeset; waiting: Waiting }) {
   );
 }
 
+/** The work an editor sent back, with what they said: it opens where the person goes on writing. */
+function ReturnedRow({ row: { item, detail } }: { row: Sorted["returned"][number] }) {
+  const i18n = useI18n();
+  const adminClient = useAdminClient();
+  const { by, at, comment } = detail.returned;
+  const says = i18n.t("today.returned", { who: actorWithClient(by, i18n, adminClient) });
+  const { first } = detail;
+  if (first === null) return <ChangesetRow item={item} icon="review" says={says} at={at} quote={comment} />;
+  const pick = (event: MouseEvent) => {
+    if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) askForCaret(first.id, "end");
+  };
+  return (
+    <li className="today-row">
+      <Link
+        to="/entries/$id"
+        params={{ id: first.id }}
+        search={{ ...(first.locale ? { locale: first.locale } : {}), changeset: item.id, mode: "edit" }}
+        className="today-link"
+        activeOptions={{ includeSearch: false }}
+        activeProps={{ "aria-current": "page" }}
+        onClick={pick}
+        data-testid="today-returned"
+      >
+        <Face icon="pencil" />
+        <RowText title={changesetTitle(item, i18n)} quote={comment}>
+          <span>{says}</span>
+          <RelativeTime value={at} />
+          <ChangesetSites sites={item.sites} />
+        </RowText>
+      </Link>
+    </li>
+  );
+}
+
 function EditorRowView({ row: { item, as, detail } }: { row: EditorRow }) {
   const { t } = useI18n();
   const isMe = useIsMe();
   const adminClient = useAdminClient();
   if (as === "approved") return <ChangesetRow item={item} icon="check" says={t("today.approved")} at={item.updatedAt} />;
-  if (as === "returned" && detail?.returned) {
-    const { by, at, comment } = detail.returned;
-    return <ChangesetRow item={item} icon="review" says={t("today.returned", { who: actorWithClient(by, { t }, adminClient) })} at={at} quote={comment} />;
-  }
   const by = detail?.requested?.by;
   return (
     <ChangesetRow

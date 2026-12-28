@@ -3,6 +3,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { Held, ListOp } from "../model/patch.js";
+import type { FormSaving } from "./saving.js";
 import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
 
 /** Translation mode: another locale's values beside this one's, read-only (its draft in the layer, else published). */
@@ -42,6 +43,8 @@ export interface EntryTitles {
 export interface FormContextValue {
   model: FormModel;
   session: EditorSession;
+  /** Everything the form saves: the entry, and the pictures described in it. */
+  saving: FormSaving;
   registry: EditorRegistry;
   /** The entry's type and site, and where the form reads and writes. */
   entryType: string;

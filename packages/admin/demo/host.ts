@@ -520,6 +520,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "changesets.abandon",
     "changesets.diff",
     "changesets.validate",
+    "entries.validate",
     "changesets.requestReview",
     "changesets.approve",
     "changesets.reject",
