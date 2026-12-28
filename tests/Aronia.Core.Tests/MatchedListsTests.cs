@@ -50,7 +50,9 @@ public sealed class MatchedListsTests
               "key": "option", "name": "Option", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false,
               "fields": [
                 { "key": "value", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "matchedInvariant": true, "default": null, "constraints": {}, "builtIn": false },
-                { "key": "text", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }
+                { "key": "text", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },
+                { "key": "options", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "default": [], "constraints": {}, "builtIn": false, "components": ["option"] },
+                { "key": "child", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["option"] }
               ]
             },
             {
@@ -90,11 +92,11 @@ public sealed class MatchedListsTests
 
     private static readonly FieldSchema Inputs = Schema.FindType("form")!.FindField("inputs")!;
 
-    private static JsonObject Option(string key, string? value = null, string? text = null) => new()
+    private static JsonObject Option(string key, string? value = null, string? text = null, JsonObject? child = null) => new()
     {
         ["key"] = key,
         ["type"] = "option",
-        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text, ["child"] = child },
     };
 
     private static JsonObject Choice(string key, string? value = null, string? text = null) => new()
@@ -357,13 +359,13 @@ public sealed class MatchedListsTests
     {
         var before = List(FieldSet("a", "input", "A", "n", extra: Extra("e1", "old-code", "Text en")));
         var after = List(FieldSet("a", "input", "A", "n", extra: Extra("e1", "new-code", "Text en, edited")));
-        var other = List(FieldSet("a", "input", "A nb", "n", extra: Extra("nb-key", "old-code", "Tekst nb")));
+        var other = List(FieldSet("a", "input", "A nb", "n", extra: Extra("e1", "old-code", "Tekst nb")));
 
         var carried = Carry(before, after, other);
         var carriedExtra = Nested(Item(carried.List, "a")!, "extra")!.AsObject();
         Assert.Equal("Tekst nb", (string?)carriedExtra["fields"]!["title"]);
         Assert.Equal("new-code", (string?)carriedExtra["fields"]!["code"]);
-        // A single component's key follows the writer's; the language keeps its own texts.
+        // A single component pairs by key wherever it stands; the language keeps its own texts.
         Assert.Equal("e1", (string?)carriedExtra["key"]);
         Assert.False(carried.OtherLostTexts);
 
@@ -697,4 +699,93 @@ public sealed class MatchedListsTests
         Assert.Equal("Bag extra version", (string?)bag["extra"]!["fields"]!["title"]);
     }
 
+
+    [Fact]
+    public void An_option_moved_from_a_list_into_a_single_field_keeps_the_other_languages_text()
+    {
+        var moved = Option("o1", "value", "En text");
+        var before = List(FieldSet("a", "input", "A en", "n", options: List(Option("o1", "value", "En text"))));
+        var after = List(
+            FieldSet("a", "input", "A en", "n"),
+            FieldSet("b", "input", "B en", "n-b", options: List(Option("b", "value-b", null, child: moved))));
+        var other = List(FieldSet("a", "input", "A nb", "n", options: List(Option("o1", "value", "Nb text"))));
+
+        var result = Carry(before, after, other);
+
+        var kept = Nested(Item(result.List, "b")!, "options")![0]!["fields"]!["child"]!.AsObject();
+        Assert.Equal("o1", (string?)kept["key"]);
+        Assert.Equal("Nb text", (string?)kept["fields"]!["text"]);
+        Assert.False(result.OtherLostTexts);
+        Assert.False(result.WriterLostTexts);
+    }
+
+    [Fact]
+    public void An_extra_moved_from_one_item_to_a_new_item_keeps_the_other_languages_text()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n", extra: Extra("x1", "code", "En note")));
+        var after = List(FieldSet("a", "input", "A en", "n"), FieldSet("b", "input", "B en", "n-b", extra: Extra("x1", "code", "En note")));
+        var other = List(FieldSet("a", "input", "A nb", "n", extra: Extra("x1", "code", "Nb note")));
+
+        var result = Carry(before, after, other);
+
+        var kept = Nested(Item(result.List, "b")!, "extra")!.AsObject();
+        Assert.Equal("x1", (string?)kept["key"]);
+        Assert.Equal("Nb note", (string?)kept["fields"]!["title"]);
+        Assert.Null(Nested(Item(result.List, "a")!, "extra"));
+        Assert.False(result.OtherLostTexts);
+        Assert.False(result.WriterLostTexts);
+    }
+
+    [Fact]
+    public void Restore_puts_c_back_in_the_single_field_and_d_in_the_list_with_its_added_child()
+    {
+        static JsonObject NestedOption(string key, string text, JsonObject? child = null, JsonArray? options = null)
+        {
+            var option = Option(key, key, text, child);
+            option["fields"]!["options"] = options ?? new JsonArray();
+            return option;
+        }
+        // In an option p: version has c in the single field and d in the options list; now d replaced c and has child m.
+        var versionP = NestedOption("p", "P", NestedOption("c", "C"), List(NestedOption("d", "D")));
+        var currentD = NestedOption("d", "D", options: List(NestedOption("m", "M")));
+        var currentP = NestedOption("p", "P", currentD);
+        var version = List(FieldSet("a", "input", "A", "n", options: List(versionP)));
+        var current = List(FieldSet("a", "input", "A", "n", options: List(currentP)));
+
+        var result = Restore(version, current);
+
+        var p = Nested(Item(result, "a")!, "options")![0]!.AsObject();
+        Assert.Equal("c", (string?)p["fields"]!["child"]!["key"]);
+        var d = Assert.Single(p["fields"]!["options"]!.AsArray())!.AsObject();
+        Assert.Equal("d", (string?)d["key"]);
+        Assert.Equal("m", (string?)Assert.Single(d["fields"]!["options"]!.AsArray())!["key"]);
+    }
+
+    [Fact]
+    public void Restore_keeps_an_added_child_under_c_when_c_moves_between_single_fields()
+    {
+        static JsonObject NestedOption(string key, string text, JsonObject? child = null, JsonArray? options = null)
+        {
+            var option = Option(key, key, text, child);
+            option["fields"]!["options"] = options ?? new JsonArray();
+            return option;
+        }
+        var c = NestedOption("c", "C");
+        var cWithChild = NestedOption("c", "C", options: List(NestedOption("m", "M")));
+        var version = List(FieldSet("a", "input", "A", "n", options: List(
+            NestedOption("p1", "P1", c),
+            NestedOption("p2", "P2"))));
+        var current = List(FieldSet("a", "input", "A", "n", options: List(
+            NestedOption("p1", "P1"),
+            NestedOption("p2", "P2", cWithChild))));
+
+        var result = Restore(version, current);
+
+        var p1 = Nested(Item(result, "a")!, "options")![0]!.AsObject();
+        var restoredC = p1["fields"]!["child"]!.AsObject();
+        Assert.Equal("c", (string?)restoredC["key"]);
+        Assert.Equal("m", (string?)Assert.Single(restoredC["fields"]!["options"]!.AsArray())!["key"]);
+        var p2 = Nested(Item(result, "a")!, "options")![1]!.AsObject();
+        Assert.Null(p2["fields"]!["child"]);
+    }
 }

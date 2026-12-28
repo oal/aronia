@@ -224,9 +224,8 @@ public static partial class Drafts
                 var wholePrevious = rootField is null ? null : snapshot[rootField.Key];
                 Func<JsonNode?>? wholeNext = rootField is null ? null : () => WholeNext(rootField);
                 var inheritUnmatched = change.Segments.Count == 1;
-                var settleValue = pruned.TryGetValue(i, out var withoutInner) && rootField?.IsMatchedList(MatchedContext.Entry) == true
-                    ? withoutInner
-                    : change.Value;
+                var prunedSettle = pruned.TryGetValue(i, out var withoutInner) && rootField?.IsMatchedList(MatchedContext.Entry) == true;
+                var settleValue = prunedSettle ? withoutInner : change.Value;
                 if (change.Segments[^1].Key is not null && settleValue is JsonObject item)
                 {
                     MatchedLists.SettleItem(normalizer.Schema, field, change.Matched, hadPrevious ? previous as JsonObject : null,
@@ -237,6 +236,11 @@ public static partial class Drafts
                 {
                     MatchedLists.SettleKeys(normalizer.Schema, field, change.Matched, hadPrevious ? previous : null, settleValue,
                         change.Pointer, normalizer.Notes, used, inheritUnmatched, rootField, wholePrevious, wholeNext);
+                }
+                if (prunedSettle)
+                {
+                    // The settlement ran on a copy with the inner paths left out; the keys it reused belong on the real value.
+                    CopySettledKeys(settleValue, change.Value);
                 }
             }
 
@@ -340,6 +344,30 @@ public static partial class Drafts
     /// <summary>Whether <paramref name="path"/> addresses something inside the value at <paramref name="outer"/> (<c>sections[k:a].headline</c> inside <c>sections</c>).</summary>
     internal static bool IsInside(string path, string outer) =>
         path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
+
+    /// <summary>Copies the keys <see cref="MatchedLists.SettleKeys"/> assigned on a pruned copy back to the value the patch applies.</summary>
+    private static void CopySettledKeys(JsonNode? settled, JsonNode? value)
+    {
+        switch (settled, value)
+        {
+            case (JsonObject source, JsonObject target):
+                if (source.ContainsKey("key")) target["key"] = source["key"]?.DeepClone();
+                foreach (var (name, child) in source)
+                {
+                    if (name != "key" && target.TryGetPropertyValue(name, out var existing) && child is not null)
+                    {
+                        CopySettledKeys(child, existing);
+                    }
+                }
+                break;
+            case (JsonArray source, JsonArray target):
+                for (var i = 0; i < Math.Min(source.Count, target.Count); i++)
+                {
+                    if (source[i] is not null) CopySettledKeys(source[i], target[i]);
+                }
+                break;
+        }
+    }
 
     /// <summary>Removes from the value at <paramref name="outerSegments"/> the part that <paramref name="innerSegments"/> replaces.</summary>
     private static void Prune(JsonNode root, IReadOnlyList<PathSegment> outerSegments, IReadOnlyList<PathSegment> innerSegments, ItemPositions positions)

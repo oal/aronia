@@ -265,9 +265,9 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                         throw new PropertyFailure($"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}: item a's component is still shared.");
                     }
                     var headline = (string?)component["fields"]?["headline"];
-                    if (headline != model.Headline(changeset, locale))
+                    if (headline != model.EmbeddedHeadline(changeset, locale))
                     {
-                        throw new PropertyFailure($"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}: embedded headline is '{headline}'; the model says '{model.Headline(changeset, locale)}'.");
+                        throw new PropertyFailure($"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}: embedded headline is '{headline}'; the model says '{model.EmbeddedHeadline(changeset, locale)}'.");
                     }
                 }
             }
@@ -286,9 +286,9 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                         throw new PropertyFailure($"{where}: reading shared component {url} answered {(int)status}: {text}");
                     }
                     var headline = (string?)json!["fields"]!["headline"];
-                    if (headline != model.Headline(changeset, locale))
+                    if (headline != model.SharedHeadline(changeset, locale))
                     {
-                        throw new PropertyFailure($"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}: shared component headline is '{headline}'; the model says '{model.Headline(changeset, locale)}'.");
+                        throw new PropertyFailure($"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}: shared component headline is '{headline}'; the model says '{model.SharedHeadline(changeset, locale)}'.");
                     }
                 }
             }

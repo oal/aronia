@@ -213,13 +213,27 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
-        // The authoring read carries each shared component's fields (as published), which is what gets embedded.
-        var read = await ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
-        if (FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key) is not { } found)
+        // Outside a matched list this is main's inline exactly: the authoring read expands each shared component through
+        // the locale's reading chain from its published version, which is what gets embedded.
+        var read = await new GetEntryHandler().Handle(new GetEntry { Entry = new EntryRef(loaded.Entry.Id), Locale = locale, Changeset = target.Layer }, ctx, ct)
+            .ConfigureAwait(false);
+        var found = FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key);
+        if (found is not { Matched: true } && target.Layer is not null && locale is not null &&
+            loaded.Variant(locale) is { Draft: null, Published: null, SharedDraft: not null })
+        {
+            // A matched-list operation in a changeset also sees a language that lives only in the shared drafts.
+            var sharedRead = await ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
+            if (FieldOps.FindComponentIn(loaded.Type, sharedRead.Fields, op.Key) is { Matched: true } sharedFound)
+            {
+                read = sharedRead;
+                found = sharedFound;
+            }
+        }
+        if (found is not { } located)
         {
             throw Fail.NotFound(NotFoundReason.Component, $"The entry has no component with the key '{op.Key}'.", "Read the entry and use a key it returns.");
         }
-        var (path, component, matched) = found;
+        var (path, component, matched) = located;
         if (matched && loaded.Type.HasVariants && locale is not null)
         {
             return await InlineAcrossLanguagesAsync(ctx, op, target, loaded, locale, path, component, ct).ConfigureAwait(false);
@@ -302,22 +316,24 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         }, ctx, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The shared component's entry id, type and embedded fields as <paramref name="locale"/> reads the shared
-    /// entry in the layer written (its draft there, not only what is published).</summary>
+    /// <summary>The shared component's entry id, type and embedded fields, from the component the authoring read already
+    /// expanded through the locale's reading chain; a shared component too deep to expand is read on its own the same way.</summary>
     private static async ValueTask<(Guid Shared, string Type, JsonObject Fields)> EmbedFieldsAsync(OperationContext ctx, LoadedEntry loaded, JsonObject component,
         string key, string? locale, CancellationToken ct)
     {
-        JsonNode? reference = component["sys"]?["ref"] ?? component["ref"];
-        if (reference is not JsonValue value || !Guid.TryParse(value.ToString(), out var shared))
+        if (component["ref"] is JsonValue left && Guid.TryParse(left.ToString(), out var stored) && ctx.Schema.FindType((string?)component["type"] ?? "") is { } type)
+        {
+            var load = EntryLoader.StubLoader(ctx, loaded.Entry.SiteId, locale ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId));
+            var entry = (await load([stored], [stored], ct)).GetValueOrDefault(stored);
+            component.Remove("ref");
+            component["sys"] = new JsonObject { ["ref"] = stored.ToString() };
+            component["fields"] = entry?.Fields is { } published ? type.Upgrade(published) : null;
+        }
+        if (component["sys"]?["ref"] is not JsonValue reference || !Guid.TryParse(reference.ToString(), out var shared))
         {
             throw Fail.Usage(UsageReason.NotSupported, $"The component '{key}' is embedded already.", "Use components.extract to share it instead.");
         }
-        var read = await new GetEntryHandler().Handle(new GetEntry
-        {
-            Entry = new EntryRef(shared),
-            Locale = locale ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId),
-            Changeset = loaded.Layer,
-        }, ctx, ct).ConfigureAwait(false);
-        return (shared, read.Type, (JsonObject)read.Fields.DeepClone());
+        var fields = (JsonObject)(component["fields"]?.DeepClone() ?? new JsonObject());
+        return (shared, (string?)component["type"] ?? "", fields);
     }
 }

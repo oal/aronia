@@ -506,6 +506,7 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
         // A changeset that forks a variant only in the shared drafts compares with that shared draft, not the defaults
         // its view shows until the fork.
         JsonObject? currentFields = null;
+        HashSet<string>? versionKeys = null;
         if (!invariant && type.HasMatchedList)
         {
             var restorePart = loaded.Variant(version.Locale);
@@ -513,12 +514,13 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
                 ? await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false)
                 : loaded;
             currentFields = source.CurrentFields(version.Locale);
+            versionKeys = ComponentKeys.Collect(ctx.Schema, type.Part(invariant), held);
         }
         void RestoreField(string key, JsonNode? value)
         {
-            if (currentFields is not null && type.FindField(key) is { } matched && matched.IsMatchedList(MatchedContext.Entry))
+            if (currentFields is not null && versionKeys is not null && type.FindField(key) is { } matched && matched.IsMatchedList(MatchedContext.Entry))
             {
-                set[key] = MatchedLists.Restore(ctx.Schema, matched, MatchedContext.Entry, value as JsonArray, currentFields[key] as JsonArray);
+                set[key] = MatchedLists.Restore(ctx.Schema, matched, MatchedContext.Entry, value as JsonArray, currentFields[key] as JsonArray, versionKeys);
             }
             else
             {

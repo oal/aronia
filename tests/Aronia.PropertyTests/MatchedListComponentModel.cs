@@ -46,11 +46,12 @@ internal sealed class MatchedListComponentModel
 
     private readonly OpView[,] _views = new OpView[2, 2];
     private readonly bool[,] _shared = new bool[2, 2];
-    private readonly string?[,] _headline =
+    private readonly string?[,] _embedded =
     {
         { "Hero en", "Hero nb" },
         { "Hero en", "Hero nb" },
     };
+    private readonly string?[,] _draft = new string?[2, 2];
     private readonly int[,] _stamps = new int[2, 2];
     private readonly List<int[,]> _history = [];
     private readonly OpItem[][] _base;
@@ -75,7 +76,9 @@ internal sealed class MatchedListComponentModel
 
     public bool IsShared(bool changeset, int locale) => _shared[changeset ? 1 : 0, locale];
 
-    public string? Headline(bool changeset, int locale) => _headline[changeset ? 1 : 0, locale];
+    public string? EmbeddedHeadline(bool changeset, int locale) => _embedded[changeset ? 1 : 0, locale];
+
+    public string? SharedHeadline(bool changeset, int locale) => _draft[changeset ? 1 : 0, locale];
 
     public ComponentOutcome Execute(ComponentCommand command, int step)
     {
@@ -209,10 +212,21 @@ internal sealed class MatchedListComponentModel
         }
         var tick = ++_tick;
         var other = locale == En ? Nb : En;
-        _shared[layer, locale] = command.Extract;
-        _shared[layer, other] = command.Extract;
-        _stamps[layer, locale] = tick;
-        _stamps[layer, other] = tick;
+        foreach (var l in new[] { En, Nb })
+        {
+            if (command.Extract)
+            {
+                // Extracting copies each language's embedded fields into the shared entry's draft; it is not published.
+                _draft[layer, l] = _embedded[layer, l];
+            }
+            else
+            {
+                // Inlining embeds the shared entry's published fields; a shared entry never published here embeds null.
+                _embedded[layer, l] = null;
+            }
+            _shared[layer, l] = command.Extract;
+            _stamps[layer, l] = tick;
+        }
         outcome.OtherLocales.Add(Locales[other]);
     }
 

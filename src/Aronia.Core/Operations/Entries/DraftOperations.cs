@@ -199,11 +199,32 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
         var baseFields = part.BaseFields;
         var sourceFields = loaded.Variant(sourceLocale)!.CurrentFields;
         var result = (JsonObject)baseFields.DeepClone();
+        var publishedTexts = MatchedLists.KeyedNodes(ctx.Schema, part.Schema, baseFields).Select(n => (JsonNode)n.DeepClone()).ToList();
         foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
         {
             var published = baseFields[field.Key] as JsonArray;
-            result[field.Key] = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, published, sourceFields[field.Key] as JsonArray, published).List;
+            var other = new JsonArray();
+            foreach (var node in published ?? []) other.Add(node?.DeepClone());
+            foreach (var node in publishedTexts) other.Add(node.DeepClone());
+            result[field.Key] = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, other, sourceFields[field.Key] as JsonArray, other).List;
         }
+        // The matched list decides a key: a node that moved into it leaves any ordinary list, even with its published texts.
+        var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            if (result[field.Key] is JsonArray list)
+            {
+                matchedKeys.UnionWith(MatchedLists.IndexItems(ctx.Schema, field, MatchedContext.Entry, list).Keys);
+            }
+        }
+        foreach (var field in part.Schema.Fields)
+        {
+            if (!field.IsMatchedList(MatchedContext.Entry) && result.TryGetPropertyValue(field.Key, out var value))
+            {
+                result[field.Key] = MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, value, matchedKeys.Contains);
+            }
+        }
+        ComponentKeys.CheckUnique(ctx.Schema, part.Schema, result);
         var resultChanged = part.Schema.ChangedFields(result, baseFields);
         var oldChanged = part.Schema.ChangedFields(part.CurrentFields, baseFields);
         // The old draft is thrown away, not saved again: no conflict markers or bases carry into the aligned draft.
