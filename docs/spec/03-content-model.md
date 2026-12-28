@@ -998,7 +998,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   invariant values follow the writer. A plain object missing in another language stays missing unless set or cleared;
   setting it gives writer shape and copied invariants. A new key replacing another component loses the old texts, even
   of the same type. Unknown fields stay in each existing language, and go to a new item only when invariant there. A
-  write changing no key, item or invariant value carries nothing; it warns `textsLost` for lost texts and
+  write changing no key, item or invariant carries nothing; it warns `textsLost` for lost texts and
   `matchedListKeys` below. Loss is compared afterwards by key: a text gone from the node with the same key and type is
   lost, as are a cleared plain object's texts and a replaced shared reference's, but not a removed whole item holding
   one. It copies no text except by the reuse rule above, and leaves other fields, texts and ordinary references per
@@ -1045,8 +1045,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     everywhere, without nested items the version had. Resolving a conflict carries like any write, other markers
     staying. Discarding one language restores its published texts (defaults if never published) with its items as
     other languages have them, keeping shared references, invariants, old items' published texts and defaults for new
-    ones; a key also in an ordinary list stays in the matched list with its published text, not the ordinary one.
-    Discarding every part discards to published.
+    ones; a key also in an ordinary list stays in the matched list with its published text.
+    Discarding all parts discards to published.
   - **Extracting and inlining.** A shared component is the same entry in every language, so
     `components.extract` and `components.inline` act in every language the layer has; one only in shared drafts forks
     from its shared draft when written in a changeset. Extracting makes one shared entry with each language's fields
