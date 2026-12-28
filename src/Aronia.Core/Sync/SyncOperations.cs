@@ -990,7 +990,9 @@ internal static class SyncApplier
                     hereBase = SyncItems.Base(loaded);
                     // Written in this environment: since its identity was stamped or adopted (what a restored copy brought isn't).
                     var drafts = await ctx.Content.GetDraftsAsync(item.Entry, ct).ConfigureAwait(false);
-                    draftedHere = drafts.Any(d => d.UpdatedAt >= localSince && (d.ChangesetId is { } draftChangeset ? draftChangeset != pending : d.ChangedFields.Count > 0));
+                    var hasBase = bases.ContainsKey(item.Entry);
+                    draftedHere = drafts.Any(d => d.UpdatedAt >= localSince
+                        && (d.ChangesetId is { } draftChangeset ? draftChangeset != pending : d.ChangedFields.Count > 0 || !hasBase));
                     inPending = pending is null ? [] : [.. drafts.Where(d => d.ChangesetId == pending).Select(d => d.Locale)];
                     unpublishedHere = [.. loaded.AllParts.Where(part => part.Published is null).Select(part => part.Locale)];
                     publishedHere = loaded.AllParts.Any(part => part.Published is { } version && version.CreatedAt >= localSince);
@@ -1372,23 +1374,36 @@ internal static class SyncApplier
         {
             if (pending.TryGetValue(entry, out var hash))
             {
-                var published = await PublishedBaseAsync(ctx, entry, [.. versions[entry]], changeset.PublishedAt, ct).ConfigureAwait(false);
-                bases.Add((entry, published is not null && published.Hash == hash ? published : new SyncBaseRow(hash)));
+                var current = await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false);
+                bases.Add((entry, current.Hash == hash ? current : new SyncBaseRow(hash)));
             }
-            else if (versions[entry].ToList() is { Count: > 0 } publishedList
-                && await PublishedBaseAsync(ctx, entry, publishedList, changeset.PublishedAt, ct).ConfigureAwait(false) is { } computed)
+            else if (versions[entry].ToList() is { Count: > 0 } published
+                && await PublishedStateHashAsync(ctx, entry, published, changeset.PublishedAt, ct).ConfigureAwait(false) is { } computed)
             {
-                bases.Add((entry, computed));
+                bases.Add((entry, new SyncBaseRow(computed)));
             }
         }
         return (bases, entries.Count());
     }
 
+    /// <summary>The base of an entry as it is here now, with the state; a gone entry's base.</summary>
+    private static async ValueTask<SyncBaseRow> CurrentBaseAsync(OperationContext ctx, Guid entry, CancellationToken ct)
+    {
+        try
+        {
+            return SyncItems.Base(await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false));
+        }
+        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NotFound)
+        {
+            return SyncItems.Gone(entry);
+        }
+    }
+
     /// <summary>
-    /// The base of an entry as a changeset published it: its parts at the versions the changeset wrote, and its other parts
+    /// The hash of an entry as a changeset published it: its parts at the versions the changeset wrote, and its other parts
     /// as they were published then (read through the key history, as an old version is), whatever was published since.
     /// </summary>
-    private static async ValueTask<SyncBaseRow?> PublishedBaseAsync(OperationContext ctx, Guid entry, IReadOnlyList<VersionRow> published, DateTimeOffset? publishedAt,
+    private static async ValueTask<string?> PublishedStateHashAsync(OperationContext ctx, Guid entry, IReadOnlyList<VersionRow> published, DateTimeOffset? publishedAt,
         CancellationToken ct)
     {
         LoadedEntry loaded;
@@ -1400,7 +1415,7 @@ internal static class SyncApplier
         {
             return null;
         }
-        var at = publishedAt ?? (published.Count > 0 ? published.Max(v => v.CreatedAt) : ctx.Now);
+        var at = publishedAt ?? published.Max(v => v.CreatedAt);
         async ValueTask<PartState> AsPublished(PartState part)
         {
             var version = published.FirstOrDefault(v => v.Locale == part.Locale)
@@ -1413,7 +1428,7 @@ internal static class SyncApplier
         {
             asPublished = asPublished.WithPart(await AsPublished(variant).ConfigureAwait(false));
         }
-        return SyncItems.Base(asPublished);
+        return SyncItems.Hash(SyncItems.From(asPublished));
     }
 
     /// <summary>
@@ -1544,16 +1559,7 @@ internal static class SyncApplier
         using var everySite = ctx.ReadEverySite();
         foreach (var entry in entries)
         {
-            LoadedEntry loaded;
-            try
-            {
-                loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entry), lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
-                recorded.Add((entry, SyncItems.Base(loaded)));
-            }
-            catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NotFound)
-            {
-                recorded.Add((entry, SyncItems.Gone(entry)));
-            }
+            recorded.Add((entry, await CurrentBaseAsync(ctx, entry, ct).ConfigureAwait(false)));
         }
         await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
