@@ -2737,6 +2737,13 @@ public sealed class PlanExportFaultTests
             var imageFields = Fields("image");
             imageFields.Add(RichText("note"));
             imageFields.Add(seo.DeepClone());
+            Fields("tag").Add(RichText("note"));
+            Fields("file").Add(RichText("fileNote"));
+            var docFile = Fields("article").OfType<JsonObject>().Single(f => (string?)f["key"] == "hero").DeepClone().AsObject();
+            docFile["key"] = "docFile";
+            docFile["localized"] = false;
+            docFile["targets"] = new JsonArray("file");
+            Fields("article").Add(docFile);
             var jsonTemplate = Fields("landingPage").OfType<JsonObject>().Single(f => (string?)f["key"] == "extra").DeepClone().AsObject();
             jsonTemplate["key"] = "raw";
             imageFields.Add(jsonTemplate);
@@ -2992,6 +2999,174 @@ public sealed class PlanExportFaultTests
         await CopyPlanAsync(folder, "plan.yaml", toFolder);
         await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
         Assert.Equal(expectedTwo, FieldsText(await GetAsync(to, Id("two"), locale)));
+    }
+
+    // Case a: a component item's type changes between steps.
+    [Fact]
+    public async Task A_partial_export_reads_markdown_when_a_component_item_changes_type_between_steps()
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var md = MarkdownValue($"[it](aronia:$asset:{sha})");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - create: article\n    key: two\n    site: docs\n    parent: { $key: front }\n    fields: { slug: two, heading: Two, publishedOn: 2026-01-03, author: { $key: kari }, sections: [ { type: faq, key: a1, fields: { items: [] } } ] }\n"
+            + "  - set: { $key: two }\n    fields: { sections: [ { type: hero, key: a1, fields: { headline: Hero } } ] }\n"
+            + $"  - set: {{ $key: two }}\n    fields: {{ \"sections[k:a1].note\": {md} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedTwo = FieldsText(await GetAsync(cli, Id("two")));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedTwo, FieldsText(await GetAsync(to, Id("two"))));
+    }
+
+    // Case b: the same component key has another type per locale.
+    [Fact]
+    public async Task A_partial_export_reads_markdown_when_a_component_item_has_another_type_in_a_locale()
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var md = MarkdownValue($"[it](aronia:$asset:{sha})");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - create: article\n    key: two\n    site: docs\n    parent: { $key: front }\n    fields: { slug: two, heading: Two, publishedOn: 2026-01-03, author: { $key: kari }, sections: [ { type: faq, key: a1, fields: { items: [] } } ] }\n"
+            + "  - set: { $key: two }\n    locale: nb\n    fields: { slug: to, heading: To, sections: [ { type: hero, key: a1, fields: { headline: Hero } } ] }\n"
+            + $"  - set: {{ $key: two }}\n    locale: nb\n    fields: {{ \"sections[k:a1].note\": {md} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedTwo = FieldsText(await GetAsync(cli, Id("two"), "nb"));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedTwo, FieldsText(await GetAsync(to, Id("two"), "nb")));
+    }
+
+    // Case c: a set step by id on an entry the plan neither creates nor exports.
+    [Fact]
+    public async Task A_partial_export_reads_markdown_in_a_set_by_id_step_for_an_entry_outside_the_plan()
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var setup = Plan("  - create: tag\n    key: other\n    fields: { label: Other }\n");
+        var plan = await WriteAsync(folder, "plan.yaml", setup);
+        await ApplyAndPublishAsync(cli, plan);
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var md = MarkdownValue($"[it](aronia:$asset:{sha})");
+        var other = Id("other");
+        await File.WriteAllTextAsync(plan, Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - set: {other}\n    fields: {{ note: {md} }}\n"), Ct);
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedOther = FieldsText(await GetAsync(cli, other));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        var otherPlan = await WriteAsync(toFolder, "other.yaml", setup);
+        await ApplyAndPublishAsync(to, otherPlan);
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedOther, FieldsText(await GetAsync(to, other)));
+    }
+
+    // Case d: a type named by its earlier key.
+    [Fact]
+    public async Task A_partial_export_reads_markdown_in_a_step_of_a_type_named_by_its_earlier_key()
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var md = MarkdownValue($"[it](aronia:$asset:{sha})");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - create: label\n    key: t\n    fields: {{ label: Label, note: {md} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedTag = FieldsText(await GetAsync(cli, Id("t")));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedTag, FieldsText(await GetAsync(to, Id("t"))));
+    }
+
+    // Case e: a $asset file that isn't an image, without a type.
+    [Fact]
+    public async Task A_partial_export_reads_markdown_in_the_fields_of_a_typed_by_kind_asset_value()
+    {
+        await using var source = await SampleHost.StartAsync<RichTextFieldsModel>();
+        await using var target = await SampleHost.StartAsync<RichTextFieldsModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var dot = Convert.FromBase64String(Png);
+        var (sha, asset) = (Sha(dot), AssetId(dot));
+        var md = MarkdownValue($"[it](aronia:$asset:{sha})");
+        await WriteAsync(folder, "files/a.txt", "A text file.");
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            DocsPage("front") + KariCreate
+            + DocsArticle("one", "en", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + $"  - create: article\n    key: two\n    site: docs\n    parent: {{ $key: front }}\n    fields: {{ slug: two, heading: Two, publishedOn: 2026-01-03, author: {{ $key: kari }}, docFile: {{ $asset: \"@files/a.txt\", fileNote: {md} }} }}\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        await UpdateAsync(cli, Id("one"), new JsonObject { ["hero"] = null });
+        await ConfirmedAsync(cli, "publish", Id("one"));
+        var expectedTwo = FieldsText(await GetAsync(cli, Id("two")));
+
+        var export = (await cli.RunAsync("export", Id("one"), "--into", plan)).Ok();
+
+        Assert.Empty(Warnings(export));
+        Assert.Contains((await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await CopyPlanAsync(folder, "plan.yaml", toFolder);
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal(expectedTwo, FieldsText(await GetAsync(to, Id("two"))));
     }
 
     // A key is a name, even when its text looks like the image's id.

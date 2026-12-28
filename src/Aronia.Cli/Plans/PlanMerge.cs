@@ -167,38 +167,31 @@ internal static class PlanMerge
         // the merge changes a step or pending text writes change a file's content.
         var markdownTextRefs = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var markdownFileTexts = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var pendingTexts = new Dictionary<string, string>(StringComparer.Ordinal);
         var stepReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
         var fieldsReferenceCache = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
-        var entryComponentTypes = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         PlanValueMapper mapper = null!;
-        var pendingTextVersion = -1;
+        var pendingTextCount = -1;
         void InvalidateStepReferences()
         {
             stepReferenceCache.Clear();
             fieldsReferenceCache.Clear();
-            entryComponentTypes.Clear();
         }
         void SyncPendingTextWrites()
         {
-            var version = mapper.TextWriteVersion;
-            if (version == pendingTextVersion)
+            var count = mapper.TextWrites.Count;
+            if (count == pendingTextCount)
             {
                 return;
             }
-            pendingTextVersion = version;
+            pendingTextCount = count;
             InvalidateStepReferences();
             markdownFileTexts.Clear();
-        }
-        string? PendingText(string path)
-        {
+            pendingTexts.Clear();
             foreach (var write in mapper.TextWrites)
             {
-                if (string.Equals(Path.GetFullPath(write.Path), path, StringComparison.Ordinal))
-                {
-                    return write.Text;
-                }
+                pendingTexts[Path.GetFullPath(write.Path)] = write.Text;
             }
-            return null;
         }
 
         // Every entry or asset a node's references resolve to: a plain id in any spelling, { id }, { $key }
@@ -287,7 +280,7 @@ internal static class PlanMerge
             {
                 return null;
             }
-            if (PendingText(path) is { } pending)
+            if (pendingTexts.TryGetValue(path, out var pending))
             {
                 return pending;
             }
@@ -401,418 +394,84 @@ internal static class PlanMerge
         IReadOnlyList<ManifestField>? ObjectFields(string? name) =>
             name is null ? null : export.Schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
 
-        static ManifestField? FieldOf(IReadOnlyList<ManifestField>? fields, string name, IReadOnlyList<ManifestField>? computed, bool whole)
+        IEnumerable<ManifestField> InnerFields(ManifestField field) => field.Kind switch
         {
-            if (fields is null)
-            {
-                return null;
-            }
-            if (fields.FirstOrDefault(f => f.Key == name) is { } direct)
-            {
-                return direct;
-            }
-            if (whole && computed?.Any(c => c.Key == name) == true)
-            {
-                return null;
-            }
-            return fields.FirstOrDefault(f => f.RenamedFrom?.Contains(name) == true);
-        }
+            "object" or "objects" => ObjectFields(field.Object) ?? [],
+            "component" or "components" => (field.Components is { Count: > 0 } allowed
+                ? allowed.Select(SchemaType).OfType<ManifestType>()
+                : export.Schema.Types.Where(t => t.Kind == "component")).SelectMany(t => t.Fields),
+            _ => [],
+        };
 
-        void CollectComponentTypes(JsonNode? node, Dictionary<string, string> types)
-        {
-            var pending = new Stack<JsonNode?>([node]);
-            while (pending.TryPop(out var current))
-            {
-                if (current is JsonObject o)
-                {
-                    if (o.ContainsKey("fields") && Text(o["key"]) is { } key && Text(o["type"]) is { } type)
-                    {
-                        types.TryAdd(key, type);
-                    }
-                    foreach (var (_, child) in o)
-                    {
-                        pending.Push(child);
-                    }
-                }
-                else if (current is JsonArray array)
-                {
-                    foreach (var child in array)
-                    {
-                        pending.Push(child);
-                    }
-                }
-            }
-        }
+        static List<ManifestField> Named(IEnumerable<ManifestField> fields, string name) =>
+            [.. fields.Where(f => f.Key == name || f.RenamedFrom?.Contains(name) == true)];
 
-        IReadOnlyList<ManifestType> ComponentTypes(ManifestField field, string? itemKey, IReadOnlyDictionary<string, string>? types)
+        List<ManifestField> At(IEnumerable<ManifestField> fields, string key)
         {
-            if (itemKey is not null && types?.TryGetValue(itemKey, out var typeKey) == true && SchemaType(typeKey) is { } exact)
-            {
-                return [exact];
-            }
-            if (field.Components is { Count: > 0 } allowed)
-            {
-                return [.. allowed.Select(SchemaType).OfType<ManifestType>()];
-            }
-            return [.. export.Schema.Types.Where(t => t.Kind == "component")];
-        }
-
-        async Task<Dictionary<string, string>> AssetTypeHintsAsync(JsonObject assetValue, IReadOnlyDictionary<string, string>? outer)
-        {
-            var types = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (outer is not null)
-            {
-                foreach (var (key, type) in outer)
-                {
-                    types[key] = type;
-                }
-            }
-            CollectComponentTypes(assetValue, types);
-            foreach (var id in await images.IdsOfAsync(assetValue).ConfigureAwait(false))
-            {
-                if (images.Reads.TryGetValue(id, out var read) && read["fields"] is { } readFields)
-                {
-                    CollectComponentTypes(readFields, types);
-                }
-                if (export.Entries.TryGetValue(id, out var exported) && exported.Read?["fields"] is { } entryFields)
-                {
-                    CollectComponentTypes(entryFields, types);
-                }
-            }
-            return types;
-        }
-
-        async Task WalkAssetFieldsAsync(JsonObject assetValue, HashSet<string> ids, IReadOnlyDictionary<string, string>? outerTypes)
-        {
-            if (AssetTypeOf(assetValue) is not { } type)
-            {
-                return;
-            }
-            var types = await AssetTypeHintsAsync(assetValue, outerTypes).ConfigureAwait(false);
-            foreach (var (key, child) in assetValue)
-            {
-                if (key is "$asset" or "type")
-                {
-                    continue;
-                }
-                await WalkFieldKeyAsync(key, child, type.Fields, type.Computed, ids, types).ConfigureAwait(false);
-            }
-        }
-
-        async Task WalkAssetDirectivesAsync(JsonNode? node, HashSet<string> ids, IReadOnlyDictionary<string, string>? types)
-        {
-            switch (node)
-            {
-                case JsonObject o when o.ContainsKey("$asset"):
-                    await WalkAssetFieldsAsync(o, ids, types).ConfigureAwait(false);
-                    break;
-                case JsonObject o:
-                    foreach (var (_, child) in o)
-                    {
-                        await WalkAssetDirectivesAsync(child, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-                case JsonArray array:
-                    foreach (var child in array)
-                    {
-                        await WalkAssetDirectivesAsync(child, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-            }
-        }
-
-        async Task WalkMarkdownValueAsync(JsonNode? value, HashSet<string> ids)
-        {
-            if (value is JsonObject o && o.Count == 1 && Text(o["$markdown"]) is { } source)
-            {
-                ids.UnionWith(await MarkdownRefsAsync(source).ConfigureAwait(false));
-            }
-        }
-
-        async Task WalkRichTextDocumentAsync(JsonNode? node, HashSet<string> ids, IReadOnlyDictionary<string, string>? types)
-        {
-            switch (node)
-            {
-                case JsonObject obj:
-                {
-                    var env = Text(obj["componentType"]) is not null ? obj
-                        : obj["attrs"] is JsonObject attrs && Text(attrs["componentType"]) is not null ? attrs : null;
-                    JsonObject? fields = null;
-                    if (env is not null && SchemaType(Text(env["componentType"])) is { } type && env["fields"] is JsonObject componentFields)
-                    {
-                        fields = componentFields;
-                        await WalkFieldsAsync(fields, type.Fields, type.Computed, ids, types).ConfigureAwait(false);
-                    }
-                    foreach (var (name, child) in obj)
-                    {
-                        if (ReferenceEquals(child, fields))
-                        {
-                            continue;
-                        }
-                        await WalkRichTextDocumentAsync(child, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-                }
-                case JsonArray array:
-                    foreach (var child in array)
-                    {
-                        await WalkRichTextDocumentAsync(child, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-            }
-        }
-
-        async Task WalkEnvelopeAsync(JsonNode? value, HashSet<string> ids, IReadOnlyDictionary<string, string>? types,
-            IReadOnlyList<ManifestType>? fallbackTypes = null)
-        {
-            if (value is not JsonObject envelope || envelope["fields"] is not JsonObject fields
-                || envelope.ContainsKey("ref") || envelope["sys"]?["ref"] is not null)
-            {
-                return;
-            }
-            if (Text(envelope["type"]) is { } typeKey)
-            {
-                if (SchemaType(typeKey) is { } type)
-                {
-                    await WalkFieldsAsync(fields, type.Fields, type.Computed, ids, types).ConfigureAwait(false);
-                }
-                return;
-            }
-            if (fallbackTypes is not null)
-            {
-                foreach (var type in fallbackTypes)
-                {
-                    await WalkFieldsAsync(fields, type.Fields, type.Computed, ids, types).ConfigureAwait(false);
-                }
-            }
-        }
-
-        async Task WalkFieldValueAsync(ManifestField field, JsonNode? value, HashSet<string> ids, IReadOnlyDictionary<string, string>? types)
-        {
-            await WalkAssetDirectivesAsync(value, ids, types).ConfigureAwait(false);
-            switch (field.Kind)
-            {
-                case "richText":
-                    await WalkMarkdownValueAsync(value, ids).ConfigureAwait(false);
-                    await WalkRichTextDocumentAsync(value, ids, types).ConfigureAwait(false);
-                    break;
-                case "object":
-                    if (value is JsonObject plain)
-                    {
-                        await WalkFieldsAsync(plain, ObjectFields(field.Object), null, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-                case "component":
-                    await WalkEnvelopeAsync(value, ids, types, ComponentTypes(field, null, types)).ConfigureAwait(false);
-                    break;
-                case "components":
-                    if (value is JsonArray components)
-                    {
-                        foreach (var component in components)
-                        {
-                            var itemKey = component is JsonObject o ? Text(o["key"]) : null;
-                            await WalkEnvelopeAsync(component, ids, types, ComponentTypes(field, itemKey, types)).ConfigureAwait(false);
-                        }
-                    }
-                    break;
-                case "objects":
-                    if (value is JsonArray objects)
-                    {
-                        foreach (var item in objects.OfType<JsonObject>())
-                        {
-                            if (item["fields"] is JsonObject itemFields)
-                            {
-                                await WalkFieldsAsync(itemFields, ObjectFields(field.Object), null, ids, types).ConfigureAwait(false);
-                            }
-                        }
-                    }
-                    break;
-                case "list" when field.Item?.Kind == "richText" && value is JsonArray items:
-                    foreach (var item in items)
-                    {
-                        await WalkMarkdownValueAsync(item, ids).ConfigureAwait(false);
-                        await WalkRichTextDocumentAsync(item, ids, types).ConfigureAwait(false);
-                    }
-                    break;
-            }
-        }
-
-        async Task WalkFieldKeyAsync(string key, JsonNode? value, IReadOnlyList<ManifestField>? definitions, IReadOnlyList<ManifestField>? computed,
-            HashSet<string> ids, IReadOnlyDictionary<string, string>? types)
-        {
-            if (definitions is null)
-            {
-                return;
-            }
             var end = key.IndexOfAny(['.', '[']);
-            if (end < 0)
+            var found = Named(fields, end < 0 ? key : key[..end]);
+            foreach (var segment in end < 0 ? [] : PlanWriters.ParsePath(key[end..]) ?? [])
             {
-                if (FieldOf(definitions, key, computed, whole: true) is { } field)
+                if (segment.Field is { } name)
                 {
-                    await WalkFieldValueAsync(field, value, ids, types).ConfigureAwait(false);
+                    found = Named(found.SelectMany(InnerFields), name);
                 }
-                return;
             }
-            var head = FieldOf(definitions, key[..end], computed, whole: false);
-            if (head is null)
-            {
-                return;
-            }
-            var segments = PlanWriters.ParsePath(key[end..]);
-            if (segments is null || segments.Count == 0)
-            {
-                return;
-            }
-            var candidates = new List<ManifestField> { head };
-            for (var i = 0; i < segments.Count; i++)
-            {
-                var segment = segments[i];
-                if (segment.Key is { } itemKey)
-                {
-                    var itemScopes = new List<(IReadOnlyList<ManifestField> Fields, IReadOnlyList<ManifestField>? Computed)>();
-                    foreach (var candidate in candidates)
-                    {
-                        if (candidate.Kind == "objects")
-                        {
-                            if (ObjectFields(candidate.Object) is { } objectFields)
-                            {
-                                itemScopes.Add((objectFields, null));
-                            }
-                        }
-                        else if (candidate.Kind == "components")
-                        {
-                            foreach (var type in ComponentTypes(candidate, itemKey, types))
-                            {
-                                itemScopes.Add((type.Fields, type.Computed));
-                            }
-                        }
-                    }
-                    if (itemScopes.Count == 0)
-                    {
-                        return;
-                    }
-                    if (i == segments.Count - 1)
-                    {
-                        if (value is JsonObject item && item["fields"] is JsonObject itemFields)
-                        {
-                            if (Text(item["type"]) is { } typeKey && SchemaType(typeKey) is { } exact && exact.Kind == "component")
-                            {
-                                await WalkFieldsAsync(itemFields, exact.Fields, exact.Computed, ids, types).ConfigureAwait(false);
-                            }
-                            else
-                            {
-                                foreach (var scope in itemScopes)
-                                {
-                                    await WalkFieldsAsync(itemFields, scope.Fields, scope.Computed, ids, types).ConfigureAwait(false);
-                                }
-                            }
-                        }
-                        return;
-                    }
-                    if (segments[i + 1].Field is not { } nextName)
-                    {
-                        return;
-                    }
-                    i++;
-                    candidates = [];
-                    foreach (var scope in itemScopes)
-                    {
-                        if (FieldOf(scope.Fields, nextName, scope.Computed, whole: true) is { } child)
-                        {
-                            candidates.Add(child);
-                        }
-                    }
-                    if (candidates.Count == 0)
-                    {
-                        return;
-                    }
-                    continue;
-                }
-                if (segment.Field is not { } name)
-                {
-                    return;
-                }
-                var children = new List<ManifestField>();
-                foreach (var candidate in candidates)
-                {
-                    if (candidate.Kind == "object")
-                    {
-                        if (ObjectFields(candidate.Object) is { } objectFields && FieldOf(objectFields, name, null, whole: true) is { } child)
-                        {
-                            children.Add(child);
-                        }
-                    }
-                    else if (candidate.Kind == "component")
-                    {
-                        foreach (var type in ComponentTypes(candidate, null, types))
-                        {
-                            if (FieldOf(type.Fields, name, type.Computed, whole: true) is { } child)
-                            {
-                                children.Add(child);
-                            }
-                        }
-                    }
-                }
-                if (children.Count == 0)
-                {
-                    return;
-                }
-                candidates = children;
-            }
-            foreach (var candidate in candidates)
-            {
-                await WalkFieldValueAsync(candidate, value, ids, types).ConfigureAwait(false);
-            }
+            return found;
         }
 
-        async Task WalkFieldsAsync(JsonObject fields, IReadOnlyList<ManifestField>? definitions, IReadOnlyList<ManifestField>? computed,
-            HashSet<string> ids, IReadOnlyDictionary<string, string>? types)
+        async Task FieldsAsync(JsonObject values, IEnumerable<ManifestField> definitions, IReadOnlyList<ManifestField>? computed, HashSet<string> ids)
         {
-            if (definitions is null)
+            foreach (var (key, value) in values)
             {
-                return;
-            }
-            foreach (var (key, value) in fields)
-            {
-                await WalkFieldKeyAsync(key, value, definitions, computed, ids, types).ConfigureAwait(false);
+                if (computed?.Any(c => c.Key == key) != true)
+                {
+                    await WalkAsync(value, At(definitions, key), ids).ConfigureAwait(false);
+                }
             }
         }
 
+        async Task WalkAsync(JsonNode? node, List<ManifestField> definitions, HashSet<string> ids)
+        {
+            if (definitions.Count > 0 && definitions.All(f => f.Kind == "json"))
+            {
+                return;
+            }
+            if (node is JsonArray array)
+            {
+                foreach (var item in array)
+                {
+                    await WalkAsync(item, definitions, ids).ConfigureAwait(false);
+                }
+            }
+            else if (node is JsonObject o)
+            {
+                if (o.Count == 1 && Text(o["$markdown"]) is { } source)
+                {
+                    ids.UnionWith(await MarkdownRefsAsync(source).ConfigureAwait(false));
+                }
+                else if (o.ContainsKey("$asset"))
+                {
+                    var type = AssetTypeOf(o);
+                    await FieldsAsync(o, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
+                }
+                else if (o["fields"] is JsonObject values)
+                {
+                    var type = SchemaType(Text(o["type"]) ?? Text(o["componentType"]));
+                    await FieldsAsync(values, type?.Fields ?? definitions.SelectMany(InnerFields), type?.Computed, ids).ConfigureAwait(false);
+                }
+                else
+                {
+                    await FieldsAsync(o, definitions.SelectMany(InnerFields), null, ids).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // An unknown type or field is walked by value, so `$markdown` in a JSON field counts as a link when its type can't be known.
         async Task AddMarkdownReferencesAsync(JsonObject step, JsonObject fields, HashSet<string> ids)
         {
-            if (TypeOfStep(step) is not { } type)
-            {
-                return;
-            }
-            var types = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (EntryOf(step) is { } entry)
-            {
-                if (!entryComponentTypes.TryGetValue(entry, out types))
-                {
-                    entryComponentTypes[entry] = types = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var candidate in steps)
-                    {
-                        if (string.Equals(EntryOf(candidate), entry, StringComparison.OrdinalIgnoreCase) && candidate["fields"] is { } candidateFields)
-                        {
-                            CollectComponentTypes(candidateFields, types);
-                        }
-                    }
-                    if (originals.TryGetValue(entry, out var original) && original["fields"] is { } originalFields)
-                    {
-                        CollectComponentTypes(originalFields, types);
-                    }
-                    if (export.Entries.TryGetValue(entry, out var exported) && exported.Read?["fields"] is { } entryFields)
-                    {
-                        CollectComponentTypes(entryFields, types);
-                    }
-                    if (images.Reads.TryGetValue(entry, out var read) && read["fields"] is { } readFields)
-                    {
-                        CollectComponentTypes(readFields, types);
-                    }
-                }
-            }
-            CollectComponentTypes(fields, types);
-            await WalkFieldsAsync(fields, type.Fields, type.Computed, ids, types).ConfigureAwait(false);
+            var type = TypeOfStep(step);
+            await FieldsAsync(fields, type?.Fields ?? [], type?.Computed, ids).ConfigureAwait(false);
         }
 
         async Task<HashSet<string>> ReferencesInStepAsync(JsonObject step)

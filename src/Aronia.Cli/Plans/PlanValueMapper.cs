@@ -41,10 +41,6 @@ internal sealed class PlanValueMapper
     private readonly HashSet<JsonNode> _json = new(ReferenceEqualityComparer.Instance);
     private readonly List<string> _texts = [];
     private readonly List<(string Path, string Text)> _pendingWrites = [];
-    private int _textWriteVersion;
-
-    /// <summary>Bumped when a text file gets a pending write the merge will apply after the plan is written.</summary>
-    public int TextWriteVersion => _textWriteVersion;
 
     // Merging compares with the files as they are; the check after it needs them as they will be.
     private bool _readPendingWrites;
@@ -1181,7 +1177,6 @@ internal sealed class PlanValueMapper
             if (markdown is not null && (current is null || !MarkdownReadsBack(current, storedDoc, field)))
             {
                 _pendingWrites.Add((path, markdown + "\n"));
-                _textWriteVersion++;
                 _texts.Add(reference[1..]);
             }
             return before.DeepClone();
