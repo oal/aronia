@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -585,33 +586,41 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
             return;
         }
         JsonObject? body;
+        const int chunkSize = 4096;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
         try
         {
-            using var limited = new MemoryStream();
-            var buffer = new byte[4096];
-            int read;
-            while ((read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false)) > 0)
+            try
             {
-                if (limited.Length + read > ClientMetadataResolver.MaxDocumentBytes)
+                using var limited = new MemoryStream(context.Request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, ClientMetadataResolver.MaxDocumentBytes) : 0);
+                int read;
+                while ((read = await context.Request.Body.ReadAsync(buffer.AsMemory(0, chunkSize), context.RequestAborted).ConfigureAwait(false)) > 0)
                 {
-                    throw new OAuthException("invalid_client_metadata", "The client metadata is too large (at most 16 KB).");
+                    if (limited.Length + read > ClientMetadataResolver.MaxDocumentBytes)
+                    {
+                        throw new OAuthException("invalid_client_metadata", "The client metadata is too large (at most 16 KB).");
+                    }
+                    limited.Write(buffer, 0, read);
                 }
-                limited.Write(buffer, 0, read);
+                body = RequestJson.Parse(limited.GetBuffer().AsMemory(0, (int)limited.Length).Span) as JsonObject;
+                if (HoldsNul(body))
+                {
+                    throw new OAuthException("invalid_client_metadata", "The client metadata holds a NUL character.");
+                }
             }
-            body = RequestJson.Parse(limited.ToArray()) as JsonObject;
-            if (HoldsNul(body))
+            catch (System.Text.Json.JsonException)
             {
-                throw new OAuthException("invalid_client_metadata", "The client metadata holds a NUL character.");
+                body = null;
+            }
+            catch (OAuthException ex)
+            {
+                await OAuthErrorAsync(context, ex).ConfigureAwait(false);
+                return;
             }
         }
-        catch (System.Text.Json.JsonException)
+        finally
         {
-            body = null;
-        }
-        catch (OAuthException ex)
-        {
-            await OAuthErrorAsync(context, ex).ConfigureAwait(false);
-            return;
+            ArrayPool<byte>.Shared.Return(buffer);
         }
         if (body is null)
         {

@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -32,8 +31,7 @@ internal static class PreviewRoutes
             case "GET" or "HEAD":
                 var script = PreviewRules.BootstrapScript(secure);
                 context.Response.Headers["Referrer-Policy"] = "no-referrer";
-                context.Response.Headers.ContentSecurityPolicy =
-                    $"default-src 'none'; script-src 'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(script)))}'; form-action 'self'";
+                context.Response.Headers.ContentSecurityPolicy = PreviewRules.BootstrapContentSecurityPolicy(secure);
                 context.Response.ContentType = "text/html; charset=utf-8";
                 if (!HttpMethods.IsHead(context.Request.Method))
                 {
