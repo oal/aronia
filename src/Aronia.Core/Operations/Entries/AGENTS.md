@@ -26,7 +26,9 @@
   per request. Change how drafts project there, and keep `QueryProperties`' preview-equivalence test green
   (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
   `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
-  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap. The document body published and draft
+  documents share (merged values, computed values, stored shape, serialization, reference ids, sort keys) is
+  `DocumentAssembly`; change those rules there, not in the callers.
 - Derived draft routes (`draft_routes` with `derived_from`: a page's path in a layer that moves something above it) are written by
   `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
   every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
