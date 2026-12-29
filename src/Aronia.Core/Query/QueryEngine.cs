@@ -475,16 +475,36 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var limit = Limit(request.Limit);
         CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
-        var fingerprintParts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort) };
-        if (sort.Any(QueryParser.UsesSortKeys))
+        var cursor = request.Cursor is { Length: > 0 } supplied ? supplied : null;
+        string? fingerprint = null;
+        byte[]? key = null;
+        string GetFingerprint()
         {
-            fingerprintParts.Add("keys:" + SortKeys.Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (fingerprint is not null)
+            {
+                return fingerprint;
+            }
+            var fingerprintParts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort) };
+            if (sort.Any(QueryParser.UsesSortKeys))
+            {
+                fingerprintParts.Add("keys:" + SortKeys.Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return fingerprint = QueryCursor.Fingerprint([.. fingerprintParts]);
         }
-        var fingerprint = QueryCursor.Fingerprint([.. fingerprintParts]);
-        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        async ValueTask<byte[]> KeyAsync()
+        {
+            if (key is not null)
+            {
+                return key;
+            }
+            return key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        }
+        KeysetPosition? after = cursor is null
+            ? null
+            : QueryCursor.Decode(cursor, GetFingerprint(), await KeyAsync(), sort.Count, (i, value) => QueryParser.IsSortValue(sort[i], value));
         var query = new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), typeKeys, where, sort, scope.Reader.Filter, limit)
         {
-            After = request.Cursor is { Length: > 0 } cursor ? QueryCursor.Decode(cursor, fingerprint, key, sort.Count, (i, value) => QueryParser.IsSortValue(sort[i], value)) : null,
+            After = after,
             Count = request.Count,
             SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
             Fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader),
@@ -492,7 +512,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var page = await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
         string? next = page.Items.Count > limit
-            ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), fingerprint, key)
+            ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), GetFingerprint(), await KeyAsync())
             : null;
 
         var shaper = new DocumentShaper(this, scope, ct);
@@ -1801,27 +1821,41 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         // search ranks by full text, uncached, with a warning: anonymous searches can't spend the provider without bound.
         float[]? embedding = null;
         var fallback = false;
-        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        var cursor = request.Cursor is { Length: > 0 } supplied ? supplied : null;
+        byte[]? key = null;
+        async ValueTask<byte[]> KeyAsync()
+        {
+            if (key is not null)
+            {
+                return key;
+            }
+            return key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        }
         // A prefix search finds more than a whole-word one: its cursors are its own.
         var prefix = request.Prefix == true ? SearchPrefix.Of(text) : null;
         var kind = prefix is null ? "search" : "search+prefix";
-        var canonicalWhere = where is null ? null : QueryCursor.CanonicalWhere(request.Where);
+        string? canonicalWhere = null;
+        Dictionary<SearchMode, string>? fingerprints = null;
         string FingerprintOf(SearchMode m)
         {
+            if (fingerprints is not null && fingerprints.TryGetValue(m, out var known))
+            {
+                return known;
+            }
             var parts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), text, kind };
             if (m != SearchMode.Fts)
             {
                 parts.Add(m.ToString());
             }
-            if (canonicalWhere is not null)
+            if (where is not null && (canonicalWhere ??= QueryCursor.CanonicalWhere(request.Where)) is not null)
             {
                 parts.Add(canonicalWhere);
             }
-            return QueryCursor.Fingerprint([.. parts]);
+            var value = QueryCursor.Fingerprint([.. parts]);
+            (fingerprints ??= new Dictionary<SearchMode, string>())[m] = value;
+            return value;
         }
-        KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
-            QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
-        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts), key))
+        if (mode != SearchMode.Fts && cursor is not null && QueryCursor.Matches(cursor, FingerprintOf(SearchMode.Fts), await KeyAsync()))
         {
             // The next page of a search that fell back to full text goes on in full text (its cursor is full text's).
             fallback = true;
@@ -1837,13 +1871,19 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 mode = SearchMode.Fts;
             }
         }
-        var fingerprint = FingerprintOf(mode);
+        string? fingerprint = null;
+        KeysetPosition? after = null;
+        if (cursor is not null)
+        {
+            fingerprint = FingerprintOf(mode);
+            after = QueryCursor.Decode(cursor, fingerprint, await KeyAsync(), 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
+        }
         var vector = mode == SearchMode.Fts ? null : new VectorQuery(embedding!, embedder!.ExtensionSchema, embedder.Candidates);
         var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(schema))
         {
             Mode = mode,
             Vector = vector,
-            After = request.Cursor is { Length: > 0 } cursor ? DecodeCursor(cursor, fingerprint) : null,
+            After = after,
             Snippet = request.Snippet == true,
             Prefix = prefix,
             Cut = fields,
@@ -1851,7 +1891,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         };
         var page = await Store.SearchAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
-        string? next = page.Items.Count > limit ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), fingerprint, key) : null;
+        string? next = page.Items.Count > limit
+            ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), fingerprint ??= FingerprintOf(mode), await KeyAsync())
+            : null;
         var shaper = new DocumentShaper(this, scope, ct);
         var items = await shaper.ShapeAsync([.. hits.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
         if (query.Snippet)
