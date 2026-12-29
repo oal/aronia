@@ -48,7 +48,8 @@ public abstract class HttpEmbeddingGenerator(HttpClient http, Uri endpoint, stri
         CancellationToken cancellationToken = default)
     {
         var inputs = values as IReadOnlyList<string> ?? values.ToList();
-        if (inputs.Count == 0)
+        var expected = inputs.Count;
+        if (expected == 0)
         {
             return [];
         }
@@ -80,9 +81,9 @@ public abstract class HttpEmbeddingGenerator(HttpClient http, Uri endpoint, stri
             throw new InvalidOperationException($"The embedding provider ({provider}) didn't answer a JSON object.");
         }
         var vectors = Read(document.RootElement);
-        if (vectors.Count != inputs.Count)
+        if (vectors.Count != expected)
         {
-            throw new InvalidOperationException($"The embedding provider ({provider}) answered {vectors.Count} embeddings for {inputs.Count} texts.");
+            throw new InvalidOperationException($"The embedding provider ({provider}) answered {vectors.Count} embeddings for {expected} texts.");
         }
         return new GeneratedEmbeddings<Embedding<float>>(vectors.Select(v => new Embedding<float>(v) { ModelId = model }));
     }

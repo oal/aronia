@@ -299,7 +299,7 @@ public sealed class VectorStore : IAsyncDisposable
         }
         var values = new List<float>();
         var start = 0;
-        while (start <= trimmed.Length)
+        while (start < trimmed.Length)
         {
             var comma = trimmed[start..].IndexOf(',');
             var end = comma < 0 ? trimmed.Length : start + comma;
