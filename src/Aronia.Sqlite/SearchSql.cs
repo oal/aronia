@@ -194,7 +194,7 @@ internal static class SearchSql
             r =>
             {
                 var type = r.GetString(3);
-                using var parsed = JsonDocument.Parse(r.GetString(4), SearchSections.Stored);
+                using var parsed = JsonDocument.Parse(r.GetBytes(4), SearchSections.Stored);
                 if (parsed.RootElement.ValueKind != JsonValueKind.Object)
                 {
                     return null;
@@ -346,13 +346,13 @@ internal static class SearchSql
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
         var stamp = SearchSections.Stamp(fields);
-        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, string documentJson)
+        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, byte[] document)
         {
             if (!configs.TryGetValue(locale, out var config))
             {
                 configs[locale] = config = Config(db, locale);
             }
-            using var parsed = JsonDocument.Parse(documentJson, SearchSections.Stored);
+            using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
             var text = SearchTexts.Collect(parsed.RootElement, fields, type);
             var (vector, words) = Vectors(text, config);
             return (vector, words, text.Source);
@@ -360,7 +360,7 @@ internal static class SearchSql
         foreach (var id in ids)
         {
             foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
-                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), Sql.Uuid(id)))
+                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetString(5)), Sql.Uuid(id)))
             {
                 var read = Read(locale, type, document);
                 db.Execute(
@@ -374,7 +374,7 @@ internal static class SearchSql
                     Sql.Text(read.Source.Text), Sql.Text(read.Source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
             }
             foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
-                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4)), Sql.Uuid(id)))
+                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetBytes(4)), Sql.Uuid(id)))
             {
                 if (!configs.TryGetValue(locale, out var config))
                 {
