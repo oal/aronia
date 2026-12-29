@@ -1,0 +1,162 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Json;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// The body of one entry's document in one locale, shared by published documents and draft documents (and the preview
+/// stack's overlay, which builds draft documents): the invariant and variant values merged, brought to the model's shape,
+/// keys of a newer model carried, computed values, the stored model's shape, the title, reference ids, sort keys and the
+/// serialized document. Callers decide the locales, routes, alternates, publish and update times, status and tombstones.
+/// </summary>
+internal static class DocumentAssembly
+{
+    /// <summary>
+    /// An entry's values in one locale: <see cref="Upgraded"/> in this model's shape (read-only, what a route is computed
+    /// from), and <see cref="Fields"/> with a newer model's keys carried beside them, which <see cref="Publish"/> and
+    /// <see cref="Draft"/> add computed values and the stored shape to. A draft's <see cref="Fields"/> is always a
+    /// separate object from <see cref="Upgraded"/>, so a route read before the draft is built is never changed by it; a
+    /// published document without newer keys shares the one upgraded object (no extra copy).
+    /// </summary>
+    internal readonly record struct Values(JsonObject Upgraded, JsonObject Fields, bool CarriesUnknown);
+
+    /// <summary>
+    /// The system fields a caller decides for a document: its publish version and times, status, route and alternates.
+    /// <see cref="Version"/>, <see cref="PublishedAt"/> and <see cref="FirstPublishedAt"/> are required for a published
+    /// document; a draft document of a part never published passes null for all three and writes them as null.
+    /// </summary>
+    internal readonly record struct Sys(
+        Guid? Version,
+        EntryStatus Status,
+        string? Url,
+        Dictionary<string, string>? Alternates,
+        DateTimeOffset UpdatedAt,
+        DateTimeOffset? PublishedAt,
+        DateTimeOffset? FirstPublishedAt);
+
+    /// <summary>The stored body of a document: its JSON, references, sort keys, title and whether newer fields were carried.</summary>
+    internal readonly record struct Body(string DocumentJson, IReadOnlyList<Guid> RefIds, string? SortKeysJson, string? Title, bool CarriesUnknown);
+
+    /// <summary>An entry's values in one locale as a published document has them, or as a draft in a layer has them.</summary>
+    public static Values Merge(LoadedEntry entry, string locale, bool draft) =>
+        MergeValues(entry.Type, draft ? entry.RawCurrent(locale) : Publishing.PublishedValues(entry, locale), draft);
+
+    private static Values MergeValues(ContentTypeSchema type, JsonObject raw, bool draft)
+    {
+        var upgraded = type.Upgrade(raw);
+        var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
+        var fields = carriesUnknown ? type.Invariant.Carry(upgraded, raw)
+            : draft ? (JsonObject)upgraded.DeepClone()
+            : upgraded;
+        return new(upgraded, fields, carriesUnknown);
+    }
+
+    /// <summary>
+    /// A published document's body, serialized as published documents are. <paramref name="sys"/> must have a
+    /// <see cref="Sys.Version"/>, <see cref="Sys.PublishedAt"/> and <see cref="Sys.FirstPublishedAt"/>.
+    /// </summary>
+    public static Body Publish(OperationContext ctx, LoadedEntry entry, DocumentKey key, Values values, Sys sys,
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed)
+    {
+        if (sys.Version is null || sys.PublishedAt is null || sys.FirstPublishedAt is null)
+        {
+            throw new ArgumentException("A published document requires a version and both publish times.", nameof(sys));
+        }
+        return Build(ctx, entry, key, values, sys, draft: false, computed);
+    }
+
+    /// <summary>
+    /// A draft document's body, serialized as draft documents are; one for a part never published has no version or
+    /// publish times, so all three may be null.
+    /// </summary>
+    public static Body Draft(OperationContext ctx, LoadedEntry entry, DocumentKey key, Values values, Sys sys) =>
+        Build(ctx, entry, key, values, sys, draft: true, computed: null);
+
+    private static Body Build(OperationContext ctx, LoadedEntry entry, DocumentKey key, Values values, Sys sys, bool draft,
+        IReadOnlyDictionary<DocumentKey, JsonObject?>? computed)
+    {
+        var type = entry.Type;
+        var fields = values.Fields;
+        if (type.Computed.Count > 0)
+        {
+            if (draft)
+            {
+                ComputedValues.AddDraft(ctx.Registry, type, fields);
+            }
+            else
+            {
+                ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var known) ? known
+                    : ctx.Uncomputed is { } uncomputed ? uncomputed.Project(ctx, type, fields, entry.Entry.Id)
+                    : ComputedValues.Projected(ctx.Registry, type, fields, entry.Entry.Id, key.Locale));
+            }
+        }
+        var (schema, model, storedFields) = StoredShape(ctx, type, fields);
+        fields = storedFields;
+        var title = EntryLoader.Title(model, fields);
+        var document = new PublishedEntry
+        {
+            Id = entry.Entry.Id,
+            Type = entry.Entry.Type,
+            Locale = key.Locale,
+            Sys = new PublishedSys
+            {
+                Site = entry.Entry.SiteId,
+                Version = sys.Version ?? Guid.Empty,
+                Status = sys.Status,
+                Title = title,
+                Url = sys.Url,
+                Alternates = sys.Alternates ?? [],
+                CreatedAt = entry.Entry.CreatedAt,
+                UpdatedAt = sys.UpdatedAt,
+                PublishedAt = sys.PublishedAt ?? default,
+                FirstPublishedAt = sys.FirstPublishedAt ?? default,
+                Parent = type.IsPage ? entry.CurrentParent : null,
+                RequestedLocale = key.Locale,
+            },
+            Fields = fields,
+        };
+        var refIds = ValueWalker.References(schema, model, fields).Select(r => r.Target).Distinct().ToList();
+        return new Body(Serialize(document, draft, unpublished: sys.Version is null), refIds,
+            DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, fields, title, key.Locale),
+            title, values.CarriesUnknown);
+    }
+
+    private static string Serialize(PublishedEntry document, bool draft, bool unpublished)
+    {
+        if (!draft)
+        {
+            return JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry);
+        }
+        var node = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
+        if (unpublished)
+        {
+            // A draft document of a part that was never published has no version and no publish times.
+            node["sys"]!["version"] = null;
+            node["sys"]!["publishedAt"] = null;
+            node["sys"]!["firstPublishedAt"] = null;
+        }
+        return node.ToJsonString();
+    }
+
+    /// <summary>
+    /// Values for a derived document in the shape they are stored in: the host's model's, or on a host on an older model,
+    /// the applied model's keys (<see cref="ContentSchema.Upgrade"/>, with computed values taken from the older shape).
+    /// </summary>
+    private static (ContentSchema Schema, ContentTypeSchema Type, JsonObject Fields) StoredShape(OperationContext ctx, ContentTypeSchema type, JsonObject fields)
+    {
+        if (!ctx.View.IsOlder || ctx.View.StoredSchema.FindType(type.Key) is not { } stored)
+        {
+            return (ctx.Schema, type, fields);
+        }
+        var result = stored.Upgrade(fields);
+        foreach (var computed in stored.Computed)
+        {
+            result[computed.Key] = computed.TryRead(fields, out var value) ? value?.DeepClone() : null;
+        }
+        return (ctx.View.StoredSchema, stored, result);
+    }
+}

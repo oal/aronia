@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
-using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -329,12 +327,11 @@ internal static class DraftProjection
                 continue;
             }
 
-            var raw = loaded.RawCurrent(locale);
-            var fields = type.Upgrade(raw);
+            var values = DocumentAssembly.Merge(loaded, locale, draft: true);
             var main = type.HasVariants ? loaded.Variant(locale)! : loaded.Invariant;
             string? url = null;
             if (type.IsPage && site is not null && site.Locales.Contains(locale) &&
-                await DraftRouteAsync(ctx, layerId, loaded, site, locale, fields, parentPath, mountPath, ct).ConfigureAwait(false) is { } route)
+                await DraftRouteAsync(ctx, layerId, loaded, site, locale, values.Upgraded, parentPath, mountPath, ct).ConfigureAwait(false) is { } route)
             {
                 url = route.Path == NoPath ? null : route.Path;
                 routes.Add(route);
@@ -342,47 +339,21 @@ internal static class DraftProjection
 
             var live = loaded.IsLive(locale);
             var changed = loaded.PartsFor(locale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
-            var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : (JsonObject)fields.DeepClone();
-            ComputedValues.AddDraft(ctx.Registry, type, documentFields);
-            var (schema, model, projectedFields) = Publishing.StoredShape(ctx, type, documentFields);
-            documentFields = projectedFields;
-            var document = new PublishedEntry
-            {
-                Id = entry.Id,
-                Type = entry.Type,
-                Locale = locale,
-                Sys = new PublishedSys
-                {
-                    Site = entry.SiteId,
-                    Version = main.Published?.Id ?? Guid.Empty,
-                    Status = !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published,
-                    Title = EntryLoader.Title(model, documentFields),
-                    Url = url,
-                    CreatedAt = entry.CreatedAt,
-                    // When the parts it reads last changed (a draft written, a part saved), not when it was built: a stack's
-                    // overlay builds per request, and its documents read the same on every request.
-                    UpdatedAt = loaded.PartsFor(locale).Max(p => p.Draft is { } d && d.UpdatedAt > p.Part.UpdatedAt ? d.UpdatedAt : p.Part.UpdatedAt),
-                    PublishedAt = main.Part.PublishedAt ?? ctx.Now,
-                    FirstPublishedAt = main.Part.FirstPublishedAt ?? ctx.Now,
-                    Parent = type.IsPage ? loaded.CurrentParent : null,
-                    RequestedLocale = locale,
-                },
-                Fields = documentFields,
-            };
-            var doc = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
-            if (main.Published is null)
-            {
-                // A draft document of a part that was never published has no version and no publish times.
-                doc["sys"]!["version"] = null;
-                doc["sys"]!["publishedAt"] = null;
-                doc["sys"]!["firstPublishedAt"] = null;
-            }
-            var refIds = ValueWalker.References(schema, model, documentFields).Select(r => r.Target).Distinct().ToList();
-            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
+            var body = DocumentAssembly.Draft(ctx, loaded, key, values, new DocumentAssembly.Sys(
+                main.Published?.Id,
+                !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published,
+                url,
+                null,
+                // When the parts it reads last changed (a draft written, a part saved), not when it was built: a stack's
+                // overlay builds per request, and its documents read the same on every request.
+                loaded.PartsFor(locale).Max(p => p.Draft is { } d && d.UpdatedAt > p.Part.UpdatedAt ? d.UpdatedAt : p.Part.UpdatedAt),
+                main.Published is null ? null : main.Part.PublishedAt ?? ctx.Now,
+                main.Published is null ? null : main.Part.FirstPublishedAt ?? ctx.Now));
+            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, body.DocumentJson, body.RefIds, [$"e:{entry.Id}"],
                 schemaHash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, documentFields, document.Sys.Title, locale),
+                SortKeysJson = body.SortKeysJson,
             });
         }
         return (documents, routes);
