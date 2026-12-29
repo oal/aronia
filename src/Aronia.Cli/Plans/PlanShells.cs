@@ -32,7 +32,8 @@ internal static class PlanShells
         IReadOnlyDictionary<string, List<JsonObject>> OriginalSetsByEntry,
         IReadOnlySet<string> Planned,
         bool ParentMatches,
-        IReadOnlyDictionary<string, JsonNode>? KeptNeighbours);
+        IReadOnlyDictionary<string, JsonNode>? KeptNeighbours,
+        PlanRules? Rules = null);
 
     public static Unit Build(Input input)
     {
@@ -43,8 +44,8 @@ internal static class PlanShells
         var create = entry.Steps[0];
         var key = keyOf.GetValueOrDefault(id);
         var before = originals.GetValueOrDefault(id);
-        var defaultLocale = PlanWriters.DefaultLocale(input.Schema, entry.Site);
-        var planWriters = new PlanWriters(input.Schema, entry.Type, defaultLocale);
+        var defaultLocale = PlanRules.DefaultLocale(input.Schema, entry.Site);
+        var planWriters = new PlanWriters(input.Rules ?? new PlanRules(input.Schema), entry.Type, defaultLocale);
         var hasVariants = entry.Type.Fields.Any(f => f.Localized);
         var step = new JsonObject { ["create"] = create["create"]!.DeepClone() };
         if (key is not null)
@@ -101,13 +102,13 @@ internal static class PlanShells
             if (hasVariants)
             {
                 var hostLocales = entry.Steps.Select(s => PlanWriters.Text(s["locale"])).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-                if (!hostLocales.Contains(planWriters.LocaleOf(plannedLocale)))
+                if (!hostLocales.Contains(PlanRules.LocaleOf(plannedLocale, defaultLocale)))
                 {
                     var chosen = PlanWriters.Text(create["locale"]) ?? hostLocales.FirstOrDefault();
                     if (chosen is not null)
                     {
                         step["locale"] = chosen;
-                        localeChanged = !string.Equals(chosen, planWriters.LocaleOf(plannedLocale), StringComparison.OrdinalIgnoreCase);
+                        localeChanged = !string.Equals(chosen, PlanRules.LocaleOf(plannedLocale, defaultLocale), StringComparison.OrdinalIgnoreCase);
                     }
                 }
             }
@@ -133,7 +134,7 @@ internal static class PlanShells
         }
         step = KeepUnknown(step, before);
         createFields = step["fields"]!.AsObject();
-        var createWriter = new PlanWriters.Writer(createFields, PlanWriters.Text(step["locale"]), "create");
+        var createWriter = new PlanRules.Writer(createFields, PlanWriters.Text(step["locale"]), "create");
         var originalShells = new List<SetShell>();
         var originalWrites = originals.ContainsKey(id) && input.OriginalSetsByEntry.TryGetValue(id, out var originalForEntry) ? originalForEntry : [];
         foreach (var originalSet in originalWrites)
@@ -155,18 +156,18 @@ internal static class PlanShells
             setStep["fields"] = setFields;
             setStep = KeepUnknown(setStep, originalSet);
             setFields = setStep["fields"]!.AsObject();
-            var setLocale = planWriters.LocaleOf(PlanWriters.Text(setStep["locale"]));
-            var setWriter = new PlanWriters.Writer(setFields, PlanWriters.Text(setStep["locale"]), "set:" + setLocale);
+            var setLocale = PlanRules.LocaleOf(PlanWriters.Text(setStep["locale"]), defaultLocale);
+            var setWriter = new PlanRules.Writer(setFields, PlanWriters.Text(setStep["locale"]), "set:" + setLocale);
             originalShells.Add(new SetShell(originalSet, setStep, setFields, setWriter, hadFields));
         }
-        var createLocale = planWriters.LocaleOf(PlanWriters.Text(step["locale"]));
+        var createLocale = PlanRules.LocaleOf(PlanWriters.Text(step["locale"]), defaultLocale);
         var hostCreateFields = create["fields"] as JsonObject ?? new JsonObject();
-        var hostCreateLocale = planWriters.LocaleOf(PlanWriters.Text(create["locale"]));
+        var hostCreateLocale = PlanRules.LocaleOf(PlanWriters.Text(create["locale"]), defaultLocale);
         var hostSets = entry.Steps.Skip(1).Where(s => PlanWriters.Text(s["locale"]) is not null).ToList();
         var existingLocales = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { createLocale };
         foreach (var shell in originalShells)
         {
-            existingLocales.Add(planWriters.LocaleOf(PlanWriters.Text(shell.Step["locale"])));
+            existingLocales.Add(PlanRules.LocaleOf(PlanWriters.Text(shell.Step["locale"]), defaultLocale));
         }
         var synthetics = new List<SyntheticShell>();
         if (hasVariants)
@@ -184,15 +185,15 @@ internal static class PlanShells
                     ["locale"] = locale,
                     ["fields"] = setFields,
                 };
-                synthetics.Add(new SyntheticShell(setStep, setFields, new PlanWriters.Writer(setFields, locale, "set:" + locale)));
+                synthetics.Add(new SyntheticShell(setStep, setFields, new PlanRules.Writer(setFields, locale, "set:" + locale)));
             }
         }
-        var hostValues = new List<PlanWriters.FieldValue>();
+        var hostValues = new List<PlanRules.FieldValue>();
         foreach (var (name, value) in hostCreateFields)
         {
-            if (entry.Type.Fields.FirstOrDefault(f => f.Key == name) is { } field)
+            if (PlanRules.Current(entry.Type.Fields, name) is { } field)
             {
-                hostValues.Add(new PlanWriters.FieldValue(field, hasVariants && field.Localized ? hostCreateLocale : null, value));
+                hostValues.Add(new PlanRules.FieldValue(field, hasVariants && field.Localized ? hostCreateLocale : null, value));
             }
         }
         foreach (var hostSet in hostSets)
@@ -200,9 +201,9 @@ internal static class PlanShells
             var locale = PlanWriters.Text(hostSet["locale"])!;
             foreach (var (name, value) in hostSet["fields"] as JsonObject ?? new JsonObject())
             {
-                if (entry.Type.Fields.FirstOrDefault(f => f.Key == name && f.Localized) is { } field)
+                if (PlanRules.Current(entry.Type.Fields, name) is { Localized: true } field)
                 {
-                    hostValues.Add(new PlanWriters.FieldValue(field, locale, value));
+                    hostValues.Add(new PlanRules.FieldValue(field, locale, value));
                 }
             }
         }
@@ -255,16 +256,16 @@ internal static class PlanShells
         public required string CreateLocale { get; init; }
         public required string HostCreateLocale { get; init; }
         public required JsonObject HostCreateFields { get; init; }
-        public required List<PlanWriters.FieldValue> HostValues { get; init; }
+        public required List<PlanRules.FieldValue> HostValues { get; init; }
         public required bool HasVariants { get; init; }
         public required bool LocaleChanged { get; init; }
         public required bool PlannedVisibility { get; init; }
-        public required PlanWriters.Writer CreateWriter { get; init; }
+        public required PlanRules.Writer CreateWriter { get; init; }
         public required List<SetShell> OriginalSets { get; init; }
         public required List<SyntheticShell> Synthetics { get; init; }
     }
 
-    internal sealed record SetShell(JsonObject Original, JsonObject Step, JsonObject Fields, PlanWriters.Writer Writer, bool HadFields);
+    internal sealed record SetShell(JsonObject Original, JsonObject Step, JsonObject Fields, PlanRules.Writer Writer, bool HadFields);
 
-    internal sealed record SyntheticShell(JsonObject Step, JsonObject Fields, PlanWriters.Writer Writer);
+    internal sealed record SyntheticShell(JsonObject Step, JsonObject Fields, PlanRules.Writer Writer);
 }

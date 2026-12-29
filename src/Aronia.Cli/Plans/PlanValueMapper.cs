@@ -19,6 +19,7 @@ namespace Aronia.Cli.Plans;
 internal sealed partial class PlanValueMapper
 {
     private readonly SchemaManifest _schema;
+    private readonly PlanRules _rules;
     private readonly string _folder;
     private readonly string _display;
     private readonly PlanLinks _links;
@@ -57,6 +58,7 @@ internal sealed partial class PlanValueMapper
         Func<string, string> idOfKey, Dictionary<string, string> keyOf, Connection connection, HashSet<string> sharedTextFiles, FileBatch? files = null)
     {
         _schema = schema;
+        _rules = new PlanRules(schema);
         _folder = folder;
         _display = display;
         _links = links;
@@ -77,7 +79,7 @@ internal sealed partial class PlanValueMapper
         _connection = connection;
         _sharedTextFiles = sharedTextFiles;
         _files = files;
-        _values = new PlanValues(schema);
+        _values = new PlanValues(_rules);
     }
 
     /// <summary>Whether the plan has a key for <paramref name="id"/>.</summary>
@@ -114,7 +116,7 @@ internal sealed partial class PlanValueMapper
             {
                 return true;
             }
-            var fill = Expand(PlanValues.Fill(field), field, !fromPlan, record: false);
+            var fill = Expand(PlanRules.Fill(field), field, !fromPlan, record: false);
             return fromPlan ? Equal(fill, value) : Equal(value, fill);
         }
         finally
@@ -201,9 +203,9 @@ internal sealed partial class PlanValueMapper
                 case "richText" when Text(obj["type"]) == "doc":
                     return NormalizeDoc(obj, fromPlan, record);
                 case "component":
-                    return NormalizeEnvelope(obj, TypeFields(Text(obj["type"])), fromPlan, record, true);
+                    return NormalizeEnvelope(obj, _rules.TypeFields(Text(obj["type"])), fromPlan, record, true);
                 case "object":
-                    return NormalizeFields(obj, ObjectFields(field.Object), fromPlan, record);
+                    return NormalizeFields(obj, _rules.ObjectFields(field.Object), fromPlan, record);
                 case "link" when IsLinkLike(obj):
                     return NormalizeLink(obj, fromPlan, record);
                 case "blob":
@@ -214,7 +216,7 @@ internal sealed partial class PlanValueMapper
         {
             var component = field.Kind == "components";
             var result = new JsonArray([.. array.Select(item => item is JsonObject obj
-                ? NormalizeEnvelope(obj, component ? TypeFields(Text(obj["type"])) : ObjectFields(field.Object), fromPlan, record, component)
+                ? NormalizeEnvelope(obj, component ? _rules.TypeFields(Text(obj["type"])) : _rules.ObjectFields(field.Object), fromPlan, record, component)
                 : Expand(item, null, fromPlan, record))]);
             return fromPlan ? Record(result, array, true, record) : result;
         }
@@ -536,7 +538,7 @@ internal sealed partial class PlanValueMapper
         {
             foreach (var (name, value) in source)
             {
-                var field = fields?.FirstOrDefault(f => f.Key == name);
+                var field = fields is null ? null : PlanRules.Current(fields, name);
                 var key = field?.Key ?? name;
                 if (field is not null)
                 {
@@ -560,7 +562,7 @@ internal sealed partial class PlanValueMapper
         {
             foreach (var field in fields)
             {
-                if (!known.Contains(field.Key) && PlanValues.Fill(field) is { } fill && Expand(fill, field, fromPlan, false) is { } expanded)
+                if (!known.Contains(field.Key) && PlanRules.Fill(field) is { } fill && Expand(fill, field, fromPlan, false) is { } expanded)
                 {
                     if (fromPlan)
                     {
@@ -598,7 +600,7 @@ internal sealed partial class PlanValueMapper
                                 continue;
                             }
                             component[part] = part == "attrs"
-                                ? NormalizeEnvelope(attrs, TypeFields(componentType), fromPlan, record, false)
+                                ? NormalizeEnvelope(attrs, _rules.TypeFields(componentType), fromPlan, record, false)
                                 : Expand(partValue, null, fromPlan, record);
                         }
                         blocks.Add(Record(component, node, fromPlan, record));
@@ -1097,18 +1099,18 @@ internal sealed partial class PlanValueMapper
     /// </summary>
     private void StripOtherLocales(JsonObject value, string? sourceLocale, string targetLocale)
     {
-        var defaultLocale = _schema.Sites.FirstOrDefault()?.DefaultLocale ?? "en";
+        var defaultLocale = PlanRules.DefaultLocale(_schema, null);
         if (string.Equals(sourceLocale ?? defaultLocale, targetLocale, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
         var typeKey = Text(value["type"]) ?? "image";
-        var type = _schema.Types.FirstOrDefault(t => t.Key == typeKey);
+        var type = _rules.Type(typeKey);
         if (type is null)
         {
             return;
         }
-        var computed = type.Computed is { Count: > 0 } list ? new HashSet<string>(list.Select(c => c.Key), StringComparer.Ordinal) : null;
+        var computed = _rules.Computed(type);
         foreach (var name in value.Select(p => p.Key).ToList())
         {
             if (name is "$asset" or "type")
@@ -1117,8 +1119,7 @@ internal sealed partial class PlanValueMapper
             }
             var end = name.IndexOfAny(['.', '[']);
             var head = end < 0 ? name : name[..end];
-            var field = type.Fields.FirstOrDefault(f => f.Key == head)
-                ?? (end < 0 && computed?.Contains(head) == true ? null : type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true));
+            var field = PlanRules.Field(type.Fields, head, end < 0 ? computed : null);
             if (field?.Localized == true)
             {
                 value.Remove(name);
@@ -1261,7 +1262,7 @@ internal sealed partial class PlanValueMapper
             {
                 continue;
             }
-            var type = _schema.Types.FirstOrDefault(t => t.Key == componentType);
+            var type = _rules.Type(componentType);
             if (type?.Fields.FirstOrDefault(f => f.Kind == "richText" && !f.Retired) is not { } target)
             {
                 return null;
@@ -1378,12 +1379,6 @@ internal sealed partial class PlanValueMapper
             return null;
         }
     }
-
-    private List<ManifestField>? TypeFields(string? key) =>
-        key is null ? null : _schema.Types.FirstOrDefault(t => t.Key == key)?.Fields;
-
-    private List<ManifestField>? ObjectFields(string? name) =>
-        name is null ? null : _schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
 
     private JsonNode Record(JsonNode result, JsonNode original, bool fromPlan, bool record)
     {

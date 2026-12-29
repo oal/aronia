@@ -155,6 +155,7 @@ internal static class PlanMerge
 
         var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct, files, originals, display)
             .ConfigureAwait(false);
+        var rules = new PlanRules(export.Schema);
 
         // Markdown is parsed once per text and a text file is read once per path. A step's references are cached until
         // the merge changes a step or pending text writes change a file's content.
@@ -347,16 +348,10 @@ internal static class PlanMerge
             }
         }
 
-        ManifestType? SchemaType(string? key) => key is null ? null : export.Schema.Types.FirstOrDefault(t => t.Key == key);
-
-        List<ManifestType> TypesOf(string? key) => key is not null && SchemaType(key) is { } named ? [named] : [];
+        List<ManifestType> TypesOf(string? key) => key is not null && rules.Type(key) is { } named ? [named] : [];
 
         List<ManifestType> AssetTypesOf(JsonObject assetValue) =>
             Text(assetValue["type"]) is { } typeKey ? TypesOf(typeKey) : [.. export.Schema.Types.Where(t => t.Kind == "asset")];
-
-        IReadOnlyList<ManifestField>? ComputedOf(IReadOnlyList<ManifestType> types) =>
-            types.Count == 0 || types.Any(t => t.Computed is null) ? null
-                : [.. types[0].Computed!.Where(c => types.All(t => t.Computed!.Any(x => x.Key == c.Key)))];
 
         List<ManifestType> TypesOfStep(JsonObject step)
         {
@@ -378,48 +373,19 @@ internal static class PlanMerge
                 {
                     return values.Any(v => Text(v["type"]) is null)
                         ? [.. export.Schema.Types.Where(t => t.Kind == "asset")]
-                        : [.. values.Select(v => SchemaType(Text(v["type"]))).OfType<ManifestType>().Distinct()];
+                        : [.. values.Select(v => rules.Type(Text(v["type"]))).OfType<ManifestType>().Distinct()];
                 }
             }
             return [];
-        }
-
-        IReadOnlyList<ManifestField>? ObjectFields(string? name) =>
-            name is null ? null : export.Schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
-
-        IEnumerable<ManifestField> InnerFields(ManifestField field) => field.Kind switch
-        {
-            "object" or "objects" => ObjectFields(field.Object) ?? [],
-            "component" or "components" => (field.Components is { Count: > 0 } allowed
-                ? allowed.Select(SchemaType).OfType<ManifestType>()
-                : export.Schema.Types.Where(t => t.Kind == "component")).SelectMany(t => t.Fields),
-            _ => [],
-        };
-
-        static List<ManifestField> Named(IEnumerable<ManifestField> fields, string name) =>
-            [.. fields.Where(f => f.Key == name || f.RenamedFrom?.Contains(name) == true)];
-
-        List<ManifestField> At(IEnumerable<ManifestField> fields, string key)
-        {
-            var end = key.IndexOfAny(['.', '[']);
-            var found = Named(fields, end < 0 ? key : key[..end]);
-            foreach (var segment in end < 0 ? [] : PlanWriters.ParsePath(key[end..]) ?? [])
-            {
-                if (segment.Field is { } name)
-                {
-                    found = Named(found.SelectMany(InnerFields), name);
-                }
-            }
-            return found;
         }
 
         async Task FieldsAsync(JsonObject values, IEnumerable<ManifestField> definitions, IReadOnlyList<ManifestField>? computed, HashSet<string> ids)
         {
             foreach (var (key, value) in values)
             {
-                if (computed?.Any(c => c.Key == key) != true)
+                if (!PlanRules.IsComputed(computed, key))
                 {
-                    await WalkAsync(value, At(definitions, key), ids).ConfigureAwait(false);
+                    await WalkAsync(value, rules.FieldsAt(definitions, key), ids).ConfigureAwait(false);
                 }
             }
         }
@@ -446,16 +412,16 @@ internal static class PlanMerge
                 else if (o.ContainsKey("$asset"))
                 {
                     var types = AssetTypesOf(o);
-                    await FieldsAsync(o, types.SelectMany(t => t.Fields), ComputedOf(types), ids).ConfigureAwait(false);
+                    await FieldsAsync(o, types.SelectMany(t => t.Fields), rules.CommonComputed(types), ids).ConfigureAwait(false);
                 }
                 else if (o["fields"] is JsonObject values)
                 {
-                    var type = SchemaType(Text(o["type"]) ?? Text(o["componentType"]));
-                    await FieldsAsync(values, type?.Fields ?? definitions.SelectMany(InnerFields), type?.Computed, ids).ConfigureAwait(false);
+                    var type = rules.Type(Text(o["type"]) ?? Text(o["componentType"]));
+                    await FieldsAsync(values, type?.Fields ?? definitions.SelectMany(rules.InnerFields), type?.Computed, ids).ConfigureAwait(false);
                 }
                 else
                 {
-                    await FieldsAsync(o, definitions.SelectMany(InnerFields), null, ids).ConfigureAwait(false);
+                    await FieldsAsync(o, definitions.SelectMany(rules.InnerFields), null, ids).ConfigureAwait(false);
                 }
             }
         }
@@ -464,7 +430,7 @@ internal static class PlanMerge
         async Task AddMarkdownReferencesAsync(JsonObject step, JsonObject fields, HashSet<string> ids)
         {
             var types = TypesOfStep(step);
-            await FieldsAsync(fields, types.SelectMany(t => t.Fields), ComputedOf(types), ids).ConfigureAwait(false);
+            await FieldsAsync(fields, types.SelectMany(t => t.Fields), rules.CommonComputed(types), ids).ConfigureAwait(false);
         }
 
         async Task<HashSet<string>> ReferencesInStepAsync(JsonObject step)
@@ -661,7 +627,7 @@ internal static class PlanMerge
                 }
             }
             var unit = PlanShells.Build(new PlanShells.Input(id, entry, export.Schema, ns, keyOf, originals, originalSetsByEntry, planned,
-                parentMatches, keptNeighbours));
+                parentMatches, keptNeighbours, rules));
             foreach (var shell in unit.OriginalSets)
             {
                 originalOf[shell.Step] = shell.Original;
@@ -933,12 +899,15 @@ internal static class PlanMerge
                 }
             }
             var writers = ordered.Select(w => w.Writer).ToList();
+            var unitRules = unit.Types.Rules;
+            var unitType = unit.Types.Definition;
+            var unitDefaultLocale = unit.Types.DefaultLocale;
             var blobNames = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             foreach (var writer in writers)
             {
-                foreach (var (name, value) in writer.Target)
+                foreach (var (fieldKey, value) in unitRules.Entries(unitType, writer, skipDirectives: false))
                 {
-                    if (unit.Types.ReadKey(name) is { } fieldKey && fieldKey.Field.Kind == "blob" && fieldKey.Whole
+                    if (fieldKey.Field.Kind == "blob" && fieldKey.Whole
                         && PlanWriters.BlobShaWithoutName(value) is { } sha && !blobNames.ContainsKey(sha))
                     {
                         blobNames[sha] = await images.BlobNameAsync(sha.ToLowerInvariant()).ConfigureAwait(false);
@@ -950,28 +919,24 @@ internal static class PlanMerge
                     ? PlanWriters.WithBlobName(node, blobNames.GetValueOrDefault(sha))
                     : node;
             var hostValues = unit.HostValues;
-            if (unit.Entry.Read is { } read && unit.Entry.Type.Fields.FirstOrDefault(f => f.Key == "blob") is { } blobField
+            if (unit.Entry.Read is { } read && PlanRules.Current(unit.Entry.Type.Fields, "blob") is { } blobField
                 && unit.HostValues.FirstOrDefault(h => h.Field.Key == "blob" && h.Locale is null) is { Value: JsonObject storedBlob } blobHost
                 && PlanWriters.Text(storedBlob["sha256"]) is { Length: 64 })
             {
-                var blobWriter = ((PlanWriters.Writer Writer, string RawKey)?)null;
+                var blobWriter = ((PlanRules.Writer Writer, string RawKey)?)null;
                 foreach (var (_, writer) in ordered)
                 {
-                    foreach (var (name, _) in writer.Target)
+                    foreach (var (key, _) in unitRules.Entries(unitType, writer))
                     {
-                        if (writer.Directives && name is "$asset" or "type")
+                        if (key.Whole && key.Field.Key == "blob")
                         {
-                            continue;
-                        }
-                        if (unit.Types.ReadKey(name) is { Whole: true } key && key.Field.Key == "blob")
-                        {
-                            blobWriter = (writer, name);
+                            blobWriter = (writer, key.RawKey);
                         }
                     }
                 }
                 var targetWriter = blobWriter?.Writer ?? unit.CreateWriter;
-                var rawKey = blobWriter?.RawKey ?? unit.CreateFields.Select(p => p.Key)
-                    .FirstOrDefault(k => unit.Types.ReadKey(k) is { Whole: true } key && key.Field.Key == "blob") ?? "blob";
+                var rawKey = blobWriter?.RawKey
+                    ?? unitRules.FirstWholeKey(unitType, unit.CreateFields.Select(p => p.Key), blobField)?.RawKey ?? "blob";
                 var planBlob = targetWriter.Target[rawKey];
                 var mergedBlob = await images.MergeBlobNodeAsync(unit.Id, read, blobField, storedBlob, planBlob).ConfigureAwait(false);
                 if (!ReferenceEquals(planBlob, mergedBlob))
@@ -986,20 +951,19 @@ internal static class PlanMerge
                 // plan's own form for fields that still say the same.
                 foreach (var (name, hostValue) in unit.HostCreateFields)
                 {
-                    if (unit.Entry.Type.Fields.FirstOrDefault(f => f.Key == name) is not { } field)
+                    if (PlanRules.Current(unit.Entry.Type.Fields, name) is not { } field)
                     {
                         continue;
                     }
-                    var rawKey = unit.CreateFields.Select(p => p.Key)
-                        .FirstOrDefault(key => unit.Types.ReadKey(key) is { Whole: true } known && known.Field.Key == field.Key) ?? name;
+                    var rawKey = unitRules.FirstWholeKey(unitType, unit.CreateFields.Select(p => p.Key), field)?.RawKey ?? name;
                     var had = unit.CreateFields.ContainsKey(rawKey);
                     unit.CreateFields[rawKey] = mapper.MapField(hostValue, had ? unit.CreateFields[rawKey] : null, had, field,
                         $"{unit.Id}.create.{rawKey}", unit.HostCreateLocale);
                 }
             }
-            PlanWriters.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
+            PlanRules.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
             {
-                if (IsDefault(field, hostValue))
+                if (PlanRules.IsDeclaredDefault(field, hostValue))
                 {
                     return null;
                 }
@@ -1007,7 +971,7 @@ internal static class PlanMerge
                 {
                     return unit.CreateWriter;
                 }
-                return writers.LastOrDefault(w => string.Equals(unit.Types.LocaleOf(w.StepLocale), fieldLocale, StringComparison.OrdinalIgnoreCase));
+                return writers.LastOrDefault(w => string.Equals(PlanRules.LocaleOf(w.StepLocale, unitDefaultLocale), fieldLocale, StringComparison.OrdinalIgnoreCase));
             }
             unit.Types.Merge(writers, hostValues, mapper, unit.Id, Fallback, NormalizeBlob);
             if (unit.CreateHadFields || unit.CreateFields.Count > 0)
@@ -1291,14 +1255,14 @@ internal static class PlanMerge
                 ManifestType? type = null;
                 foreach (var value in images.Values.GetValueOrDefault(asset) ?? [])
                 {
-                    if (PlanWriters.Text(value["type"]) is { } typeKey && export.Schema.Types.FirstOrDefault(t => t.Key == typeKey) is { } named)
+                    if (PlanWriters.Text(value["type"]) is { } typeKey && rules.Type(typeKey) is { } named)
                     {
                         type = named;
                         break;
                     }
                 }
-                type ??= export.Schema.Types.FirstOrDefault(t => t.Key == "image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
-                return new PlanWriters(export.Schema, type ?? throw new InvalidOperationException($"No asset type for {asset}."), PlanWriters.DefaultLocale(export.Schema, null));
+                type ??= rules.Type("image") ?? export.Schema.Types.FirstOrDefault(t => t.Kind == "asset");
+                return new PlanWriters(rules, type ?? throw new InvalidOperationException($"No asset type for {asset}."), PlanRules.DefaultLocale(export.Schema, null));
             }
             static List<(string Field, string? Locale)> IdentitiesOf(PlanImages.Occurrence occurrence, PlanWriters types)
             {
@@ -1307,19 +1271,15 @@ internal static class PlanMerge
                 {
                     identities.Add(("blob", null));
                 }
-                foreach (var (name, _) in occurrence.Writer.Target)
+                var typeRules = types.Rules;
+                var type = types.Definition;
+                var defaultLocale = types.DefaultLocale;
+                foreach (var (key, _) in typeRules.Entries(type, occurrence.Writer))
                 {
-                    if (occurrence.Writer.Directives && name is "$asset" or "type")
+                    var identity = (key.Field.Key, typeRules.Locale(type, key.Field, occurrence.Writer.StepLocale, defaultLocale));
+                    if (!identities.Contains(identity))
                     {
-                        continue;
-                    }
-                    if (types.ReadKey(name) is { } key)
-                    {
-                        var identity = (key.Field.Key, types.Locale(key, occurrence.Writer.StepLocale));
-                        if (!identities.Contains(identity))
-                        {
-                            identities.Add(identity);
-                        }
+                        identities.Add(identity);
                     }
                 }
                 return identities;
@@ -1352,14 +1312,13 @@ internal static class PlanMerge
                 {
                     return false;
                 }
-                foreach (var (name, value) in occurrence.Writer.Target)
+                var typeRules = types.Rules;
+                var type = types.Definition;
+                var defaultLocale = types.DefaultLocale;
+                foreach (var (key, value) in typeRules.Entries(type, occurrence.Writer))
                 {
-                    if (occurrence.Writer.Directives && name is "$asset" or "type")
-                    {
-                        continue;
-                    }
-                    if (types.ReadKey(name) is { } key && key.Field.Key == identity.Field && types.Locale(key, occurrence.Writer.StepLocale) == identity.Locale
-                        && fields.TryGetPropertyValue(name, out var other) && JsonNode.DeepEquals(value, other))
+                    if (key.Field.Key == identity.Field && typeRules.Locale(type, key.Field, occurrence.Writer.StepLocale, defaultLocale) == identity.Locale
+                        && fields.TryGetPropertyValue(key.RawKey, out var other) && JsonNode.DeepEquals(value, other))
                     {
                         return false;
                     }
@@ -1815,16 +1774,6 @@ internal static class PlanMerge
             // The host hasn't seen the file.
         }
         return shas;
-    }
-
-    private static bool IsDefault(ManifestField? field, JsonNode? value)
-    {
-        if (field is null)
-        {
-            return false;
-        }
-        var fallback = field.Default is { } d && d.ValueKind != JsonValueKind.Null ? JsonNode.Parse(d.GetRawText()) : null;
-        return JsonNode.DeepEquals(value, fallback);
     }
 
     /// <summary>A new entry's key: its type and its slug or title (<c>article-spring-launch</c>), unique in the plan.</summary>
