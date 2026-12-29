@@ -52,6 +52,15 @@ public sealed class M20CFixTests : IDisposable
         Assert.False(RestrictedAssets.Verify(key, asset, sha, stretched, made));
     }
 
+    [Fact]
+    public void A_transform_signature_over_256_bytes_matches_the_old_encoding()
+    {
+        var key = Encoding.ASCII.GetBytes("0123456789abcdef0123456789abcdef");
+        var asset = Guid.Parse("01234567-89ab-cdef-0123-456789abcdef");
+        var query = new Dictionary<string, string> { ["v"] = "0123456789ab", ["pad"] = new string('x', 300) };
+        Assert.Equal("CaKKfcCs7duklShSmcOQbA", ImageTransform.Sign(key, asset, query));
+    }
+
     private static byte[] RandomNumberGenerator() => System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
 
     /// <summary>
