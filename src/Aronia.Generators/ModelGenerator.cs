@@ -717,7 +717,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             node.Add("matchedInvariant", true);
         }
         node
-            .Add("default", DefaultJson(field.Default, objects))
+            .Add("default", FieldDefaults.Json(field.Default, objects))
             .Add("constraints", constraints)
             .Add("builtIn", field.BuiltIn);
         switch (field.Kind)
@@ -788,32 +788,6 @@ public sealed class ModelGenerator : IIncrementalGenerator
         }
         AddEditor(node, field.Editor);
         return node;
-    }
-
-    private static JNode DefaultJson(FieldDefault value, IReadOnlyDictionary<string, ObjectModel> objects) => value.Kind switch
-    {
-        "string" => new JString(value.Text!),
-        "number" => new JNumber(value.Text!),
-        "decimal" or "enum" => new JString(value.Text!),
-        "bool" => new JBool(value.Text == "true"),
-        "richTextEmpty" => new JObject()
-            .Add("type", "doc")
-            .Add("attrs", new JObject().Add("schemaVersion", JNumber.From(1)))
-            .Add("content", new JArray([])),
-        "emptyList" => new JArray([]),
-        "list" => new JArray(value.Items.Select(item => (JNode)DefaultJson(item, objects))),
-        "object" when objects.TryGetValue(value.Text!, out var obj) => ObjectDefault(obj, objects),
-        _ => JNull.Instance,
-    };
-
-    private static JObject ObjectDefault(ObjectModel obj, IReadOnlyDictionary<string, ObjectModel> objects)
-    {
-        var result = new JObject();
-        foreach (var field in obj.Fields)
-        {
-            result.Add(field.Key, DefaultJson(field.Default, objects));
-        }
-        return result;
     }
 
     private static string Header(string? ns)
@@ -1185,8 +1159,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
             {
                 case "list":
                     var listRead = $"{Json}.ToList<{field.ItemType}>(fields, {key}, {ItemReader(field)})";
-                    return field.Default.Kind == "list" && field.Default.Items.Count > 0
-                        ? $"fields.ContainsKey({key}) ? {listRead} : {ListDefaultCode(field)}"
+                    return FieldDefaults.HasListItems(field.Default)
+                        ? $"fields.ContainsKey({key}) ? {listRead} : {FieldDefaults.CSharp(field, _enums)}"
                         : listRead;
                 case "enum":
                     read = $"{Json}.ToEnum(fields, {key}, {names[field.EnumName!]}FromKey)";
@@ -1256,7 +1230,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
                     _ => $"{Json}.Required({read}, {key})",
                 };
             }
-            return $"{read} ?? {DefaultCode(field)}";
+            return $"{read} ?? {FieldDefaults.CSharp(field, _enums)}";
         }
 
         private List<TypeModel> Allowed(FieldModel field) => [.. field.TargetKeys.Select(k => _byKey[k])];
@@ -1323,51 +1297,6 @@ public sealed class ModelGenerator : IIncrementalGenerator
             var arms = Allowed(field).Where(t => t.Standalone).Select(t => $"{Literal(t.Key)} => typeof({t.FullName})")
                 .Concat([$"_ => throw new global::System.Text.Json.JsonException(\"The component type '\" + type + \"' can't be shared in '{field.Key}'.\")"]);
             return $"static type => type switch {{ {string.Join(", ", arms)} }}";
-        }
-
-        private string DefaultCode(FieldModel field) => field.Default.Kind switch
-        {
-            "string" when field.Accessor == "slug" => $"new global::Aronia.Slug({Literal(field.Default.Text!)})",
-            "string" => Literal(field.Default.Text!),
-            "bool" => field.Default.Text!,
-            "number" when field.Accessor == "int64" => field.Default.Text + "L",
-            "number" when field.Accessor == "double" => field.Default.Text!.Contains('.') || field.Default.Text.Contains('E') ? field.Default.Text + "d" : field.Default.Text + ".0",
-            "number" => field.Default.Text!,
-            "richTextEmpty" => field.TypeArgument is { } t ? $"global::Aronia.RichText<{t}>.Empty" : "global::Aronia.RichText.Empty",
-            "decimal" => field.Default.Text + "m",
-            "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == field.Default.Text).Name)}",
-            "emptyList" => "[]",
-            "list" => ListDefaultCode(field),
-            "object" => $"new {field.Default.Text}()",
-            _ => throw new InvalidOperationException(field.Default.Kind),
-        };
-
-        private string ListDefaultCode(FieldModel field)
-        {
-            if (field.Default.Items.Count == 0)
-            {
-                return "[]";
-            }
-            var itemType = field.ItemType ?? "object";
-            var items = field.Default.Items.Select(item => ItemDefaultCode(field, item));
-            return "new " + itemType + "[] { " + string.Join(", ", items) + " }";
-        }
-
-        private string ItemDefaultCode(FieldModel field, FieldDefault item)
-        {
-            var accessor = field.ItemAccessor;
-            return item.Kind switch
-            {
-                "string" when accessor == "slug" => $"new global::Aronia.Slug({Literal(item.Text!)})",
-                "string" => Literal(item.Text!),
-                "bool" => item.Text!,
-                "number" when accessor == "int64" => item.Text + "L",
-                "number" when accessor == "double" => item.Text!.Contains('.') || item.Text.Contains('E') ? item.Text + "d" : item.Text + ".0",
-                "number" => item.Text!,
-                "decimal" => item.Text + "m",
-                "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == item.Text).Name)}",
-                _ => throw new InvalidOperationException(item.Kind),
-            };
         }
     }
 

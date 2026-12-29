@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using ResolvedValue = Aronia.Generators.FieldDefaults.ResolvedValue;
 
 namespace Aronia.Generators;
 
@@ -17,11 +18,6 @@ namespace Aronia.Generators;
 internal static class ConstructorAssignmentChecker
 {
     private sealed record Source(IConstructorBodyOperation? Operation, SyntaxNode Syntax, SemanticModel Model, bool Primary, IInvocationOperation? PrimaryBaseInvocation = null);
-
-    private sealed record ResolvedValue(bool Known, object? Value, bool StringEmpty, IOperation? Origin = null)
-    {
-        public static readonly ResolvedValue Unknown = new(false, null, false);
-    }
 
     public static bool HasConstructors(INamedTypeSymbol type, Compilation compilation)
     {
@@ -284,7 +280,7 @@ internal static class ConstructorAssignmentChecker
                 passed[parameter.Name!] = value;
                 if (primary && IsStoredProperty(targetConstructor.ContainingType, parameter.Name!, out var property, out var field))
                 {
-                    if (!MatchesManifestDefault(field, property, value, argument?.Value))
+                    if (!FieldDefaults.Matches(field, property, value, argument?.Value, compilation))
                     {
                         Report(targetConstructor.ContainingType?.Name ?? target.Name, property, field,
                             argument?.Syntax.GetLocation() ?? callSyntax.GetLocation(), diagnostics);
@@ -344,14 +340,14 @@ internal static class ConstructorAssignmentChecker
                     break;
                 case ICompoundAssignmentOperation compound when StoredTarget(compound.Target) is { } compoundTarget:
                     if (!compoundTarget.Field.Required &&
-                        !CompoundKeepsDefault(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0)))
+                        !FieldDefaults.CompoundKeeps(compound, compoundTarget.Field, Resolve(compound.Value, parameters, 0)))
                     {
                         Report(constructorType, compoundTarget.Property, compoundTarget.Field, compound.Target.Syntax.GetLocation(), diagnostics);
                     }
                     break;
                 case ICoalesceAssignmentOperation coalescing when StoredTarget(coalescing.Target) is { } coalescingTarget:
                     if (!coalescingTarget.Field.Required &&
-                        !CoalescingKeepsDefault(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0)))
+                        !FieldDefaults.CoalescingKeeps(coalescingTarget.Field, Resolve(coalescing.Value, parameters, 0)))
                     {
                         Report(constructorType, coalescingTarget.Property, coalescingTarget.Field, coalescing.Target.Syntax.GetLocation(), diagnostics);
                     }
@@ -376,52 +372,11 @@ internal static class ConstructorAssignmentChecker
                 return;
             }
             var resolved = Resolve(value, parameters, 0);
-            if (!MatchesManifestDefault(assignment.Field, assignment.Property, resolved, value))
+            if (!FieldDefaults.Matches(assignment.Field, assignment.Property, resolved, value, compilation))
             {
                 Report(constructorType, assignment.Property, assignment.Field, target.Syntax.GetLocation(), diagnostics);
             }
         }
-
-        private static bool CompoundKeepsDefault(ICompoundAssignmentOperation operation, FieldModel field, ResolvedValue value)
-        {
-            if (!value.Known)
-            {
-                return false;
-            }
-            if (value.StringEmpty)
-            {
-                return operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Concatenate &&
-                    field.Default.Kind == "string" && field.Default.Text == "";
-            }
-            var actual = value.Value;
-            if (actual is null)
-            {
-                return false;
-            }
-            if (field.Default.Kind == "bool" && actual is bool flag)
-            {
-                return operation.OperatorKind switch
-                {
-                    BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr => !flag,
-                    BinaryOperatorKind.And => flag,
-                    _ => false,
-                };
-            }
-            if (field.Default.Kind is "number" or "decimal" && ModelParser.TryDecimal(actual, out var number))
-            {
-                return operation.OperatorKind switch
-                {
-                    BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr => number == 0,
-                    BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide => number == 1,
-                    _ => false,
-                };
-            }
-            return field.Default.Kind == "string" && actual is string { Length: 0 } &&
-                operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Concatenate;
-        }
-
-        private static bool CoalescingKeepsDefault(FieldModel field, ResolvedValue value) =>
-            field.Default.Kind != "null" || value.Known && value.Value is null && !value.StringEmpty;
 
         private void CheckDeconstruction(IOperation target, IOperation value, IReadOnlyDictionary<string, ResolvedValue> parameters, string constructorType)
         {
@@ -437,7 +392,7 @@ internal static class ConstructorAssignmentChecker
                         CheckDeconstruction(leftTuple.Elements[i], rightTuple.Elements[i], parameters, constructorType);
                     }
                     else if (StoredTarget(leftTuple.Elements[i]) is { } assignment &&
-                        !MatchesManifestDefault(assignment.Field, assignment.Property, Resolve(rightTuple.Elements[i], parameters, 0), rightTuple.Elements[i]))
+                        !FieldDefaults.Matches(assignment.Field, assignment.Property, Resolve(rightTuple.Elements[i], parameters, 0), rightTuple.Elements[i], compilation))
                     {
                         Report(constructorType, assignment.Property, assignment.Field,
                             leftTuple.Elements[i].Syntax.GetLocation(), diagnostics);
@@ -498,7 +453,7 @@ internal static class ConstructorAssignmentChecker
             }
             if (operation is IDefaultValueOperation)
             {
-                return new ResolvedValue(true, DefaultOf(operation.Type), false);
+                return new ResolvedValue(true, FieldDefaults.DefaultOf(operation.Type), false);
             }
             if (operation is IUnaryOperation unary && Resolve(unary.Operand, parameters, depth + 1) is { Known: true } operand)
             {
@@ -522,163 +477,6 @@ internal static class ConstructorAssignmentChecker
 
         private static bool IsStringEmpty(IOperation operation) =>
             operation is IFieldReferenceOperation { Field: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String } };
-
-        private static object? DefaultOf(ITypeSymbol? type)
-        {
-            if (type is null || type.IsReferenceType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-            {
-                return null;
-            }
-            if (type.SpecialType == SpecialType.System_Boolean)
-            {
-                return false;
-            }
-            if (type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal or SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64)
-            {
-                return 0;
-            }
-            return type.TypeKind == TypeKind.Enum ? 0 : null;
-        }
-
-        private bool MatchesManifestDefault(FieldModel field, IPropertySymbol property, ResolvedValue value, IOperation? valueOperation = null)
-        {
-            if (field.Required)
-            {
-                return true;
-            }
-            if (!value.Known)
-            {
-                var origin = value.Origin ?? valueOperation;
-                return origin is not null && UncomparableMayMatchDefault(field, property, origin);
-            }
-            if (value.StringEmpty)
-            {
-                return field.Default.Kind == "string" && field.Default.Text == "";
-            }
-            var actual = value.Value;
-            if (actual is null)
-            {
-                return field.Nullable && field.Default.Kind == "null";
-            }
-            return field.Default.Kind switch
-            {
-                "bool" => actual is bool flag && field.Default.Text == (flag ? "true" : "false"),
-                "string" => actual is string text && field.Default.Text == text,
-                "number" or "decimal" => ModelParser.TryDecimal(actual, out var number) &&
-                    decimal.TryParse(field.Default.Text, System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out var expected) && number == expected,
-                "enum" => MatchesEnumDefault(field, property, actual),
-                _ => false,
-            };
-        }
-
-        /// <summary>
-        /// A list or plain object value isn't a constant. It is certainly the default when it writes the same
-        /// expression as the field's initializer, or is an empty collection or parameterless new() for an empty default.
-        /// </summary>
-        private bool UncomparableMayMatchDefault(FieldModel field, IPropertySymbol property, IOperation value)
-        {
-            if (field.Default.Kind is not ("list" or "emptyList" or "object" or "objects" or "richTextEmpty"))
-            {
-                return false;
-            }
-            var assigned = Unwrap(value).Syntax as ExpressionSyntax;
-            if (assigned is null)
-            {
-                return false;
-            }
-            if (InitializerExpressionOf(property) is { } initializer && SameExpressionText(assigned, initializer))
-            {
-                return true;
-            }
-            if (IsEmptyCollection(assigned) && field.Default.Kind == "emptyList")
-            {
-                return true;
-            }
-            if (IsParameterlessNew(assigned) && field.Default.Kind is "object" or "emptyList")
-            {
-                return true;
-            }
-            return false;
-        }
-
-        private ExpressionSyntax? InitializerExpressionOf(IPropertySymbol property)
-        {
-            for (var at = property; at is not null; at = FieldDeclarations.BaseField(at))
-            {
-                if (ModelParser.InitializerOf(at, compilation) is { } initializer)
-                {
-                    return initializer;
-                }
-            }
-            return null;
-        }
-
-        private static bool SameExpressionText(ExpressionSyntax left, ExpressionSyntax right) =>
-            string.Equals(left.WithoutTrivia().NormalizeWhitespace().ToFullString(),
-                right.WithoutTrivia().NormalizeWhitespace().ToFullString(), StringComparison.Ordinal);
-
-        private static bool IsEmptyCollection(ExpressionSyntax expression) => expression switch
-        {
-            CollectionExpressionSyntax { Elements.Count: 0 } => true,
-            ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
-            ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Count == 0,
-            InvocationExpressionSyntax invocation => IsEmptyEnumerable(invocation) || IsMaterializedEmptyEnumerable(invocation),
-            _ => false,
-        };
-
-        private static bool IsEmptyEnumerable(InvocationExpressionSyntax invocation) =>
-            invocation.Expression is MemberAccessExpressionSyntax
-            {
-                Expression: { } owner,
-                Name: GenericNameSyntax { Identifier.ValueText: "Empty" },
-            } && LastName(owner) is "Array" or "Enumerable";
-
-        private static bool IsMaterializedEmptyEnumerable(InvocationExpressionSyntax invocation) =>
-            invocation.Expression is MemberAccessExpressionSyntax
-            {
-                Expression: { } receiver,
-                Name.Identifier.ValueText: "ToArray" or "ToList",
-            } && UnwrapParentheses(receiver) is InvocationExpressionSyntax inner && IsEmptyEnumerable(inner);
-
-        private static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
-        {
-            while (expression is ParenthesizedExpressionSyntax parenthesized)
-            {
-                expression = parenthesized.Expression;
-            }
-            return expression;
-        }
-
-        private static string? LastName(ExpressionSyntax expression) => expression switch
-        {
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
-            AliasQualifiedNameSyntax name => name.Name.Identifier.ValueText,
-            _ => null,
-        };
-
-        private static bool IsParameterlessNew(ExpressionSyntax expression) => expression switch
-        {
-            ImplicitObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList.Arguments.Count == 0,
-            ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
-            _ => false,
-        };
-
-        private static bool MatchesEnumDefault(FieldModel field, IPropertySymbol property, object value)
-        {
-            var type = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                ? nullable.TypeArguments[0]
-                : property.Type;
-            if (type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
-            {
-                return false;
-            }
-            var numeric = ModelParser.EnumValue(value);
-            var member = enumType.GetMembers().OfType<IFieldSymbol>()
-                .FirstOrDefault(m => m.IsConst && m.HasConstantValue && ModelParser.EnumValue(m.ConstantValue) == numeric);
-            return member is not null && field.Default.Text == ModelParser.EnumMemberKey(member);
-        }
 
         private static bool SameSymbol(ISymbol left, ISymbol right) =>
             SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);

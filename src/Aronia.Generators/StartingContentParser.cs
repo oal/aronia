@@ -394,13 +394,13 @@ internal static class StartingContentParser
                 return null;
             }
             var enumMembers = enumType.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst && f.HasConstantValue).ToList();
-            var member = enumMembers.FirstOrDefault(f => ModelParser.EnumValue(f.ConstantValue) == ModelParser.EnumValue(enumValue));
+            var member = enumMembers.FirstOrDefault(f => FieldDefaults.EnumValue(f.ConstantValue) == FieldDefaults.EnumValue(enumValue));
             if (member is null)
             {
-                Report(expression, $"must be one of: {string.Join(", ", enumMembers.Select(f => $"\"{ModelParser.EnumMemberKey(f)}\""))}");
+                Report(expression, $"must be one of: {string.Join(", ", enumMembers.Select(f => $"\"{FieldDefaults.EnumMemberKey(f)}\""))}");
                 return null;
             }
-            return new JString(ModelParser.EnumMemberKey(member));
+            return new JString(FieldDefaults.EnumMemberKey(member));
         }
         if (originalName == "Aronia.GeoPoint")
         {
@@ -550,7 +550,7 @@ internal static class StartingContentParser
                 {
                     try
                     {
-                        return new JString(ModelParser.FormatDecimal(Convert.ToDecimal(value, CultureInfo.InvariantCulture)));
+                        return new JString(FieldDefaults.FormatDecimal(Convert.ToDecimal(value, CultureInfo.InvariantCulture)));
                     }
                     catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
                     {

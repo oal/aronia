@@ -9,20 +9,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Aronia.Generators;
 
-/// <summary>A field's default value as the manifest records it.</summary>
-internal sealed record FieldDefault(string Kind, string? Text, EquatableArray<FieldDefault> Items = default)
-{
-    public static readonly FieldDefault None = new("null", null);
-    public static readonly FieldDefault EmptyRichText = new("richTextEmpty", null);
-    public static readonly FieldDefault EmptyList = new("emptyList", null);
-
-    /// <summary>A plain object at its fields' defaults (<c>= new()</c>); <see cref="Text"/> is the object type's full name.</summary>
-    public static FieldDefault Object(string fullName) => new("object", fullName);
-
-    /// <summary>A non-empty list's item defaults, in order.</summary>
-    public static FieldDefault List(EquatableArray<FieldDefault> items) => items.Count == 0 ? EmptyList : new("list", null, items);
-}
-
 /// <summary>
 /// A field as the generator reads it. Reference and component targets are symbol names here (the type argument, or
 /// the <c>[AllowComponents]</c> types); <see cref="ModelResolver"/> turns them into type keys once every type is known.
@@ -272,7 +258,7 @@ internal static class ModelParser
     public const string VisibilityGroupAttribute = "Aronia.VisibilityGroupAttribute";
     public const string ContentModelAttribute = "Aronia.ContentModelAttribute";
     public const string ContentPackageAttribute = "Aronia.ContentPackageAttribute";
-    public const string DefaultAttribute = "Aronia.DefaultAttribute";
+    public const string DefaultAttribute = FieldDefaults.DefaultAttribute;
 
     /// <summary>The built-in asset types, included in a manifest when a field references them.</summary>
     public static readonly string[] BuiltInAssetTypes = ["Aronia.Assets.Image", "Aronia.Assets.Video", "Aronia.Assets.Audio", "Aronia.Assets.File"];
@@ -1355,7 +1341,7 @@ internal static class ModelParser
     internal static SemanticModel? SemanticModelOf(Compilation compilation, SyntaxNode node) =>
         compilation.SyntaxTrees.Contains(node.SyntaxTree) ? compilation.GetSemanticModel(node.SyntaxTree) : null;
 
-    private static bool HasContentPackage(IAssemblySymbol? assembly) =>
+    internal static bool HasContentPackage(IAssemblySymbol? assembly) =>
         assembly is not null && assembly.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute);
 
     /// <summary>The content contracts whose declaring assemblies are Aronia's own, looked up by symbol, never by assembly name.</summary>
@@ -1631,29 +1617,6 @@ internal static class ModelParser
             }
         }
         return true;
-    }
-
-    /// <summary>
-    /// Whether a field is read from a package's compiled assembly: there is no initializer syntax in this compilation, so the
-    /// value the site records is the package's canonical one (or its <c>[Default]</c>).
-    /// </summary>
-    private static bool UsesPackageMetadata(IPropertySymbol property, FieldContext context, PropertyDeclarationSyntax? syntax)
-    {
-        if (context.Package is { Metadata: true })
-        {
-            return true;
-        }
-        if (syntax is not null)
-        {
-            return false;
-        }
-        if (HasContentPackage(property.ContainingAssembly))
-        {
-            return true;
-        }
-        return context.Package is { Metadata: false } &&
-            property.ContainingAssembly is { } assembly &&
-            !string.Equals(assembly.Name, context.Package.AssemblyName, StringComparison.Ordinal);
     }
 
     private static void ReportPackage(List<DiagnosticInfo> diagnostics, Location? location, string type, PackageInfo package, string reason) =>
@@ -2428,7 +2391,9 @@ internal static class ModelParser
         if (!required && !clrNullable)
         {
             var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
-            var lookup = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor);
+            var lookup = FieldDefaults.Resolve(new FieldDefaults.Request(
+                property, FieldDeclarations.SourceOf(property, context.Compilation), context.Compilation, diagnostics, context.Package,
+                objectModel, enumModelForDefault, accessor, kind, itemAccessor));
             var resolved = lookup.Value;
             var defaultProblem = lookup.Problem;
             if (resolved is null)
@@ -2913,7 +2878,7 @@ internal static class ModelParser
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name, "it has no members"));
             return null;
         }
-        var duplicate = members.GroupBy(m => EnumValue(m.ConstantValue)).FirstOrDefault(g => g.Count() > 1);
+        var duplicate = members.GroupBy(m => FieldDefaults.EnumValue(m.ConstantValue)).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
         {
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name,
@@ -2923,7 +2888,7 @@ internal static class ModelParser
         var result = new List<EnumMemberModel>();
         foreach (var member in members)
         {
-            var key = EnumMemberKey(member);
+            var key = FieldDefaults.EnumMemberKey(member);
             if (!KeyPattern.IsMatch(key))
             {
                 context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, member.Locations.FirstOrDefault(), key));
@@ -3055,552 +3020,6 @@ internal static class ModelParser
         return model;
     }
 
-    /// <summary>A field's default, what went wrong, whether the value was really read (not a C# default standing in for an unreadable base), and whether ARN0012 should advise [Default].</summary>
-    private readonly record struct DefaultLookup(FieldDefault? Value, string? Problem, bool Read, bool AdvisesDefaultAttribute = false)
-    {
-        public static DefaultLookup Found(FieldDefault? value, string? problem = null) => new(value, problem, value is not null);
-        public static DefaultLookup Unread(FieldDefault? value, string? problem = null) => new(value, problem, false);
-    }
-
-    /// <summary>
-    /// Reads a field's default from the most derived declaration. Its getter is classified first: its own backing field
-    /// takes its initializer or the C# default, a getter returning only <c>base.X</c> takes the base declaration's
-    /// default through every level, and any other getter takes only its own <c>[Default]</c>. A source-less declaration
-    /// keeps its effective <c>[Default]</c>, else the C# default, and is never read; a base's default is read only when
-    /// its source or <c>[Default]</c> makes it visible.
-    /// </summary>
-    private static DefaultLookup ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
-        FieldContext context, string kind, string? itemKind, string? itemAccessor)
-    {
-        var source = FieldDeclarations.SourceOf(property, context.Compilation);
-        var syntax = source.Syntax;
-        var initializer = InitializerOf(property, context.Compilation);
-        var positional = source.Positional;
-        var hasSource = source.HasSource;
-        var baseField = source.BaseField;
-        var ownDefaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
-        var effectiveDefaultAttribute = FieldDeclarations.EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
-
-        if (!hasSource)
-        {
-            if (effectiveDefaultAttribute is not null)
-            {
-                var fromAttribute = ResolveDefaultAttribute(property, effectiveDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
-                return fromAttribute is null ? DefaultLookup.Unread(null, attributeProblem) : DefaultLookup.Found(fromAttribute);
-            }
-            if (UsesPackageMetadata(property, context, syntax))
-            {
-                return DefaultLookup.Found(ResolveMetadataDefault(property, accessor, objectModel, enumModel));
-            }
-            if (syntax is null && accessor is "refs" or "components" or "list")
-            {
-                // A built-in type read from metadata has no initializer to read; its lists start empty.
-                return DefaultLookup.Unread(FieldDefault.EmptyList);
-            }
-            return DefaultLookup.Unread(CSharpFieldDefault(property, accessor, enumModel));
-        }
-
-        var getter = source.Getter;
-        var cannotTakeDefault = HasNoConstantDefault(accessor, kind) || (ownDefaultAttribute is null && !TakesDefault(accessor, itemAccessor));
-        switch (getter)
-        {
-            case FieldDeclarations.GetterKind.Backing:
-                if (effectiveDefaultAttribute is not null)
-                {
-                    var fromAttribute = ResolveDefaultAttribute(property, effectiveDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
-                    if (fromAttribute is null)
-                    {
-                        return DefaultLookup.Unread(null, attributeProblem);
-                    }
-                    CompareDefaultWithField(property, initializer, positional, fromAttribute, accessor, objectModel, enumModel, context, itemAccessor);
-                    return DefaultLookup.Found(fromAttribute);
-                }
-                if (UsesPackageMetadata(property, context, syntax))
-                {
-                    return DefaultLookup.Found(ResolveMetadataDefault(property, accessor, objectModel, enumModel));
-                }
-                if (initializer is not null)
-                {
-                    return DefaultLookup.Found(EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor));
-                }
-                return DefaultLookup.Found(DefaultWithoutInitializer(property, positional, accessor, enumModel));
-
-            case FieldDeclarations.GetterKind.Base:
-                // This property's initializer, if any, sets its own backing field, which its getter never reads.
-                var baseLookup = ResolveDefault(baseField!, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
-                if (ownDefaultAttribute is not null)
-                {
-                    var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
-                    if (fromAttribute is null)
-                    {
-                        return DefaultLookup.Unread(null, attributeProblem);
-                    }
-                    if (baseLookup.Read && baseLookup.Value is not null && !baseLookup.Value.Equals(fromAttribute))
-                    {
-                        context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                            "its [Default(…)] doesn't match the base field's default: change [Default] or the base field's default"));
-                    }
-                    return DefaultLookup.Found(fromAttribute);
-                }
-                // With what went wrong, if anything: a declaration between this one and the first must not be skipped.
-                return baseLookup.Value is null && baseLookup.Problem is null && !cannotTakeDefault
-                    ? baseLookup with { AdvisesDefaultAttribute = true }
-                    : baseLookup;
-
-            default:
-                // For a kind that can't take [Default], asking for one is no help: keep the base's default.
-                if (cannotTakeDefault)
-                {
-                    if (baseField is not null)
-                    {
-                        // The nearest base declaration that has one: a declaration in between may leave it out.
-                        var fromBase = ResolveDefault(baseField, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
-                        for (var next = FieldDeclarations.BaseField(baseField); fromBase.Value is null && next is not null; next = FieldDeclarations.BaseField(next))
-                        {
-                            fromBase = ResolveDefault(next, accessor, objectModel, enumModel, context, kind, itemKind, itemAccessor);
-                        }
-                        return fromBase;
-                    }
-                    if (ownDefaultAttribute is not null)
-                    {
-                        ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
-                        return DefaultLookup.Unread(null, attributeProblem);
-                    }
-                    return DefaultLookup.Unread(initializer is not null
-                        ? EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor)
-                        : DefaultWithoutInitializer(property, positional, accessor, enumModel));
-                }
-                if (ownDefaultAttribute is not null)
-                {
-                    var fromAttribute = ResolveDefaultAttribute(property, ownDefaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out var attributeProblem);
-                    return fromAttribute is null ? DefaultLookup.Unread(null, attributeProblem) : DefaultLookup.Found(fromAttribute);
-                }
-                return DefaultLookup.Unread(null,
-                    "its getter doesn't only return its own backing field or the base field, so the default can't be read here: add [Default(…)] on this property");
-        }
-    }
-
-    /// <summary>A property's initializer. A partial property can have it on either part.</summary>
-    internal static ExpressionSyntax? InitializerOf(IPropertySymbol property, Compilation compilation)
-    {
-        foreach (var part in new[] { property, property.PartialImplementationPart, property.PartialDefinitionPart })
-        {
-            if (part is not null &&
-                SyntaxIn<PropertyDeclarationSyntax>(compilation, part.DeclaringSyntaxReferences)?.Initializer?.Value is { } initializer)
-            {
-                return initializer;
-            }
-        }
-        return null;
-    }
-
-    private static void CompareDefaultWithField(IPropertySymbol property, ExpressionSyntax? initializer, bool positional, FieldDefault fromAttribute,
-        string accessor, ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
-    {
-        if (context.Package is not null || property.ContainingAssembly is not { } ownAssembly ||
-            !SymbolEqualityComparer.Default.Equals(ownAssembly, context.Compilation.Assembly))
-        {
-            return;
-        }
-        if (positional && accessor == "list")
-        {
-            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                "a positional list has no place for an initializer: write the list as an ordinary property with an initializer matching [Default(…)]"));
-            return;
-        }
-        if (initializer is not null)
-        {
-            var actual = EvaluateSourceInitializer(property, initializer, accessor, objectModel, enumModel, context, itemAccessor);
-            if (actual is not null && !actual.Equals(fromAttribute))
-            {
-                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name,
-                    "its initializer doesn't match [Default(…)]: write the initializer to match [Default(…)] or change [Default]"));
-            }
-        }
-        else
-        {
-            var csharpDefault = CSharpDefaultValue(property.Type, accessor, clrNullable: false, enumModel, out var csharpProblem);
-            if (csharpDefault is null || !csharpDefault.Equals(fromAttribute))
-            {
-                var reason = csharpProblem is null
-                    ? "its [Default(…)] doesn't match what a new C# instance has without an initializer: add an initializer or change [Default]"
-                    : $"{csharpProblem}; its [Default(…)] doesn't match what a new C# instance has without an initializer, so add an initializer or change [Default]";
-                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, property.Locations.FirstOrDefault(), property.Name, reason));
-            }
-        }
-    }
-
-    private static FieldDefault? ResolveMetadataDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel) =>
-        accessor switch
-        {
-            "refs" or "components" or "list" or "objects" => FieldDefault.EmptyList,
-            "string" or "slug" => new FieldDefault("string", ""),
-            "bool" => new FieldDefault("bool", "false"),
-            "int32" or "int64" or "double" => new FieldDefault("number", "0"),
-            "decimal" => new FieldDefault("decimal", "0"),
-            "enum" => EnumDefault(property.Type, enumModel, 0m),
-            "richText" => FieldDefault.EmptyRichText,
-            "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
-            _ => null,
-        };
-
-    /// <summary>The default of a field without an initializer. A positional list has no place for one, so it starts empty.</summary>
-    private static FieldDefault? DefaultWithoutInitializer(IPropertySymbol property, bool positional, string accessor, EnumModel? enumModel) =>
-        positional && accessor is ("refs" or "components" or "list")
-            ? FieldDefault.EmptyList
-            : CSharpFieldDefault(property, accessor, enumModel);
-
-    private static FieldDefault? CSharpFieldDefault(IPropertySymbol property, string accessor, EnumModel? enumModel) =>
-        accessor switch
-        {
-            "int32" or "int64" or "double" => new FieldDefault("number", "0"),
-            "decimal" => new FieldDefault("decimal", "0"),
-            "bool" => new FieldDefault("bool", "false"),
-            "slug" => new FieldDefault("string", ""),
-            // default(TEnum) is the member with the value 0.
-            "enum" => EnumDefault(property.Type, enumModel, 0m),
-            _ => null,
-        };
-
-    /// <summary>Evaluates a source initializer a site's own type writes, or null when it isn't a simple constant the manifest can record.</summary>
-    private static FieldDefault? EvaluateSourceInitializer(IPropertySymbol property, ExpressionSyntax initializer, string accessor,
-        ObjectModel? objectModel, EnumModel? enumModel, FieldContext context, string? itemAccessor)
-    {
-        if (accessor is "refs" or "components" or "list")
-        {
-            if (accessor != "list")
-            {
-                return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
-            }
-            var modelForList = SemanticModelOf(context.Compilation, initializer);
-            if (modelForList is null)
-            {
-                return null;
-            }
-            List<ExpressionSyntax?>? elements = initializer switch
-            {
-                CollectionExpressionSyntax collection => collection.Elements
-                    .Select(element => element is ExpressionElementSyntax expression ? expression.Expression : null).ToList(),
-                ArrayCreationExpressionSyntax { Initializer: { } array } => array.Expressions.Select(expression => (ExpressionSyntax?)expression).ToList(),
-                ImplicitArrayCreationExpressionSyntax { Initializer: { } array } => array.Expressions.Select(expression => (ExpressionSyntax?)expression).ToList(),
-                _ => null,
-            };
-            if (elements is null)
-            {
-                return null;
-            }
-            var items = new List<FieldDefault>();
-            foreach (var element in elements)
-            {
-                if (element is null)
-                {
-                    return null;
-                }
-                var itemConstant = modelForList.GetConstantValue(element);
-                if (!itemConstant.HasValue || itemConstant.Value is null)
-                {
-                    return null;
-                }
-                var item = DefaultFromValue(itemAccessor ?? "", itemConstant.Value, property.Type, enumModel, fromList: true, out _);
-                if (item is null)
-                {
-                    return null;
-                }
-                items.Add(item);
-            }
-            return FieldDefault.List(items.ToEquatableArray());
-        }
-        if (accessor == "object")
-        {
-            var isNew = initializer switch
-            {
-                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
-                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
-                _ => false,
-            };
-            // Every field of the object needs a default of its own for 'new()' to be a recordable default.
-            return isNew && objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null;
-        }
-
-        var model = SemanticModelOf(context.Compilation, initializer);
-        if (model is null)
-        {
-            return null;
-        }
-        var constant = model.GetConstantValue(initializer);
-        if (constant.HasValue)
-        {
-            switch (accessor)
-            {
-                case "string" when constant.Value is string s:
-                    return new FieldDefault("string", s);
-                case "bool" when constant.Value is bool b:
-                    return new FieldDefault("bool", b ? "true" : "false");
-                case "int32" or "int64" when constant.Value is int or long or short or byte:
-                    return new FieldDefault("number", Convert.ToInt64(constant.Value, System.Globalization.CultureInfo.InvariantCulture).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                case "decimal" when constant.Value is decimal or int or long:
-                    return new FieldDefault("decimal", FormatDecimal(Convert.ToDecimal(constant.Value, System.Globalization.CultureInfo.InvariantCulture)));
-                case "slug" when constant.Value is string slug:
-                    return new FieldDefault("string", slug);
-                case "enum" when constant.Value is not null:
-                    return EnumDefault(property.Type, enumModel, EnumValue(constant.Value));
-                case "double" when constant.Value is int or long or double or float:
-                    var d = Convert.ToDouble(constant.Value, System.Globalization.CultureInfo.InvariantCulture);
-                    if (double.IsNaN(d) || double.IsInfinity(d))
-                    {
-                        return null;
-                    }
-                    return new FieldDefault("number", d.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            return null;
-        }
-
-        var symbol = model.GetSymbolInfo(initializer).Symbol;
-        var name = symbol?.ToDisplayString();
-        return (accessor, name) switch
-        {
-            ("richText", "Aronia.RichText.Empty") => FieldDefault.EmptyRichText,
-            ("richText", { } generic) when generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal) => FieldDefault.EmptyRichText,
-            ("string", "string.Empty") => new FieldDefault("string", ""),
-            _ => null,
-        };
-    }
-
-    /// <summary>Whether <c>[Default(…)]</c> can name a value for the field: the kinds <see cref="DefaultFromValue"/> reads, and lists of them.</summary>
-    private static bool TakesDefault(string accessor, string? itemAccessor) =>
-        (accessor == "list" ? itemAccessor : accessor) is "string" or "slug" or "bool" or "int32" or "int64" or "double" or "decimal" or "enum";
-
-    private static bool HasNoConstantDefault(string accessor, string kind) =>
-        accessor == "object" || kind is "object" or "objects" ||
-        accessor is "refs" or "components" or "ref" or "component" or "richText";
-
-    /// <summary>Reads a <c>[Default(…)]</c>: a scalar constant, or several values or an array for a list field.</summary>
-    private static FieldDefault? ResolveDefaultAttribute(IPropertySymbol property, AttributeData attribute, string accessor, ObjectModel? objectModel,
-        EnumModel? enumModel, string kind, string? itemKind, string? itemAccessor, out string? problem)
-    {
-        problem = null;
-        if (HasNoConstantDefault(accessor, kind))
-        {
-            problem = "this field has no constant default to give; plain objects start from their own fields' defaults, and rich text from RichText.Empty";
-            return null;
-        }
-        if (attribute.ConstructorArguments.Length != 1)
-        {
-            problem = "it needs one value";
-            return null;
-        }
-        var argument = attribute.ConstructorArguments[0];
-        if (argument.IsNull)
-        {
-            problem = "null isn't a default the manifest can record";
-            return null;
-        }
-        if (accessor == "list")
-        {
-            var items = new List<FieldDefault>();
-            if (argument.Kind == TypedConstantKind.Array || argument.Type is IArrayTypeSymbol)
-            {
-                foreach (var element in argument.Values)
-                {
-                    if (DefaultFromConstant(element, itemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
-                    {
-                        problem = itemProblem ?? "one of its items has no default the manifest can record";
-                        return null;
-                    }
-                    items.Add(item);
-                }
-            }
-            else if (!argument.IsNull)
-            {
-                if (DefaultFromConstant(argument, itemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
-                {
-                    problem = itemProblem ?? "its value has no default the manifest can record";
-                    return null;
-                }
-                items.Add(item);
-            }
-            return FieldDefault.List(items.ToEquatableArray());
-        }
-        if (argument.Kind == TypedConstantKind.Array || argument.Type is IArrayTypeSymbol)
-        {
-            problem = "a list value is for a list field";
-            return null;
-        }
-        return DefaultFromConstant(argument, accessor, property.Type, enumModel, fromList: false, out problem);
-    }
-
-    private static FieldDefault? DefaultFromConstant(TypedConstant constant, string accessor, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
-    {
-        problem = null;
-        if (constant.IsNull)
-        {
-            problem = "null isn't a default the manifest can record";
-            return null;
-        }
-        if (accessor == "enum")
-        {
-            var enumType = EnumTypeOf(fieldType, fromList);
-            if (enumType is not null && (constant.Kind != TypedConstantKind.Enum || constant.Type is null || !SymbolEqualityComparer.Default.Equals(constant.Type, enumType)))
-            {
-                problem = $"an enum field wants a member of {enumType.Name}";
-                return null;
-            }
-        }
-        return DefaultFromValue(accessor, constant.Value, fieldType, enumModel, fromList, out problem);
-    }
-
-    private static FieldDefault? DefaultFromValue(string accessor, object? value, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
-    {
-        problem = null;
-        switch (accessor)
-        {
-            case "string" or "slug":
-                if (value is string text)
-                {
-                    return new FieldDefault("string", text);
-                }
-                problem = "a text field wants text";
-                return null;
-            case "bool":
-                if (value is bool flag)
-                {
-                    return new FieldDefault("bool", flag ? "true" : "false");
-                }
-                problem = "a boolean field wants true or false";
-                return null;
-            case "int32":
-                if (!TryInteger(value, out var intValue))
-                {
-                    problem = "a number field wants a whole number";
-                    return null;
-                }
-                if (intValue < int.MinValue || intValue > int.MaxValue)
-                {
-                    problem = "the value doesn't fit an int";
-                    return null;
-                }
-                return new FieldDefault("number", intValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            case "int64":
-                if (!TryInteger(value, out var longValue))
-                {
-                    problem = "a number field wants a whole number";
-                    return null;
-                }
-                return new FieldDefault("number", longValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            case "double":
-                if (!TryDouble(value, out var doubleValue) || double.IsNaN(doubleValue) || double.IsInfinity(doubleValue))
-                {
-                    problem = "a number field wants a finite number";
-                    return null;
-                }
-                return new FieldDefault("number", doubleValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            case "decimal":
-                decimal decimalValue;
-                if (value is string decimalText)
-                {
-                    if (!decimal.TryParse(decimalText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimalValue))
-                    {
-                        problem = "a decimal field wants a number such as \"1.5\"";
-                        return null;
-                    }
-                }
-                else if (!TryDecimal(value, out decimalValue))
-                {
-                    problem = "a decimal field wants a number";
-                    return null;
-                }
-                return new FieldDefault("decimal", FormatDecimal(decimalValue));
-            case "enum":
-                var enumType = EnumTypeOf(fieldType, fromList);
-                if (enumType is null)
-                {
-                    problem = "the enum type wasn't found";
-                    return null;
-                }
-                var members = enumType.GetMembers().OfType<IFieldSymbol>().Where(m => m.IsConst && m.HasConstantValue).ToList();
-                var numeric = EnumValue(value);
-                var member = members.FirstOrDefault(m => EnumValue(m.ConstantValue) == numeric);
-                if (member is null)
-                {
-                    problem = $"no member of {enumType.Name} has that value";
-                    return null;
-                }
-                return new FieldDefault("enum", EnumMemberKey(member));
-            default:
-                problem = "this field kind has no [Default]";
-                return null;
-        }
-    }
-
-    private static ITypeSymbol? EnumTypeOf(ITypeSymbol type, bool fromList)
-    {
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-        {
-            type = nullable.TypeArguments[0];
-        }
-        if (fromList && type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } list)
-        {
-            type = list.TypeArguments[0];
-        }
-        return type.TypeKind == TypeKind.Enum ? type : null;
-    }
-
-    private static bool TryInteger(object? value, out long result)
-    {
-        switch (value)
-        {
-            case sbyte or byte or short or ushort or int or uint or long:
-                result = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
-                return true;
-            case ulong u when u <= long.MaxValue:
-                result = (long)u;
-                return true;
-            case double d when !double.IsNaN(d) && !double.IsInfinity(d) && Math.Truncate(d) == d && d >= long.MinValue && d <= long.MaxValue:
-                result = (long)d;
-                return true;
-            case decimal m when Math.Truncate(m) == m && m >= long.MinValue && m <= long.MaxValue:
-                result = (long)m;
-                return true;
-            default:
-                result = 0;
-                return false;
-        }
-    }
-
-    private static bool TryDouble(object? value, out double result)
-    {
-        switch (value)
-        {
-            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
-                result = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
-                return true;
-            default:
-                result = 0;
-                return false;
-        }
-    }
-
-    internal static bool TryDecimal(object? value, out decimal result)
-    {
-        switch (value)
-        {
-            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
-                try
-                {
-                    result = Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
-                    return true;
-                }
-                catch (OverflowException)
-                {
-                    break;
-                }
-            default:
-                break;
-        }
-        result = 0;
-        return false;
-    }
-
     /// <summary>
     /// A package's stored fields must start with the value the site records from metadata. The build accepts only the short
     /// list of forms that can express that value: a constant of the field's own type as the compiler folds it, null or
@@ -3648,10 +3067,10 @@ internal static class ModelParser
             }
             if (!hasDefault)
             {
-                // ResolveDefault gives a default only for kinds whose C# default is recordable: false, zero, or the enum member with value 0.
+                // Default resolution gives a default only for kinds whose C# default is recordable: false, zero, or the enum member with value 0.
                 return;
             }
-            var defaultActual = CSharpDefaultValue(property, field, context, out var defaultProblem);
+            var defaultActual = FieldDefaults.CSharpDefault(property, field, context.Enums, out var defaultProblem);
             if (defaultActual is null)
             {
                 Fail($"{defaultProblem ?? "a new C# instance has a different value"}: write an initializer matching [Default(…)] or change [Default]");
@@ -3671,14 +3090,14 @@ internal static class ModelParser
         }
         if (field.ClrNullable)
         {
-            if (!IsNullOrDefault(initializer, semantic, property.Type))
+            if (!FieldDefaults.IsNullOrDefault(initializer, semantic, property.Type))
             {
                 Fail("a nullable field's initializer must be null: the site records null, so write '= null' or '= default'");
             }
             return;
         }
 
-        var actual = PackageInitializerValue(property, field, context, initializer, semantic, out var problem);
+        var actual = FieldDefaults.ReadPackageInitializer(property, field, context.Enums, initializer, semantic, out var problem);
         if (actual is null)
         {
             var message = problem ?? "its initializer isn't a form the site can record";
@@ -3701,7 +3120,7 @@ internal static class ModelParser
         }
         else
         {
-            recorded = PackageRecordedDefault(property, field, context, out var missing);
+            recorded = FieldDefaults.RecordedForPackage(property, field, context.Enums, context.Objects, out var missing);
             if (recorded is null)
             {
                 Fail(field.Kind == "enum"
@@ -3739,235 +3158,6 @@ internal static class ModelParser
             Fail("its initializer doesn't match the default the site records: write [Default(…)] with this value, or initialize it to the default the site records");
         }
     }
-
-    private static bool IsNullOrDefault(ExpressionSyntax initializer, SemanticModel semantic, ITypeSymbol fieldType)
-    {
-        while (initializer is ParenthesizedExpressionSyntax parenthesized)
-        {
-            initializer = parenthesized.Expression;
-        }
-        if (initializer is LiteralExpressionSyntax literal && (literal.IsKind(SyntaxKind.NullLiteralExpression) || literal.IsKind(SyntaxKind.DefaultLiteralExpression)))
-        {
-            return true;
-        }
-        if (initializer is DefaultExpressionSyntax { Type: { } typeSyntax })
-        {
-            var specified = semantic.GetTypeInfo(typeSyntax).Type;
-            return specified is not null && SymbolEqualityComparer.Default.Equals(specified, fieldType);
-        }
-        return false;
-    }
-
-    private static FieldDefault? PackageInitializerValue(IPropertySymbol property, FieldModel field, FieldContext context, ExpressionSyntax initializer,
-        SemanticModel semantic, out string? problem)
-    {
-        problem = null;
-        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var foundEnum) ? foundEnum : null;
-        if (field.Kind is "list" or "refs" or "components" or "objects")
-        {
-            if (initializer is not CollectionExpressionSyntax collection)
-            {
-                problem = "a list's initializer must be a collection expression: write '= []', or the constants [Default] names";
-                return null;
-            }
-            if (field.Kind != "list" && collection.Elements.Count > 0)
-            {
-                problem = "a list of references, components or plain objects starts empty: write '= []'";
-                return null;
-            }
-            var items = new List<FieldDefault>();
-            foreach (var element in collection.Elements)
-            {
-                if (element is not ExpressionElementSyntax expression)
-                {
-                    problem = "a list's items must be constants: write '= []', or constants matching [Default]";
-                    return null;
-                }
-                var itemConstant = semantic.GetConstantValue(expression.Expression);
-                if (!itemConstant.HasValue || itemConstant.Value is null)
-                {
-                    problem = "each item of a list must be a constant of its item type: write '= []', or constants matching [Default]";
-                    return null;
-                }
-                var item = DefaultFromValue(field.ItemAccessor ?? "", itemConstant.Value, property.Type, enumModel, fromList: true, out var itemProblem);
-                if (item is null)
-                {
-                    problem = $"{itemProblem ?? "an item has no default the manifest can record"}: write '= []', or constants matching [Default]";
-                    return null;
-                }
-                items.Add(item);
-            }
-            return FieldDefault.List(items.ToEquatableArray());
-        }
-        if (field.Kind == "richText")
-        {
-            var symbolName = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
-            if (symbolName == "Aronia.RichText.Empty" ||
-                (symbolName is not null && symbolName.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && symbolName.EndsWith(">.Empty", StringComparison.Ordinal)))
-            {
-                return FieldDefault.EmptyRichText;
-            }
-            problem = "rich text can't be initialized by a constant: write '= RichText.Empty', or make the field required or nullable";
-            return null;
-        }
-        if (field.Kind == "object")
-        {
-            switch (initializer)
-            {
-                case ImplicitObjectCreationExpressionSyntax implicitNew:
-                    if (implicitNew.ArgumentList.Arguments.Count > 0)
-                    {
-                        problem = "a plain object starts with no arguments: write '= new()'";
-                        return null;
-                    }
-                    if (implicitNew.Initializer is not null)
-                    {
-                        problem = "a plain object starts without an object or collection initializer: write '= new()'";
-                        return null;
-                    }
-                    return field.ObjectName is null ? null : FieldDefault.Object(field.ObjectName);
-                case ObjectCreationExpressionSyntax created:
-                    if (created.ArgumentList is { Arguments.Count: > 0 })
-                    {
-                        problem = "a plain object starts with no arguments: write '= new()' or '= new X()'";
-                        return null;
-                    }
-                    if (created.Initializer is not null)
-                    {
-                        problem = "a plain object starts without an object or collection initializer: write '= new()' or '= new X()'";
-                        return null;
-                    }
-                    var createdType = semantic.GetTypeInfo(created).Type;
-                    if (createdType is null || !SymbolEqualityComparer.Default.Equals(createdType, property.Type))
-                    {
-                        var ownType = property.Type.Name;
-                        problem = $"a plain object field must be created with its own type '{ownType}': write '= new {ownType}()' or '= new()'";
-                        return null;
-                    }
-                    return field.ObjectName is null ? null : FieldDefault.Object(field.ObjectName);
-                default:
-                    problem = "a plain object starts with '= new()' or '= new X()' of its own type: write '= new()' or '= new X()'";
-                    return null;
-            }
-        }
-        var constant = semantic.GetConstantValue(initializer);
-        if (constant.HasValue)
-        {
-            return constant.Value is null
-                ? FieldDefault.None
-                : DefaultFromValue(field.Accessor, constant.Value, property.Type, enumModel, fromList: false, out problem);
-        }
-        if (field.Accessor == "string" && semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString() == "string.Empty")
-        {
-            return new FieldDefault("string", "");
-        }
-        problem = "its initializer must be a constant of the field's own type, null or default: write one of those, or mark the value with [Default(…)]";
-        return null;
-    }
-
-    private static FieldDefault? PackageRecordedDefault(IPropertySymbol property, FieldModel field, FieldContext context, out string? problem)
-    {
-        problem = null;
-        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var foundEnum) ? foundEnum : null;
-        switch (field.Accessor)
-        {
-            case "refs" or "components" or "list" or "objects":
-                return FieldDefault.EmptyList;
-            case "string" or "slug":
-                return new FieldDefault("string", "");
-            case "bool":
-                return new FieldDefault("bool", "false");
-            case "int32" or "int64" or "double":
-                return new FieldDefault("number", "0");
-            case "decimal":
-                return new FieldDefault("decimal", "0");
-            case "enum":
-                return EnumDefault(property.Type, enumModel, 0m);
-            case "richText":
-                return FieldDefault.EmptyRichText;
-            case "object":
-                var objectModel = field.ObjectName is not null && context.Objects.TryGetValue(field.ObjectName, out var foundObject) ? foundObject : null;
-                if (objectModel is not null && objectModel.Fields.All(f => !f.Required))
-                {
-                    return FieldDefault.Object(objectModel.FullName);
-                }
-                problem = "the plain object has required fields, so the site records no default for it: make those fields optional, or make this field required or nullable";
-                return null;
-            default:
-                problem = "the site can't record a default for this field: make it required or nullable, or mark it [Default(…)]";
-                return null;
-        }
-    }
-
-    private static FieldDefault? CSharpDefaultValue(IPropertySymbol property, FieldModel field, FieldContext context, out string? problem)
-    {
-        var enumModel = field.EnumName is not null && context.Enums is { } enums && enums.TryGetValue(field.EnumName, out var found) ? found : null;
-        return CSharpDefaultValue(property.Type, field.Accessor, field.ClrNullable, enumModel, out problem);
-    }
-
-    private static FieldDefault? CSharpDefaultValue(ITypeSymbol propertyType, string accessor, bool clrNullable, EnumModel? enumModel, out string? problem)
-    {
-        problem = null;
-        if (clrNullable)
-        {
-            return FieldDefault.None;
-        }
-        switch (accessor)
-        {
-            case "string" or "richText" or "object" or "list" or "refs" or "components" or "objects" or "ref" or "asset" or "component" or "link" or "blob" or "json":
-                problem = "a new C# instance has null for this field";
-                return null;
-            case "slug":
-                return new FieldDefault("string", "");
-            case "bool":
-                return new FieldDefault("bool", "false");
-            case "int32" or "int64" or "double":
-                return new FieldDefault("number", "0");
-            case "decimal":
-                return new FieldDefault("decimal", "0");
-            case "enum":
-                var enumDefault = EnumDefault(propertyType, enumModel, 0m);
-                if (enumDefault is null)
-                {
-                    problem = "the enum has no member with value 0, so a new C# instance's value can't be recorded";
-                }
-                return enumDefault;
-            default:
-                problem = "a new C# instance's value can't be recorded as the field's default";
-                return null;
-        }
-    }
-
-    /// <summary>A decimal in the wire's canonical form: invariant culture, no exponent, no trailing zeros.</summary>
-    internal static string FormatDecimal(decimal value) =>
-        value.ToString("0.############################", System.Globalization.CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// The numeric value of an enum member or constant as a decimal, so every underlying type fits, including
-    /// <c>ulong</c> values above <see cref="long.MaxValue"/>. The generator only compares values (duplicate
-    /// members, zero and constant defaults, starting content); the manifest stores member keys, not values.
-    /// </summary>
-    internal static decimal EnumValue(object? value) =>
-        Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
-
-    /// <summary>The default of an enum field: the key of the member with <paramref name="value"/>, or none.</summary>
-    private static FieldDefault? EnumDefault(ITypeSymbol type, EnumModel? model, decimal value)
-    {
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-        {
-            type = nullable.TypeArguments[0];
-        }
-        var member = type.GetMembers().OfType<IFieldSymbol>()
-            .FirstOrDefault(f => f.IsConst && f.HasConstantValue && EnumValue(f.ConstantValue) == value);
-        return member is null || model is null ? null : new FieldDefault("enum", EnumMemberKey(member));
-    }
-
-    /// <summary>An enum member's key: its <c>[EnumKey]</c>, else its camelCase name.</summary>
-    internal static string EnumMemberKey(IFieldSymbol member) =>
-        member.GetAttributes()
-            .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.EnumKeyAttribute" && a.ConstructorArguments.Length == 1)
-            .Select(a => a.ConstructorArguments[0].Value as string)
-            .FirstOrDefault() ?? CamelCase(member.Name);
 
     private static readonly Regex DateFormatPattern = new(@"^(?:yyyy|MM|dd)(?:[/-](?:yyyy|MM|dd))*\z", RegexOptions.CultureInvariant);
 
