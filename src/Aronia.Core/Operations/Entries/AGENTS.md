@@ -21,6 +21,10 @@
   of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints
   share the part's version numbers, so a test that counts version numbers after moving the clock sees them. Restoring a
   version is a patch through `UpdateEntryHandler.ApplyAsync`; keep it that way (field permissions, validation, merge).
+- A write that changes more than one part in an existing entry completes through `DraftCompletion.CompleteAsync`: one
+  revision, each part's row and draft saved and its `entry.draftSaved` emitted in order, matched-list carry handed off,
+  and the layer projected once. Build the patch and validation in the handler; don't repeat that sequence. Creates keep
+  their own part and event order.
 - Draft documents and a preview stack's overlay share one projection: `DraftProjection.BuildAsync`. A layer writes
   what it builds; `StackOverlayBuilder` merges an entry's drafts across a stack's layers and builds from the merge,
   per request. Change how drafts project there, and keep `QueryProperties`' preview-equivalence test green

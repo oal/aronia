@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
-using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -105,54 +104,53 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched);
         }
 
-        var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
         // The part's row may exist already: the variant was added in a changeset, or in the shared draft, but not in this layer.
         var existing = loaded.Variant(locale);
-        PartRow row;
-        if (existing is null)
+        var insert = existing is null;
+        var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, async revision =>
         {
-            row = target.Layer is null
-                ? new PartRow(loaded.Entry.Id, locale, null, null, null, revision, CreateEntryHandler.Revisions(variantFields, revision), ctx.Now, ctx.Now)
-                : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
-            await ctx.Content.InsertPartAsync(row, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            row = existing.Part;
-            if (target.Layer is null)
+            PartRow row;
+            if (existing is null)
             {
-                row = ViewRevisions.Bump(row, variantFields, revision, ctx.Now);
-                await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
+                row = target.Layer is null
+                    ? new PartRow(loaded.Entry.Id, locale, null, null, null, revision, CreateEntryHandler.Revisions(variantFields, revision), ctx.Now, ctx.Now)
+                    : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
             }
-        }
-        if (target.Changeset is not null)
-        {
-            if (changesetChanges is null)
+            else
             {
-                changesetChanges = [.. (await ctx.Content.GetChangesAsync(target.Layer!.Value, ct).ConfigureAwait(false)).Where(c => c.EntryId == loaded.Entry.Id)];
+                row = existing.Part;
             }
-            Forking.EnsureNotTakenDown(existing ?? new PartState(type.Variant, row, null, null), changesetChanges);
-        }
-        var part = new PartState(type.Variant, row, null, null) { Layer = target.Layer, SharedInChangeset = target.Layer is null ? null : existing?.SharedDraft };
-        var draft = await EntryWrites.SaveDraftAsync(ctx, part, outcome.Snapshot, null, revision, ct, variantFields).ConfigureAwait(false);
-        var saved = part with { Draft = draft };
-
-        ctx.Emit(EventTypes.EntryVariantCreated, loaded.Entry.Id, target.Layer, new VariantCreatedPayload(locale, op.From), AroniaJson.Context.VariantCreatedPayload);
-        EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], variantFields);
-
-        var after = loaded.WithPart(saved);
-        var carried = await MatchedWrites.SaveAsync(ctx, after, target, carryPlan, revision, null, ct).ConfigureAwait(false);
-        after = carried.Loaded;
-        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
+            if (target.Changeset is not null)
+            {
+                if (changesetChanges is null)
+                {
+                    changesetChanges = [.. (await ctx.Content.GetChangesAsync(target.Layer!.Value, ct).ConfigureAwait(false)).Where(c => c.EntryId == loaded.Entry.Id)];
+                }
+                Forking.EnsureNotTakenDown(existing ?? new PartState(type.Variant, row, null, null), changesetChanges);
+            }
+            var part = new PartState(type.Variant, row, null, null) { Layer = target.Layer, SharedInChangeset = target.Layer is null ? null : existing?.SharedDraft };
+            return new DraftCompletion.Plan(loaded, null,
+                [new DraftCompletion.PartWrite(part, outcome.Snapshot, variantFields, variantFields)
+                {
+                    RowFields = variantFields,
+                    InsertPart = insert,
+                    VariantCreated = new VariantCreatedPayload(locale, op.From),
+                    VariantCreatedAfterSave = true,
+                }],
+                carryPlan)
+            {
+                SummaryFromLastSavedPart = true,
+            };
+        }, ct).ConfigureAwait(false);
+        var after = completed.Loaded;
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
             Target = target.ToResult(),
-            Draft = draft is null ? null : new DraftInfo(revision, draft.ChangedFields, []),
+            Draft = completed.Draft,
             Changes = outcome.Changes,
-            OtherLocales = carried.OtherLocales,
+            OtherLocales = completed.OtherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes,
                 .. notCopied.Where(f => !(op.Fields ?? []).Any(p => EntryWrites.TopField(p.Key) == f)).Select(f => new WriteWarning("fieldNotCopied", "/fields/" + f,
                     $"'{f}' holds a value that {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have the permission to set, so it isn't copied from '{op.From}'"))],
