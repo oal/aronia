@@ -87,7 +87,7 @@ internal sealed partial class SqliteContentStore
         string Param(SqliteParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var changeset = query.Changeset is null ? null : Param(Sql.Uuid(query.Changeset));
         var variantTypes = Param(Sql.TextArray(query.VariantTypes));
@@ -179,7 +179,7 @@ internal sealed partial class SqliteContentStore
         var ofScheduled = "";
         if (query.Status == "scheduled")
         {
-            var (inDraft, inChange) = query.Locale is null ? ("", "") : ($" AND d.locale IN ({Param(Sql.Text(query.Locale))}, '')", $" AND (ch.locale IS NULL OR ch.locale = ${parameters.Count})");
+            var (inDraft, inChange) = query.Locale is null ? ("", "") : ($" AND d.locale IN ({Param(Sql.Text(query.Locale))}, '')", $" AND (ch.locale IS NULL OR ch.locale = {Sql.ParameterName(parameters.Count)})");
             ofScheduled = $"""
                 scheduled AS MATERIALIZED (
                     SELECT d.entry_id FROM changesets c JOIN drafts d ON d.changeset_id = c.id WHERE c.state = 'scheduled'{inDraft}
@@ -322,7 +322,7 @@ internal sealed partial class SqliteContentStore
             var editedHere = query.EditedBy is not { } who ? "true" : $"""
                 (EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.changeset_id = {changeset} AND d.updated_by ->> 'id' = {Param(Sql.Text(who))})
                  OR EXISTS (SELECT 1 FROM parts p JOIN versions v ON v.id = p.published_version_id
-                            WHERE p.entry_id = e.id AND v.actor ->> 'id' = ${parameters.Count}
+                            WHERE p.entry_id = e.id AND v.actor ->> 'id' = {Sql.ParameterName(parameters.Count)}
                               AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = p.entry_id AND d.locale = p.locale AND d.changeset_id = {changeset})))
                 """;
             return $"""

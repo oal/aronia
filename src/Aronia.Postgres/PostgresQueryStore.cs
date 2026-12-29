@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Npgsql;
 using Aronia.Problems;
 using Aronia.Query;
@@ -411,7 +412,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var sql = Referenced.SqlFor(source, fields, p =>
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         });
         return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
@@ -525,26 +526,39 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             }
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                var values = new string?[sortValues];
+                var entry = reader.GetGuid(0);
+                var site = reader.GetText(1);
+                var locale = reader.GetString(2);
+                var type = reader.GetString(3);
+                var visibility = reader.GetString(4);
+                var document = reader.GetString(5);
+                var values = sortValues == 0 ? Array.Empty<string?>() : new string?[sortValues];
                 for (var i = 0; i < values.Length; i++)
                 {
                     values[i] = reader.GetText(6 + i);
                 }
-                var hit = MapHit(reader) with { SortValues = values };
                 var next = 6 + values.Length;
+                string? snippet = null;
+                IReadOnlyList<string>? snippetTags = null;
+                string? snippetDocumentJson = null;
+                SnippetSource? snippetSource = null;
                 if (reader.FieldCount > next)
                 {
                     // A search with snippets has more (SearchSql.Compile): the snippet, what its text-search parser read as tags in the text it
                     // is excerpted from, the document that text is built from again where none is kept, and the kept text's outline and text.
-                    hit = hit with
-                    {
-                        Snippet = reader.GetText(next),
-                        SnippetTags = reader.IsDBNull(next + 1) ? null : reader.GetFieldValue<string[]>(next + 1),
-                        SnippetDocumentJson = reader.GetText(next + 2),
-                        SnippetSource = reader.GetText(next + 3) is { } outline ? SnippetSource.Stored(reader.GetText(next + 4) ?? "", outline) : null,
-                    };
+                    snippet = reader.GetText(next);
+                    snippetTags = reader.IsDBNull(next + 1) ? null : reader.GetFieldValue<string[]>(next + 1);
+                    snippetDocumentJson = reader.GetText(next + 2);
+                    snippetSource = reader.GetText(next + 3) is { } outline ? SnippetSource.Stored(reader.GetText(next + 4) ?? "", outline) : null;
                 }
-                items.Add(hit);
+                items.Add(new DocumentHit(entry, site, locale, type, visibility, document)
+                {
+                    SortValues = values,
+                    Snippet = snippet,
+                    SnippetTags = snippetTags,
+                    SnippetDocumentJson = snippetDocumentJson,
+                    SnippetSource = snippetSource,
+                });
             }
             if (count is not null && await reader.NextResultAsync(ct).ConfigureAwait(false) && await reader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -558,9 +572,22 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return new DocumentPage(items, total);
     }
 
+    private static readonly Regex ParameterPattern = new(@"\$(\d+)", RegexOptions.Compiled);
+
     /// <summary>How many parameters a statement uses: the highest $n in it (parameters are numbered in order of use).</summary>
-    private static int CountParameters(string sql) =>
-        System.Text.RegularExpressions.Regex.Matches(sql, @"\$(\d+)").Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
+    private static int CountParameters(string sql)
+    {
+        var max = 0;
+        foreach (var match in ParameterPattern.EnumerateMatches(sql))
+        {
+            var number = int.Parse(sql.AsSpan(match.Index + 1, match.Length - 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+            if (number > max)
+            {
+                max = number;
+            }
+        }
+        return max;
+    }
 
     public async ValueTask<IReadOnlyList<Guid>> GetEntriesBelowAnchorsAsync(string siteId, IReadOnlyCollection<Guid> anchorIds, Guid? after, int limit, CancellationToken ct)
     {
@@ -610,7 +637,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var document = DocumentCutSql.Text("d", "d.type", fields, p =>
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         });
         // Planned each time: without the values, Postgres expects a site's share of the rows and can read a small site by its documents instead of by key.
         return await ListAsync(
@@ -891,7 +918,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var docText = DocumentCutSql.Text("d", "d.type", query.Fields, p =>
             {
                 docParameters.Add(p);
-                return "$" + docParameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Sql.ParameterName(docParameters.Count);
             });
             var docs = new NpgsqlBatchCommand(
                 $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {docText} " +
@@ -943,7 +970,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var document = DocumentCutSql.Text("d", "d.type", fields, p =>
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         });
         var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
@@ -1371,7 +1398,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
@@ -1406,7 +1433,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         string Param(NpgsqlParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var sites = Param(Sql.NullableTextArray(batch.Select(k => k.SiteId)));
         var entries = Param(Sql.UuidArray(batch.Select(k => k.EntryId)));
@@ -1522,7 +1549,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var document = DocumentCutSql.Text("d", "d.type", cut, p =>
         {
             read.Parameters.Add(p);
-            return "$" + read.Parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(read.Parameters.Count);
         });
         read.CommandText = $"SELECT d.entry_id, d.site_id, d.locale, d.etag, d.type, d.head -> 'sys' ->> 'title', {document} FROM published_documents d WHERE d.entry_id = ANY($1)";
         await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -1656,7 +1683,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var document = DocumentCutSql.Text("d", "d.type", cut, p =>
         {
             read.Parameters.Add(p);
-            return "$" + read.Parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Sql.ParameterName(read.Parameters.Count);
         });
         read.CommandText = $"SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.etag, d.type, d.head -> 'sys' ->> 'title', {document} " +
             "FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($1)";

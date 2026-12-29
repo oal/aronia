@@ -132,7 +132,7 @@ internal sealed class TreeWalk(SqliteDb db, TreeQuery query)
         string Next(SqliteParameter p)
         {
             parameters.Add(p);
-            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(parameters.Count);
         }
         var document = DocumentCutSql.Expression("d", "d.type", query.Fields, Next);
         return db.List(

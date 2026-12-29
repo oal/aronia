@@ -22,8 +22,10 @@ internal sealed partial class PostgresContentStore
     /// </summary>
     private static LeaseHolder ReadHolder(string json)
     {
-        var actor = JsonSerializer.Deserialize(json, AroniaJson.Context.ActorRef)!;
-        var agent = StoredJson.Parse(json)?["agent"] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+        using var document = JsonDocument.Parse(json, StoredJson.Options);
+        var root = document.RootElement;
+        var actor = root.Deserialize(AroniaJson.Context.ActorRef)!;
+        var agent = root.TryGetProperty("agent", out var value) && value.ValueKind == JsonValueKind.True;
         return new LeaseHolder(actor, agent);
     }
 

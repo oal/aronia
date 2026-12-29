@@ -347,7 +347,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                     string Next(SqliteParameter p)
                     {
                         parameters.Add(p);
-                        return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                        return Sql.ParameterName(parameters.Count);
                     }
                     var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
                     result.AddRange(db.List(
@@ -397,7 +397,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             string Next(SqliteParameter p)
             {
                 parameters.Add(p);
-                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                return Sql.ParameterName(parameters.Count);
             }
             var document = DocumentCutSql.Expression("d", "d.type", fields, Next);
             return db.List(
