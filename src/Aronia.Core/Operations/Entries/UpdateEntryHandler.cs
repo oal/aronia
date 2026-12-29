@@ -40,13 +40,6 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
                 ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
                 : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         }
-        JsonObject? sourceFields = null;
-        if (newVariant && type.HasMatchedList && type.HasVariants &&
-            MatchedWrites.SourceLocale(ctx, loaded, type, target, entryChanges, op.Locale) is { } sourceLocale &&
-            loaded.Variant(sourceLocale) is { } sourcePart)
-        {
-            sourceFields = sourcePart.CurrentFields;
-        }
         var set = new JsonObject();
         foreach (var (key, _) in op.Fields)
         {
@@ -64,9 +57,11 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
         {
             set[field.Key] = op.Fields.TryGetPropertyValue(field.Key, out var value)
                 ? value?.DeepClone()
-                : newVariant && sourceFields is not null && field.IsMatchedList(MatchedContext.Entry)
-                    ? MatchedLists.EmptyCopy(ctx.Schema, field, MatchedContext.Entry, sourceFields[field.Key] as JsonArray)
-                    : field.CreateDefault();
+                : field.CreateDefault();
+        }
+        if (newVariant && type.HasMatchedList)
+        {
+            new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges).SeedNewVariant(op.Locale, set, op.Fields);
         }
         var update = new UpdateEntry
         {
@@ -136,17 +131,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         }
         // What the write is compared with: what its layer shows.
+        MatchedWrites.Context? matched = null;
         var current = loaded.CurrentFields(locale);
         // A variant the write creates starts its matched lists with the items another language has and empty texts
         // (rule 10, as entries.addLocale without from does).
-        if (type.HasMatchedList && type.HasVariants && locale is not null && loaded.Variant(locale) is null &&
-            MatchedWrites.SourceLocale(ctx, loaded, type, target, entryChanges, locale) is { } sourceLocale && loaded.Variant(sourceLocale) is { } sourcePart)
+        if (type.HasMatchedList && type.HasVariants && locale is not null && loaded.Variant(locale) is null)
         {
-            var sourceFields = sourcePart.CurrentFields;
-            foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
-            {
-                current[field.Key] = MatchedLists.EmptyCopy(ctx.Schema, field, MatchedContext.Entry, sourceFields[field.Key] as JsonArray);
-            }
+            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges);
+            matched.SeedNewVariant(locale, current);
         }
 
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
@@ -237,12 +229,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
         // What this write carries to the entry's other languages (the fields the patch touched; a changeset's fork may
         // bring other shared-draft fields into its view without this write changing them).
-        var carryPlan = MatchedWrites.CarryPlan.None;
-        if (type.HasMatchedList)
-        {
-            var touchedMatched = TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, writerBefore, outcome.Snapshot, entryChanges, touchedMatched);
-        }
+        var carryPlan = type.HasMatchedList
+            ? (matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges))
+                .Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal))
+            : MatchedWrites.CarryPlan.None;
 
         var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, revision =>
         {
@@ -273,23 +263,19 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                     {
                         created = Forking.Fork(ctx, created, null, revision, out _);
                     }
-                    writes.Add(new DraftCompletion.PartWrite(created, outcome.Snapshot, fields.Concat(forkChanged), fields)
+                    writes.Add(carryPlan.WriterCheckpoint(new DraftCompletion.PartWrite(created, outcome.Snapshot, fields.Concat(forkChanged), fields)
                     {
                         RowFields = fields,
                         InsertPart = true,
-                        CheckpointBeforeRemoval = carryPlan.WriterLostTexts && !schema.IsInvariant,
-                        CheckpointBefore = writerBefore,
                         VariantCreated = new VariantCreatedPayload(locale!, null),
-                    });
+                    }, schema, writerBefore));
                     continue;
                 }
 
-                writes.Add(new DraftCompletion.PartWrite(part, outcome.Snapshot, fields.Concat(forkChanged), fields)
+                writes.Add(carryPlan.WriterCheckpoint(new DraftCompletion.PartWrite(part, outcome.Snapshot, fields.Concat(forkChanged), fields)
                 {
                     RowFields = fields,
-                    CheckpointBeforeRemoval = carryPlan.WriterLostTexts && !schema.IsInvariant,
-                    CheckpointBefore = writerBefore,
-                });
+                }, schema, writerBefore));
             }
             return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, carryPlan, DraftLocale: locale)
             {

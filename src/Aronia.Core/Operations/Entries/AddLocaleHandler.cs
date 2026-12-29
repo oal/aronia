@@ -63,16 +63,13 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             changesetChanges = [.. (await ctx.Content.GetChangesAsync(sourceChangeset.Id, ct).ConfigureAwait(false)).Where(c => c.EntryId == loaded.Entry.Id)];
         }
+        MatchedWrites.Context? matched = null;
         // A new language without from gets the items of the default language (or the first language it has) with empty
         // texts; with from it is a copy, below.
-        if (type.HasMatchedList && op.From is null &&
-            MatchedWrites.SourceLocale(ctx, loaded, type, target, changesetChanges, locale) is { } sourceLocale && loaded.Variant(sourceLocale) is { } sourcePart)
+        if (type.HasMatchedList && op.From is null)
         {
-            var sourceFields = sourcePart.CurrentFields;
-            foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
-            {
-                start[field.Key] = MatchedLists.EmptyCopy(ctx.Schema, field, MatchedContext.Entry, sourceFields[field.Key] as JsonArray);
-            }
+            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, changesetChanges);
+            matched.SeedNewVariant(locale, start);
         }
         foreach (var (key, value) in start)
         {
@@ -97,12 +94,10 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         var outcome = await EntryWrites.PatchAsync(ctx, loaded, beforeNew, op.Fields, null, rights, ct, stored).ConfigureAwait(false);
 
         // What the new language carries to the entry's other languages, when its values change matched items.
-        var carryPlan = MatchedWrites.CarryPlan.None;
-        if (type.HasMatchedList)
-        {
-            var touched = op.Fields?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal);
-            carryPlan = MatchedWrites.Plan(ctx, loaded, target, locale, beforeNew, outcome.Snapshot, changesetChanges, touched);
-        }
+        var carryPlan = type.HasMatchedList
+            ? (matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, changesetChanges))
+                .Plan(locale, beforeNew, outcome.Snapshot, op.Fields?.Select(p => EntryWrites.TopField(p.Key)).ToHashSet(StringComparer.Ordinal))
+            : MatchedWrites.CarryPlan.None;
 
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
         // The part's row may exist already: the variant was added in a changeset, or in the shared draft, but not in this layer.

@@ -81,7 +81,7 @@ internal static class DraftCompletion
         IReadOnlyList<OtherLocale> otherLocales = [];
         if (plan.Carry is { Locales.Count: > 0 } carry)
         {
-            var carried = await MatchedWrites.SaveAsync(ctx, after, target, carry, revision, plan.ParentId, ct).ConfigureAwait(false);
+            var carried = await carry.SaveAsync(ctx, after, target, revision, plan.ParentId, ct).ConfigureAwait(false);
             after = carried.Loaded;
             otherLocales = carried.OtherLocales;
         }

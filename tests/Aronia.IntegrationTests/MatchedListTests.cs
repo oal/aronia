@@ -1046,6 +1046,52 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         Assert.Equal("Skjema", (string?)nb["fields"]!["title"]);
         Assert.Equal(["a"], Keys(nb));
         Assert.Equal((null, "inv-a"), ((string?)Fields(InputAt(nb, "a"))["label"], (string?)Fields(InputAt(nb, "a"))["name"]));
+
+        // A matched list the same write gives stays the write's, not the seeded one, in a dry run and for real.
+        var explicitId = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        var explicitRevision = (long)(await EntryAsync(host, explicitId, "en"))["sys"]!["revision"]!;
+        var explicitBody = new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("x", "X nb", "inv-x")) },
+            ["baseRevision"] = explicitRevision,
+            ["target"] = "shared",
+        };
+        var explicitDry = (await host.Authoring.PutJson($"entries/{explicitId}/parts/nb?dryRun=true", (JsonObject)explicitBody.DeepClone()))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["x"], Keys(explicitDry["entry"]!));
+        Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitDry["entry"]!, "x"))["label"], (string?)Fields(InputAt(explicitDry["entry"]!, "x"))["name"]));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, explicitId, "en")));
+        (await host.Authoring.PutJson($"entries/{explicitId}/parts/nb", explicitBody)).Expect(HttpStatusCode.OK);
+        var explicitNb = await EntryAsync(host, explicitId, "nb");
+        Assert.Equal(["x"], Keys(explicitNb));
+        Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitNb, "x"))["label"], (string?)Fields(InputAt(explicitNb, "x"))["name"]));
+    }
+
+    [Fact]
+    public async Task Rule_10_updating_a_new_variant_seeds_its_matched_lists_and_a_given_list_wins()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormAsync(host,
+            Input("a", "A en", "inv-a", options: new JsonArray(Option("o1", "v1", "Option en"))));
+        var created = (await PatchAsync(host, id, "nb", new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["a"], Keys(created["entry"]!));
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a"], Keys(nb));
+        var input = InputAt(nb, "a");
+        Assert.Null((string?)Fields(input)["label"]);
+        Assert.Equal("inv-a", (string?)Fields(input)["name"]);
+        var option = Assert.Single(Fields(input)["options"]!.AsArray().OfType<JsonObject>())!;
+        Assert.Equal(("o1", "v1", null), ((string?)option["key"], (string?)option["fields"]!["value"], (string?)option["fields"]!["text"]));
+
+        var explicitId = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        (await PatchAsync(host, explicitId, "nb", new JsonObject
+        {
+            ["title"] = "Skjema",
+            ["inputs"] = new JsonArray(Input("x", "X nb", "inv-x")),
+        })).Expect(HttpStatusCode.OK);
+        var explicitNb = await EntryAsync(host, explicitId, "nb");
+        Assert.Equal(["x"], Keys(explicitNb));
+        Assert.Equal(("X nb", "inv-x"), ((string?)Fields(InputAt(explicitNb, "x"))["label"], (string?)Fields(InputAt(explicitNb, "x"))["name"]));
     }
 
     [Fact]
