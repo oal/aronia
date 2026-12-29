@@ -1476,7 +1476,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                using var parsedDocument = JsonDocument.Parse(reader.GetString(5), SearchSections.Stored);
+                using var parsedDocument = JsonDocument.Parse(reader.GetFieldValue<byte[]>(5), SearchSections.Stored);
                 if (parsedDocument.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     var text = SearchTexts.CollectWeighted(parsedDocument.RootElement, query.Fields, type);
@@ -1559,7 +1559,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             PublishedTextRow? row = null;
             try
             {
-                using var parsed = JsonDocument.Parse(reader.GetString(6), SearchSections.Stored);
+                using var parsed = JsonDocument.Parse(reader.GetFieldValue<byte[]>(6), SearchSections.Stored);
                 if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     var text = SearchTexts.Collect(parsed.RootElement, fields, type);
@@ -1695,7 +1695,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                using var parsed = JsonDocument.Parse(reader.GetString(7), SearchSections.Stored);
+                using var parsed = JsonDocument.Parse(reader.GetFieldValue<byte[]>(7), SearchSections.Stored);
                 if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     var text = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
