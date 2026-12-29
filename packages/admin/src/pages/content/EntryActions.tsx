@@ -4,9 +4,10 @@
 // the dry run gave one. Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import type { AuthoringCallOptions, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { captureDryRun, confirmed } from "../../confirmation.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { RecentUse } from "../statistics/WorthALook.js";
@@ -76,7 +77,7 @@ export function EntryActionDialog({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const layer = changeset ? { changeset } : { target: "shared" };
-  const run = (act: EntryAction, options: { dryRun?: boolean; confirmToken?: string; onConfirmToken?: (token: string) => void }): Promise<Result> => {
+  const run = (act: EntryAction, options: AuthoringCallOptions): Promise<Result> => {
     const input = { entry, ...layer };
     switch (act) {
       case "unpublish":
@@ -95,9 +96,8 @@ export function EntryActionDialog({
     setDry(null);
     setError(null);
     setBusy(false);
-    let token: string | null = null;
-    run(action, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
-      .then((result) => {
+    captureDryRun((options) => run(action, options))
+      .then(({ result, token }) => {
         if (live) setDry({ result, token });
       })
       .catch((err: unknown) => {
@@ -112,7 +112,7 @@ export function EntryActionDialog({
     if (action === null) return;
     setBusy(true);
     setError(null);
-    run(action, dry?.token ? { confirmToken: dry.token } : {})
+    run(action, confirmed(dry?.token))
       .then((result) => {
         onClose();
         onDone(action, result);
