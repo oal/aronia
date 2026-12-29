@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -273,25 +274,33 @@ internal sealed partial class IdentityEndpoints
         {
             return null;
         }
-        using var buffer = new MemoryStream();
-        var chunk = new byte[8192];
-        int read;
-        while ((read = await context.Request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
+        const int chunkSize = 8192;
+        var chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        try
         {
-            if (buffer.Length + read > 65536)
+            using var buffer = new MemoryStream(context.Request.ContentLength is { } contentLength && contentLength > 0 ? (int)Math.Min(contentLength, 65536) : 0);
+            int read;
+            while ((read = await context.Request.Body.ReadAsync(chunk.AsMemory(0, chunkSize), context.RequestAborted).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > 65536)
+                {
+                    return null;
+                }
+                buffer.Write(chunk, 0, read);
+            }
+            try
+            {
+                // A body holding U+0000 is as unreadable as broken JSON: no stored text can hold one (06).
+                return RequestJson.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length).Span) is JsonObject body && !HoldsNul(body) ? body : null;
+            }
+            catch (System.Text.Json.JsonException)
             {
                 return null;
             }
-            buffer.Write(chunk, 0, read);
         }
-        try
+        finally
         {
-            // A body holding U+0000 is as unreadable as broken JSON: no stored text can hold one (06).
-            return RequestJson.Parse(buffer.ToArray()) is JsonObject body && !HoldsNul(body) ? body : null;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return null;
+            ArrayPool<byte>.Shared.Return(chunk);
         }
     }
 

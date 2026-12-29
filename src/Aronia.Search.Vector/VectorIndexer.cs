@@ -36,6 +36,7 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     private const int EventBatch = 500;
     private const int DocumentPage = 100;
     private readonly Queue<DateTimeOffset> _requests = new();
+    private readonly byte[] _hashPrefix = Encoding.UTF8.GetBytes(options.Model + "\n" + DocumentText.Version + "\n");
 
     /// <summary>Indexes what the log has after the consumer's cursor (building everything first when needed). Returns the events it processed.</summary>
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
@@ -164,7 +165,7 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     {
         var schema = registry.View.StoredSchema;
         var fields = QueryEngine.SearchFields(schema, personal: false);
-        var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
+        var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash, string Hex)>();
         foreach (var row in rows)
         {
             using var parsed = JsonDocument.Parse(row.Document, SearchSections.Stored);
@@ -173,11 +174,12 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
             for (var i = 0; i < chunks.Count; i++)
             {
-                pending.Add((row, i, chunks[i], Hash(chunks[i])));
+                var hash = Hash(chunks[i]);
+                pending.Add((row, i, chunks[i], hash, Convert.ToHexString(hash)));
             }
         }
-        var known = await store.EmbeddingsAsync([.. pending.Select(p => p.Hash).DistinctBy(Convert.ToHexString)], cancellationToken).ConfigureAwait(false);
-        var missing = pending.Where(p => !known.ContainsKey(Convert.ToHexString(p.Hash))).DistinctBy(p => Convert.ToHexString(p.Hash)).ToList();
+        var known = await store.EmbeddingsAsync([.. pending.DistinctBy(p => p.Hex).Select(p => p.Hash)], cancellationToken).ConfigureAwait(false);
+        var missing = pending.Where(p => !known.ContainsKey(p.Hex)).DistinctBy(p => p.Hex).ToList();
         foreach (var batch in missing.Chunk(options.BatchSize))
         {
             await PaceAsync(cancellationToken).ConfigureAwait(false);
@@ -185,16 +187,22 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
                 .ConfigureAwait(false);
             for (var i = 0; i < batch.Length; i++)
             {
-                known[Convert.ToHexString(batch[i].Hash)] = Checked(embeddings[i].Vector.ToArray(), options.Dimensions!.Value);
+                known[batch[i].Hex] = Checked(embeddings[i].Vector.ToArray(), options.Dimensions!.Value);
             }
         }
-        var chunksToStore = pending.Select(p => new VectorChunk(p.Row.SiteId, p.Row.EntryId, p.Row.Locale, p.Chunk, p.Row.Type, p.Row.Visibility, p.Hash, known[Convert.ToHexString(p.Hash)]))
+        var chunksToStore = pending.Select(p => new VectorChunk(p.Row.SiteId, p.Row.EntryId, p.Row.Locale, p.Chunk, p.Row.Type, p.Row.Visibility, p.Hash, known[p.Hex]))
             .ToList();
         await store.ReplaceAsync(state.ExtensionSchema, entries, chunksToStore, sweep, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>A chunk's text hash: the model, the text rule's version and the text, so another model's or an earlier rule's embedding is never taken for this one's.</summary>
-    private byte[] Hash(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(options.Model + "\n" + DocumentText.Version + "\n" + text));
+    private byte[] Hash(string text)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(_hashPrefix);
+        hash.AppendData(Encoding.UTF8.GetBytes(text));
+        return hash.GetHashAndReset();
+    }
 
     internal static float[] Checked(float[] embedding, int dimensions) =>
         embedding.Length == dimensions && embedding.All(float.IsFinite) ? embedding

@@ -1,6 +1,6 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.WebUtilities;
 using Aronia.Content;
 
 namespace Aronia.Razor;
@@ -151,7 +151,41 @@ internal static partial class PreviewRules
             Parameter(from, parameter) is { } earlier && valid(earlier) ? earlier : null;
     }
 
-    private static string? Parameter(Uri url, string name) => QueryHelpers.ParseQuery(url.Query).TryGetValue(name, out var values) ? values[0] : null;
+    private static string? Parameter(Uri url, string name)
+    {
+        var query = url.Query.AsSpan();
+        if (query.Length > 0 && query[0] == '?')
+        {
+            query = query[1..];
+        }
+        for (var start = 0; start <= query.Length;)
+        {
+            var rest = query[start..];
+            var end = rest.IndexOf('&');
+            var segment = end < 0 ? rest : rest[..end];
+            if (segment.Length > 0)
+            {
+                var equals = segment.IndexOf('=');
+                var key = equals < 0 ? segment : segment[..equals];
+                if (KeyIs(key, name))
+                {
+                    return Decode(equals < 0 ? ReadOnlySpan<char>.Empty : segment[(equals + 1)..]);
+                }
+            }
+            if (end < 0)
+            {
+                break;
+            }
+            start += end + 1;
+        }
+        return null;
+    }
+
+    private static bool KeyIs(ReadOnlySpan<char> key, string name) =>
+        key.IndexOfAny('%', '+') < 0 ? key.Equals(name, StringComparison.OrdinalIgnoreCase) : string.Equals(Decode(key), name, StringComparison.OrdinalIgnoreCase);
+
+    private static string Decode(ReadOnlySpan<char> value) =>
+        value.IndexOfAny('%', '+') < 0 ? value.ToString() : Uri.UnescapeDataString(value.ToString().Replace('+', ' '));
 
     /// <summary>
     /// Whether a request may fall back to the selector cookie: a load into a frame, or a browser that doesn't say. Anything
@@ -240,25 +274,60 @@ internal static partial class PreviewRules
     /// (which no server and no log sees) to the route, and leaves the slot for the overlay (in the tab's sessionStorage and the
     /// frame's <c>window.name</c>).
     /// </summary>
-    public static string BootstrapScript(bool secure) =>
-        """
-        (function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h),r=/(?:^#|&)compare=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);
-        var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}
-        if(!m){document.body.textContent="This preview link has no token.";return;}
-        var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";
-        var st=JSON.stringify(t?{slot:id,secure:%SECURE%,locale:l||null,static:true}:r?{slot:id,secure:%SECURE%,locale:l||null,compare:true}:{slot:id,secure:%SECURE%,locale:l||null});try{sessionStorage.setItem("aronia:preview",st);}catch(e){}
-        try{var w=window.name;if(!w||w.indexOf("aronia:preview=")===0)window.name="aronia:preview="+st;}catch(e){}
-        var f=document.createElement("form");f.method="post";f.action="/__aronia/preview";
-        var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}
-        [["token",m[1]],["admin",o],["slot",id],["path",q.get("path")||"/"],["locale",l]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});
-        document.body.appendChild(f);f.submit();})();
-        """.ReplaceLineEndings("").Replace("%SECURE%", secure ? "true" : "false", StringComparison.Ordinal);
+    private static readonly (string Script, string Policy) SecureBootstrap = BuildBootstrap(secure: true);
+    private static readonly (string Script, string Policy) PlainBootstrap = BuildBootstrap(secure: false);
+
+    public static string BootstrapScript(bool secure) => (secure ? SecureBootstrap : PlainBootstrap).Script;
+
+    /// <summary>The CSP of the bootstrap page, with the hash of its script.</summary>
+    public static string BootstrapContentSecurityPolicy(bool secure) => (secure ? SecureBootstrap : PlainBootstrap).Policy;
+
+    private static (string Script, string Policy) BuildBootstrap(bool secure)
+    {
+        var script = """
+            (function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h),r=/(?:^#|&)compare=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);
+            var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}
+            if(!m){document.body.textContent="This preview link has no token.";return;}
+            var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";
+            var st=JSON.stringify(t?{slot:id,secure:%SECURE%,locale:l||null,static:true}:r?{slot:id,secure:%SECURE%,locale:l||null,compare:true}:{slot:id,secure:%SECURE%,locale:l||null});try{sessionStorage.setItem("aronia:preview",st);}catch(e){}
+            try{var w=window.name;if(!w||w.indexOf("aronia:preview=")===0)window.name="aronia:preview="+st;}catch(e){}
+            var f=document.createElement("form");f.method="post";f.action="/__aronia/preview";
+            var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}
+            [["token",m[1]],["admin",o],["slot",id],["path",q.get("path")||"/"],["locale",l]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});
+            document.body.appendChild(f);f.submit();})();
+            """.ReplaceLineEndings("").Replace("%SECURE%", secure ? "true" : "false", StringComparison.Ordinal);
+        var hash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(script)));
+        return (script, $"default-src 'none'; script-src 'sha256-{hash}'; form-action 'self'");
+    }
 
     /// <summary>The bootstrap page around the script.</summary>
     public static string BootstrapPage(string script) =>
         $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\"><title>Opening preview…</title></head><body><p>Opening preview…</p><script>{script}</script></body></html>";
 
+    private const string Hex = "0123456789ABCDEF";
+
     /// <summary>A path or URL as a header carries it: characters outside ASCII percent-encoded.</summary>
-    public static string Ascii(string location) =>
-        location.All(char.IsAscii) ? location : string.Concat(Encoding.UTF8.GetBytes(location).Select(b => b < 0x80 ? ((char)b).ToString() : $"%{b:X2}"));
+    public static string Ascii(string location)
+    {
+        if (location.All(char.IsAscii))
+        {
+            return location;
+        }
+        var builder = new StringBuilder(location.Length);
+        Span<byte> utf8 = stackalloc byte[4];
+        foreach (var rune in location.EnumerateRunes())
+        {
+            if (rune.Value <= 0x7F)
+            {
+                builder.Append((char)rune.Value);
+                continue;
+            }
+            var length = rune.EncodeToUtf8(utf8);
+            for (var i = 0; i < length; i++)
+            {
+                builder.Append('%').Append(Hex[utf8[i] >> 4]).Append(Hex[utf8[i] & 0xF]);
+            }
+        }
+        return builder.ToString();
+    }
 }
