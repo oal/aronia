@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
@@ -19,13 +20,7 @@ internal sealed class PlanImages
     private readonly CancellationToken _ct;
     private readonly FileBatch? _files;
 
-    private PlanExport.Export? _export;
-    private PlanValueMapper? _mapper;
-    private PlanRules? _rules;
-
-    private PlanRules Rules => _rules ??= new PlanRules(_export!.Schema);
-
-    private readonly Dictionary<string, List<JsonObject>> _values = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyList<JsonObject>> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<JsonObject, List<string>> _idsByNode = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, List<string>> _fileShas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonObject> _reads = new(StringComparer.OrdinalIgnoreCase);
@@ -36,7 +31,74 @@ internal sealed class PlanImages
     private readonly Dictionary<JsonObject, AssetForm> _forms = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<JsonObject, string?> _valueLocales = new(ReferenceEqualityComparer.Instance);
 
-    private Dictionary<string, List<Occurrence>>? _writers;
+    /// <summary>
+    /// The asset values the plan's steps name, with their locales and ids, and the file hashes. Values, IdsByNode and
+    /// ValueLocales are snapshots for the value mapper; FileShas is a live, add-only view because hashing a file can add
+    /// an entry to the plan's file hash cache after the mapper is created.
+    /// </summary>
+    internal sealed record References(
+        IReadOnlyDictionary<string, IReadOnlyList<JsonObject>> Values,
+        IReadOnlyDictionary<JsonObject, IReadOnlyList<string>> IdsByNode,
+        IReadOnlyDictionary<JsonObject, string?> ValueLocales,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> FileShas);
+
+    /// <summary>The export, value mapper and rules an image's reads and merge write through.</summary>
+    internal sealed record Context(PlanExport.Export Export, PlanValueMapper Mapper, PlanRules Rules);
+
+    /// <summary>
+    /// The writers of every target in one step order, built once from the steps and their asset forms. Its occurrence
+    /// lists are fixed, but each occurrence wraps its live step fields and asset node: a mutation that changes a step's
+    /// fields in place is visible through a held state, while replacing an asset node (as RewriteAssetUsesAsync does)
+    /// leaves the held target detached from the step. Rebuild after any step mutation or rewrite; a held state is not
+    /// valid past one.
+    /// </summary>
+    internal sealed class WriterState
+    {
+        private readonly Dictionary<string, Occurrence[]> _byTarget;
+
+        internal WriterState(Dictionary<string, List<Occurrence>> byTarget)
+        {
+            _byTarget = byTarget.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+        }
+
+        public IReadOnlyList<Occurrence> Of(string target) =>
+            _byTarget.TryGetValue(target, out var list) ? list : [];
+    }
+
+    /// <summary>A live, add-only view over the plan's file hashes: entries are cached once and never removed.</summary>
+    private sealed class FileShaView(Dictionary<string, List<string>> source) : IReadOnlyDictionary<string, IReadOnlyList<string>>
+    {
+        public IReadOnlyList<string> this[string key] => source[key];
+
+        public IEnumerable<string> Keys => source.Keys;
+
+        public IEnumerable<IReadOnlyList<string>> Values => source.Values;
+
+        public int Count => source.Count;
+
+        public bool ContainsKey(string key) => source.ContainsKey(key);
+
+        public bool TryGetValue(string key, out IReadOnlyList<string> value)
+        {
+            if (source.TryGetValue(key, out var found))
+            {
+                value = found;
+                return true;
+            }
+            value = [];
+            return false;
+        }
+
+        public IEnumerator<KeyValuePair<string, IReadOnlyList<string>>> GetEnumerator()
+        {
+            foreach (var (key, value) in source)
+            {
+                yield return new KeyValuePair<string, IReadOnlyList<string>>(key, value);
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     public PlanImages(Connection connection, string folder, string display, Guid ns, IReadOnlyDictionary<string, JsonObject> originals,
         Func<JsonNode?, string?> target, Func<JsonObject, string?> entryOf, CancellationToken ct, FileBatch? files = null)
@@ -52,31 +114,36 @@ internal sealed class PlanImages
         _files = files;
     }
 
-    public Dictionary<string, List<JsonObject>> Values => _values;
-
-    public Dictionary<JsonObject, List<string>> IdsByNode => _idsByNode;
-
-    public Dictionary<string, List<string>> FileShas => _fileShas;
-
-    public IReadOnlyDictionary<JsonObject, string?> ValueLocales => _valueLocales;
+    public IReadOnlyDictionary<string, IReadOnlyList<JsonObject>> Values => _values;
 
     public IReadOnlyDictionary<string, JsonObject> Reads => _reads;
 
     public IReadOnlyDictionary<string, JsonArray> Visibility => _visibility;
 
-    public void Attach(PlanExport.Export export, PlanValueMapper mapper)
+    public References SnapshotReferences()
     {
-        _export = export;
-        _mapper = mapper;
-        _rules = null;
+        var values = new Dictionary<string, IReadOnlyList<JsonObject>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (asset, uses) in _values)
+        {
+            values[asset] = [.. uses];
+        }
+        var ids = new Dictionary<JsonObject, IReadOnlyList<string>>(ReferenceEqualityComparer.Instance);
+        foreach (var (node, found) in _idsByNode)
+        {
+            ids[node] = [.. found];
+        }
+        var locales = new Dictionary<JsonObject, string?>(ReferenceEqualityComparer.Instance);
+        foreach (var (node, locale) in _valueLocales)
+        {
+            locales[node] = locale;
+        }
+        return new References(values, ids, locales, new FileShaView(_fileShas));
     }
 
     public void Forget(string asset)
     {
         _visibility.Remove(asset);
     }
-
-    public void InvalidateWriters() => _writers = null;
 
     internal sealed record AssetForm(List<string> Shas, List<string> Ids, string? FileReference, string? Name);
 
@@ -137,7 +204,7 @@ internal sealed class PlanImages
         return _blobNames[sha] = name;
     }
 
-    internal async Task<JsonNode?> WithBlobNameAsync(JsonNode? blob)
+    private async Task<JsonNode?> WithBlobNameAsync(JsonNode? blob)
     {
         return PlanWriters.BlobShaWithoutName(blob) is { } sha
             ? PlanWriters.WithBlobName(blob, await BlobNameAsync(sha.ToLowerInvariant()).ConfigureAwait(false))
@@ -190,9 +257,11 @@ internal sealed class PlanImages
         ids.Add(asset);
         if (!_values.TryGetValue(asset, out var values))
         {
-            _values[asset] = values = [];
+            var list = new List<JsonObject> { value };
+            _values[asset] = list;
+            return;
         }
-        values.Add(value);
+        ((List<JsonObject>)values).Add(value);
     }
 
     public async Task LoadReadsAsync(IEnumerable<string> held, PlanExport.Export export)
@@ -247,33 +316,27 @@ internal sealed class PlanImages
         }
     }
 
-    private async Task<JsonObject?> FieldsAtAsync(string asset, JsonObject read, ManifestType type, IReadOnlySet<string> computed, string readLocale, string locale)
+    private async Task<JsonObject?> FieldsAtAsync(string asset, JsonObject read, ManifestType type, IReadOnlySet<string> computed, string readLocale, string locale, Context context)
     {
         if (_fields.TryGetValue((asset, locale), out var known))
         {
             return known;
         }
-        var rules = Rules;
         JsonObject? fields = null;
         if (locale == readLocale)
         {
-            fields = PlanExport.Fields(read["fields"] as JsonObject, rules, type, computed, null, [], _export!.ReferenceNodes);
+            fields = PlanExport.Fields(read["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes);
         }
         else if (await LocaleReadAsync(asset, read, locale, readLocale).ConfigureAwait(false) is { } localeRead)
         {
-            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, rules, type, computed, null, [], _export!.ReferenceNodes);
+            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes);
         }
         return _fields[(asset, locale)] = fields;
     }
 
-    private string DefaultLocale => _export is null ? "en" : PlanRules.DefaultLocale(_export.Schema, null);
-
-    private async Task EnsureWritersAsync(IReadOnlyList<JsonObject> steps)
+    /// <summary>The writers of every target in the order <paramref name="steps"/> gives, built from the steps and their asset forms.</summary>
+    public async Task<WriterState> BuildWritersAsync(IReadOnlyList<JsonObject> steps)
     {
-        if (_writers is not null)
-        {
-            return;
-        }
         var writers = new Dictionary<string, List<Occurrence>>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in steps)
         {
@@ -302,7 +365,7 @@ internal sealed class PlanImages
                 AddWriter(writers, target, new Occurrence(writer, null, step));
             }
         }
-        _writers = writers;
+        return new WriterState(writers);
     }
 
     private static void AddWriter(Dictionary<string, List<Occurrence>> writers, string asset, Occurrence writer)
@@ -312,26 +375,6 @@ internal sealed class PlanImages
             writers[asset] = list = [];
         }
         list.Add(writer);
-    }
-
-    private List<Occurrence> OccurrencesOf(string asset) =>
-        _writers is not null && _writers.TryGetValue(asset, out var writers) ? writers : [];
-
-    private async Task<List<Occurrence>> OccurrencesAsync(string asset, IReadOnlyList<JsonObject> steps)
-    {
-        await EnsureWritersAsync(steps).ConfigureAwait(false);
-        return [.. OccurrencesOf(asset)];
-    }
-
-    /// <summary>
-    /// The writers of an entry's or image's values in the order <paramref name="steps"/> gives: its create and set
-    /// steps, and for an image its <c>$asset</c> values as its fields and blob. Callers invalidate the list when the
-    /// steps or their fields change.
-    /// </summary>
-    public async Task<List<Occurrence>> WritersAsync(string target, IReadOnlyList<JsonObject> steps)
-    {
-        await EnsureWritersAsync(steps).ConfigureAwait(false);
-        return [.. OccurrencesOf(target)];
     }
 
     /// <summary>The image ids an <c>$asset</c> value in a step's fields names.</summary>
@@ -363,23 +406,24 @@ internal sealed class PlanImages
         JsonObject? FieldsHere, JsonObject? RawFields, bool HasBlob, List<Occurrence> Occurrences,
         List<PlanRules.FieldValue> HostValues);
 
-    private async Task<ImageState?> LoadStateAsync(string asset, IReadOnlyList<JsonObject> steps)
+    private async Task<ImageState?> LoadStateAsync(string asset, WriterState writers, Context context)
     {
-        if (!_reads.TryGetValue(asset, out var read) || _export is null || _mapper is null)
+        if (!_reads.TryGetValue(asset, out var read))
         {
             return null;
         }
-        var type = Rules.Type((string?)read["type"]);
+        var rules = context.Rules;
+        var type = rules.Type((string?)read["type"]);
         if (type is null)
         {
             return null;
         }
-        var defaultLocale = DefaultLocale;
-        var types = new PlanWriters(Rules, type, defaultLocale);
+        var defaultLocale = PlanRules.DefaultLocale(context.Export.Schema, null);
+        var types = new PlanWriters(rules, type, defaultLocale);
         var readLocale = PlanRules.LocaleOf(Text(read["locale"]), defaultLocale);
-        var computed = Rules.ComputedKeys(type);
-        var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
-        var fieldsHere = await FieldsAtAsync(asset, read, type, computed, readLocale, readLocale).ConfigureAwait(false);
+        var computed = rules.ComputedKeys(type);
+        var occurrences = writers.Of(asset).ToList();
+        var fieldsHere = await FieldsAtAsync(asset, read, type, computed, readLocale, readLocale, context).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
         var hasBlob = rawFields?.ContainsKey("blob") == true;
         var hasVariants = type.Fields.Any(f => f.Localized);
@@ -405,7 +449,7 @@ internal sealed class PlanImages
         var stored = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         foreach (var locale in locales)
         {
-            stored[locale] = locale == readLocale ? fieldsHere : await FieldsAtAsync(asset, read, type, computed, readLocale, locale).ConfigureAwait(false);
+            stored[locale] = locale == readLocale ? fieldsHere : await FieldsAtAsync(asset, read, type, computed, readLocale, locale, context).ConfigureAwait(false);
         }
         var hostValues = new List<PlanRules.FieldValue>();
         foreach (var field in type.Fields.Where(f => !computed.Contains(f.Key) && f.Key != "blob"))
@@ -459,9 +503,9 @@ internal sealed class PlanImages
     /// Whether an image's host fields or blob cannot be written back into the plan's writers and it needs a step of its
     /// own. Reads only: compares values and makes no change and downloads nothing.
     /// </summary>
-    public async Task<bool> NeedsOwnStepAsync(string asset, IReadOnlyList<JsonObject> steps)
+    public async Task<bool> NeedsOwnStepAsync(string asset, WriterState writers, Context context)
     {
-        var state = await LoadStateAsync(asset, steps).ConfigureAwait(false);
+        var state = await LoadStateAsync(asset, writers, context).ConfigureAwait(false);
         if (state is null || state.Occurrences.Count == 0)
         {
             return false;
@@ -505,7 +549,7 @@ internal sealed class PlanImages
                     return true;
                 }
                 var compared = await WithBlobNameAsync(blobEntry.Value).ConfigureAwait(false);
-                if (!_mapper!.Same(blob, compared, true, blobField))
+                if (!context.Mapper.Same(blob, compared, true, blobField))
                 {
                     if (!await CanWriteBlobAsync(blob, blobEntry.Value).ConfigureAwait(false))
                     {
@@ -521,7 +565,7 @@ internal sealed class PlanImages
             {
                 continue;
             }
-            if (_mapper!.IsDefault(host.Value, host.Field, fromPlan: false))
+            if (context.Mapper.IsDefault(host.Value, host.Field, fromPlan: false))
             {
                 continue;
             }
@@ -550,20 +594,21 @@ internal sealed class PlanImages
 
     /// <summary>
     /// Writes the host's fields, blob and visibility back into the plan's writers, in the order <paramref name="steps"/>
-    /// gives (the final order): the last writer gets the site's value and the others stay.
+    /// gives. Returns whether the field merge changed the writers, so the caller rebuilds writer state for the next image;
+    /// visibility and blob writes keep the same writer occurrences and targets.
     /// </summary>
-    public async Task MergeAsync(string asset, IReadOnlyList<JsonObject> steps, bool publishedAt)
+    public async Task<bool> MergeAsync(string asset, IReadOnlyList<JsonObject> steps, WriterState writers, Context context, bool publishedAt)
     {
         _ = publishedAt;
-        var state = await LoadStateAsync(asset, steps).ConfigureAwait(false);
+        var state = await LoadStateAsync(asset, writers, context).ConfigureAwait(false);
         if (state is null)
         {
-            return;
+            return false;
         }
         await MergeVisibilityAsync(asset, steps).ConfigureAwait(false);
         if (state.Occurrences.Count == 0)
         {
-            return;
+            return false;
         }
         var rules = state.Types.Rules;
         var type = state.Type;
@@ -590,25 +635,22 @@ internal sealed class PlanImages
                 {
                     var planBlob = blobEntry.Value;
                     var compared = await WithBlobNameAsync(planBlob).ConfigureAwait(false);
-                    if (!_mapper!.Same(blob, compared, true, blobField))
+                    if (!context.Mapper.Same(blob, compared, true, blobField))
                     {
-                        blobWriter.Writer.Target[blobEntry.Key.RawKey] = await MergeBlobNodeAsync(asset, state.Read, blobField, blob, planBlob).ConfigureAwait(false);
+                        blobWriter.Writer.Target[blobEntry.Key.RawKey] = await MergeBlobNodeAsync(asset, state.Read, blobField, blob, planBlob, context).ConfigureAwait(false);
                     }
                 }
             }
         }
         PlanRules.Writer? Fallback(ManifestField field, string? fieldLocale, JsonNode? hostValue)
         {
-            if (_mapper!.IsDefault(hostValue, field, fromPlan: false))
+            if (context.Mapper.IsDefault(hostValue, field, fromPlan: false))
             {
                 return null;
             }
             return FallbackTarget(state, field, fieldLocale)?.Writer;
         }
-        if (state.Types.Merge(state.Occurrences.Select(o => o.Writer).ToList(), state.HostValues, _mapper!, asset, Fallback))
-        {
-            InvalidateWriters();
-        }
+        return state.Types.Merge(state.Occurrences.Select(o => o.Writer).ToList(), state.HostValues, context.Mapper, asset, Fallback);
     }
 
     /// <summary>
@@ -616,12 +658,12 @@ internal sealed class PlanImages
     /// object when it still can, a reused $asset file, else the downloaded file. Downloads only when the merge writes a
     /// new blob.
     /// </summary>
-    public async Task<JsonNode?> MergeBlobNodeAsync(string asset, JsonObject read, ManifestField blobField, JsonObject storedBlobInput, JsonNode? planBlob)
+    public async Task<JsonNode?> MergeBlobNodeAsync(string asset, JsonObject read, ManifestField blobField, JsonObject storedBlobInput, JsonNode? planBlob, Context context)
     {
         var blob = StoredBlob(storedBlobInput);
         var storedSha = Text(blob["sha256"]);
         var compared = await WithBlobNameAsync(planBlob).ConfigureAwait(false);
-        if (_mapper!.Same(blob, compared, true, blobField))
+        if (context.Mapper.Same(blob, compared, true, blobField))
         {
             return planBlob;
         }
@@ -657,7 +699,7 @@ internal sealed class PlanImages
         {
             if (string.Equals(storedSha, planSha, StringComparison.OrdinalIgnoreCase))
             {
-                return _mapper.MapField(blob, planBlob, true, blobField, $"{asset}.blob");
+                return context.Mapper.MapField(blob, planBlob, true, blobField, $"{asset}.blob");
             }
             return await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct, _files).ConfigureAwait(false);
         }
@@ -684,23 +726,24 @@ internal sealed class PlanImages
         return await PlanExport.ExportBlobAsync(_connection, read, _folder, _ct, _files).ConfigureAwait(false);
     }
 
-    public async Task<OwnImage> OwnEntryAsync(string asset, IReadOnlyList<JsonObject> steps, bool publishedAt)
+    public async Task<OwnImage> OwnEntryAsync(string asset, WriterState writers, Context context, bool publishedAt)
     {
-        var export = _export ?? throw new InvalidOperationException("No export.");
+        var export = context.Export;
+        var rules = context.Rules;
         var read = _reads[asset];
-        var type = Rules.Type((string?)read["type"]) ?? throw new InvalidOperationException($"No type for asset {asset}.");
+        var type = rules.Type((string?)read["type"]) ?? throw new InvalidOperationException($"No type for asset {asset}.");
         var defaultLocale = PlanRules.DefaultLocale(export.Schema, null);
         var readLocale = Text(read["locale"]) ?? defaultLocale;
-        var computed = Rules.ComputedKeys(type);
+        var computed = rules.ComputedKeys(type);
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var keep = await WithheldPlanFieldsAsync(asset, steps, type, readLocale, defaultLocale, computed).ConfigureAwait(false);
+        var keep = await WithheldPlanFieldsAsync(asset, writers, type, readLocale, defaultLocale, computed, context).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
-        var fields = PlanExport.Fields(rawFields, Rules, type, computed, null, references, export.ReferenceNodes);
+        var fields = PlanExport.Fields(rawFields, rules, type, computed, null, references, export.ReferenceNodes);
         var hasBlob = rawFields?.ContainsKey("blob") == true;
         var rawBlob = rawFields?["blob"] as JsonObject;
         if (!hasBlob)
         {
-            var keptBlob = await KeptBlobAsync(asset, steps, type, defaultLocale).ConfigureAwait(false);
+            var keptBlob = await KeptBlobAsync(asset, writers, type, defaultLocale, context).ConfigureAwait(false);
             fields["blob"] = keptBlob;
             keep.Add((readLocale, "blob", keptBlob));
             _connection.Output.Warnings.Add($"The host didn't give the field 'blob' of the asset {asset}, so the plan's value is kept in the image's own step.");
@@ -758,7 +801,7 @@ internal sealed class PlanImages
             {
                 ["set"] = (string?)read["id"],
                 ["locale"] = other,
-                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, Rules, type, computed, Rules.LocalizedKeys(type), references, export.ReferenceNodes),
+                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, rules, type, computed, rules.LocalizedKeys(type), references, export.ReferenceNodes),
             });
         }
         if (publishedAt && firstPublished.Count > 0)
@@ -782,11 +825,11 @@ internal sealed class PlanImages
         return result;
     }
 
-    private async Task<List<(string Locale, string Field, JsonNode? Value)>> WithheldPlanFieldsAsync(string asset, IReadOnlyList<JsonObject> steps, ManifestType type,
-        string readLocale, string defaultLocale, IReadOnlySet<string> computed)
+    private async Task<List<(string Locale, string Field, JsonNode? Value)>> WithheldPlanFieldsAsync(string asset, WriterState writers, ManifestType type,
+        string readLocale, string defaultLocale, IReadOnlySet<string> computed, Context context)
     {
-        var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
-        var rules = Rules;
+        var occurrences = writers.Of(asset).ToList();
+        var rules = context.Rules;
         var hasVariants = type.Fields.Any(f => f.Localized);
         var locales = new HashSet<string>(StringComparer.Ordinal) { readLocale };
         if (_reads[asset]["sys"]?["locales"] is JsonArray known)
@@ -803,7 +846,7 @@ internal sealed class PlanImages
         var stored = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         foreach (var locale in locales)
         {
-            stored[locale] = await FieldsAtAsync(asset, _reads[asset], type, computed, readLocale, locale).ConfigureAwait(false);
+            stored[locale] = await FieldsAtAsync(asset, _reads[asset], type, computed, readLocale, locale, context).ConfigureAwait(false);
         }
         var keep = new List<(string Locale, string Field, JsonNode? Value)>();
         foreach (var field in type.Fields.Where(f => !computed.Contains(f.Key) && f.Key != "blob"))
@@ -850,10 +893,10 @@ internal sealed class PlanImages
         return keep;
     }
 
-    private async Task<JsonNode?> KeptBlobAsync(string asset, IReadOnlyList<JsonObject> steps, ManifestType type, string defaultLocale)
+    private async Task<JsonNode?> KeptBlobAsync(string asset, WriterState writers, ManifestType type, string defaultLocale, Context context)
     {
-        var rules = Rules;
-        var occurrences = await OccurrencesAsync(asset, steps).ConfigureAwait(false);
+        var rules = context.Rules;
+        var occurrences = writers.Of(asset).ToList();
         for (var i = occurrences.Count - 1; i >= 0; i--)
         {
             var occurrence = occurrences[i];
@@ -904,7 +947,8 @@ internal sealed class PlanImages
         }
     }
 
-    public async Task RewriteAssetUsesAsync(IEnumerable<JsonObject> steps, string asset, string key)
+    /// <summary>Rewrites <c>$asset</c> values naming <paramref name="asset"/> to <c>{ $key }</c>; true when any node was replaced, which makes a held WriterState stale.</summary>
+    public async Task<bool> RewriteAssetUsesAsync(IEnumerable<JsonObject> steps, string asset, string key)
     {
         var changed = false;
         foreach (var step in steps)
@@ -949,10 +993,7 @@ internal sealed class PlanImages
                 }
             }
         }
-        if (changed)
-        {
-            InvalidateWriters();
-        }
+        return changed;
     }
 
     public sealed record OwnImage(PlanExport.Exported Entry, IReadOnlyList<(string Locale, string Field, JsonNode? Value)> Keep);
