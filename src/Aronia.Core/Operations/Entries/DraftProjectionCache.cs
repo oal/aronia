@@ -9,15 +9,16 @@ namespace Aronia.Operations.Entries;
 /// them reads what the transaction wrote. A publish's reprojection and <c>entries.setVisibility</c> project many entries in one
 /// transaction; reads for each one made the work grow with their number.
 /// </summary>
-internal sealed class DraftProjectionCache
+internal sealed class DraftProjectionCache : IDraftProjectionAccess
 {
-    private readonly OperationContext _ctx;
     private readonly Dictionary<Guid, EntryRow> _entries = [];
     private readonly HashSet<Guid> _entryKnown = [];
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _publishedRoutes = [];
     private readonly HashSet<Guid> _publishedRoutesKnown = [];
     private readonly Dictionary<Guid, Dictionary<Guid, List<DraftRouteRow>>> _draftRoutes = [];
     private readonly Dictionary<Guid, HashSet<Guid>> _draftRouteKnown = [];
+    private readonly Dictionary<Guid, List<DraftRouteRow>> _allDraftRoutes = [];
+    private readonly HashSet<Guid> _allDraftRoutesKnown = [];
     private readonly Dictionary<Guid, Dictionary<Guid, List<DraftRouteRow>>> _derived = [];
     private readonly Dictionary<Guid, HashSet<Guid>> _derivedKnown = [];
     private readonly Dictionary<(Guid Layer, Guid Parent), HashSet<Guid>> _children = [];
@@ -29,13 +30,41 @@ internal sealed class DraftProjectionCache
     private readonly HashSet<string> _mountKeys = [];
     private readonly Dictionary<(Guid? Layer, Guid Entry), LoadedEntry> _loaded = [];
 
-    public DraftProjectionCache(OperationContext ctx) => _ctx = ctx;
+    public DraftProjectionCache(HashSet<Guid>? lockedLayers = null) => LockedLayers = lockedLayers ?? [];
 
     /// <summary>The layers whose draft-routes lock the batch already holds (its projections take none of their own).</summary>
-    public HashSet<Guid> LockedLayers { get; } = [];
+    public HashSet<Guid> LockedLayers { get; }
+
+    /// <summary>
+    /// Opens a batch's cache when it projects more than one entry, reading what the projections share up front and
+    /// deferring its writes; false when the batch of one keeps the direct reads and touches neither.
+    /// </summary>
+    public static async ValueTask<bool> BeginBatchAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids,
+        IReadOnlyDictionary<Guid, EntryInputs> inputs, IReadOnlyCollection<Guid> parentIds, IReadOnlyCollection<Guid> layers,
+        HashSet<Guid> decided, CancellationToken ct)
+    {
+        var previousDecided = ctx.DraftRouteLocksDecided;
+        ctx.DraftRouteLocksDecided = decided;
+        var restore = ctx.DraftProjection;
+        var cache = new DraftProjectionCache(decided);
+        ctx.DraftProjection = cache;
+        ctx.Content.DeferWrites();
+        try
+        {
+            await cache.InitializeAsync(ctx, ids, inputs, parentIds, layers, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch
+        {
+            ctx.DraftProjection = restore;
+            ctx.DraftRouteLocksDecided = previousDecided;
+            ctx.Content.DeferWrites(false);
+            throw;
+        }
+    }
 
     /// <summary>Reads the routes, derived routes, drafted children and mounts for <paramref name="ids"/> and their parents in one statement each.</summary>
-    public async ValueTask InitializeAsync(IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<Guid, EntryInputs> inputs,
+    public async ValueTask InitializeAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<Guid, EntryInputs> inputs,
         IReadOnlyCollection<Guid> parentIds, IReadOnlyCollection<Guid> layers, CancellationToken ct)
     {
         foreach (var input in inputs.Values)
@@ -46,7 +75,7 @@ internal sealed class DraftProjectionCache
         var missingEntries = parentIds.Where(id => !_entryKnown.Contains(id)).Distinct().ToList();
         if (missingEntries.Count > 0)
         {
-            var parents = await _ctx.Content.GetEntryInputsAsync(missingEntries, ct).ConfigureAwait(false);
+            var parents = await ctx.Content.GetEntryInputsAsync(missingEntries, ct).ConfigureAwait(false);
             foreach (var input in parents.Values)
             {
                 _entries[input.Entry.Id] = input.Entry;
@@ -58,20 +87,29 @@ internal sealed class DraftProjectionCache
         {
             return;
         }
-        var published = await _ctx.Content.GetEntryRoutesAsync(known, ct).ConfigureAwait(false);
+        var published = await ctx.Content.GetEntryRoutesAsync(known, ct).ConfigureAwait(false);
         foreach (var id in known)
         {
             _publishedRoutes[id] = [.. published[id]];
             _publishedRoutesKnown.Add(id);
         }
-        var draftRoutes = await _ctx.Content.GetEntryDraftRoutesAsync(null, known, ct).ConfigureAwait(false);
+        var draftRoutes = await ctx.Content.GetEntryDraftRoutesAsync(null, known, ct).ConfigureAwait(false);
         foreach (var layer in layers)
         {
             _draftRouteKnown[layer] = [.. known];
             _draftRoutes[layer] = [];
         }
+        foreach (var id in known)
+        {
+            _allDraftRoutesKnown.Add(id);
+            _allDraftRoutes[id] = [];
+        }
         foreach (var row in draftRoutes)
         {
+            if (_allDraftRoutes.TryGetValue(row.EntryId, out var all))
+            {
+                all.Add(row);
+            }
             if (_draftRoutes.TryGetValue(row.LayerId, out var byEntry))
             {
                 List<DraftRouteRow> list = byEntry.TryGetValue(row.EntryId, out var existing) ? existing : byEntry[row.EntryId] = [];
@@ -80,7 +118,7 @@ internal sealed class DraftProjectionCache
         }
         if (layers.Count > 0)
         {
-            var derived = await _ctx.Content.GetDerivedDraftRoutesAsync(layers.ToList(), known, ct).ConfigureAwait(false);
+            var derived = await ctx.Content.GetDerivedDraftRoutesAsync(layers.ToList(), known, ct).ConfigureAwait(false);
             foreach (var layer in layers)
             {
                 _derivedKnown[layer] = [.. known];
@@ -94,7 +132,7 @@ internal sealed class DraftProjectionCache
                     list.Add(row);
                 }
             }
-            var children = await _ctx.Content.GetDraftedChildrenAsync(layers.ToList(), known, ct).ConfigureAwait(false);
+            var children = await ctx.Content.GetDraftedChildrenAsync(layers.ToList(), known, ct).ConfigureAwait(false);
             foreach (var layer in layers)
             {
                 foreach (var parent in known)
@@ -108,10 +146,10 @@ internal sealed class DraftProjectionCache
                 AddChild(layer, parent, entry);
             }
         }
-        var keys = _ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).ToHashSet(StringComparer.Ordinal);
+        var keys = ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).ToHashSet(StringComparer.Ordinal);
         if (keys.Count > 0)
         {
-            var mounts = await _ctx.Content.GetLayerMountsAsync([.. keys], ct).ConfigureAwait(false);
+            var mounts = await ctx.Content.GetLayerMountsAsync([.. keys], ct).ConfigureAwait(false);
             foreach (var mount in mounts)
             {
                 _mounts[(mount.LayerId, mount.SiteId, mount.Locale, mount.AnchorKey!)] = mount;
@@ -120,7 +158,7 @@ internal sealed class DraftProjectionCache
         }
     }
 
-    public async ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct)
+    public async ValueTask<EntryRow?> GetEntryAsync(OperationContext ctx, Guid id, CancellationToken ct)
     {
         if (_entries.TryGetValue(id, out var row))
         {
@@ -130,7 +168,7 @@ internal sealed class DraftProjectionCache
         {
             return null;
         }
-        var entry = await _ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
         _entryKnown.Add(id);
         if (entry is not null)
         {
@@ -139,29 +177,36 @@ internal sealed class DraftProjectionCache
         return entry;
     }
 
-    public async ValueTask<IReadOnlyList<RouteRow>> GetPublishedRoutesAsync(Guid id, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<RouteRow>> GetPublishedRoutesAsync(OperationContext ctx, Guid id, CancellationToken ct)
     {
         if (!_publishedRoutesKnown.Contains(id))
         {
-            await LoadPublishedRoutesAsync([id], ct).ConfigureAwait(false);
+            await LoadPublishedRoutesAsync(ctx, [id], ct).ConfigureAwait(false);
         }
         return _publishedRoutes.GetValueOrDefault(id) ?? [];
     }
 
-    public async ValueTask<RouteRow?> GetCanonicalPublishedAsync(string siteId, string locale, Guid id, CancellationToken ct)
+    public async ValueTask<ILookup<Guid, RouteRow>> GetPublishedRoutesAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var routes = await GetPublishedRoutesAsync(id, ct).ConfigureAwait(false);
+        await LoadPublishedRoutesAsync(ctx, ids, ct).ConfigureAwait(false);
+        return ids.Distinct().SelectMany(id => (_publishedRoutes.GetValueOrDefault(id) ?? []).Select(row => (Id: id, Row: row)))
+            .ToLookup(p => p.Id, p => p.Row);
+    }
+
+    public async ValueTask<RouteRow?> GetCanonicalRouteAsync(OperationContext ctx, string siteId, string locale, Guid id, CancellationToken ct)
+    {
+        var routes = await GetPublishedRoutesAsync(ctx, id, ct).ConfigureAwait(false);
         return routes.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale);
     }
 
-    private async ValueTask LoadPublishedRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    private async ValueTask LoadPublishedRoutesAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var missing = ids.Where(id => !_publishedRoutesKnown.Contains(id)).Distinct().ToList();
         if (missing.Count == 0)
         {
             return;
         }
-        var routes = await _ctx.Content.GetEntryRoutesAsync(missing, ct).ConfigureAwait(false);
+        var routes = await ctx.Content.GetEntryRoutesAsync(missing, ct).ConfigureAwait(false);
         foreach (var id in missing)
         {
             _publishedRoutes[id] = [.. routes[id]];
@@ -169,9 +214,9 @@ internal sealed class DraftProjectionCache
         }
     }
 
-    public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
+    public async ValueTask<string?> GetDraftRouteAsync(OperationContext ctx, Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
     {
-        await EnsureDraftRoutesAsync(layerId, [entryId], ct).ConfigureAwait(false);
+        await EnsureDraftRoutesAsync(ctx, layerId, [entryId], ct).ConfigureAwait(false);
         if (!_draftRoutes.TryGetValue(layerId, out var byEntry) || !byEntry.TryGetValue(entryId, out var routes))
         {
             return null;
@@ -183,32 +228,63 @@ internal sealed class DraftProjectionCache
             .FirstOrDefault();
     }
 
-    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(OperationContext ctx, Guid? layerId,
+        IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         if (entryIds.Count == 0)
         {
             return [];
         }
-        await EnsureDraftRoutesAsync(layerId, entryIds, ct).ConfigureAwait(false);
-        var byEntry = _draftRoutes.GetValueOrDefault(layerId);
-        if (byEntry is null)
-        {
-            return [];
-        }
-        var seen = new HashSet<Guid>();
         var rows = new List<DraftRouteRow>();
-        foreach (var id in entryIds)
+        if (layerId is { } layer)
         {
-            if (seen.Add(id) && byEntry.TryGetValue(id, out var list))
+            await EnsureDraftRoutesAsync(ctx, layer, entryIds, ct).ConfigureAwait(false);
+            var byEntry = _draftRoutes.GetValueOrDefault(layer);
+            if (byEntry is null)
             {
-                rows.AddRange(list);
+                return [];
+            }
+            var seen = new HashSet<Guid>();
+            foreach (var id in entryIds)
+            {
+                if (seen.Add(id) && byEntry.TryGetValue(id, out var list))
+                {
+                    rows.AddRange(list);
+                }
+            }
+        }
+        else
+        {
+            var missing = entryIds.Distinct().Where(id => !_allDraftRoutesKnown.Contains(id)).ToList();
+            if (missing.Count > 0)
+            {
+                var loaded = await ctx.Content.GetEntryDraftRoutesAsync(null, missing, ct).ConfigureAwait(false);
+                foreach (var id in missing)
+                {
+                    _allDraftRoutesKnown.Add(id);
+                    _allDraftRoutes[id] = [];
+                }
+                foreach (var row in loaded)
+                {
+                    if (_allDraftRoutes.TryGetValue(row.EntryId, out var list))
+                    {
+                        list.Add(row);
+                    }
+                }
+            }
+            foreach (var id in entryIds.Distinct())
+            {
+                if (_allDraftRoutes.TryGetValue(id, out var list))
+                {
+                    rows.AddRange(list);
+                }
             }
         }
         rows.Sort((a, b) => (a.LayerId, a.EntryId, a.SiteId, a.Locale).CompareTo((b.LayerId, b.EntryId, b.SiteId, b.Locale)));
         return rows;
     }
 
-    private async ValueTask EnsureDraftRoutesAsync(Guid layerId, IEnumerable<Guid> entryIds, CancellationToken ct)
+    private async ValueTask EnsureDraftRoutesAsync(OperationContext ctx, Guid layerId, IEnumerable<Guid> entryIds, CancellationToken ct)
     {
         var known = _draftRouteKnown.TryGetValue(layerId, out var set) ? set : _draftRouteKnown[layerId] = [];
         var missing = entryIds.Where(id => !known.Contains(id)).Distinct().ToList();
@@ -216,7 +292,7 @@ internal sealed class DraftProjectionCache
         {
             return;
         }
-        var rows = await _ctx.Content.GetEntryDraftRoutesAsync(layerId, missing, ct).ConfigureAwait(false);
+        var rows = await ctx.Content.GetEntryDraftRoutesAsync(layerId, missing, ct).ConfigureAwait(false);
         var byEntry = _draftRoutes.TryGetValue(layerId, out var map) ? map : _draftRoutes[layerId] = [];
         foreach (var id in missing)
         {
@@ -228,10 +304,22 @@ internal sealed class DraftProjectionCache
             List<DraftRouteRow> list = byEntry.TryGetValue(row.EntryId, out var existing) ? existing : byEntry[row.EntryId] = [];
             list.Add(row);
         }
+        foreach (var id in missing)
+        {
+            if (_allDraftRoutesKnown.Contains(id))
+            {
+                var all = _allDraftRoutes.TryGetValue(id, out var existing) ? existing : _allDraftRoutes[id] = [];
+                all.RemoveAll(row => row.LayerId == layerId);
+                if (byEntry.TryGetValue(id, out var layerRows))
+                {
+                    all.AddRange(layerRows);
+                }
+            }
+        }
     }
 
-    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom,
-        CancellationToken ct)
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(OperationContext ctx, IReadOnlyCollection<Guid> layerIds,
+        IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct)
     {
         if (layerIds.Count == 0 || derivedFrom.Count == 0)
         {
@@ -241,7 +329,7 @@ internal sealed class DraftProjectionCache
         if (missingLayers.Count > 0)
         {
             var missingFrom = derivedFrom.Where(from => missingLayers.Any(layer => !_derivedKnown.TryGetValue(layer, out var known) || !known.Contains(from))).Distinct().ToList();
-            var rows = await _ctx.Content.GetDerivedDraftRoutesAsync(missingLayers, missingFrom, ct).ConfigureAwait(false);
+            var rows = await ctx.Content.GetDerivedDraftRoutesAsync(missingLayers, missingFrom, ct).ConfigureAwait(false);
             foreach (var layer in missingLayers)
             {
                 var known = _derivedKnown.TryGetValue(layer, out var set) ? set : _derivedKnown[layer] = [];
@@ -288,8 +376,8 @@ internal sealed class DraftProjectionCache
         return result;
     }
 
-    public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds,
-        IReadOnlyCollection<Guid> parentIds, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(OperationContext ctx,
+        IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken ct)
     {
         if (layerIds.Count == 0 || parentIds.Count == 0)
         {
@@ -302,7 +390,7 @@ internal sealed class DraftProjectionCache
             {
                 continue;
             }
-            var rows = await _ctx.Content.GetDraftedChildrenAsync([layer], missing, ct).ConfigureAwait(false);
+            var rows = await ctx.Content.GetDraftedChildrenAsync([layer], missing, ct).ConfigureAwait(false);
             foreach (var parent in missing)
             {
                 _childrenKnown.Add((layer, parent));
@@ -328,34 +416,34 @@ internal sealed class DraftProjectionCache
         return result;
     }
 
-    public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsAsync(string siteId, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsAsync(OperationContext ctx, string siteId, CancellationToken ct)
     {
         if (_anchors.TryGetValue(siteId, out var anchors))
         {
             return anchors;
         }
-        anchors = await _ctx.Content.GetAnchorsAsync(siteId, ct).ConfigureAwait(false);
+        anchors = await ctx.Content.GetAnchorsAsync(siteId, ct).ConfigureAwait(false);
         _anchors[siteId] = anchors;
         return anchors;
     }
 
-    public async ValueTask<Guid?> FindSingletonAsync(string type, string? siteId, string key, CancellationToken ct)
+    public async ValueTask<Guid?> FindSingletonAsync(OperationContext ctx, string type, string? siteId, string key, CancellationToken ct)
     {
         var cacheKey = (type, siteId, key);
         if (_singletons.TryGetValue(cacheKey, out var id))
         {
             return id;
         }
-        id = await _ctx.Content.FindSingletonAsync(type, siteId, key, ct).ConfigureAwait(false);
+        id = await ctx.Content.FindSingletonAsync(type, siteId, key, ct).ConfigureAwait(false);
         _singletons[cacheKey] = id;
         return id;
     }
 
-    public async ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct)
+    public async ValueTask<DraftRouteRow?> GetLayerMountAsync(OperationContext ctx, Guid layerId, string siteId, string locale, string key, CancellationToken ct)
     {
         if (!_mountKeys.Contains(key))
         {
-            var mounts = await _ctx.Content.GetLayerMountsAsync([key], ct).ConfigureAwait(false);
+            var mounts = await ctx.Content.GetLayerMountsAsync([key], ct).ConfigureAwait(false);
             foreach (var mount in mounts)
             {
                 _mounts[(mount.LayerId, mount.SiteId, mount.Locale, mount.AnchorKey!)] = mount;
@@ -365,19 +453,122 @@ internal sealed class DraftProjectionCache
         return _mounts.GetValueOrDefault((layerId, siteId, locale, key));
     }
 
-    public async ValueTask<LoadedEntry> LoadEntryAsync(Guid id, Guid? layer, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(OperationContext ctx, IReadOnlyCollection<string> keys, CancellationToken ct)
+    {
+        if (keys.Count == 0)
+        {
+            return [];
+        }
+        var missing = keys.Where(key => !_mountKeys.Contains(key)).Distinct().ToList();
+        if (missing.Count > 0)
+        {
+            var mounts = await ctx.Content.GetLayerMountsAsync(missing, ct).ConfigureAwait(false);
+            foreach (var mount in mounts)
+            {
+                _mounts[(mount.LayerId, mount.SiteId, mount.Locale, mount.AnchorKey!)] = mount;
+            }
+            _mountKeys.UnionWith(missing);
+        }
+        var wanted = keys.ToHashSet(StringComparer.Ordinal);
+        return [.. _mounts.Values.Where(m => wanted.Contains(m.AnchorKey!))
+            .OrderBy(m => m.LayerId).ThenBy(m => m.SiteId, StringComparer.Ordinal).ThenBy(m => m.Locale, StringComparer.Ordinal)
+            .ThenBy(m => m.AnchorKey, StringComparer.Ordinal)];
+    }
+
+    public async ValueTask<LoadedEntry> LoadEntryAsync(OperationContext ctx, Guid id, Guid? layer, CancellationToken ct)
     {
         if (_loaded.TryGetValue((layer, id), out var loaded))
         {
             return loaded;
         }
-        loaded = await EntryLoader.LoadAsync(_ctx, new EntryRef(id), lockEntry: false, ct, layer: layer).ConfigureAwait(false);
+        loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, layer: layer).ConfigureAwait(false);
         _loaded[(layer, id)] = loaded;
         return loaded;
     }
 
+    public async ValueTask ReplaceDraftDocumentsAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, IReadOnlyList<DraftDocumentRow> documents,
+        IReadOnlyList<DraftRouteRow> routes, long sourceRevision, CancellationToken ct)
+    {
+        await ctx.Content.ReplaceDraftDocumentsAsync(layerId, loaded.Entry.Id, documents, routes, loaded.Layer, sourceRevision, ct).ConfigureAwait(false);
+        ReplacedDraftDocuments(layerId, loaded, documents);
+    }
+
+    public async ValueTask DeleteDraftDocumentsAsync(OperationContext ctx, Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken ct)
+    {
+        await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
+        DeletedDraftDocuments(entryId, keep);
+    }
+
+    public async ValueTask SaveDerivedDraftRoutesAsync(OperationContext ctx, IReadOnlyList<DraftRouteRow> removed, IReadOnlyList<DraftRouteRow> written,
+        CancellationToken ct)
+    {
+        await ctx.Content.SaveDerivedDraftRoutesAsync(removed, written, ct).ConfigureAwait(false);
+        SavedDerivedDraftRoutes(removed, written);
+    }
+
+    public async ValueTask SetLayerMountAsync(OperationContext ctx, Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        await ctx.Content.SetLayerMountAsync(layerId, siteId, locale, key, pageId, path, now, ct).ConfigureAwait(false);
+        if (pageId is { } page && path is not null)
+        {
+            _mounts[(layerId, siteId, locale, key)] = new DraftRouteRow(layerId, siteId, locale, path, page, RouteRow.Mount, now) { AnchorKey = key };
+        }
+        else
+        {
+            _mounts.Remove((layerId, siteId, locale, key));
+        }
+    }
+
+    public bool NeedsDraftRoutesLock(OperationContext ctx, Guid layerId) =>
+        !LockedLayers.Contains(layerId) && ctx.DraftRouteLocksDecided?.Contains(layerId) != true;
+
+    public async ValueTask TakeDraftRoutesLockAsync(OperationContext ctx, Guid layerId, bool exclusive, CancellationToken ct)
+    {
+        if (await ctx.Content.LockDraftRoutesLayersAsync(exclusive ? [layerId] : [], exclusive ? [] : [layerId], ct).ConfigureAwait(false))
+        {
+            // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
+            Reset();
+        }
+        ctx.DraftRouteLocksDecided?.Add(layerId);
+        LockedLayers.Add(layerId);
+    }
+
+    public ValueTask<bool> OpenBatchAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<Guid, EntryInputs> inputs,
+        IReadOnlyCollection<Guid> parentIds, IReadOnlyCollection<Guid> layers, HashSet<Guid> decided, CancellationToken ct)
+    {
+        if (ids.Count <= 1)
+        {
+            ctx.DraftRouteLocksDecided = decided;
+            return ValueTask.FromResult(false);
+        }
+        return BeginBatchAsync(ctx, ids, inputs, parentIds, layers, decided, ct);
+    }
+
+    private void Reset()
+    {
+        _entries.Clear();
+        _entryKnown.Clear();
+        _publishedRoutes.Clear();
+        _publishedRoutesKnown.Clear();
+        _draftRoutes.Clear();
+        _draftRouteKnown.Clear();
+        _allDraftRoutes.Clear();
+        _allDraftRoutesKnown.Clear();
+        _derived.Clear();
+        _derivedKnown.Clear();
+        _children.Clear();
+        _childrenKnown.Clear();
+        _childParents.Clear();
+        _anchors.Clear();
+        _singletons.Clear();
+        _mounts.Clear();
+        _mountKeys.Clear();
+        _loaded.Clear();
+    }
+
     /// <summary>The storage wrote the entry's projected documents and routes (or would have, were its drafts still the newest).</summary>
-    public void ReplacedDraftDocuments(Guid layerId, LoadedEntry loaded, IReadOnlyList<DraftDocumentRow> documents)
+    private void ReplacedDraftDocuments(Guid layerId, LoadedEntry loaded, IReadOnlyList<DraftDocumentRow> documents)
     {
         var entry = loaded.Entry.Id;
         InvalidateDraftRoutes(layerId, entry);
@@ -385,7 +576,7 @@ internal sealed class DraftProjectionCache
         UpdateChildren(layerId, entry, loaded.Type.IsTreePage, loaded.CurrentParent, documents.Any(d => !d.Tombstone));
     }
 
-    public void DeletedDraftDocuments(Guid entryId, IReadOnlyCollection<Guid> keep)
+    private void DeletedDraftDocuments(Guid entryId, IReadOnlyCollection<Guid> keep)
     {
         // The SQL removes only the entry's own draft routes; its derived routes stay, and DeriveForAsync reads them after the cache is gone.
         foreach (var layer in _draftRouteKnown.Keys)
@@ -396,10 +587,17 @@ internal sealed class DraftProjectionCache
                 UpdateChildren(layer, entryId, isTreePage: false, parent: null, hasDocuments: false);
             }
         }
+        _allDraftRoutesKnown.Remove(entryId);
+        _allDraftRoutes.Remove(entryId);
     }
 
-    public void SavedDerivedDraftRoutes(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written)
+    private void SavedDerivedDraftRoutes(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written)
     {
+        foreach (var entry in removed.Concat(written).Select(r => r.EntryId).Distinct())
+        {
+            _allDraftRoutesKnown.Remove(entry);
+            _allDraftRoutes.Remove(entry);
+        }
         foreach (var group in removed.Concat(written).GroupBy(r => (r.LayerId, r.SiteId, r.Locale), r => r.EntryId))
         {
             var (layer, site, locale) = group.Key;
@@ -448,18 +646,6 @@ internal sealed class DraftProjectionCache
         }
     }
 
-    public void SetLayerMount(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now)
-    {
-        if (pageId is { } page && path is not null)
-        {
-            _mounts[(layerId, siteId, locale, key)] = new DraftRouteRow(layerId, siteId, locale, path, page, RouteRow.Mount, now) { AnchorKey = key };
-        }
-        else
-        {
-            _mounts.Remove((layerId, siteId, locale, key));
-        }
-    }
-
     private void InvalidateDraftRoutes(Guid layerId, Guid entryId)
     {
         if (_draftRouteKnown.TryGetValue(layerId, out var known))
@@ -470,6 +656,8 @@ internal sealed class DraftProjectionCache
         {
             byEntry.Remove(entryId);
         }
+        _allDraftRoutesKnown.Remove(entryId);
+        _allDraftRoutes.Remove(entryId);
     }
 
     private void ForgetDerivedEntry(Guid layerId, Guid entryId)
