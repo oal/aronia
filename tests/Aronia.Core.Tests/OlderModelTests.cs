@@ -86,6 +86,16 @@ public sealed class OlderModelTests
     }
 
     [Fact]
+    public void A_newer_key_resolves_through_FindByAlias_and_is_not_unknown()
+    {
+        var article = Read(Older(Field("cover", Text), Field("image", Text)),
+            Model("sha256:newer", [Field("lead", Text, "cover"), Field("image", Text)], Card(Field("strap", Text)), RenamedMembers));
+
+        Assert.Same(article.FindField("cover"), article.FindByAlias("lead"));
+        Assert.False(article.IsUnknownKey("lead"));
+    }
+
+    [Fact]
     public void A_components_field_reads_from_the_key_it_was_renamed_to()
     {
         var older = Older(Field("card", "\"kind\": \"component\", \"components\": [\"card\"]"));

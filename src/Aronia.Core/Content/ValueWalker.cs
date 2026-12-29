@@ -164,8 +164,22 @@ public static class ValueWalker
     }
 
     /// <summary>Every reference in the tree: reference and asset fields, internal links, rich-text links and shared components.</summary>
-    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
-        Fields(schema, set, values, pointer).SelectMany(FieldReferences).Concat(Fields(schema, set, values, pointer).SelectMany(SharedComponents));
+    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    {
+        var shared = new List<ReferenceOccurrence>();
+        foreach (var site in Fields(schema, set, values, pointer))
+        {
+            foreach (var occurrence in FieldReferences(site))
+            {
+                yield return occurrence;
+            }
+            shared.AddRange(SharedComponents(site));
+        }
+        foreach (var occurrence in shared)
+        {
+            yield return occurrence;
+        }
+    }
 
     /// <summary>The references a field holds itself, as <see cref="References(ContentSchema, IFieldSet, JsonObject, string)"/> finds them: not those in the fields inside it.</summary>
     public static IEnumerable<ReferenceOccurrence> References(FieldSite site) => FieldReferences(site).Concat(SharedComponents(site));
