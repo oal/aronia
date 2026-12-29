@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Headers;
-using System.Text;
 using Microsoft.Extensions.Primitives;
 using Aronia.Schema;
 
@@ -21,39 +20,9 @@ internal readonly record struct PageKey(string Site, string Path, string Variant
     /// <summary>The query without what campaigns add to links, which no page goes by. The same names as <c>packages/client/src/cache.ts</c>.</summary>
     public static PageKey Of(string site, Uri url)
     {
-        var query = url.Query;
-        var variant = new StringBuilder($"{url.Scheme}://{url.IdnHost}:{url.Port}?");
-        var queried = false;
-        var tracked = false;
-        for (var i = 0; i < query.Length;)
-        {
-            while (i < query.Length && query[i] is '?' or '&')
-            {
-                i++;
-            }
-            if (i == query.Length)
-            {
-                break;
-            }
-            var start = i;
-            while (i < query.Length && query[i] is not ('?' or '&'))
-            {
-                i++;
-            }
-            var parameter = query.AsSpan(start, i - start);
-            if (IsTracking(parameter))
-            {
-                tracked = true;
-                continue;
-            }
-            if (queried)
-            {
-                variant.Append('&');
-            }
-            variant.Append(parameter);
-            queried = true;
-        }
-        return new PageKey(site, url.AbsolutePath, variant.ToString()) { Queried = queried, Tracked = tracked };
+        var parameters = url.Query.Split(['?', '&'], StringSplitOptions.RemoveEmptyEntries);
+        var kept = Array.FindAll(parameters, p => !IsTracking(p));
+        return new PageKey(site, url.AbsolutePath, $"{url.Scheme}://{url.IdnHost}:{url.Port}?{string.Join('&', kept)}") { Queried = kept.Length > 0, Tracked = kept.Length < parameters.Length };
     }
 
     /// <summary>Whether the key has a query: such a page is the first of its path to go.</summary>
@@ -66,10 +35,9 @@ internal readonly record struct PageKey(string Site, string Path, string Variant
 
     public override int GetHashCode() => HashCode.Combine(Site, Path, Variant);
 
-    private static bool IsTracking(ReadOnlySpan<char> parameter)
+    private static bool IsTracking(string parameter)
     {
-        var equals = parameter.IndexOf('=');
-        var name = equals < 0 ? parameter : parameter[..equals];
+        var name = parameter.Split('=')[0];
         return name.StartsWith("utm_", StringComparison.OrdinalIgnoreCase)
             || name.Equals("gclid", StringComparison.OrdinalIgnoreCase) || name.Equals("fbclid", StringComparison.OrdinalIgnoreCase)
             || name.Equals("msclkid", StringComparison.OrdinalIgnoreCase) || name.Equals("mc_cid", StringComparison.OrdinalIgnoreCase)
@@ -496,45 +464,14 @@ internal sealed class PageCache
     /// Whether a page's key covers what it varies by, but for <paramref name="allowed"/>. The encoding is a compressing middleware's, which works on
     /// kept pages too, and so does one that answers other origins: <c>Origin</c> is fine where it was there before the page.
     /// </summary>
-    public static bool CoversVary(string vary, string allowed = "")
-    {
-        var rest = vary.AsSpan();
-        while (true)
-        {
-            var comma = rest.IndexOf(',');
-            var name = (comma < 0 ? rest : rest[..comma]).Trim();
-            if (!name.IsEmpty && !name.Equals("accept-encoding", StringComparison.OrdinalIgnoreCase) && !name.Equals("host", StringComparison.OrdinalIgnoreCase) && !HasName(allowed, name))
-            {
-                return false;
-            }
-            if (comma < 0)
-            {
-                return true;
-            }
-            rest = rest[(comma + 1)..];
-        }
-    }
+    public static bool CoversVary(string vary, string allowed = "") =>
+        Names(vary).All(n => n.Equals("accept-encoding", StringComparison.OrdinalIgnoreCase) || n.Equals("host", StringComparison.OrdinalIgnoreCase)
+            || Names(allowed).Contains(n, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Whether what varies an answer before its page is rendered is only what every answer, kept or not, passes through.</summary>
     public static bool IsNeutral(string vary) => CoversVary(vary, "origin");
 
-    private static bool HasName(string names, ReadOnlySpan<char> name)
-    {
-        var rest = names.AsSpan();
-        while (true)
-        {
-            var comma = rest.IndexOf(',');
-            if ((comma < 0 ? rest : rest[..comma]).Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-            if (comma < 0)
-            {
-                return false;
-            }
-            rest = rest[(comma + 1)..];
-        }
-    }
+    private static IEnumerable<string> Names(string vary) => vary.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>Whether a page has a <c>nonce</c> attribute: its value is in a header too, and new in every answer.</summary>
     public static bool HasNonce(ReadOnlySpan<byte> html) => html.IndexOf("nonce=\""u8) >= 0 || html.IndexOf("nonce='"u8) >= 0;

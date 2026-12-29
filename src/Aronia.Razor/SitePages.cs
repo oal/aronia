@@ -383,25 +383,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     private static readonly Uri Nowhere = new("http://aronia.invalid/");
 
-    private static readonly object UrlItem = new();
-
-    private readonly record struct RequestUrlKey(string Scheme, string? Host, string? PathBase, string? Path, string? Query, string? RawTarget);
-
     /// <summary>The request's URL, its path as it was written: a decoded one can't be told from one with other characters encoded.</summary>
-    internal static Uri? UrlOf(HttpRequest request)
-    {
-        var context = request.HttpContext;
-        var key = new RequestUrlKey(request.Scheme, request.Host.Value, request.PathBase.Value, request.Path.Value, request.QueryString.Value,
-            context.Features.Get<IHttpRequestFeature>()?.RawTarget);
-        if (context.Items.TryGetValue(UrlItem, out var cached) && cached is ValueTuple<RequestUrlKey, Uri?> hit && hit.Item1 == key)
-        {
-            return hit.Item2;
-        }
-        var url = Uri.TryCreate($"{request.Scheme}://{request.Host.ToUriComponent()}{request.PathBase.ToUriComponent()}{PathOf(request).Written}{request.QueryString.ToUriComponent()}", UriKind.Absolute, out var created)
-            ? created : null;
-        context.Items[UrlItem] = (key, url);
-        return url;
-    }
+    internal static Uri? UrlOf(HttpRequest request) =>
+        Uri.TryCreate($"{request.Scheme}://{request.Host.ToUriComponent()}{request.PathBase.ToUriComponent()}{PathOf(request).Written}{request.QueryString.ToUriComponent()}", UriKind.Absolute, out var url) ? url : null;
 
     /// <summary>The request's path below the app's own (<see cref="HttpRequest.PathBase"/>), with how the request line had it.</summary>
     internal static RequestedPath PathOf(HttpRequest request)

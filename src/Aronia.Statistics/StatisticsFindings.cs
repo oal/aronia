@@ -264,6 +264,7 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
     /// <summary>The edits between two segments, or more than <paramref name="most"/> when there are more.</summary>
     internal static int Distance(string a, string b, int most) => Distance(a, b, most, new int[b.Length + 1]);
 
+    /// <summary>The same, reusing <paramref name="row"/>; its length must be at least <c>b.Length + 1</c>.</summary>
     private static int Distance(string a, string b, int most, int[] row)
     {
         if (Math.Abs(a.Length - b.Length) > most)
