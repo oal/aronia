@@ -166,6 +166,23 @@ public static partial class Drafts
 
         if (normalizer is not null)
         {
+            List<PreparedChange>?[]? inners = null;
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var outer = changes[i];
+                if (outer.Value is null || outer.Schema is null)
+                {
+                    continue;
+                }
+                for (var j = 0; j < changes.Count; j++)
+                {
+                    if (j != i && IsInside(changes[j].Path, outer.Path))
+                    {
+                        (inners ??= new List<PreparedChange>?[changes.Count])[i] ??= [];
+                        inners[i]!.Add(changes[j]);
+                    }
+                }
+            }
             var used = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < changes.Count; i++)
             {
@@ -177,8 +194,7 @@ public static partial class Drafts
                 // An inner path's value takes the place of the matching part of an outer value: the outer value's keys
                 // there are not named by this write, so they don't keep a keyless list from reusing them.
                 var value = change.Value;
-                var replaced = changes.Where((other, j) => j != i && IsInside(other.Path, change.Path)).ToList();
-                if (replaced.Count > 0)
+                if (inners?[i] is { } replaced)
                 {
                     value = value.DeepClone();
                     var places = new ItemPositions();
