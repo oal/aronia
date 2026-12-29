@@ -230,15 +230,21 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
         }
         var addresses = await ctx.Session.Statistics.FindAddressesAsync(site.Id, [.. asked.Values.Select(a => a.Segment).Distinct()], [.. asked.Values.Select(a => a.Parent).Distinct()],
             Candidates, ct).ConfigureAwait(false);
+        var byLocale = addresses.Where(a => a.Segment.Length > 0).GroupBy(a => a.Locale, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var row = new int[asked.Values.Max(a => a.Segment.Length) + 1];
         var closest = new Dictionary<string, StatisticsAddress>(StringComparer.Ordinal);
         foreach (var finding in findings.Where(f => asked.ContainsKey(f.Id)))
         {
             var (parent, segment) = asked[finding.Id];
             var locale = finding.Locale ?? site.LocaleOfPath(finding.Path!);
-            var ofLocale = addresses.Where(a => a.Locale == locale && a.Segment.Length > 0).ToList();
+            if (!byLocale.TryGetValue(locale, out var ofLocale))
+            {
+                continue;
+            }
             var same = ofLocale.Where(a => a.Segment == segment).ToList();
             var near = same.Count == 1 ? same[0]
-                : ofLocale.Where(a => a.Parent == parent).Select(a => (Address: a, Distance: Distance(a.Segment, segment, segment.Length / 3)))
+                : ofLocale.Where(a => a.Parent == parent).Select(a => (Address: a, Distance: Distance(a.Segment, segment, segment.Length / 3, row)))
                     .Where(a => a.Distance <= segment.Length / 3).OrderBy(a => a.Distance).ThenBy(a => a.Address.Segment, StringComparer.Ordinal).Select(a => a.Address).FirstOrDefault();
             if (near is not null)
             {
@@ -256,13 +262,18 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
     }
 
     /// <summary>The edits between two segments, or more than <paramref name="most"/> when there are more.</summary>
-    internal static int Distance(string a, string b, int most)
+    internal static int Distance(string a, string b, int most) => Distance(a, b, most, new int[b.Length + 1]);
+
+    private static int Distance(string a, string b, int most, int[] row)
     {
         if (Math.Abs(a.Length - b.Length) > most)
         {
             return most + 1;
         }
-        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (var j = 0; j <= b.Length; j++)
+        {
+            row[j] = j;
+        }
         for (var i = 1; i <= a.Length; i++)
         {
             var corner = row[0];
@@ -274,6 +285,6 @@ internal sealed class StatisticsFindings(StatisticsReads reads)
                 corner = above;
             }
         }
-        return row[^1];
+        return row[b.Length];
     }
 }
