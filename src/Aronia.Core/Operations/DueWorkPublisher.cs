@@ -487,8 +487,7 @@ public sealed partial class DueWorkPublisher(
             var changesetOutcomes = outcomes.Where(o => !takedownOnly.Contains(o.After.Entry.Id)).ToList();
             await Publisher.CheckWideningAsync(ctx, state, changesetOutcomes, ct).ConfigureAwait(false);
             await EntryLimits.RequirePublishAsync(ctx, changesetOutcomes, ct).ConfigureAwait(false);
-            var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, null, ct).ConfigureAwait(false);
-            await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+            var approved = await PublishFinalization.CheckApprovalAsync(ctx, changeset, null, ct).ConfigureAwait(false);
 
             // The without-current-changeset state for later scheduled changesets: the end times came due too.
             var baseline = new FutureState(ctx);
@@ -501,28 +500,7 @@ public sealed partial class DueWorkPublisher(
             var endTimesChanged = changesetOutcomes.Any(o => o.Plan.PublishUntilChanges.Any(c => c.Value is not null));
             await ChangesetPublishing.GuardScheduledAsync(ctx, scheduled.Where(s => s.Id != changesetId), state, baseline, ct, endTimesChanged: endTimesChanged).ConfigureAwait(false);
 
-            var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
-            var published = ChangesetRules.Touch(ctx, changeset) with
-            {
-                State = ChangesetStates.Published,
-                PublishedAt = ctx.Now,
-                ContentHash = hash,
-                Failure = null,
-            };
-            await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
-            await ctx.Content.RecordClosedSitesAsync(changeset.Id, ct).ConfigureAwait(false);
-            var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct, parties: parties).ConfigureAwait(false);
-            await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
-            await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
-            var entries = publications
-                .Where(p => parties[p.EntryId] is { ChangesetId: { } cs, Takedown: false } && cs == changeset.Id)
-                .OrderBy(p => p.EntryId)
-                .Select(p => new ChangesetPublishedEntry(p.EntryId, p.After.Entry.Type, p.Published, p.Unpublished, p.After.Entry.Lifecycle,
-                    [.. Publishing.LiveKeys(ctx.Schema, p.After).Select(k => k.Locale)]))
-                .ToList();
-            var tags = publications.Where(p => parties[p.EntryId] is { Takedown: false }).SelectMany(p => p.CacheTags).Distinct().ToList();
-            ctx.Emit(EventTypes.ChangesetPublished, null, changeset.Id, new ChangesetPublishedPayload(changeset.Title, hash, entries) { Kind = changeset.Kind, Owner = changeset.Owner },
-                AroniaJson.Context.ChangesetPublishedPayload, tags);
+            await PublishFinalization.FinalizeChangesetAsync(ctx, outcomes, ct, approved, parties: parties).ConfigureAwait(false);
             await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
             await session.Events.AppendAsync(ctx.Events, ct).ConfigureAwait(false);
             await session.CommitAsync(ct).ConfigureAwait(false);
@@ -797,9 +775,8 @@ public sealed partial class DueWorkPublisher(
             return new TakeDownResult(0, [], false, ex.Problem);
         }
 
-        var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var parties = outcomes.ToDictionary(o => o.After.Entry.Id, _ => new PublishParty(Actor.System, null, true));
-        var publications = await Publisher.WriteAsync(ctx, outcomes, null, drafted, ct, parties: parties).ConfigureAwait(false);
+        await PublishFinalization.FinalizeDirectAsync(ctx, outcomes, ct, parties: parties).ConfigureAwait(false);
         await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
         await session.Events.AppendAsync(ctx.Events, ct).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
