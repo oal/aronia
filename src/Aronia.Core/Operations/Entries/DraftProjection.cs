@@ -342,7 +342,7 @@ internal static class DraftProjection
 
             var live = loaded.IsLive(locale);
             var changed = loaded.PartsFor(locale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
-            var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : (JsonObject)fields.DeepClone();
+            var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : fields;
             ComputedValues.AddDraft(ctx.Registry, type, documentFields);
             var (schema, model, projectedFields) = Publishing.StoredShape(ctx, type, documentFields);
             documentFields = projectedFields;
@@ -369,16 +369,11 @@ internal static class DraftProjection
                 },
                 Fields = documentFields,
             };
-            var doc = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
-            if (main.Published is null)
-            {
-                // A draft document of a part that was never published has no version and no publish times.
-                doc["sys"]!["version"] = null;
-                doc["sys"]!["publishedAt"] = null;
-                doc["sys"]!["firstPublishedAt"] = null;
-            }
+            var json = main.Published is null
+                ? UnpublishedDocumentJson(document)
+                : JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.ToJsonString();
             var refIds = ValueWalker.References(schema, model, documentFields).Select(r => r.Target).Distinct().ToList();
-            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
+            documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, json, refIds, [$"e:{entry.Id}"],
                 schemaHash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
@@ -386,6 +381,16 @@ internal static class DraftProjection
             });
         }
         return (documents, routes);
+    }
+
+    /// <summary>A draft document of a part that was never published has no version and no publish times.</summary>
+    private static string UnpublishedDocumentJson(PublishedEntry document)
+    {
+        var node = JsonSerializer.SerializeToNode(document, AroniaJson.Context.PublishedEntry)!.AsObject();
+        node["sys"]!["version"] = null;
+        node["sys"]!["publishedAt"] = null;
+        node["sys"]!["firstPublishedAt"] = null;
+        return node.ToJsonString();
     }
 
     /// <summary>
