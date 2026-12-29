@@ -236,20 +236,41 @@ public sealed class VectorStore : IAsyncDisposable
         }
         if (chunks.Count > 0)
         {
+            var count = chunks.Count;
+            var siteIds = new object?[count];
+            var entryIds = new Guid[count];
+            var locales = new string[count];
+            var chunkIndexes = new int[count];
+            var types = new string[count];
+            var visibilities = new string[count];
+            var hashes = new byte[count][];
+            var vectors = new string[count];
+            for (var i = 0; i < count; i++)
+            {
+                var chunk = chunks[i];
+                siteIds[i] = (object?)chunk.SiteId ?? DBNull.Value;
+                entryIds[i] = chunk.EntryId;
+                locales[i] = chunk.Locale;
+                chunkIndexes[i] = chunk.Chunk;
+                types[i] = chunk.Type;
+                visibilities[i] = chunk.Visibility;
+                hashes[i] = chunk.TextHash;
+                vectors[i] = Postgres.SearchVectors.Literal(chunk.Embedding);
+            }
             await using var insert = new NpgsqlCommand($"""
                 INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding)
                 SELECT s, e, l, c, t, v, h, x::{Ident(extensionSchema)}.vector
                 FROM unnest($1::text[], $2::uuid[], $3::text[], $4::int[], $5::text[], $6::text[], $7::bytea[], $8::text[]) AS u(s, e, l, c, t, v, h, x)
                 ON CONFLICT DO NOTHING
                 """, connection, transaction);
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => (object?)c.SiteId ?? DBNull.Value).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.EntryId).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.Locale).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.Chunk).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.Type).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.Visibility).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => c.TextHash).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea });
-            insert.Parameters.Add(new NpgsqlParameter { Value = chunks.Select(c => Postgres.SearchVectors.Literal(c.Embedding)).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+            insert.Parameters.Add(new NpgsqlParameter { Value = siteIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+            insert.Parameters.Add(new NpgsqlParameter { Value = entryIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
+            insert.Parameters.Add(new NpgsqlParameter { Value = locales, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+            insert.Parameters.Add(new NpgsqlParameter { Value = chunkIndexes, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
+            insert.Parameters.Add(new NpgsqlParameter { Value = types, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+            insert.Parameters.Add(new NpgsqlParameter { Value = visibilities, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+            insert.Parameters.Add(new NpgsqlParameter { Value = hashes, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea });
+            insert.Parameters.Add(new NpgsqlParameter { Value = vectors, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
             await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         if (sweep)
@@ -269,8 +290,36 @@ public sealed class VectorStore : IAsyncDisposable
         return (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
-    private static float[] Parse(string text) =>
-        [.. text.Trim('[', ']').Split(',', StringSplitOptions.RemoveEmptyEntries).Select(v => float.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture))];
+    private static float[] Parse(string text)
+    {
+        var trimmed = text.AsSpan().Trim("[]");
+        if (trimmed.IsEmpty)
+        {
+            return [];
+        }
+        var values = new List<float>();
+        var start = 0;
+        while (start <= trimmed.Length)
+        {
+            var comma = trimmed[start..].IndexOf(',');
+            var end = comma < 0 ? trimmed.Length : start + comma;
+            var part = trimmed[start..end];
+            if (!part.IsEmpty)
+            {
+                if (!float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                {
+                    throw new FormatException("An embedding in the index isn't a list of numbers.");
+                }
+                values.Add(value);
+            }
+            if (comma < 0)
+            {
+                break;
+            }
+            start = end + 1;
+        }
+        return [.. values];
+    }
 
     private static string Ident(string name) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-z_][a-z0-9_]*\z") ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
