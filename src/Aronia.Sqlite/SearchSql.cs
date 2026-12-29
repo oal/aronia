@@ -30,7 +30,7 @@ internal static class SearchSql
         public string Add(SqliteParameter parameter)
         {
             _all.Add(parameter);
-            return "$" + _all.Count.ToString(CultureInfo.InvariantCulture);
+            return Sql.ParameterName(_all.Count);
         }
 
         public SqliteParameter[] ToArray() => [.. _all];
@@ -62,7 +62,7 @@ internal static class SearchSql
             string Next(SqliteParameter p)
             {
                 parameters.Add(p);
-                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                return Sql.ParameterName(parameters.Count);
             }
             var document = DocumentCutSql.Expression("d", "d.type", cut, Next);
             var hit = db.List(
