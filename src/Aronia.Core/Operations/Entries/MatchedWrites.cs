@@ -125,7 +125,6 @@ internal static class MatchedWrites
             return (after, []);
         }
         var type = after.Type;
-        var entryId = after.Entry.Id;
         var result = new List<OtherLocale>();
         // A grant limited to some languages can edit texts, but a change that alters other languages needs the right to
         // change all of them. Refused whole, naming every language it may not change, before any part is written.
@@ -184,18 +183,14 @@ internal static class MatchedWrites
                 // A published language comes into the changeset from its published version.
                 part = Forking.Fork(ctx, part, Forking.FromPublished, revision, out _);
             }
-            if (target.Layer is null)
+            var saved = await DraftCompletion.SavePartAsync(ctx, target, parentId, revision, new DraftCompletion.PartWrite(
+                part, carry.After, carry.ChangedFields, carry.ChangedFields)
             {
-                var bumped = ViewRevisions.Bump(part.Part, carry.ChangedFields, revision, ctx.Now);
-                await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
-                part = part with { Part = bumped };
-            }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, part, carry.After, parentId, revision, ct, carry.ChangedFields, autosave: true, checkpointBeforeRemoval: carry.LostTexts)
-                .ConfigureAwait(false);
-            var saved = part with { Draft = draft };
+                RowFields = carry.ChangedFields,
+                CheckpointBeforeRemoval = carry.LostTexts,
+            }, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
-            EntryWrites.EmitDraftSaved(ctx, entryId, saved, revision, draft?.ChangedFields ?? [], carry.ChangedFields);
-            result.Add(new OtherLocale(carry.Locale, revision, draft?.ChangedFields ?? carry.ChangedFields));
+            result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? carry.ChangedFields));
         }
         return (after, result);
     }
