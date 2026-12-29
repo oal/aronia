@@ -67,7 +67,7 @@ internal static class ConstructorAssignmentChecker
         {
             return;
         }
-        var storedFields = ModelParser.FieldProperties(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        var storedFields = FieldDeclarations.Fields(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
         if (storedFields.Count == 0)
         {
             return;
@@ -604,7 +604,7 @@ internal static class ConstructorAssignmentChecker
 
         private ExpressionSyntax? InitializerExpressionOf(IPropertySymbol property)
         {
-            for (var at = property; at is not null; at = ModelParser.BaseFieldDeclaration(at))
+            for (var at = property; at is not null; at = FieldDeclarations.BaseField(at))
             {
                 if (ModelParser.InitializerOf(at, compilation) is { } initializer)
                 {
@@ -683,21 +683,8 @@ internal static class ConstructorAssignmentChecker
         private static bool SameSymbol(ISymbol left, ISymbol right) =>
             SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition);
 
-        private static bool IsStoredFieldSymbol(IReadOnlyDictionary<string, IPropertySymbol> storedFields, IPropertySymbol property)
-        {
-            if (!storedFields.TryGetValue(property.Name, out var stored))
-            {
-                return false;
-            }
-            for (var at = stored; at is not null; at = at.OverriddenProperty)
-            {
-                if (SameSymbol(at, property))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
+        private static bool IsStoredFieldSymbol(IReadOnlyDictionary<string, IPropertySymbol> storedFields, IPropertySymbol property) =>
+            storedFields.TryGetValue(property.Name, out var stored) && FieldDeclarations.IsOnOverrideChain(property, stored);
 
         private static void Report(string constructorType, IPropertySymbol property, FieldModel field, Location? location, List<DiagnosticInfo> diagnostics) =>
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstructorAssignment, location, constructorType,
