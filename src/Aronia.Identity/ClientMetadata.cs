@@ -137,10 +137,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
         {
             row = clientId.Length <= 64 ? await session.Identity.GetClientAsync(clientId, cancellationToken).ConfigureAwait(false) : null;
         }
-        if (row is not { Kind: Aronia.Operations.Tokens.OAuthClients.Dynamic } || row.ExpiresAt is not { } expires || expires <= clock.GetUtcNow())
-        {
-            throw new OAuthClientException("invalid_client", "This client isn't registered here (or its registration expired): register it again.");
-        }
+        row = RequireLiveRegistration(row, clock.GetUtcNow());
         var redirects = (row.Metadata["redirect_uris"] as JsonArray ?? []).Select(u => (string?)u).OfType<string>().ToList();
         // Allowed when it registered; checked again, so a host taken off the allow-list stops working for clients registered before.
         if (redirects.FirstOrDefault(r => !RedirectAllowed(r, identity.Value.Registration.RedirectHosts)) is { } refused)
@@ -153,6 +150,12 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
             RegisteredScopes = scope is null ? null : scope.Split(' ', StringSplitOptions.RemoveEmptyEntries),
         };
     }
+
+    /// <summary>A dynamic client's row that is still live at <paramref name="now"/>; throws <c>invalid_client</c> when it is gone or expired.</summary>
+    internal static ClientRow RequireLiveRegistration(ClientRow? row, DateTimeOffset now) =>
+        row is { Kind: Aronia.Operations.Tokens.OAuthClients.Dynamic, ExpiresAt: { } expires } && expires > now
+            ? row
+            : throw new OAuthClientException("invalid_client", "This client isn't registered here (or its registration expired): register it again.");
 
     /// <summary>A redirect URI's host as people see it (punycode), or its scheme for an app's own (<c>com.example.app:</c>).</summary>
     private static string HostOf(string redirect)

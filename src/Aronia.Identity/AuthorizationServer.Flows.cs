@@ -434,6 +434,8 @@ public sealed class ClientRegistrationsJob : Aronia.Jobs.IJob
     {
         ArgumentNullException.ThrowIfNull(context);
         await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        // Serializes with approvals that check a registered client under the token lock.
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
         var removed = await session.Identity.PruneClientsAsync(context.Clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new JsonObject { ["removed"] = removed };
