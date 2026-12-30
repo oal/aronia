@@ -384,6 +384,32 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => new EntryHead(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetUuid(4)),
             ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToDictionary(h => h.Id);
 
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryVariantsRow>> GetEntryVariantsAsync(IReadOnlyCollection<Guid> ids, Guid? layer, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, EntryVariantsRow>();
+        }
+        var rows = await ListAsync(
+            """
+            SELECT e.id, e.type, e.site_id, e.created_in,
+                   coalesce((SELECT group_concat(DISTINCT v.locale)
+                             FROM (
+                                 SELECT DISTINCT p.locale FROM parts p
+                                 WHERE p.entry_id = e.id AND p.locale <> '' AND p.published_version_id IS NOT NULL
+                                 UNION
+                                 SELECT d.locale FROM drafts d
+                                 WHERE d.entry_id = e.id AND d.locale <> '' AND (d.changeset_id IS NULL OR d.changeset_id = $2)
+                             ) v), '')
+            FROM entries e
+            WHERE e.id IN (SELECT value FROM json_each($1)) AND e.lifecycle = 'active'
+            """,
+            r => new EntryVariantsRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetUuid(3),
+                r.GetText(4) is { Length: > 0 } locales ? [.. locales.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)] : []),
+            ct, Sql.UuidArray(ids), Sql.Uuid(layer)).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.EntryId);
+    }
+
     public async ValueTask InsertEntryAsync(EntryRow entry, CancellationToken ct)
     {
         _createdEntries.Add(entry.Id);

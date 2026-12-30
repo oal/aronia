@@ -99,6 +99,12 @@ public sealed class FieldSchema
     public bool PersonalData { get; private set; }
 
     /// <summary>
+    /// Whether the field is marked <c>[RequiresTargetLanguage]</c>: publishing requires each target to have a variant in
+    /// every language the entry is live in, or follows the applied model when a host runs an older one.
+    /// </summary>
+    public bool RequiresTargetLanguage { get; private set; }
+
+    /// <summary>
     /// Whether a value index holds the field's text, so that it can be no longer than <see cref="Content.FieldValues.MaxIndexedBytes"/>: a
     /// text or slug that is <c>[Filterable]</c>, a slug that is <c>[Sortable]</c> (a sortable text field is sorted by its bounded key, not
     /// its value), or the key of a keyed singleton; on a host running an older model than the applied one, in either model. (A list's index
@@ -124,6 +130,7 @@ public sealed class FieldSchema
         Visibility = applied.Select(f => f.DeclaredVisibility).OfType<Content.VisibilityRule>().Aggregate(DeclaredVisibility, (rule, other) => rule?.And(other) ?? other);
         RequiredPermissions = [.. applied.Select(f => f.Manifest.RequiresPermission).Prepend(Manifest.RequiresPermission).OfType<string>().Distinct(StringComparer.Ordinal)];
         PersonalData = Manifest.PersonalData || applied.Any(f => f.Manifest.PersonalData);
+        RequiresTargetLanguage = Manifest.RequiresTargetLanguage || applied.Any(f => f.Manifest.RequiresTargetLanguage);
         IndexesText = _indexesText || (Kind is FieldKind.Text or FieldKind.Slug && applied.Any(f => f._indexesText));
         PersonalDataPlaceholder = applied.Select(f => f.Manifest.PersonalDataPlaceholder).FirstOrDefault(p => p is not null) ?? Manifest.PersonalDataPlaceholder;
         Matched = Manifest.Matched || applied.Any(f => f.Matched);
@@ -172,6 +179,7 @@ public sealed class FieldSchema
         Visibility = DeclaredVisibility;
         RequiredPermissions = field.RequiresPermission is { } permission ? [permission] : [];
         PersonalData = field.PersonalData;
+        RequiresTargetLanguage = field.RequiresTargetLanguage;
         PersonalDataPlaceholder = field.PersonalDataPlaceholder;
         Kind = field.Kind switch
         {
@@ -207,6 +215,10 @@ public sealed class FieldSchema
         else if (field.Matched)
         {
             throw new InvalidManifestException($"The field '{owner}.{field.Key}' is marked matched, but it is a '{field.Kind}' field rather than a components list.");
+        }
+        if (RequiresTargetLanguage && Kind is not (FieldKind.Ref or FieldKind.Refs))
+        {
+            throw new InvalidManifestException($"The field '{owner}.{field.Key}' requires target languages, but it is a '{field.Kind}' field rather than a reference or reference list.");
         }
         MatchedInvariant = field.MatchedInvariant;
         if (Kind == FieldKind.Text && field.Format is not null)

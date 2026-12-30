@@ -53,6 +53,7 @@ ARN0049 | Aronia.Model | Warning | Content package labels aren't packed
 ARN0050 | Aronia.Model | Warning | A new field drops a base field's rule
 ARN0051 | Aronia.Model | Error | A derived declaration hides a base field
 ARN0052 | Aronia.Model | Warning | A constructor assigns a stored field
+ARN0053 | Aronia.Model | Error | Target language mark doesn't apply
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name

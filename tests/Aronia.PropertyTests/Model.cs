@@ -5,9 +5,11 @@ namespace Aronia.PropertyTests;
 /// <c>linkedNote</c> entries, each with an invariant <c>target</c> required reference. A part has its invariant fields
 /// (<c>tagline</c>, the component list <c>sections</c>, <c>target</c>) and variants in <c>en</c> and <c>nb</c>
 /// (<c>heading</c>, required, and <c>summary</c>). The model covers the shared draft, changesets (forking, field-level
-/// merge, conflict markers, abandoning), publishing order, required fields and required references, unpublish (drafts
-/// stay based on the last published version), delete and restore, end times (rules 7 and 8, refused worker takedowns and
-/// their retry), and scheduled changesets as future published state (<c>breaksScheduled</c>, failing when due). Every
+/// merge, conflict markers, abandoning), publishing order, required fields and required references, the target-language
+/// mark on the target reference (each target needs a variant in every language the entry is live in, judged in the layer's
+/// published state and drafts), unpublish (drafts stay based on the last published version), delete and restore, end times
+/// (rules 7 and 8, refused worker takedowns and their retry), and scheduled changesets as future published state
+/// (<c>breaksScheduled</c>, failing when due). Every
 /// operation is "validate, then apply": it returns the problem reason Aronia must refuse with, or null. It knows nothing
 /// about storage; the runner checks Aronia agrees with it.
 /// </summary>
@@ -406,7 +408,10 @@ public sealed class NoteModel
     }
 
     /// <summary>The invariant part's required reference target of an entry, when published: a note index.</summary>
-    private int? TargetOf(int entry) => Entries[entry].Parts[0].Published?.GetValueOrDefault("target") is { } value ? int.Parse(value) : null;
+    private int? TargetOf(int entry) => TargetOf(this, entry);
+
+    private static int? TargetOf(NoteModel state, int entry) =>
+        state.Entries[entry].Parts[0].Published?.GetValueOrDefault("target") is { } value ? int.Parse(value) : null;
 
     /// <summary>Whether an entry is live in a language part (1: en, 2: nb) here.</summary>
     private bool LiveIn(int entry, int part) => !Entries[entry].Deleted && PublishedIn(entry, part) is not null;
@@ -465,6 +470,29 @@ public sealed class NoteModel
             if (LiveIn(entry, part) && !Available(target, part))
             {
                 return "requiredRefNotLive";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// [RequiresTargetLanguage] on the target reference: in each language the entry is live in, the target must have a
+    /// variant in the published state or a shared draft (or, for a changeset, a variant the changeset adds, which its trial
+    /// state has applied as published). A deleted target passes.
+    /// </summary>
+    private static string? TargetLanguageProblem(NoteModel state, int entry)
+    {
+        var live = Enumerable.Range(1, 2).Where(part => state.LiveIn(entry, part)).ToList();
+        if (live.Count == 0 || TargetOf(state, entry) is not { } target || target == entry || state.Entries[target].Deleted)
+        {
+            return null;
+        }
+        foreach (var part in live)
+        {
+            var variant = state.Entries[target].Parts[part];
+            if (variant.Published is null && variant.Shared is null)
+            {
+                return "targetLanguageMissing";
             }
         }
         return null;
@@ -935,6 +963,11 @@ public sealed class NoteModel
             if (trial.RequiredReferenceProblem(entry) is { } required)
             {
                 return required;
+            }
+            if (ChangesetPending(entry, slot).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
+            {
+                AddCount(targetLanguage);
+                return targetLanguage;
             }
             foreach (var part in Enumerable.Range(0, 3))
             {
@@ -1511,7 +1544,7 @@ public sealed class NoteModel
             part.PublishUntilAttempts = 0;
             part.PublishUntilRetryAt = null;
         }
-        var problem = CheckPublishedChange(after, entry, until is not null ? 0 : null, until);
+        var problem = CheckPublishedChange(after, entry, until is not null ? 0 : null, until, publishing: pending.Count > 0);
         if (problem is not null)
         {
             AddCount(problem);
@@ -1533,12 +1566,16 @@ public sealed class NoteModel
         return null;
     }
 
-    /// <summary>Rules 7 and 8 for a change applied now: required references, the time set at its moment, then end relations.</summary>
-    private string? CheckPublishedChange(NoteModel after, int entry, int? timePart, int? time)
+    /// <summary>Rules 7 and 8 for a change applied now: required references, the target-language mark when parts publish, the time set at its moment, then end relations.</summary>
+    private string? CheckPublishedChange(NoteModel after, int entry, int? timePart, int? time, bool publishing = false)
     {
         if (after.RequiredReferenceProblem(entry) is { } required)
         {
             return required;
+        }
+        if (publishing && TargetLanguageProblem(after, entry) is { } targetLanguage)
+        {
+            return targetLanguage;
         }
         if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
         {
@@ -1718,6 +1755,7 @@ public sealed class NoteModel
             "publishUntilConflict" => "rule8PublishUntilConflict",
             "breaksScheduled" => "breaksScheduled",
             "requiredRefNotLive" => "requiredRefNotLive",
+            "targetLanguageMissing" => "targetLanguageMissing",
             "publishUntilPassed" => "publishUntilPassed",
             _ => null,
         };
